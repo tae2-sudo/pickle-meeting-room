@@ -1600,13 +1600,24 @@
         '<p class="y-totals">총 조회수 <b>' + ytNum(st.views) + '</b> · 영상 <b>' + ytNum(st.videos) + '</b>개' +
           (ch.avgViews != null ? ' · 영상당 평균 <b>' + ytNum(ch.avgViews) + '</b>회' : '') + '</p>';
 
-    return '<a class="y-card" data-ch="' + esc(ch.key || '') + '" href="' + esc(ch.url || '#') + '" target="_blank" rel="noopener noreferrer">' +
-      '<div class="y-card-top"><span class="y-badge" title="' + esc(YT_CH_ORIG[ch.key] || ytName(ch)) + '">' +
-        '<span class="y-flag">' + (ch.flag || meta.flag) + '</span>' + esc(ytName(ch)) + '</span></div>' +
-      body +
-      (ch.publicOnly ? '<p class="y-hint">최근 7일 분석은 이 채널의 유튜브 승인이 끝나면 채워집니다.</p>' : '') +
-      (chips ? '<div class="y-card-badges">' + chips + '</div>' : '') +
-    '</a>';
+    /* 카드 안에 AI 버튼을 넣으면 링크(a) 안에 버튼이 들어가므로, 카드와 버튼을 형제로 둔다 */
+    var acts = '<div class="y-card-acts">' +
+      '<button type="button" class="y-aibtn small" data-ytai="analyze" data-scope="' + esc(ch.key || '') + '"' +
+        (ch.pending || ch.error ? ' disabled' : '') + '>🤖 AI 분석</button>' +
+      '<button type="button" class="y-aibtn small" data-ytai="meeting" data-scope="' + esc(ch.key || '') + '"' +
+        (ch.pending || ch.error ? ' disabled' : '') + '>🏛️ 회의실로</button>' +
+    '</div>';
+
+    return '<div class="y-cardwrap">' +
+      '<a class="y-card" data-ch="' + esc(ch.key || '') + '" href="' + esc(ch.url || '#') + '" target="_blank" rel="noopener noreferrer">' +
+        '<div class="y-card-top"><span class="y-badge" title="' + esc(YT_CH_ORIG[ch.key] || ytName(ch)) + '">' +
+          '<span class="y-flag">' + (ch.flag || meta.flag) + '</span>' + esc(ytName(ch)) + '</span></div>' +
+        body +
+        (ch.publicOnly ? '<p class="y-hint">최근 7일 분석은 이 채널의 유튜브 승인이 끝나면 채워집니다.</p>' : '') +
+        (chips ? '<div class="y-card-badges">' + chips + '</div>' : '') +
+      '</a>' +
+      acts +
+    '</div>';
   }
 
   function renderYtChannels() {
@@ -1791,6 +1802,7 @@
       renderYtChannels();
       renderYtVideos();
       renderYtComments();
+      renderYtAi();
     });
   }
 
@@ -1811,6 +1823,11 @@
     var box = $('#youtubeView');
     if (box) {
       box.addEventListener('click', function (e) {
+        var aiBtn = e.target.closest('[data-ytai]');
+        if (aiBtn) {
+          ytAiAction(aiBtn.getAttribute('data-ytai'), aiBtn.getAttribute('data-scope'));
+          return;
+        }
         if (e.target.closest('[data-act="retry"]')) ytFetch(true);
       });
     }
@@ -1828,6 +1845,352 @@
 
   function ytIsNarrow() {
     try { return window.matchMedia('(max-width: 699px)').matches; } catch (e) { return false; }
+  }
+
+  /* ── 🤖 AI 채널 분석 + 🏛️ AI 회의실로 넘기기 ────────────────────
+     · 대시보드가 방금 읽은 '실제 수치'만 요약해 Edge Function(run-ai-meeting ·
+       action:'analyze_youtube')으로 보내고, 무료 AI 가 실패하면 서버가 다음 모델로 폴백한다.
+     · 분석문은 화면 안 패널에 그리고, 복사·접기·닫기를 둔다.
+     · 회의실 넘기기는 같은 수치를 주제(topic)·참고 자료(notes)로 채워 회의실 화면으로 이동한다
+       (회의는 자동으로 시작하지 않는다 — 사용자가 확인·수정한 뒤 '회의 시작'). */
+  var ytAi = {
+    open: false, loading: false, collapsed: false, scope: 'all',
+    text: '', provider: '', elapsedMs: 0, at: 0, error: null, warning: ''
+  };
+  var YT_AI_TIMEOUT_MS = 45000;
+
+  function ytAiNum(v) {
+    if (v == null || v === '' || isNaN(Number(v))) return null;
+    return Number(v);
+  }
+  function ytChannelByKey(key) {
+    var list = (ytState.data && ytState.data.channels) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
+    return null;
+  }
+  function ytAiScopeName(scope) {
+    if (!scope || scope === 'all') {
+      var n = ((ytState.data && ytState.data.channels) || []).length;
+      return '전체 ' + (n || 3) + '채널';
+    }
+    var ch = ytChannelByKey(scope);
+    return ch ? ytName(ch) : String(scope);
+  }
+  function ytAiFlag(scope) {
+    var ch = ytChannelByKey(scope);
+    return (ch && ch.flag) || (scope === 'all' ? '📺' : '');
+  }
+  function ytAiPct(cur, prev) {
+    if (cur == null || prev == null || !prev || prev < 100) return null;
+    return Math.round(((cur - prev) / prev) * 1000) / 10;
+  }
+  function ytAiDur(sec) {
+    var n = Number(sec);
+    if (!n) return null;
+    return Math.floor(n / 60) + ':' + pad2(n % 60);
+  }
+
+  /* 화면에 있는 값만 골라 요약(없는 값은 null → 서버·모델이 '데이터 없음'으로 쓴다) */
+  function ytAiDigest(scope) {
+    var data = ytState.data || {};
+    var all = (data.channels || []).slice();
+    var pick = (!scope || scope === 'all') ? all : all.filter(function (c) { return c.key === scope; });
+    var channels = pick.map(function (c) {
+      var st = c.stats || {};
+      var an = c.analytics || {};
+      var cm = c.comments || {};
+      var ok = !!an.ok;
+      return {
+        key: c.key,
+        name: ytName(c),
+        flag: c.flag || '',
+        subscribers: ytAiNum(st.subscribers),
+        views: ytAiNum(st.views),
+        videoCount: ytAiNum(st.videos),
+        views7d: ok ? ytAiNum(an.views7d) : null,
+        prevViews7d: ok ? ytAiNum(an.prevViews7d) : null,
+        changePct: ok ? ytAiNum(an.changePct) : null,
+        minutesWatched7d: ok ? ytAiNum(an.minutesWatched7d) : null,
+        avgViews: ytAiNum(c.avgViews),
+        hotCount: ytAiNum(c.hotCount) || 0,
+        unanswered: ytAiNum(cm.unanswered) || 0,
+        days: ok ? (an.days || []).slice(-7).map(function (d) { return { date: d.date, views: ytAiNum(d.views) || 0 }; }) : [],
+        videos: (c.videos || []).slice(0, 20).map(function (v) {
+          return {
+            title: v.title, publishedAt: v.publishedAt || null,
+            views: ytAiNum(v.views), likes: ytAiNum(v.likes), comments: ytAiNum(v.comments),
+            durationSeconds: ytAiNum(v.durationSeconds), isShort: !!v.isShort,
+            hot: !!v.hot, vsAvg: ytAiNum(v.vsAvg), privacy: v.privacy || 'public'
+          };
+        }),
+        comments: (cm.items || []).slice(0, 6).map(function (x) {
+          return { author: x.author, text: x.text, videoTitle: x.videoTitle || '', publishedAt: x.publishedAt || null, likes: ytAiNum(x.likes) };
+        })
+      };
+    });
+
+    var sum = function (fn) {
+      var has = false, n = 0;
+      channels.forEach(function (c) { var v = fn(c); if (v != null) { has = true; n += v; } });
+      return has ? n : null;
+    };
+    var views7d = sum(function (c) { return c.views7d; });
+    var prev7d = sum(function (c) { return c.prevViews7d; });
+    var minutes = sum(function (c) { return c.minutesWatched7d; });
+    return {
+      fetchedAt: data.fetchedAt || new Date().toISOString(),
+      scope: scope || 'all',
+      scopeLabel: ytAiScopeName(scope),
+      channelsCount: channels.length,
+      subscribers: sum(function (c) { return c.subscribers; }),
+      views7d: views7d,
+      prevViews7d: prev7d,
+      changePct: ytAiPct(views7d, prev7d),
+      hoursWatched7d: minutes == null ? null : Math.round(minutes / 60 * 10) / 10,
+      unanswered: sum(function (c) { return c.unanswered; }),
+      hot: sum(function (c) { return c.hotCount; }),
+      channels: channels
+    };
+  }
+
+  /* 분석문 마크다운(제목·목록·굵게·코드)만 가볍게 그린다 */
+  function ytAiInline(t) {
+    return esc(t)
+      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+  function ytAiMd(text) {
+    var lines = String(text || '').split(/\r?\n/);
+    var out = [], list = null;
+    var closeList = function () { if (list) { out.push('</' + list + '>'); list = null; } };
+    lines.forEach(function (raw) {
+      var line = String(raw).replace(/\s+$/, '');
+      if (!line.trim()) { closeList(); return; }
+      var h = line.match(/^\s*#{1,6}\s+(.*)$/);
+      if (h) { closeList(); out.push('<h4 class="y-ai-h">' + ytAiInline(h[1]) + '</h4>'); return; }
+      var b = line.match(/^\s*[-*•]\s+(.*)$/);
+      if (b) {
+        if (list !== 'ul') { closeList(); out.push('<ul class="y-ai-ul">'); list = 'ul'; }
+        out.push('<li>' + ytAiInline(b[1]) + '</li>');
+        return;
+      }
+      var n = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+      if (n) {
+        if (list !== 'ol') { closeList(); out.push('<ol class="y-ai-ol">'); list = 'ol'; }
+        out.push('<li>' + ytAiInline(n[2]) + '</li>');
+        return;
+      }
+      closeList();
+      out.push('<p class="y-ai-p">' + ytAiInline(line) + '</p>');
+    });
+    closeList();
+    return out.join('');
+  }
+
+  function ytAiMetaText() {
+    if (ytAi.loading) return '실제 수치를 읽고 쓰는 중…';
+    if (ytAi.error) return '실패';
+    var bits = [];
+    if (ytAi.provider) bits.push(ytAi.provider);
+    if (ytAi.elapsedMs) bits.push((Math.round(ytAi.elapsedMs / 100) / 10) + '초');
+    if (ytAi.at) bits.push('데이터 ' + ytClock(ytState.fetchedAt || ytAi.at) + ' 기준');
+    return bits.join(' · ');
+  }
+
+  function renderYtAi() {
+    var panel = $('#ytAiPanel');
+    if (!panel) return;
+    panel.hidden = !ytAi.open;
+    if (!ytAi.open) return;
+    var title = $('#ytAiTitle');
+    var meta = $('#ytAiMeta');
+    var body = $('#ytAiBody');
+    var toggle = $('#ytAiToggle');
+    if (title) title.textContent = '🤖 AI 채널 분석 · ' + ytAiFlag(ytAi.scope) + ' ' + ytAiScopeName(ytAi.scope);
+    if (meta) meta.textContent = ytAiMetaText();
+    if (toggle) {
+      toggle.textContent = ytAi.collapsed ? '펼치기' : '접기';
+      toggle.setAttribute('aria-expanded', ytAi.collapsed ? 'false' : 'true');
+    }
+    panel.classList.toggle('collapsed', !!ytAi.collapsed);
+    if (!body) return;
+
+    if (ytAi.loading) {
+      var scopeLabel = ytAiFlag(ytAi.scope) + ' ' + ytAiScopeName(ytAi.scope);
+      body.innerHTML = '<div class="y-ai-wait"><span class="y-ai-spin" aria-hidden="true"></span>' +
+        '<span><b>' + esc(scopeLabel) + '</b> 데이터를 AI가 읽고 있어요 · 보통 5~10초' +
+        '<small>무료 AI 5곳을 순서대로 시도합니다 (Gemini → Groq → Upstage → Cohere → OpenRouter)</small></span></div>';
+      return;
+    }
+    if (ytAi.error) {
+      body.innerHTML = '<div class="y-ai-err"><b>분석을 만들지 못했습니다</b>' +
+        '<span>' + esc(ytAi.error) + '</span>' +
+        '<button type="button" class="y-aibtn small" data-ytai="retry">다시 시도</button></div>';
+      return;
+    }
+    if (!ytAi.text) { body.innerHTML = ''; return; }
+    body.innerHTML = '<div class="y-ai-md">' + ytAiMd(ytAi.text) + '</div>' +
+      '<p class="y-ai-foot">' + (ytAi.warning ? '⚠️ ' + esc(ytAi.warning) + ' · ' : '') +
+      'AI가 위 대시보드 수치만 보고 쓴 분석입니다 · 숫자는 카드와 대조해 주세요 · 피클 토큰 0</p>';
+  }
+
+  function ytAiScrollTo() {
+    var box = $('#ytScroll');
+    var el = $('#ytAiPanel');
+    if (!box || !el || !box.scrollTo) return;
+    var top = el.offsetTop - box.offsetTop - 8;
+    try { box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' }); }
+    catch (e) { box.scrollTop = Math.max(0, top); }
+  }
+
+  async function ytAiAnalyze(scope) {
+    scope = scope || 'all';
+    if (ytAi.loading) return;
+    if (!ytState.data) {
+      toast('유튜브 통계를 먼저 불러와야 합니다.');
+      ytFetch(true);
+      return;
+    }
+    var url = CFG.aiMeetingFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/run-ai-meeting');
+    if (!url || url.indexOf('http') !== 0) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+
+    ytAi.loading = true;
+    ytAi.open = true;
+    ytAi.collapsed = false;
+    ytAi.scope = scope;
+    ytAi.error = null;
+    ytAi.text = '';
+    ytAi.provider = '';
+    ytAi.elapsedMs = 0;
+    ytAi.warning = '';
+    ytAi.at = 0;
+    renderYtAi();
+    ytAiScrollTo();
+
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) { try { ctrl.abort(); } catch (e) { /* ignore */ } } }, YT_AI_TIMEOUT_MS);
+    try {
+      var init = {
+        method: 'POST',
+        headers: aiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ action: 'analyze_youtube', scope: scope, data: ytAiDigest(scope) }),
+        cache: 'no-store'
+      };
+      if (ctrl) init.signal = ctrl.signal;
+      var res = await fetch(url, init);
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false || !data.text) {
+        var msg = (data && (data.message || data.error)) || '';
+        if (!msg) {
+          var fails = (data && Array.isArray(data.attempts)) ? data.attempts.filter(function (a) { return !a.ok; }) : [];
+          msg = fails.length
+            ? fails.map(function (a) { return a.label + ' ' + (a.error || '실패'); }).join(' / ')
+            : ('HTTP ' + res.status);
+        }
+        throw new Error(msg);
+      }
+      ytAi.text = String(data.text || '');
+      ytAi.provider = data.providerLabel || data.provider || '';
+      ytAi.elapsedMs = Number(data.elapsedMs) || 0;
+      ytAi.warning = data.warning || '';
+      ytAi.at = Date.now();
+    } catch (err) {
+      var e2 = err || {};
+      ytAi.error = (e2.name === 'AbortError')
+        ? '응답이 ' + (YT_AI_TIMEOUT_MS / 1000) + '초 안에 오지 않았습니다. 다시 시도해 주세요.'
+        : ((e2 && e2.message) || String(err));
+    } finally {
+      clearTimeout(timer);
+      ytAi.loading = false;
+      renderYtAi();
+      if (ytAi.text) ytAiScrollTo();
+    }
+  }
+
+  /* 같은 수치를 회의실의 주제·참고 자료로 옮긴다 — 회의는 자동 시작하지 않는다 */
+  function ytAiMeetingTopic(scope) {
+    var label = ytAiScopeName(scope);
+    var t = new Date(ytState.fetchedAt || Date.now());
+    return '📺 ' + label + ' 유튜브 채널 분석 — 잘 된 영상 패턴과 다음 쇼츠 소재·제목 뽑기 (데이터 ' +
+      (t.getMonth() + 1) + '/' + t.getDate() + ' ' + pad2(t.getHours()) + ':' + pad2(t.getMinutes()) + ')';
+  }
+  function ytAiMeetingNotes(scope) {
+    var d = ytAiDigest(scope);
+    var out = [];
+    var pctTxt = function (v) {
+      if (v == null) return '증감률 데이터 없음';
+      return (v >= 0 ? '▲' : '▼') + Math.abs(v) + '%';
+    };
+    out.push('## 📊 유튜브 대시보드 실측 (데이터 ' + ytClock(ytState.fetchedAt || Date.now()) + ' 기준 · 피클 토큰 0)');
+    out.push('- 합계: 구독자 ' + ytNum(d.subscribers) + ' · 최근 7일 조회 ' + ytNum(d.views7d) +
+      ' (직전 7일 ' + ytNum(d.prevViews7d) + ' ' + pctTxt(d.changePct) + ')' +
+      ' · 7일 시청시간 ' + (d.hoursWatched7d == null ? '데이터 없음' : ytNum(d.hoursWatched7d) + '시간') +
+      ' · 미응답 댓글 ' + ytNum(d.unanswered) + '건 · 급상승 ' + ytNum(d.hot) + '편');
+    d.channels.forEach(function (c) {
+      out.push('');
+      out.push('### ' + (c.flag ? c.flag + ' ' : '') + c.name);
+      out.push('- 구독자 ' + ytNum(c.subscribers) + ' · 최근 7일 조회 ' + ytNum(c.views7d) +
+        ' (직전 7일 ' + ytNum(c.prevViews7d) + ' ' + pctTxt(c.changePct) + ')' +
+        (c.minutesWatched7d == null ? '' : ' · 7일 시청 ' + ytNum(Math.round(c.minutesWatched7d / 60 * 10) / 10) + '시간') +
+        ' · 영상 ' + ytNum(c.videos) + '개 · 영상당 평균 ' + ytNum(c.avgViews) + '회 · 급상승 ' + ytNum(c.hotCount) + '편 · 미응답 댓글 ' + ytNum(c.unanswered) + '건');
+      if (c.days && c.days.length) {
+        out.push('- 7일 일별 조회: ' + c.days.map(function (x) { return ytMMDD(x.date) + ' ' + ytNum(x.views); }).join(' → '));
+      }
+      if (c.videos && c.videos.length) {
+        out.push('- 주요 영상(최근 업로드 순):');
+        c.videos.slice(0, 6).forEach(function (v) {
+          var marks = [];
+          if (v.hot) marks.push('🔥 급상승' + (v.vsAvg ? ' ' + v.vsAvg + '배' : ''));
+          if (v.privacy && v.privacy !== 'public') marks.push('⏳ ' + (v.privacy === 'scheduled' ? '예약' : v.privacy));
+          if (v.durationSeconds) marks.push(ytAiDur(v.durationSeconds));
+          out.push('  - 「' + String(v.title || '').trim() + '」 — 조회 ' + ytNum(v.views) + ' · 좋아요 ' + ytNum(v.likes) +
+            ' · 댓글 ' + ytNum(v.comments) + (marks.length ? ' · ' + marks.join(' · ') : '') +
+            (v.publishedAt ? ' · ' + ytMMDD(String(v.publishedAt).slice(0, 10)) : ''));
+        });
+      }
+      if (c.comments && c.comments.length) {
+        out.push('- 미응답 댓글 요지:');
+        c.comments.slice(0, 4).forEach(function (x) {
+          out.push('  - ' + (x.videoTitle ? '「' + String(x.videoTitle).trim() + '」 ' : '') + '“' + String(x.text || '').trim() + '”' +
+            (x.likes ? ' (좋아요 ' + ytNum(x.likes) + ')' : ''));
+        });
+      }
+    });
+    out.push('');
+    out.push('> 위 수치는 대시보드가 방금 읽은 값입니다. 없는 지표는 \'데이터 없음\'으로 두고, 새 수치를 지어내지 마세요.');
+    var text = out.join('\n');
+    if (text.length > 3900) text = text.slice(0, 3900) + '\n…(분량 제한으로 생략)';
+    return text;
+  }
+  function ytAiMeetingHandoff(scope) {
+    scope = scope || 'all';
+    if (!ytState.data) {
+      toast('유튜브 통계를 먼저 불러와야 합니다.');
+      ytFetch(true);
+      return;
+    }
+    var topic = ytAiMeetingTopic(scope);
+    var notes = ytAiMeetingNotes(scope);
+    aiState.topic = topic;
+    aiState.notes = notes;
+    try { aiSave(); } catch (e) { /* 저장 실패는 조용히 */ }
+    openAiRoom();
+    toast('🏛️ AI 팀 회의실로 넘겼습니다 · 주제·참고 자료를 확인하고 「회의 시작」을 누르세요.');
+  }
+
+  function ytAiAction(act, scope) {
+    scope = scope || 'all';
+    if (act === 'analyze') { ytAiAnalyze(scope); return; }
+    if (act === 'retry') { ytAiAnalyze(ytAi.scope); return; }
+    if (act === 'meeting') { ytAiMeetingHandoff(scope); return; }
+    if (act === 'copy') {
+      if (!ytAi.text) return;
+      aiCopyText(ytAi.text, '🤖 AI 채널 분석을 복사했습니다 (' + ytAi.text.length.toLocaleString() + '자)');
+      return;
+    }
+    if (act === 'toggle') { ytAi.collapsed = !ytAi.collapsed; renderYtAi(); return; }
+    if (act === 'close') { ytAi.open = false; renderYtAi(); return; }
   }
 
   /* ──────────────────────────────────────────────────────────────

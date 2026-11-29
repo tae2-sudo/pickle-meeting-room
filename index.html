@@ -10,10 +10,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="비서 회의실" />
   <title># 비서-통합-회의실</title>
-  <link rel="manifest" href="manifest.webmanifest?v=1.8.4" />
+  <link rel="manifest" href="manifest.webmanifest?v=1.8.5" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=1.8.4" />
+  <link rel="stylesheet" href="styles.css?v=1.8.5" />
 </head>
 <body>
   <div class="app" id="app">
@@ -209,6 +209,30 @@
               </button>
             </div>
           </div>
+
+          <div class="y-ai-bar" id="ytAiBar" role="group" aria-label="AI 분석">
+            <button class="y-aibtn primary" type="button" data-ytai="analyze" data-scope="all" title="지금 불러온 실제 수치로 채널 분석 리포트를 만듭니다 (무료 AI · 피클 토큰 0)">
+              <span aria-hidden="true">🤖</span> AI 채널 분석
+            </button>
+            <button class="y-aibtn" type="button" data-ytai="meeting" data-scope="all" title="이 수치를 AI 팀 회의실의 주제·참고 자료로 넘깁니다">
+              <span aria-hidden="true">🏛️</span> AI 회의실로 넘기기
+            </button>
+          </div>
+
+          <section class="y-ai" id="ytAiPanel" hidden aria-label="AI 채널 분석 결과" aria-live="polite">
+            <div class="y-ai-head">
+              <div class="y-ai-title">
+                <b id="ytAiTitle">🤖 AI 채널 분석</b>
+                <span class="y-ai-meta" id="ytAiMeta"></span>
+              </div>
+              <div class="y-ai-acts">
+                <button type="button" class="y-aibtn small" data-ytai="copy">📋 복사</button>
+                <button type="button" class="y-aibtn small" data-ytai="toggle" id="ytAiToggle" aria-expanded="true">접기</button>
+                <button type="button" class="y-aibtn small ghost" data-ytai="close" aria-label="분석 닫기">✕</button>
+              </div>
+            </div>
+            <div class="y-ai-body" id="ytAiBody"></div>
+          </section>
 
           <div class="y-tabs" id="ytFilter" role="group" aria-label="채널 필터">
             <button type="button" data-f="all" aria-pressed="true">전체</button>
@@ -537,7 +561,7 @@
             <button class="btn ghost" id="refreshBtn2">서버에서 새로고침</button>
           </div>
         </section>
-        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">1.8.4</span> · Supabase 실시간</p>
+        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">1.8.5</span> · Supabase 실시간</p>
       </div>
     </div>
   </div>
@@ -668,8 +692,8 @@
       });
     })();
   </script>
-  <script src="config.js?v=1.8.4"></script>
+  <script src="config.js?v=1.8.5"></script>
   <script src="vendor/supabase.js"></script>
-  <script src="app.js?v=1.8.4"></script>
+  <script src="app.js?v=1.8.5"></script>
 </body>
 </html>

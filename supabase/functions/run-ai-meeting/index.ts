@@ -376,10 +376,10 @@ function jsonResponse(req: Request, data: any, status = 200): Response {
 
 type Probe = { status: number; ok: boolean; text: string; json: any; ms: number };
 
-async function postJson(url: string, headers: Dict, payload: Dict): Promise<Probe> {
+async function postJson(url: string, headers: Dict, payload: Dict, timeoutMs: number = MODEL_TIMEOUT_MS): Promise<Probe> {
   const t0 = Date.now();
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), MODEL_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -403,7 +403,7 @@ async function postJson(url: string, headers: Dict, payload: Dict): Promise<Prob
   } catch (exc) {
     const aborted = (exc as Error)?.name === "AbortError" || ctrl.signal.aborted;
     if (aborted) {
-      const e = new Error(`${MODEL_TIMEOUT_MS / 1000}초 응답 없음(타임아웃)`);
+      const e = new Error(`${Math.round(timeoutMs / 1000)}초 응답 없음(타임아웃)`);
       (e as any).timeout = true;
       throw e;
     }
@@ -431,7 +431,7 @@ type LeaderResult = {
 };
 
 /* 한 팀장 1회 호출 — 제공자별 요청 형식만 담당한다(재시도는 callLeader 가 한다) */
-async function postLeader(leader: Leader, key: string, system: string, user: string, maxTokens: number): Promise<Probe> {
+async function postLeader(leader: Leader, key: string, system: string, user: string, maxTokens: number, timeoutMs: number = MODEL_TIMEOUT_MS): Promise<Probe> {
   if (leader.provider === "gemini") {
     return await postJson(
       `${GEMINI_BASE}/models/${encodeURIComponent(leader.model)}:generateContent?key=${encodeURIComponent(key)}`,
@@ -441,6 +441,7 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
         contents: [{ role: "user", parts: [{ text: user }] }],
         generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: maxTokens },
       },
+      timeoutMs,
     );
   } else if (leader.provider === "cohere") {
     return await postJson(
@@ -456,6 +457,7 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
         max_tokens: maxTokens,
         stream: false,
       },
+      timeoutMs,
     );
   } else if (leader.provider === "upstage") {
     return await postJson(
@@ -471,6 +473,7 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
         max_tokens: maxTokens,
         stream: false,
       },
+      timeoutMs,
     );
   } else {
     // groq · requesty — OpenAI 호환
@@ -490,6 +493,7 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
         max_tokens: maxTokens,
         stream: false,
       },
+      timeoutMs,
     );
   }
 }
@@ -610,6 +614,263 @@ async function callLeader(leader: Leader, system: string, user: string, maxToken
   return { ...base, ok: true, text: clip(text, MAX_RESULT_CHARS), warning };
 }
 
+// ────────────────────────────── 📺 유튜브 채널 분석 (action: "analyze_youtube") ──────────────────────────────
+// 대시보드가 이미 읽어 둔 '실제 최신 수치'(브라우저가 보낸 요약 JSON)만 근거로 분석한다.
+// 유튜브 API 를 다시 부르지 않으므로 한도를 쓰지 않고, 없는 수치는 모델이 지어내지 않도록
+// 서버에서 한 번 더 다듬은 뒤 무료 AI 5곳을 순서대로 폴백한다(한 곳이 실패·타임아웃하면 다음 곳).
+const ANALYZE_MAX_INPUT = 60_000;      // 요청 본문(대시보드 요약) 글자 상한
+const ANALYZE_TIMEOUT_MS = 14_000;     // 모델 1곳당 응답 상한 — 5~10초 안에 첫 답을 받도록 짧게
+const ANALYZE_MAX_OUTPUT = 3_200;      // 화면·복사용 분석문 상한
+const ANALYZE_MAX_TOKENS = 1_500;
+
+/** 폴백 순서 — 기획(Gemini) → 대본(Groq) → 썸네일(Upstage) → 팩트(Cohere) → 리스크(Requesty) */
+const ANALYSTS: (Leader & { label: string })[] = [
+  {
+    id: "analyze-gemini", name: "Gemini", emoji: "🤖", role: "채널 분석",
+    provider: "gemini", secret: "GEMINI_API_KEY", model: "gemini-3.5-flash-lite",
+    lens: "", label: "Gemini 3.5 Flash Lite",
+  },
+  {
+    id: "analyze-groq", name: "Groq", emoji: "🤖", role: "채널 분석",
+    provider: "groq", secret: "GROQ_API_KEY", model: "openai/gpt-oss-120b",
+    lens: "", label: "Groq GPT-OSS 120B",
+  },
+  {
+    id: "analyze-upstage", name: "Upstage", emoji: "🤖", role: "채널 분석",
+    provider: "upstage", secret: "UPSTAGE_API_KEY", model: "solar-pro4",
+    lens: "", label: "Upstage Solar Pro 4",
+  },
+  {
+    id: "analyze-cohere", name: "Cohere", emoji: "🤖", role: "채널 분석",
+    provider: "cohere", secret: "COHERE_API_KEY", model: "command-a-03-2025",
+    lens: "", label: "Cohere Command A",
+  },
+  {
+    id: "analyze-requesty", name: "OpenRouter", emoji: "🤖", role: "채널 분석",
+    provider: "requesty", secret: "REQUESTY_API_KEY", model: "google/gemma-4-31b-it",
+    lens: "", label: "OpenRouter Gemma 4 31B",
+  },
+];
+
+function txt(v: unknown, n: number): string {
+  return String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+}
+function numOrNull(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function arr(v: unknown): any[] {
+  return Array.isArray(v) ? v : [];
+}
+
+/** 브라우저가 보낸 대시보드 요약을 필요한 필드만 남겨 다듬는다(길이·개수 상한) */
+function sanitizeYtData(raw: Dict): Dict {
+  const channels = arr(raw.channels).slice(0, 6).map((c: Dict) => ({
+    key: txt(c && c.key, 12),
+    name: txt(c && (c.name || c.label), 40),
+    subscribers: numOrNull(c && c.subscribers),
+    views: numOrNull(c && c.views),
+    videoCount: numOrNull(c && (c.videoCount ?? (Array.isArray(c.videos) ? null : c.videos))),
+    views7d: numOrNull(c && c.views7d),
+    prevViews7d: numOrNull(c && c.prevViews7d),
+    changePct: numOrNull(c && c.changePct),
+    minutesWatched7d: numOrNull(c && c.minutesWatched7d),
+    avgViews: numOrNull(c && c.avgViews),
+    hotCount: numOrNull(c && c.hotCount),
+    unanswered: numOrNull(c && c.unanswered),
+    days: arr(c && c.days).slice(-7).map((d: Dict) => ({ date: txt(d && d.date, 10), views: numOrNull(d && d.views) })),
+    videosSample: arr(c && c.videos).slice(0, 20).map((v: Dict) => ({
+      title: txt(v && v.title, 110),
+      publishedAt: txt(v && v.publishedAt, 30),
+      views: numOrNull(v && v.views),
+      likes: numOrNull(v && v.likes),
+      comments: numOrNull(v && v.comments),
+      durationSeconds: numOrNull(v && v.durationSeconds),
+      isShort: !!(v && v.isShort),
+      hot: !!(v && v.hot),
+      vsAvg: numOrNull(v && v.vsAvg),
+      privacy: txt(v && v.privacy, 12),
+    })),
+    commentsSample: arr(c && c.comments).slice(0, 6).map((cm: Dict) => ({
+      author: txt(cm && cm.author, 40),
+      text: txt(cm && cm.text, 160),
+      videoTitle: txt(cm && cm.videoTitle, 90),
+      publishedAt: txt(cm && cm.publishedAt, 30),
+      likes: numOrNull(cm && cm.likes),
+    })),
+  }));
+  return {
+    fetchedAt: txt(raw.fetchedAt, 40),
+    scope: txt(raw.scope, 20) || "all",
+    scopeLabel: txt(raw.scopeLabel, 80) || "전체 채널",
+    totals: {
+      channels: numOrNull(raw.channelsCount) ?? channels.length,
+      subscribers: numOrNull(raw.subscribers),
+      views7d: numOrNull(raw.views7d),
+      prevViews7d: numOrNull(raw.prevViews7d),
+      changePct: numOrNull(raw.changePct),
+      hoursWatched7d: numOrNull(raw.hoursWatched7d),
+      unanswered: numOrNull(raw.unanswered),
+      hot: numOrNull(raw.hot),
+    },
+    channels,
+  };
+}
+
+const ANALYZE_SYSTEM = `너는 유튜브 쇼츠 채널을 직접 운영하는 채널 기획자이자 데이터 분석가다.
+아래 '실제 채널 데이터'에 들어 있는 숫자만 근거로 분석한다. 지켜야 할 선:
+- 데이터에 없는 수치·영상·댓글·사건을 절대 만들지 않는다. 값이 비어 있으면 '데이터 없음'이라고 쓴다.
+- 반응을 해석할 때는 근거가 된 숫자(조회수·좋아요·댓글·평균 대비 배수·7일 증감률)를 함께 적는다.
+- 영상 제목은 데이터에 있는 제목을 그대로 인용하고, 없으면 인용하지 않는다.
+- 인사말·자기소개·마무리 인사 없이 본론만, 한국어 마크다운으로 쓴다.`;
+
+function analyzeUserPrompt(digest: Dict): string {
+  return [
+    "# 분석 대상",
+    `범위: ${digest.scopeLabel}`,
+    `데이터 기준 시각: ${digest.fetchedAt || "(표시 없음)"}`,
+    "",
+    "# 실제 채널 데이터 (JSON · 대시보드가 방금 읽은 값)",
+    JSON.stringify(digest, null, 1),
+    "",
+    "# 이 형식으로만 답한다",
+    "### 1. 터진 영상 vs 부진한 영상",
+    "- 제목·주제·반응 패턴을 비교해 3~5줄. 각 줄에 근거 숫자(조회·좋아요·평균 대비 배수)를 붙인다.",
+    "### 2. 채널별 강점과 당장 손볼 것",
+    "- **채널명** — 강점: … / 손볼 것: … (채널마다 1줄)",
+    "### 3. 다음 쇼츠 추천",
+    "- 소재 2~3개. 소재마다 '2초 훅: …' 1문장과 '제목: …' 후보 1개를 함께 쓴다.",
+    "### 데이터 한계",
+    "- 비어 있거나 비교할 수 없는 지표가 있으면 1줄로 밝힌다.",
+    "",
+    "분량은 600~1,200자. 표는 쓰지 말고 목록으로 쓴다.",
+  ].join("\n");
+}
+
+/** 제공자 응답에서 본문 텍스트만 뽑는다(회의실 callLeader 와 같은 규칙) */
+function probeText(provider: string, r: Probe): { text: string; warning?: string } {
+  let text = "";
+  let warning: string | undefined;
+  if (provider === "gemini") {
+    const d = r.json || {};
+    const cand = (d.candidates || [])[0] || {};
+    const parts = (cand.content && cand.content.parts) || [];
+    text = parts.map((p: Dict) => String(p.text || "")).join("").trim();
+    if (!text) {
+      const blocked = (d.promptFeedback && d.promptFeedback.blockReason) || cand.finishReason;
+      warning = blocked ? `응답 없음 (${blocked})` : "응답 본문이 비어 있음";
+    } else if (cand.finishReason === "MAX_TOKENS") {
+      warning = "길이 한도로 문장이 잘렸습니다";
+    }
+  } else if (provider === "cohere") {
+    const d = r.json || {};
+    const msg = d.message || {};
+    if (Array.isArray(msg.content)) {
+      text = msg.content.map((c: Dict) => String(c.text || "")).join("").trim();
+    } else if (typeof msg.content === "string") {
+      text = msg.content.trim();
+    }
+    if (!text && d.text) text = String(d.text).trim();
+    if (!text) warning = "응답 본문이 비어 있음";
+    else if (d.finish_reason === "MAX_TOKENS") warning = "길이 한도로 문장이 잘렸습니다";
+  } else {
+    const d = r.json || {};
+    const choice = (d.choices || [])[0] || {};
+    const content = (choice.message && choice.message.content) || "";
+    text = (typeof content === "string" ? content : "").trim();
+    if (!text) warning = "응답 본문이 비어 있음";
+    else if (choice.finish_reason === "length") warning = "길이 한도로 문장이 잘렸습니다";
+  }
+  return { text, warning };
+}
+
+type AnalyzeAttempt = {
+  provider: string;
+  label: string;
+  model: string;
+  ok: boolean;
+  ms: number;
+  error?: string;
+  errorCode?: string;
+};
+
+async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
+  const t0 = Date.now();
+  const system = ANALYZE_SYSTEM;
+  const user = analyzeUserPrompt(digest);
+  const attempts: AnalyzeAttempt[] = [];
+
+  for (const analyst of ANALYSTS) {
+    const keys = leaderKeys(analyst);
+    if (!keys.length) {
+      attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: 0, error: `Secret '${analyst.secret}' 미설정`, errorCode: "secret_missing" });
+      continue;
+    }
+    // Gemini 는 무료 키를 여러 개 돌려 쓴다 — 한도(429)·과부하(503)면 바로 다음 키로
+    for (const key of keys) {
+      let r: Probe | null = null;
+      let lastError: (Error & { timeout?: boolean }) | null = null;
+      try {
+        r = await postLeader(analyst, key, system, user, ANALYZE_MAX_TOKENS, ANALYZE_TIMEOUT_MS);
+      } catch (exc) {
+        lastError = exc as Error & { timeout?: boolean };
+        r = null;
+      }
+      if (!r) {
+        attempts.push({
+          provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: 0,
+          error: lastError && lastError.timeout ? lastError.message : scrubKeys((lastError && lastError.message) || "네트워크 오류"),
+          errorCode: lastError && lastError.timeout ? "timeout" : "network",
+        });
+        continue;
+      }
+      if (!r.ok) {
+        const note = errorNote(r.json, r.text);
+        attempts.push({
+          provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: r.ms,
+          error: `HTTP ${r.status}${note ? " · " + note : ""}`,
+          errorCode: r.status === 429 || r.status === 402 ? "limited" : (r.status >= 500 ? "server" : "http"),
+        });
+        if (isRetryableStatus(r.status)) continue; // 다음 키(또는 다음 제공자)
+        break;                                     // 다시 불러도 같은 답 → 다음 제공자
+      }
+      const { text, warning } = probeText(analyst.provider, r);
+      if (!text) {
+        attempts.push({
+          provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: r.ms,
+          error: warning || "응답 본문이 비어 있음", errorCode: "empty",
+        });
+        continue;
+      }
+      attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: true, ms: r.ms });
+      return {
+        ok: true,
+        action: "analyze_youtube",
+        scope,
+        scopeLabel: digest.scopeLabel,
+        dataAt: digest.fetchedAt || null,
+        provider: analyst.provider,
+        providerLabel: analyst.label,
+        model: analyst.model,
+        text: clip(text, ANALYZE_MAX_OUTPUT),
+        warning: warning || null,
+        elapsedMs: Date.now() - t0,
+        attempts,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    action: "analyze_youtube",
+    scope,
+    scopeLabel: digest.scopeLabel,
+    message: "무료 AI가 모두 응답하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+    elapsedMs: Date.now() - t0,
+    attempts,
+  };
+}
+
 // ────────────────────────────── 요청 처리 ──────────────────────────────
 function rosterPayload() {
   return LEADERS.map((l) => ({
@@ -643,6 +904,12 @@ Deno.serve(async (req: Request) => {
       modes: MODES,
       leaders: rosterPayload(),
       modelTimeoutMs: MODEL_TIMEOUT_MS,
+      analytics: {
+        action: "analyze_youtube",
+        timeoutMs: ANALYZE_TIMEOUT_MS,
+        chain: ANALYSTS.map((a) => ({ provider: a.provider, label: a.label, model: a.model, secret: a.secret, set: Boolean((Deno.env.get(a.secret) || "").trim()) })),
+        note: "POST { action: 'analyze_youtube', scope, data } 로 대시보드 수치 기반 채널 분석 1건을 실행합니다(실패 시 다음 무료 모델로 자동 폴백).",
+      },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });
   }
@@ -660,6 +927,24 @@ Deno.serve(async (req: Request) => {
     body = raw ? JSON.parse(raw) : {};
   } catch {
     return jsonResponse(req, { ok: false, error: "bad_json", message: "JSON 본문을 읽지 못했습니다." }, 400);
+  }
+
+  // 📺 유튜브 대시보드의 '🤖 AI 채널 분석' — 회의실 경로와 완전히 분리된 가지
+  if (body.action === "analyze_youtube") {
+    const data = body.data;
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return jsonResponse(req, { ok: false, error: "data_required", message: "분석할 유튜브 데이터가 없습니다." }, 400);
+    }
+    const rawLen = JSON.stringify(data).length;
+    if (rawLen > ANALYZE_MAX_INPUT) {
+      return jsonResponse(req, { ok: false, error: "too_large", message: "분석할 데이터가 너무 큽니다. 새로고침 뒤 다시 시도해 주세요." }, 413);
+    }
+    const digest = sanitizeYtData(data as Dict);
+    if (!digest.channels.length) {
+      return jsonResponse(req, { ok: false, error: "channels_required", message: "채널 데이터가 비어 있습니다. 유튜브 통계를 먼저 새로고침해 주세요." }, 400);
+    }
+    const result = await runYoutubeAnalysis(digest, String(body.scope || digest.scope || "all"));
+    return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 
   const mode: Mode = body.mode === "full" ? "full" : "fast";
