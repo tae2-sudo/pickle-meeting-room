@@ -20,7 +20,7 @@
 - 기본 회의실 3개와 **보리(태희님 비서)** 가 시드되어 있어, 처음 열어도 살아 있는 회의실이 보입니다.
 - 서비스워커 캐시를 v5 로 올려 이전 `localStorage` 버전이 캐시로 남지 않게 했습니다.
 
-## 이번 버전(v1.8.8)에서 달라진 점 — 🎬 쇼츠 제작실 탭 · 숏까뜨 아이콘 🎬 통일
+## 이번 버전(v1.8.9)에서 달라진 점 — 🎬 쇼츠 제작실 탭 · 숏까뜨 아이콘 🎬 통일
 
 - 드로어 `채널방` 목록에 **`# 🎬 쇼츠 제작실`** 이 생겼습니다(AI 팀 회의실과 같은 화면 안의 도구 · DB 시드 필요 없음 · 딥링크 `?view=shorts`).
   - 채널 선택: `🇰🇷 별별해외이슈` · `🇯🇵 ショッと見て` · `🎬 숏까뜨`
@@ -45,7 +45,7 @@
        notion{ ok, cached, fetchedAt, pages[], digestChars, error }, clips{ keywords, primary, searchLinks[], videos[], videoError, converter, driveFolder },
        provider, providerLabel, model, elapsedMs, attempts[] }`
   `GET` 은 `shortsStudio` 절에 채널 목록·시크릿 설정 여부·폴백 순서를 돌려줍니다.
-- 자산 버전 `1.8.8`, 서비스워커 캐시 `v40`.
+- 자산 버전 `1.8.9`, 서비스워커 캐시 `v41`.
 
 ## 이번 버전(v1.8.7)에서 달라진 점 — 국기 이모지 → 이미지(flagcdn) · 숏까뜨 ⭐ → 🎬
 

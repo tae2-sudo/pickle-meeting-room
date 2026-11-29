@@ -12,8 +12,9 @@
    v37: 📺 유튜브 대시보드 🤖 AI 채널 분석 · 🏛️ AI 회의실로 넘기기 (v1.8.5)
    v38: AI 분석 제목 정리 · 회의실 참고자료 영상 개수 수정 (v1.8.6)
    v39: 국기 이모지 → 이미지(flagcdn) · 숏까뜨 ⭐ → 🎬 (v1.8.7)
-   v40: 🎬 쇼츠 제작실 탭 (v1.8.8) */
-const CACHE = 'pickle-meeting-room-v40';
+   v40: 🎬 쇼츠 제작실 탭 (v1.8.8)
+   v41: 쇼츠 제작실 - 클립 검색 폴백·길이 기준 문구 (v1.8.9) */
+const CACHE = 'pickle-meeting-room-v41';
 const ASSETS = [
   './',
   './index.html',
