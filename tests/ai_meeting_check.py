@@ -102,7 +102,19 @@ def main():
           (modes.get('fast') or {}).get('totalRounds') == 2 and (modes.get('full') or {}).get('totalRounds') == 5,
           modes)
 
-    # 3) 선택: 실제 1라운드 (한도 소모)
+    # 3) 🎬 쇼츠 제작실 계약 (GET 만 · 한도 0)
+    studio = data.get('shortsStudio') or {}
+    chans = studio.get('channels') or []
+    check('쇼츠 제작실 채널 3개', [c.get('key') for c in chans] == ['kr', 'jp', 'sk'], [c.get('key') for c in chans])
+    check('쇼츠 제작실 아이콘 (🇰🇷/🇯🇵/🎬)',
+          [c.get('flag') for c in chans] == ['🇰🇷', '🇯🇵', '🎬'], [c.get('flag') for c in chans])
+    check('노션 지침서 키 설정', bool((studio.get('notion') or {}).get('keySet')), studio.get('notion'))
+    check('유튜브 클립 검색 토큰 설정', bool((studio.get('clips') or {}).get('youtubeTokenSet')), studio.get('clips'))
+    check('cnvmp3 변환기 주소', (studio.get('clips') or {}).get('converter') == 'https://cnvmp3.com/v55', studio.get('clips'))
+    for c in chans:
+        print('  %s %-8s %s' % (c.get('flag', ''), c.get('name', ''), c.get('target', '')))
+
+    # 4) 선택: 실제 1라운드 (한도 소모)
     if '--round' in sys.argv:
         topic = sys.argv[sys.argv.index('--round') + 1] if len(sys.argv) > sys.argv.index('--round') + 1 else '배포 점검용 소재'
         print('\n실제 R1 호출 — 팀장 5명 API 를 1회씩 사용합니다:', topic)
@@ -113,6 +125,35 @@ def main():
                 state = '완료 %sms' % r.get('ms') if r.get('ok') else '실패: ' + str(r.get('error'))
                 print('  %s %-6s %s' % (r.get('emoji', ''), r.get('name', ''), state))
             check('응답 팀장 1명 이상', (data.get('okCount') or 0) > 0, data.get('okCount'))
+
+    # 5) 선택: 실제 쇼츠 스튜디오 1회 (글쓰기 1회 + 검수 1회 + 유튜브 검색 1회 = 한도 소모)
+    if '--studio' in sys.argv:
+        ch = sys.argv[sys.argv.index('--studio') + 1] if len(sys.argv) > sys.argv.index('--studio') + 1 else 'kr'
+        topic = '일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유'
+        print('\n실제 쇼츠 제작실 호출 — 무료 AI 2회 + 유튜브 검색 1회를 씁니다:', ch, '/', topic)
+        status, data, _ = call('POST', {'action': 'shorts_studio', 'channel': ch, 'topic': topic, 'notes': ''})
+        check('shorts_studio 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
+        if isinstance(data, dict) and data.get('ok'):
+            pack = data.get('package') or {}
+            dopa = data.get('dopamine') or {}
+            script = data.get('script') or {}
+            clips = data.get('clips') or {}
+            notion = data.get('notion') or {}
+            check('대본 있음', bool(pack.get('script')), pack.get('script'))
+            check('썸네일 문구 있음', bool(pack.get('thumbMain')), pack.get('thumbMain'))
+            check('제목 있음', bool(pack.get('title')), pack.get('title'))
+            check('고정 댓글 있음', bool(pack.get('pinnedComment')), pack.get('pinnedComment'))
+            check('도파민 점수 0~10', isinstance(dopa.get('score'), int) and 0 <= dopa.get('score') <= 10, dopa.get('score'))
+            check('노션 지침서 읽음', bool(notion.get('ok')), notion.get('error'))
+            check('클립 검색 링크 3개', len(clips.get('searchLinks') or []) == 3, len(clips.get('searchLinks') or []))
+            check('유튜브 실검색 결과', len(clips.get('videos') or []) > 0, clips.get('videoError'))
+            print('  도파민 %s/10 %s · %s자/%s초 · 글쓰기 %s · 검수 %s' % (
+                dopa.get('score'), dopa.get('verdict'), script.get('charCount'), script.get('estSeconds'),
+                data.get('providerLabel'), (dopa.get('reviewer') or {}).get('label')))
+            print('  노션: ' + ', \n'.join(
+                '  %s %s (수정 %s)' % (p.get('name'), p.get('title'), (p.get('lastEdited') or '')[:16]) for p in (notion.get('pages') or [])))
+            for v in (clips.get('videos') or [])[:3]:
+                print('  클립: ' + str(v.get('title'))[:60] + ' — ' + str(v.get('url')))
 
     failed = [r for r in results if not r[1]]
     print('\n%d개 검사 · 통과 %d · 실패 %d' % (len(results), len(results) - len(failed), len(failed)))

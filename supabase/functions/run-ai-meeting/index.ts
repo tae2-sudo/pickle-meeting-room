@@ -1514,11 +1514,25 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
   const score = review ? review.score : pack.dopamine.score;
   const verdict = review ? review.verdict : (pack.dopamine.score >= 7 ? "PASS" : "FAIL");
 
-  /* 클립 검색 — 채널 언어 대표 검색어 1개만 실제 검색(유튜브 할당량 절약) */
+  /* 클립 검색 — 채널 언어 검색어로 실제 검색한다(유튜브 할당량 100/회).
+     · 1순위 AI 가 뽑은 primary → 결과가 없으면 채널 언어 검색어(ko/ja), 그래도 없으면 주제 그대로 */
   const kw = pack.clipKeywords;
-  const primary = kw.primary || (spec.key === "jp" ? kw.ja : kw.ko) || topic;
   const searchLang = spec.key === "jp" ? "ja" : "ko";
-  const clips = await ssSearchClips(primary, searchLang);
+  const primary = kw.primary || (searchLang === "ja" ? kw.ja : kw.ko) || topic;
+  const candidates: string[] = [];
+  for (const q of [primary, searchLang === "ja" ? kw.ja : kw.ko, topic.slice(0, 60)]) {
+    const t = String(q || "").trim();
+    if (t && !candidates.includes(t)) candidates.push(t);
+  }
+  let clips: Dict = { ok: false, query: primary, lang: searchLang, videos: [], error: null, filter: null, note: null };
+  for (const q of candidates.slice(0, 2)) {
+    clips = await ssSearchClips(q, searchLang);
+    if (clips.ok && arr(clips.videos).length) break;
+    if (!clips.ok && clips.error) break;   // 토큰·할당량 문제면 다음 검색어도 같은 결과
+  }
+  if (!arr(clips.videos).length && candidates.length > 1) {
+    clips = { ...clips, note: (clips.note ? clips.note + " " : "") + "검색어를 바꿔 한 번 더 찾아봤지만 결과가 없습니다." };
+  }
 
   return {
     ok: true,
@@ -1674,6 +1688,15 @@ Deno.serve(async (req: Request) => {
     }
     const result = await runYoutubeAnalysis(digest, String(body.scope || digest.scope || "all"));
     return jsonResponse(req, result, result.ok ? 200 : 502);
+  }
+
+  // 🎬 쇼츠 제작실 — 검색어만으로 클립 후보를 다시 찾는 가지(생성 없이 · 유튜브 할당량만)
+  if (body.action === "clip_search") {
+    const q = String(body.q || "").trim().slice(0, 120);
+    const lang = String(body.lang || "ko").trim().slice(0, 5) || "ko";
+    if (!q) return jsonResponse(req, { ok: false, error: "q_required", message: "검색어가 없습니다." }, 400);
+    const clip = await ssSearchClips(q, lang);
+    return jsonResponse(req, { ok: clip.ok, action: "clip_search", ...clip }, clip.ok ? 200 : 502);
   }
 
   // 🎬 쇼츠 제작실 — 채널 규칙(노션 최신 지침서)대로 한 편 세트를 만드는 가지

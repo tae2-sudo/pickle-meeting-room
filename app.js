@@ -2564,7 +2564,7 @@
     out.push('<section class="ss-card">' +
       '<div class="ss-card-head"><h3>🎞️ 유튜브 클립 후보</h3>' +
       '<small>' + (clips.videos && clips.videos.length
-        ? esc(clips.source || 'YouTube') + ' 실검색' + (clips.videoFilter ? ' · ' + esc(clips.videoFilter) : '')
+        ? esc(clips.source || 'YouTube') + ' · ' + esc(clips.primary || '') + (clips.videoFilter ? ' · ' + esc(clips.videoFilter) : '')
         : '검색 링크') + '</small></div>' +
       (clips.videoNote ? '<p class="ss-note">' + esc(clips.videoNote) + '</p>' : '') +
       '<div class="ss-links">' + links.map(function (l) {
