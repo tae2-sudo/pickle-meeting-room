@@ -14,8 +14,9 @@
    v39: 국기 이모지 → 이미지(flagcdn) · 숏까뜨 ⭐ → 🎬 (v1.8.7)
    v40: 🎬 쇼츠 제작실 탭 (v1.8.8)
    v41: 쇼츠 제작실 - 클립 검색 폴백·길이 기준 문구 (v1.8.9)
-   v42: 쇼츠 제작실 - 검색어 폴백·실검색 표기 (v1.9.0) */
-const CACHE = 'pickle-meeting-room-v42';
+   v42: 쇼츠 제작실 - 검색어 폴백·실검색 표기 (v1.9.0)
+   v43: 쇼츠 제작실 - 드로어 배지 정리 (v1.9.1) */
+const CACHE = 'pickle-meeting-room-v43';
 const ASSETS = [
   './',
   './index.html',

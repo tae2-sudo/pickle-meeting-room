@@ -3655,8 +3655,8 @@
       var ssBadge = shortsState.running
         ? '만드는 중'
         : (shortsState.result
-          ? ssChannel(shortsState.result.channel).flag + ' ' + (shortsState.result.dopamine && shortsState.result.dopamine.score != null
-            ? '도파민 ' + shortsState.result.dopamine.score + '/10'
+          ? ssChannel(shortsState.result.channel).name + ' · ' + (shortsState.result.dopamine && shortsState.result.dopamine.score != null
+            ? '🔥 ' + shortsState.result.dopamine.score + '/10'
             : '세트 있음')
           : '대본·제목·클립');
       ssBtn.innerHTML = '<span class="hash">#</span><span class="rname">🎬 쇼츠 제작실</span>' +
