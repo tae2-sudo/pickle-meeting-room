@@ -2332,3 +2332,7 @@ body.ai-mode .stage { padding-bottom: 0; }
   .ss-thumb-main { font-size: 24px; }
 }
 body.ss-mode .ssroom { display: flex; }
+
+
+/* ── 국기: 윈도우 PC 에서 이모지가 KR/JP 글자로 보이는 문제 → 이미지로 표시 ── */
+.flag-img { width: 1.15em; height: auto; vertical-align: -0.18em; border-radius: 2px; }
