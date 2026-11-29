@@ -9,16 +9,17 @@
    v33: 📺 유튜브 대시보드에 숏까뜨 추가 · ショッと見て → 쇼츠 좀 봐 한글 이름 (v1.8.1)
    v35: 실시간 자동 연결 기본 해제(수동 새로고침) · 다시 그려도 스크롤 유지 · 첫 화면 유튜브 대시보드 · AI 팀 회의실 함수 연결 (v1.8.3)
    v36: 첫 화면을 저장값(startDash)과 무관하게 항상 📺 유튜브-대시보드로 강제 (v1.8.4)
-   v37: 📺 유튜브 대시보드 🤖 AI 채널 분석 · 🏛️ AI 회의실로 넘기기 (v1.8.5) */
-const CACHE = 'pickle-meeting-room-v37';
+   v37: 📺 유튜브 대시보드 🤖 AI 채널 분석 · 🏛️ AI 회의실로 넘기기 (v1.8.5)
+   v38: AI 분석 제목 정리 · 회의실 참고자료 영상 개수 수정 (v1.8.6) */
+const CACHE = 'pickle-meeting-room-v38';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=1.8.5',
-  './config.js?v=1.8.5',
+  './styles.css?v=1.8.6',
+  './config.js?v=1.8.6',
   './vendor/supabase.js',
-  './app.js?v=1.8.5',
-  './manifest.webmanifest?v=1.8.5',
+  './app.js?v=1.8.6',
+  './manifest.webmanifest?v=1.8.6',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png'
