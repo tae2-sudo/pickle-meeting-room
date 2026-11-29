@@ -20,6 +20,35 @@
 - 기본 회의실 3개와 **보리(태희님 비서)** 가 시드되어 있어, 처음 열어도 살아 있는 회의실이 보입니다.
 - 서비스워커 캐시를 v5 로 올려 이전 `localStorage` 버전이 캐시로 남지 않게 했습니다.
 
+## 이번 버전(v1.8.6)에서 달라진 점 — 📺 유튜브 대시보드 `🤖 AI 채널 분석` · `🏛️ AI 회의실로 넘기기`
+
+- 대시보드 상단(전체 채널)과 **채널 카드마다** 두 버튼이 생겼습니다.
+  - **`🤖 AI 채널 분석`** — 지금 화면에 불러온 실제 수치만 요약해 Edge Function `run-ai-meeting` 의
+    `action: "analyze_youtube"` 로 보내고, 분석문을 화면 안 패널에 그립니다(복사·접기·닫기).
+    유튜브 API 를 다시 부르지 않아 **피클 토큰 0 · 유튜브 한도 0**, 무료 AI 만 씁니다.
+  - **`🏛️ AI 회의실로 넘기기`** — 같은 수치(구독자·7일/직전 7일 조회수·증감률·시청시간·주요 영상·미응답 댓글)를
+    AI 팀 회의실의 **주제(topic)·참고 자료(notes)** 에 채우고 회의실 화면으로 이동합니다.
+    회의는 자동으로 시작하지 않습니다(사용자가 확인·수정 후 `▶ 회의 시작`).
+- 폴백: Gemini 3.5 Flash Lite → Groq GPT-OSS 120B → Upstage Solar Pro 4 → Cohere Command A → OpenRouter Gemma 4 31B.
+  Gemini 는 무료 키 4개를 순서대로 쓰고, 한 곳이 한도·타임아웃·빈 응답이면 다음 제공자로 넘어갑니다(모델당 14초).
+- 계약: `POST /functions/v1/run-ai-meeting`
+  ```json
+  { "action": "analyze_youtube", "scope": "all" | "kr" | "jp" | "sk",
+    "data": { "fetchedAt": "...", "scopeLabel": "전체 3채널",
+              "subscribers": 30, "views7d": 43334, "prevViews7d": 11323, "changePct": 282.7,
+              "hoursWatched7d": 205.6, "unanswered": 0, "hot": 5,
+              "channels": [{ "key": "kr", "name": "별별해외이슈", "subscribers": 25, "videoCount": 28,
+                             "views7d": 38637, "prevViews7d": 9095, "changePct": 324.8,
+                             "minutesWatched7d": 11299, "avgViews": 2549, "hotCount": 2, "unanswered": 0,
+                             "days": [{ "date": "2026-11-23", "views": 1234 }],
+                             "videos": [{ "title": "...", "views": 20819, "likes": 233, "comments": 49,
+                                          "durationSeconds": 45, "isShort": true, "hot": true, "vsAvg": 8.19, "privacy": "public" }],
+                             "comments": [{ "author": "...", "text": "...", "videoTitle": "...", "likes": 3 }] }] } }
+  ```
+  → `{ ok, scope, scopeLabel, dataAt, provider, providerLabel, model, text, warning, elapsedMs, attempts[] }`
+  (전부 실패하면 `ok:false` + `attempts[]` 에 제공자별 사유). 회의실 라운드 경로(`topic·notes·mode·round·history`)는 그대로입니다.
+- 자산 버전 `1.8.6`, 서비스워커 캐시 `v38`.
+
 ## 이번 버전(v1.8.4)에서 달라진 점 — 첫 화면 유튜브 대시보드 강제
 
 - **첫 화면은 저장값과 무관하게 항상 `# 📺 유튜브-대시보드`.** 기기에 `startDash: true` 가 저장돼 있어도(예전에 `대시보드로 시작`을 켜 둔 기기)
