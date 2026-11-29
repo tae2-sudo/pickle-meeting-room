@@ -10,10 +10,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="비서 회의실" />
   <title># 비서-통합-회의실</title>
-  <link rel="manifest" href="manifest.webmanifest?v=1.8.6" />
+  <link rel="manifest" href="manifest.webmanifest?v=1.8.7" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=1.8.6" />
+  <link rel="stylesheet" href="styles.css?v=1.8.7" />
 </head>
 <body>
   <div class="app" id="app">
@@ -154,7 +154,7 @@
             <button type="button" data-f="all" aria-pressed="true">전체</button>
             <button type="button" data-f="kr" aria-pressed="false">🇰🇷 별별해외이슈</button>
             <button type="button" data-f="jp" aria-pressed="false" title="ショッと見て">🇯🇵 쇼츠 좀 봐</button>
-            <button type="button" data-f="sk" aria-pressed="false">⭐ 숏까뜨</button>
+            <button type="button" data-f="sk" aria-pressed="false">🎬 숏까뜨</button>
           </div>
 
           <div class="c-layout">
@@ -238,7 +238,7 @@
             <button type="button" data-f="all" aria-pressed="true">전체</button>
             <button type="button" data-f="kr" aria-pressed="false">🇰🇷 별별해외이슈</button>
             <button type="button" data-f="jp" aria-pressed="false" title="ショッと見て">🇯🇵 쇼츠 좀 봐</button>
-            <button type="button" data-f="sk" aria-pressed="false">⭐ 숏까뜨</button>
+            <button type="button" data-f="sk" aria-pressed="false">🎬 숏까뜨</button>
           </div>
 
           <div class="y-layout">
@@ -268,6 +268,11 @@
 
           <p class="y-foot">YouTube <b>Data API</b>·<b>Analytics API</b>를 Edge Function이 직접 읽습니다 · 피클 토큰 0 · OAuth 리프레시 토큰은 서버(Secrets)에만 있습니다.</p>
         </div>
+      </section>
+
+      <!-- ── 🎬 쇼츠 제작실 (노션 최신 지침서 → 대본·제목·썸네일·고정 댓글 + 클립 후보) ── -->
+      <section class="ssroom" id="shortsView" hidden aria-label="쇼츠 제작실">
+        <div class="ss-scroll" id="ssScroll"></div>
       </section>
 
       <!-- ── 🏛️ AI 팀 회의실 (5팀장 병렬 회의 · API 키는 Edge Function Secrets) ── -->
@@ -561,7 +566,7 @@
             <button class="btn ghost" id="refreshBtn2">서버에서 새로고침</button>
           </div>
         </section>
-        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">1.8.6</span> · Supabase 실시간</p>
+        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">1.8.7</span> · Supabase 실시간</p>
       </div>
     </div>
   </div>
@@ -692,8 +697,8 @@
       });
     })();
   </script>
-  <script src="config.js?v=1.8.6"></script>
+  <script src="config.js?v=1.8.7"></script>
   <script src="vendor/supabase.js"></script>
-  <script src="app.js?v=1.8.6"></script>
+  <script src="app.js?v=1.8.7"></script>
 </body>
 </html>

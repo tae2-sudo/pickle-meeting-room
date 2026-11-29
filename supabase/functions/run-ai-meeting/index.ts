@@ -909,6 +909,659 @@ async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
   };
 }
 
+// ────────────────────────────── 🎬 쇼츠 제작실 (action: "shorts_studio") ──────────────────────────────
+// 주제만 넣으면 채널별 '노션 최신 지침서'를 실시간으로 읽어
+// 썸네일 문구 · 제목 · 상단 고정 제목 · 내레이션 대본 · 고정 댓글 · 설명란을 한 세트로 뽑고,
+// 별도 무료 AI 검수자에게 도파민 점수(7/10 미만 = 반려)를 받는다.
+// 같은 응답에 유튜브 클립 검색어 · 검색 링크 · (시크릿이 있으면) 실제 영상 후보까지 담는다.
+// AI 키 · 노션 키 · 유튜브 토큰은 Edge Function Secrets 에만 있고 브라우저로 오지 않는다.
+type ShortsKey = "kr" | "jp" | "sk";
+
+type ShortsChannelSpec = {
+  key: ShortsKey;
+  flag: string;
+  name: string;
+  sub: string;
+  lang: string;        // 대본 언어
+  ytLang: string;      // 유튜브 검색 relevanceLanguage
+  target: string;      // 길이 목표(사람이 읽는 문구)
+  minChars: number;
+  maxChars: number;
+  rules: string;
+};
+
+const SS_MAX_TOPIC = 500;
+const SS_MAX_NOTES = 2_000;
+const SS_WRITE_TIMEOUT_MS = 16_000;   // 글쓰기 모델 1곳당
+const SS_REVIEW_TIMEOUT_MS = 12_000;  // 검수 모델 1곳당
+const SS_MAX_TOKENS = 2_600;
+const SS_GUIDE_TTL_MS = 10 * 60 * 1000;  // 노션 지침서 캐시 10분
+const SS_CLIP_TTL_MS = 10 * 60 * 1000;   // 같은 검색어 캐시 10분
+const SS_CNVMP3 = "https://cnvmp3.com/v55";
+
+const SS_GUIDE_PAGES = {
+  master: "42184f0c-8f19-81be-98cc-df39e743cb20",   // 02 - 채널 규칙 요약 (마스터 지침서)
+  sk: "42684f0c-8f19-812d-81c5-efe87c84c0b0",       // 리센느(숏까뜨) 쇼츠 제작 지침서
+};
+
+const SHORTS_CHANNELS: ShortsChannelSpec[] = [
+  {
+    key: "kr",
+    flag: "🇰🇷",
+    name: "별별해외이슈",
+    sub: "한국어 · 해외 문화차이·이슈 25초 도파민 포맷",
+    lang: "한국어",
+    ytLang: "ko",
+    target: "25초 기본(공백 포함 130~150자) · 내용이 탄탄하면 25~45초(최대 200자)",
+    minChars: 110,
+    maxChars: 215,
+    rules: [
+      "- 구조: 0~4초 충격 투하(인사·배경 설명 없이 가장 자극적인 사실/수치) → 4~11초 갈등·극단적 대비 → 11~19초 팩트·숫자 쐐기(실제 통계·외신 2~3개) → 19~25초 논란 유발 질문 1개. 12~15초에 반전 1회.",
+      "- 마지막 2초의 질문은 고정 댓글의 질문과 같은 것이어야 한다.",
+      "- 모든 숫자는 한글 독음으로 적는다(1,200원 → 천이백 원, 42% → 사십이 퍼센트). 영어 단어·영문 약자 금지, 고유명사는 한글 발음.",
+      "- 사실 근거에 없는 수치를 새로 만들지 않는다. 확인할 수 없으면 수치 없이 사실만 쓴다.",
+      "- 🔥 순딩 차단 4대 규칙: (1) 도파민 7/10 미만은 무조건 반려 (2) 중립·양비론 금지 — '어디가 나을까', '장단점이 있다' 같은 순한 마무리 대신 한쪽을 직설적으로 찌르는 대비(요금 폭탄·두 배 차이·반 토막)만 (3) 첫 문장과 썸네일 문구부터 가장 매운 안으로 뽑고 그 안으로 본문을 쓴다 (4) 사실은 100% 원문, 그 사실을 전하는 말투만 200% 맵게.",
+      "- 상단 고정 제목: 2줄, 각 12자 안팎(공백 포함 18자 이내 권장). 1줄은 상황, 2줄은 반전·결론.",
+      "- 썸네일 문구는 결과·숫자·인물만 2~5단어로 박고(설명·서술 금지), 제목은 왜·어떻게·상황을 푼 맥락을 맡는다. 둘이 같은 말을 반복하지 않는다.",
+      "- 고정 댓글: 대본에서 아낀 가장 매운 비하인드 팩트 1줄 + 1️⃣ vs 2️⃣ 양자택일 도발 질문 + 구독 유도 1줄.",
+      "- 설명란: 결론 요약 2줄 + 구독 유도 1줄 → 구분선 → 📌 숫자·기사 출처 / 🎬 클립 출처 / 🎵 BGM / #shorts 포함 해시태그 6~8개.",
+      "- 영문 제목·설명(현지화용)도 함께 낸다.",
+    ].join("\n"),
+  },
+  {
+    key: "jp",
+    flag: "🇯🇵",
+    name: "ショッと見て",
+    sub: "일본어 · 일본 시청자용 18~30초 초단타",
+    lang: "일본어",
+    ytLang: "ja",
+    target: "18~30초(일본어 대본 110~240자)",
+    minChars: 100,
+    maxChars: 260,
+    rules: [
+      "- 구조: 첫 2초 훅 → 놀라운 사실·대처법 → 해외(한국) 반응·비교 반전 → 짧은 질문 마무리.",
+      "- 일본이 소재의 주인공이거나, 일본인이 한국을 보는 각도여야 한다.",
+      "- 대본·자막·제목·고정 댓글·설명란은 모두 자연스러운 일본어로 쓴다(번역투·한국어 혼입 금지). 고유명사·숫자는 일본어 표기.",
+      "- 사실 근거에 없는 수치를 만들지 않는다. 확인할 수 없으면 수치 없이 사실만 쓴다.",
+      "- 도파민 7/10 미만은 반려. 차분한 정보 전달만으로 끝내지 말고 'え、そうなの？' 하고 멈추게 만드는 반전을 반드시 넣는다.",
+      "- 상단 고정 제목: 2줄, 각 12자 안팎(일본어 기준). 1줄 상황, 2줄 반전.",
+      "- 썸네일 문구는 숫자·결과만 2~5단어(일본어), 제목은 맥락을 푼다. 둘이 같은 말을 반복하지 않는다.",
+      "- 고정 댓글: 일본어. 공감 유도 1줄 + 二択(1️⃣ vs 2️⃣) 질문 + 구독 유도 1줄.",
+      "- 비하·혐한·차별 표현 금지. 특정 개인을 근거 없이 비난하지 않는다.",
+      "- 영어 제목·설명도 함께 낸다(현지화용).",
+    ].join("\n"),
+  },
+  {
+    key: "sk",
+    flag: "🎬",
+    name: "숏까뜨",
+    sub: "한국어 · 연예·이슈 30~45초",
+    lang: "한국어",
+    ytLang: "ko",
+    target: "30~45초 권장(최대 50초 엄수 · 대본 165~270자)",
+    minChars: 140,
+    maxChars: 320,
+    rules: [
+      "- 길이: 30~45초 권장, 50초를 넘기지 않는다. 길이는 대본 글자수로 조절한다.",
+      "- 구성: 도입 상황 설명 → 본편(실제 육성·자막 중심) → 마무리 정리·짧은 여운. 도입·마무리만 내레이션, 본편은 실제 대사와 자막으로 간다.",
+      "- 멤버의 실제 대사를 요약·추측해 읽지 않는다. 들리지 않는 대사를 만들지 않는다(대본에는 (자막) 표시로 실제 육성 구간을 적는다).",
+      "- 100% 실제 현장 영상 클립으로 만드는 채널이다. 정지 사진·글씨 카드로만 만들 수 있는 구성은 쓰지 않는다.",
+      "- 확인된 사실만 쓴다. 열애·사건·논란을 루머로 단정하지 않고, 출처가 없으면 '확인 필요'로 남긴다.",
+      "- 상단 제목: 2줄, 각 12자 안팎. 1줄 상황, 2줄 반전·결론.",
+      "- 유튜브 제목 15~19자, 매운맛·궁금증형. 영어·일본어 제목도 함께 낸다.",
+      "- 썸네일 문구는 숫자·결과·인물만 2~5단어, 제목은 맥락. 둘이 같은 말을 반복하지 않는다.",
+      "- 고정 댓글: 궁금증 유발 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
+      "- 도파민 7/10 미만은 반려. 팬덤·안티 어느 쪽도 근거 없이 비하하지 않는다.",
+    ].join("\n"),
+  },
+];
+
+/* 이 함수(회의실)와 같은 무료 AI 들을 그대로 쓴다 — 글쓰기는 Gemini 부터, 검수는 Groq 부터 */
+const SS_WRITERS: (Leader & { label: string })[] = ANALYSTS.slice(0, 5);
+const SS_REVIEWERS: (Leader & { label: string })[] = [ANALYSTS[1], ANALYSTS[3], ANALYSTS[2], ANALYSTS[4], ANALYSTS[0]];
+const SS_REVIEW_LABEL: Dict = { groq: "Groq", cohere: "Cohere", upstage: "Upstage", requesty: "OpenRouter", gemini: "Gemini" };
+
+const SS_SYSTEM = `너는 유튜브 쇼츠 채널의 콘텐츠 디렉터이자 카피라이터다.
+채널 규칙과 사용자가 준 소재만으로 '바로 제작에 들어갈 수 있는' 한 편의 세트를 만든다.
+지켜야 할 선:
+- 확인되지 않은 수치·통계·인용을 만들지 않는다. 근거가 없으면 수치 없이 사실만 쓴다.
+- 하지 않은 일을 한 것처럼 쓰는 1인칭 체험담을 만들지 않는다.
+- 타인·특정 집단을 근거 없이 비하하거나 명예훼손하는 표현을 쓰지 않는다.
+- 출력은 지정한 JSON 하나뿐이다. 인사·설명·코드블록 표시를 붙이지 않는다.`;
+
+const SS_REVIEW_SYSTEM = `너는 유튜브 쇼츠 채널의 냉정한 검수 팀장이다. 미사여구 없이 결과만 매긴다.
+평가 기준(순딩 차단 4대 규칙):
+1) 0.5초 안에 스크롤을 멈출 자극도(도파민)를 1~10으로 매긴다. 7점 미만은 무조건 FAIL.
+2) 중립·양비론('어디가 나을까', '장단점이 있다')으로 끝나면 감점한다.
+3) 첫 문장이 인사·배경 설명으로 시작하면 감점한다. 사실과 말투는 분리해 평가한다(사실이 틀리면 FAIL).
+4) 썸네일 문구가 설명형 문장이거나 제목과 같은 말을 반복하면 감점한다.
+출력은 지정한 JSON 하나뿐이다. 인사·설명·코드블록 표시를 붙이지 않는다.`;
+
+function ssText(v: unknown, n: number): string {
+  const t = String(v == null ? "" : v)
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return t.length > n ? t.slice(0, n).trim() + "…" : t;
+}
+
+function ssList(v: unknown, max: number, chars: number): string[] {
+  return arr(v).map((x) => ssText(x, chars)).filter(Boolean).slice(0, max);
+}
+
+/** 모델이 코드블록·설명을 섞어도 첫 JSON 객체만 꺼내 파싱한다 */
+function ssExtractJson(text: string): Dict | null {
+  let t = String(text || "").trim();
+  t = t.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  const start = t.indexOf("{");
+  const end = t.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  const body = t.slice(start, end + 1);
+  try {
+    return JSON.parse(body);
+  } catch (_e) {
+    try {
+      return JSON.parse(body.replace(/,\s*([}\]])/g, "$1"));
+    } catch (_e2) {
+      return null;
+    }
+  }
+}
+
+/* ── 노션 최신 지침서 (실시간 fetch · 10분 캐시) ───────────────── */
+function ssBlockLine(b: Dict): string {
+  const type = String(b?.type || "");
+  const rich = arr(b?.[type]?.rich_text).map((r: Dict) => String(r?.plain_text || "")).join("");
+  const text = rich.trim();
+  if (!text) return "";
+  const pre: Dict = {
+    heading_1: "# ",
+    heading_2: "## ",
+    heading_3: "### ",
+    bulleted_list_item: "- ",
+    numbered_list_item: "1. ",
+    to_do: "- [ ] ",
+    quote: "> ",
+    callout: "! ",
+    toggle: "▸ ",
+  };
+  return (pre[type] || "") + text;
+}
+
+async function ssNotionPageText(pageId: string, maxPages = 2): Promise<Dict> {
+  const key = (Deno.env.get("NOTION_API_KEY") || "").trim();
+  if (!key) throw new Error("NOTION_API_KEY 미설정");
+  const headers = { Authorization: `Bearer ${key}`, "Notion-Version": "2022-06-28" };
+  let title = "";
+  let edited = "";
+  let url = "";
+  try {
+    const meta = await fetch(`https://api.notion.com/v1/pages/${pageId}`, { headers, signal: AbortSignal.timeout(12_000) });
+    const mb = await meta.json();
+    if (meta.ok) {
+      title = arr(mb?.properties?.title?.title).map((r: Dict) => String(r?.plain_text || "")).join("") || String(mb?.properties?.title?.title?.[0]?.plain_text || "");
+      edited = String(mb?.last_edited_time || "");
+      url = String(mb?.url || "");
+    }
+  } catch (_e) { /* 메타는 없어도 본문은 읽는다 */ }
+
+  const lines: string[] = [];
+  let cursor = "";
+  for (let page = 0; page < maxPages; page++) {
+    const u = new URL(`https://api.notion.com/v1/blocks/${pageId}/children`);
+    u.searchParams.set("page_size", "100");
+    if (cursor) u.searchParams.set("start_cursor", cursor);
+    const res = await fetch(u.toString(), { headers, signal: AbortSignal.timeout(15_000) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(String(body?.message || `HTTP ${res.status}`).slice(0, 160));
+    for (const b of arr(body.results)) {
+      const line = ssBlockLine(b);
+      if (line) lines.push(line);
+    }
+    if (!body.has_more) break;
+    cursor = String(body.next_cursor || "");
+    if (!cursor) break;
+  }
+  const text = lines.join("\n");
+  return { ok: true, id: pageId, title: title || pageId, lastEdited: edited, url, chars: text.length, text };
+}
+
+let ssGuideCache: { at: number; data: Dict } | null = null;
+
+async function ssLoadGuides(force: boolean): Promise<Dict> {
+  if (!force && ssGuideCache && Date.now() - ssGuideCache.at < SS_GUIDE_TTL_MS) {
+    return { ...ssGuideCache.data, cached: true };
+  }
+  const pages: Dict[] = [];
+  const errors: string[] = [];
+  for (const [name, id] of Object.entries(SS_GUIDE_PAGES)) {
+    try {
+      pages.push({ name, ...(await ssNotionPageText(id, name === "sk" ? 2 : 2)) });
+    } catch (e) {
+      errors.push(`${name}: ${scrubKeys((e as Error)?.message || "읽기 실패")}`);
+    }
+  }
+  const data = {
+    ok: pages.length > 0,
+    cached: false,
+    fetchedAt: new Date().toISOString(),
+    pages: pages.map((p) => ({ name: p.name, id: p.id, title: p.title, lastEdited: p.lastEdited, url: p.url, chars: p.chars })),
+    texts: pages.map((p) => ({ name: p.name, text: p.text })),
+    error: errors.length ? errors.join(" / ") : null,
+  };
+  if (pages.length) ssGuideCache = { at: Date.now(), data };
+  return data;
+}
+
+/** 채널에 필요한 절만 골라 프롬프트에 넣는다(전체는 너무 길다) */
+function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
+  const keys = spec.key === "sk"
+    ? ["숏까뜨", "리센느", "제목", "자막", "고정", "길이", "TTS", "구성"]
+    : spec.key === "jp"
+    ? ["ショッと見て", "일본", "대본", "제목", "썸네일", "고정", "TTS"]
+    : ["별별해외이슈", "도파민", "순딩", "25초", "썸네일", "제목", "고정", "대본", "해외 소재"];
+  const out: string[] = [];
+  let total = 0;
+  for (const t of arr(guides.texts)) {
+    const sections = String(t?.text || "").split(/\n(?=## )/);
+    for (const s of sections) {
+      if (total > 3_400) break;
+      const head = s.slice(0, 90);
+      if (keys.some((k) => head.includes(k))) {
+        out.push(s.trim());
+        total += s.length;
+      }
+    }
+  }
+  const text = out.join("\n\n").trim();
+  return text ? text.slice(0, 4_000) : "";
+}
+
+/* ── 프롬프트 ──────────────────────────────────────────────── */
+function ssFormatSpec(spec: ShortsChannelSpec): string {
+  const langTitle = spec.key === "jp" ? "일본어 제목" : "한국어 제목";
+  return [
+    "# 출력 형식 — 아래 JSON 하나만 (키 이름·구조 그대로)",
+    "{",
+    '  "thumbMain": "썸네일 메인 문구 (2~5단어, 결과·숫자·인물만)",',
+    '  "thumbSub": "썸네일 보조 문구 1줄 (12자 내외, 없으면 빈 문자열)",',
+    `  "title": "${langTitle} (클릭 유도·과장 없음)",`,
+    '  "titleEn": "영어 제목",',
+    '  "titleJa": "일본어 제목 (일본어 채널이면 \"title\"과 같아도 됨, 없으면 빈 문자열)",',
+    '  "pinnedTitle": ["상단 고정 제목 1줄", "2줄"],',
+    '  "hook": "0초에 나갈 첫 문장 그대로",',
+    '  "script": "내레이션 대본 전체. 문장마다 줄바꿈\\n. TTS가 그대로 읽을 표기",',
+    '  "subs": ["화면 자막 8~10개 (각 8~14자)"],',
+    '  "pinnedComment": "업로드 직후 고정할 댓글 전문 (줄바꿈 \\n)",',
+    '  "description": "유튜브 설명란 전문",',
+    '  "hashtags": ["#shorts", "태그"],',
+    '  "clipKeywords": {"primary": "이 소재에 맞는 유튜브 검색어", "ko": "한국어 검색어", "en": "영어 검색어", "ja": "일본어 검색어"},',
+    '  "facts": ["대본에 쓴 수치·사실과 출처 (최대 5개)"],',
+    '  "dopamine": {"score": 7, "reasons": ["왜 이 점수인지 2~3줄"], "fixes": ["더 세게 만들 1~3가지"]},',
+    '  "risk": "이대로 올리면 터질 수 있는 것 1줄 (없으면 빈 문자열)"',
+    "}",
+    "",
+    `- script 는 공백 포함 ${spec.minChars}~${spec.maxChars}자 안으로 맞춘다(${spec.target}). 범위보다 짧으면 장면·반응 묘사를 늘려 채우고, 길면 군더더기를 덜어낸다.`,
+    spec.key === "sk"
+      ? "- 숏까뜨는 멤버 실제 육성 구간을 script 안에 '(자막) 원이: (표정·반응)' 처럼 적는다. 들리지 않는 대사를 지어내지 않는다."
+      : "- 인사·배경 설명으로 시작하지 않는다. 0초에 결론·숫자·장면을 바로 던진다.",
+    "- JSON 안에서 줄바꿈은 \\n 으로 쓴다. JSON 밖에 아무 글자도 쓰지 않는다.",
+  ].join("\n");
+}
+
+function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, digest: string): string {
+  return [
+    "# 채널",
+    `${spec.flag} ${spec.name} — ${spec.sub}`,
+    `대본 언어: ${spec.lang} / 길이: ${spec.target}`,
+    "",
+    "# 채널 규칙 (반드시 지킬 것)",
+    spec.rules,
+    digest ? `\n# 노션 최신 지침서 발췌 (이 규칙과 위 요약이 어긋나면 이쪽을 따른다)\n${digest}` : "",
+    "",
+    "# 이번 소재",
+    `주제/소재: ${topic}`,
+    notes ? `참고 링크·메모:\n${notes}` : "참고 링크·메모: (없음)",
+    "",
+    ssFormatSpec(spec),
+  ].join("\n");
+}
+
+function ssReviewPrompt(spec: ShortsChannelSpec, pack: Dict): string {
+  return [
+    "# 검수 대상 채널",
+    `${spec.flag} ${spec.name} — ${spec.sub} (${spec.target})`,
+    "",
+    "# 검수할 결과물",
+    `상단 고정 제목: ${arr(pack.pinnedTitle).join(" / ")}`,
+    `썸네일 문구: ${pack.thumbMain}${pack.thumbSub ? " + " + pack.thumbSub : ""}`,
+    `제목: ${pack.title}`,
+    `첫 문장: ${pack.hook}`,
+    `대본:\n${pack.script}`,
+    "",
+    "# 출력 형식 — 아래 JSON 하나만",
+    "{",
+    '  "score": 7,',
+    '  "verdict": "PASS 이면 PASS, 7점 미만이면 FAIL",',
+    '  "reasons": ["점수 근거 2~3줄"],',
+    '  "fixes": ["대본·제목·썸네일에서 바로 고칠 것 1~3가지"],',
+    '  "firstThreeSeconds": "첫 3초가 시청자를 붙잡는지 한 줄 평가",',
+    '  "lengthOk": true',
+    "}",
+  ].join("\n");
+}
+
+/** 모델이 준 JSON 을 화면·복사에 쓸 형태로 다듬는다(없는 키는 빈 값) */
+function ssCleanPack(raw: Dict, spec: ShortsChannelSpec): Dict | null {
+  const script = ssText(raw?.script, 1_400);
+  if (!script || script.length < 40) return null;
+  const dopamine = raw?.dopamine && typeof raw.dopamine === "object" ? raw.dopamine : {};
+  const clip = raw?.clipKeywords && typeof raw.clipKeywords === "object" ? raw.clipKeywords : {};
+  return {
+    thumbMain: ssText(raw?.thumbMain, 40),
+    thumbSub: ssText(raw?.thumbSub, 40),
+    title: ssText(raw?.title, 120),
+    titleEn: ssText(raw?.titleEn, 140),
+    titleJa: ssText(raw?.titleJa, 120),
+    pinnedTitle: ssList(raw?.pinnedTitle, 2, 30),
+    hook: ssText(raw?.hook, 120),
+    script,
+    subs: ssList(raw?.subs, 10, 30),
+    pinnedComment: ssText(raw?.pinnedComment, 600),
+    description: ssText(raw?.description, 1_600),
+    hashtags: ssList(raw?.hashtags, 10, 30),
+    clipKeywords: {
+      primary: ssText(clip?.primary, 80),
+      ko: ssText(clip?.ko, 80),
+      en: ssText(clip?.en, 80),
+      ja: ssText(clip?.ja, 80),
+    },
+    facts: ssList(raw?.facts, 5, 120),
+    dopamine: {
+      score: Math.max(0, Math.min(10, Number(dopamine?.score) || 0)),
+      reasons: ssList(dopamine?.reasons, 3, 160),
+      fixes: ssList(dopamine?.fixes, 3, 160),
+    },
+    risk: ssText(raw?.risk, 200),
+    channel: spec.key,
+  };
+}
+
+type SSAttempt = {
+  provider: string;
+  label: string;
+  model: string;
+  stage: "write" | "review";
+  ok: boolean;
+  ms: number;
+  error?: string;
+  errorCode?: string;
+};
+
+/* 한 제공자에 구조화 JSON 1건을 요청한다(실패 사유는 attempts 에 남긴다) */
+async function ssCallStructured(
+  who: Leader & { label: string },
+  system: string,
+  user: string,
+  maxTokens: number,
+  timeout: number,
+  stage: "write" | "review",
+  attempts: SSAttempt[],
+): Promise<{ json: Dict | null; provider: string; label: string; model: string; ms: number }> {
+  const keys = leaderKeys(who);
+  if (!keys.length) {
+    attempts.push({ provider: who.provider, label: who.label, model: who.model, stage, ok: false, ms: 0, error: `Secret '${who.secret}' 미설정`, errorCode: "secret_missing" });
+    return { json: null, provider: who.provider, label: who.label, model: who.model, ms: 0 };
+  }
+  for (const key of keys.slice(0, who.provider === "gemini" ? 2 : 1)) {
+    let r: Probe | null = null;
+    try {
+      r = await postLeader(who, key, system, user, maxTokens, timeout);
+    } catch (exc) {
+      const e = exc as Error & { timeout?: boolean };
+      attempts.push({ provider: who.provider, label: who.label, model: who.model, stage, ok: false, ms: 0, error: e?.timeout ? e.message : scrubKeys(e?.message || "네트워크 오류"), errorCode: e?.timeout ? "timeout" : "network" });
+      continue;
+    }
+    if (!r.ok) {
+      const note = errorNote(r.json, r.text);
+      attempts.push({ provider: who.provider, label: who.label, model: who.model, stage, ok: false, ms: r.ms, error: `HTTP ${r.status}${note ? " · " + note : ""}`, errorCode: r.status === 429 || r.status === 402 ? "limited" : (r.status >= 500 ? "server" : "http") });
+      if (isRetryableStatus(r.status)) continue;
+      break;
+    }
+    const { text, warning } = probeText(who.provider, r);
+    const json = ssExtractJson(text);
+    if (!json) {
+      attempts.push({ provider: who.provider, label: who.label, model: who.model, stage, ok: false, ms: r.ms, error: warning || "JSON 형식이 아님", errorCode: "bad_json" });
+      continue;
+    }
+    attempts.push({ provider: who.provider, label: who.label, model: who.model, stage, ok: true, ms: r.ms });
+    return { json, provider: who.provider, label: who.label, model: who.model, ms: r.ms };
+  }
+  return { json: null, provider: who.provider, label: who.label, model: who.model, ms: 0 };
+}
+
+/* ── 유튜브 클립 후보 (시크릿이 없으면 검색 링크만) ───────────── */
+const ssTokenCache: Dict = {};
+const ssSearchCache: Dict = {};
+
+async function ssYoutubeToken(): Promise<string> {
+  const hit = ssTokenCache.kr;
+  if (hit && hit.exp > Date.now() + 60_000) return hit.token;
+  const rt = (Deno.env.get("YT_REFRESH_TOKEN_KR") || "").trim();
+  const cid = (Deno.env.get("YT_CLIENT_ID") || "").trim();
+  const csec = (Deno.env.get("YT_CLIENT_SECRET") || "").trim();
+  if (!rt || !cid || !csec) throw new Error("유튜브 OAuth 시크릿 미설정");
+  const form = new URLSearchParams({ client_id: cid, client_secret: csec, refresh_token: rt, grant_type: "refresh_token" });
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+    signal: AbortSignal.timeout(12_000),
+  });
+  const body = await res.json();
+  if (!res.ok || !body?.access_token) throw new Error(`유튜브 토큰 발급 실패 (HTTP ${res.status})`);
+  ssTokenCache.kr = { token: body.access_token, exp: Date.now() + (Number(body.expires_in) || 3_600) * 1_000 };
+  return body.access_token;
+}
+
+async function ssSearchClips(query: string, lang: string): Promise<Dict> {
+  const key = `${lang}|${query.toLowerCase()}`;
+  const hit = ssSearchCache[key];
+  if (hit && Date.now() - hit.at < SS_CLIP_TTL_MS) return hit.data;
+  try {
+    const token = await ssYoutubeToken();
+    const q = new URLSearchParams({
+      part: "snippet",
+      q: query,
+      type: "video",
+      videoDuration: "short",
+      maxResults: "6",
+      order: "relevance",
+      relevanceLanguage: lang,
+    });
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${q.toString()}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(14_000),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
+    const videos = arr(body.items).map((it: Dict) => {
+      const id = String(it?.id?.videoId || "");
+      const sn = it?.snippet || {};
+      return {
+        id,
+        title: ssText(sn?.title, 120),
+        channel: ssText(sn?.channelTitle, 60),
+        publishedAt: String(sn?.publishedAt || ""),
+        thumb: String(sn?.thumbnails?.medium?.url || sn?.thumbnails?.default?.url || ""),
+        url: id ? `https://www.youtube.com/watch?v=${id}` : "",
+      };
+    }).filter((v: Dict) => !!v.id);
+    const data = { ok: true, query, lang, source: "YouTube Data API", videos, error: null };
+    ssSearchCache[key] = { at: Date.now(), data };
+    return data;
+  } catch (e) {
+    return { ok: false, query, lang, source: null, videos: [], error: scrubKeys((e as Error)?.message || "검색 실패") };
+  }
+}
+
+function ssSearchLink(lang: string, query: string): Dict | null {
+  const q = String(query || "").trim();
+  if (!q) return null;
+  return {
+    lang,
+    query: q,
+    url: `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+  };
+}
+
+/* ── 실행: 쓰기 → 검수 → 클립 ───────────────────────────────── */
+async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: string, forceGuide: boolean): Promise<Dict> {
+  const t0 = Date.now();
+  const attempts: SSAttempt[] = [];
+
+  const guides = await ssLoadGuides(forceGuide);
+  const digest = guides.ok ? ssGuideDigest(guides, spec) : "";
+  const user = ssWritePrompt(spec, topic, notes, digest);
+
+  let pack: Dict | null = null;
+  let writer: { provider: string; label: string; model: string } | null = null;
+  for (const w of SS_WRITERS) {
+    const got = await ssCallStructured(w, SS_SYSTEM, user, SS_MAX_TOKENS, SS_WRITE_TIMEOUT_MS, "write", attempts);
+    const clean = got.json ? ssCleanPack(got.json, spec) : null;
+    if (clean) {
+      pack = clean;
+      writer = { provider: got.provider, label: got.label, model: got.model };
+      break;
+    }
+    if (got.json && !clean) {
+      attempts.push({ provider: got.provider, label: got.label, model: got.model, stage: "write", ok: false, ms: got.ms, error: "대본이 비어 있음", errorCode: "empty" });
+    }
+  }
+
+  if (!pack || !writer) {
+    return {
+      ok: false,
+      action: "shorts_studio",
+      channel: spec.key,
+      channelLabel: `${spec.flag} ${spec.name}`,
+      message: "무료 AI가 모두 응답하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+      notion: { ok: guides.ok, cached: guides.cached, pages: guides.pages, error: guides.error },
+      elapsedMs: Date.now() - t0,
+      attempts,
+    };
+  }
+
+  /* 도파민 검수 — 글쓴 제공자와 다른 곳을 우선 쓴다 */
+  let review: Dict | null = null;
+  let reviewer: { provider: string; label: string; model: string } | null = null;
+  const reviewUser = ssReviewPrompt(spec, pack);
+  for (const rv of SS_REVIEWERS) {
+    if (rv.provider === writer.provider && SS_REVIEWERS.length > 1) continue;
+    const got = await ssCallStructured(rv, SS_REVIEW_SYSTEM, reviewUser, 700, SS_REVIEW_TIMEOUT_MS, "review", attempts);
+    if (got.json && Number.isFinite(Number(got.json.score))) {
+      review = {
+        score: Math.max(0, Math.min(10, Math.round(Number(got.json.score)))),
+        verdict: String(got.json.verdict || "").toUpperCase().indexOf("FAIL") >= 0 ? "FAIL" : "PASS",
+        reasons: ssList(got.json.reasons, 3, 200),
+        fixes: ssList(got.json.fixes, 3, 200),
+        firstThreeSeconds: ssText(got.json.firstThreeSeconds, 200),
+        lengthOk: got.json.lengthOk === true,
+      };
+      reviewer = { provider: got.provider, label: got.label, model: got.model };
+      break;
+    }
+  }
+  if (!review && SS_REVIEWERS.length) {
+    /* 글쓴 제공자밖에 없을 때는 같은 곳이라도 한 번 더 부른다 */
+    const got = await ssCallStructured(SS_REVIEWERS[0], SS_REVIEW_SYSTEM, reviewUser, 700, SS_REVIEW_TIMEOUT_MS, "review", attempts);
+    if (got.json && Number.isFinite(Number(got.json.score))) {
+      review = {
+        score: Math.max(0, Math.min(10, Math.round(Number(got.json.score)))),
+        verdict: String(got.json.verdict || "").toUpperCase().indexOf("FAIL") >= 0 ? "FAIL" : "PASS",
+        reasons: ssList(got.json.reasons, 3, 200),
+        fixes: ssList(got.json.fixes, 3, 200),
+        firstThreeSeconds: ssText(got.json.firstThreeSeconds, 200),
+        lengthOk: got.json.lengthOk === true,
+      };
+      reviewer = { provider: got.provider, label: got.label, model: got.model };
+    }
+  }
+
+  const charCount = [...pack.script].length;
+  const charsPerSec = spec.key === "jp" ? 7.5 : 5.4;
+  const estSeconds = Math.round((charCount / charsPerSec) * 10) / 10;
+  const lengthOk = charCount >= spec.minChars && charCount <= spec.maxChars;
+  const score = review ? review.score : pack.dopamine.score;
+  const verdict = review ? review.verdict : (pack.dopamine.score >= 7 ? "PASS" : "FAIL");
+
+  /* 클립 검색 — 채널 언어 대표 검색어 1개만 실제 검색(유튜브 할당량 절약) */
+  const kw = pack.clipKeywords;
+  const primary = kw.primary || (spec.key === "jp" ? kw.ja : kw.ko) || topic;
+  const searchLang = spec.key === "jp" ? "ja" : "ko";
+  const clips = await ssSearchClips(primary, searchLang);
+
+  return {
+    ok: true,
+    action: "shorts_studio",
+    channel: spec.key,
+    channelLabel: `${spec.flag} ${spec.name}`,
+    channelName: spec.name,
+    channelFlag: spec.flag,
+    target: spec.target,
+    topic,
+    package: pack,
+    script: {
+      text: pack.script,
+      charCount,
+      estSeconds,
+      lengthOk,
+      range: `${spec.minChars}~${spec.maxChars}자`,
+    },
+    dopamine: {
+      score,
+      verdict: verdict === "FAIL" ? "FAIL" : "PASS",
+      needsRewrite: score < 7,
+      reasons: review ? review.reasons : pack.dopamine.reasons,
+      fixes: review ? review.fixes : pack.dopamine.fixes,
+      reviewer: reviewer ? { provider: reviewer.provider, label: reviewer.label, model: reviewer.model } : null,
+      selfScore: pack.dopamine.score,
+      firstThreeSeconds: review ? review.firstThreeSeconds : "",
+    },
+    review: review || null,
+    provider: writer.provider,
+    providerLabel: writer.label,
+    model: writer.model,
+    notion: {
+      ok: guides.ok,
+      cached: guides.cached,
+      fetchedAt: guides.fetchedAt,
+      pages: guides.pages,
+      digestChars: digest.length,
+      error: guides.error,
+    },
+    clips: {
+      keywords: kw,
+      primary,
+      searchLang,
+      searchLinks: [
+        ssSearchLink("ko", kw.ko || kw.primary || topic),
+        ssSearchLink("en", kw.en || kw.primary || topic),
+        ssSearchLink("ja", kw.ja || kw.primary || topic),
+      ].filter(Boolean),
+      videos: clips.videos || [],
+      videoError: clips.error || null,
+      source: clips.source,
+      converter: SS_CNVMP3,
+      driveFolder: "https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08",
+    },
+    elapsedMs: Date.now() - t0,
+    attempts,
+  };
+}
+
+
 // ────────────────────────────── 요청 처리 ──────────────────────────────
 function rosterPayload() {
   return LEADERS.map((l) => ({
@@ -948,6 +1601,23 @@ Deno.serve(async (req: Request) => {
         chain: ANALYSTS.map((a) => ({ provider: a.provider, label: a.label, model: a.model, secret: a.secret, set: Boolean((Deno.env.get(a.secret) || "").trim()) })),
         note: "POST { action: 'analyze_youtube', scope, data } 로 대시보드 수치 기반 채널 분석 1건을 실행합니다(실패 시 다음 무료 모델로 자동 폴백).",
       },
+      shortsStudio: {
+        action: "shorts_studio",
+        channels: SHORTS_CHANNELS.map((c) => ({ key: c.key, flag: c.flag, name: c.name, sub: c.sub, target: c.target, minChars: c.minChars, maxChars: c.maxChars })),
+        notion: {
+          guides: SS_GUIDE_PAGES,
+          keySet: Boolean((Deno.env.get("NOTION_API_KEY") || "").trim()),
+          cacheTtlMs: SS_GUIDE_TTL_MS,
+        },
+        clips: {
+          youtubeTokenSet: Boolean((Deno.env.get("YT_REFRESH_TOKEN_KR") || "").trim() && (Deno.env.get("YT_CLIENT_ID") || "").trim()),
+          cacheTtlMs: SS_CLIP_TTL_MS,
+          converter: SS_CNVMP3,
+        },
+        writers: SS_WRITERS.map((w) => ({ provider: w.provider, label: w.label, model: w.model })),
+        reviewer: SS_REVIEWERS.map((w) => ({ provider: w.provider, label: w.label })),
+        note: "POST { action: 'shorts_studio', channel: 'kr'|'jp'|'sk', topic, notes, refresh } 로 썸네일·제목·대본·고정 댓글 세트 1건을 만듭니다.",
+      },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });
   }
@@ -982,6 +1652,19 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(req, { ok: false, error: "channels_required", message: "채널 데이터가 비어 있습니다. 유튜브 통계를 먼저 새로고침해 주세요." }, 400);
     }
     const result = await runYoutubeAnalysis(digest, String(body.scope || digest.scope || "all"));
+    return jsonResponse(req, result, result.ok ? 200 : 502);
+  }
+
+  // 🎬 쇼츠 제작실 — 채널 규칙(노션 최신 지침서)대로 한 편 세트를 만드는 가지
+  if (body.action === "shorts_studio") {
+    const want = String(body.channel || "kr").trim();
+    const spec = SHORTS_CHANNELS.find((c) => c.key === want) || SHORTS_CHANNELS[0];
+    const topic = String(body.topic || "").trim().slice(0, SS_MAX_TOPIC);
+    const notes = String(body.notes || "").trim().slice(0, SS_MAX_NOTES);
+    if (!topic) {
+      return jsonResponse(req, { ok: false, error: "topic_required", message: "주제/소재를 입력하세요." }, 400);
+    }
+    const result = await runShortsStudio(spec, topic, notes, body.refresh === true || body.refresh === 1);
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 

@@ -11,7 +11,7 @@
    v36: 첫 화면을 저장값(startDash)과 무관하게 항상 📺 유튜브-대시보드로 강제 (v1.8.4)
    v37: 📺 유튜브 대시보드 🤖 AI 채널 분석 · 🏛️ AI 회의실로 넘기기 (v1.8.5)
    v38: AI 분석 제목 정리 · 회의실 참고자료 영상 개수 수정 (v1.8.6) */
-const CACHE = 'pickle-meeting-room-v38';
+const CACHE = 'pickle-meeting-room-v39';
 const ASSETS = [
   './',
   './index.html',

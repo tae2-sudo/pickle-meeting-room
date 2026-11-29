@@ -167,7 +167,8 @@
     editingId: null,
     promptHandler: null,
     loaded: false,
-    aiOpen: false        // 🏛️ AI 팀 회의실 화면
+    aiOpen: false,       // 🏛️ AI 팀 회의실 화면
+    shortsOpen: false    // 🎬 쇼츠 제작실 화면
   };
   var connState = 'connecting';
   var pendingSlug = null;   // ?room=<slug> 딥링크 (예: ?room=upload-calendar)
@@ -598,6 +599,18 @@
       document.title = '# 🏛️ AI 팀 회의실';
       $('#roomMeta').textContent = aiRunLabel();
       $('#memberCount').textContent = String(AI_LEADERS.length);
+      return;
+    }
+    if (ui.shortsOpen) {
+      $('#roomTitle').textContent = '🎬 쇼츠 제작실';
+      document.title = '# 🎬 쇼츠 제작실';
+      var sres = shortsState.result;
+      $('#roomMeta').textContent = shortsState.running
+        ? '만드는 중… ' + ssChannelLabel(shortsState.channel)
+        : (sres
+          ? ssChannelLabel(sres.channel) + ' · 도파민 ' + ((sres.dopamine && sres.dopamine.score) || '—') + '/10'
+          : ssChannelLabel(shortsState.channel) + ' · 주제만 넣으면 한 세트');
+      $('#memberCount').textContent = '3';
       return;
     }
     if (room && room.slug === CAL_SLUG) {
@@ -1088,7 +1101,7 @@
   var CAL_CH = {
     kr: { flag: '🇰🇷', name: '별별해외이슈' },
     jp: { flag: '🇯🇵', name: '쇼츠 좀 봐', orig: 'ショッと見て' },
-    sk: { flag: '⭐', name: '숏까뜨' },
+    sk: { flag: '🎬', name: '숏까뜨' },
     etc: { flag: '🗓', name: '기타' }
   };
   var CAL_STATUS = {
@@ -1412,7 +1425,7 @@
   var YT_FALLBACK = {
     kr: { flag: '🇰🇷', name: '별별해외이슈' },
     jp: { flag: '🇯🇵', name: '쇼츠 좀 봐' },
-    sk: { flag: '⭐', name: '숏까뜨' }
+    sk: { flag: '🎬', name: '숏까뜨' }
   };
   var ytState = {
     data: null, fetchedAt: 0, lastAttempt: 0, error: null,
@@ -2320,6 +2333,530 @@
     renderAll();
   }
 
+  /* ──────────────────────────────────────────────────────────────
+     🎬 쇼츠 제작실 — 채널 규칙(노션 최신 지침서)대로 한 편 세트를 만든다
+     · 채널 3개: 🇰🇷 별별해외이슈 / 🇯🇵 ショッと見て / 🎬 숏까뜨
+     · 주제만 넣으면 썸네일 문구·제목·상단 고정 제목·내레이션 대본·고정 댓글·설명란을
+       한 세트로 뽑고, 도파민 검수 점수와 유튜브 클립 후보까지 함께 보여 준다.
+     · API 키는 Supabase Secrets 에만 있고 브라우저로 오지 않는다(피클 토큰 0).
+     · 결과는 이 기기 localStorage 에만 남는다(서버·DB 로 보내지 않음).
+     ─────────────────────────────────────────────────────────────── */
+  var SS_STORE = 'pickle-meeting-room.shorts-studio.v1';
+  var SS_DRIVE = 'https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08';
+  var SS_CONVERTER = 'https://cnvmp3.com/v55';
+  var SS_TIMEOUT_MS = 90_000;
+  var SS_CHANNELS = [
+    { key: 'kr', flag: '🇰🇷', name: '별별해외이슈', hint: '한국어 · 25초 도파민', short: 'KR' },
+    { key: 'jp', flag: '🇯🇵', name: 'ショッと見て', hint: '일본어 · 18~30초', short: 'JP' },
+    { key: 'sk', flag: '🎬', name: '숏까뜨', hint: '한국어 · 30~45초', short: 'SK' }
+  ];
+  var shortsState = {
+    open: false,
+    channel: 'kr',
+    topic: '',
+    notes: '',
+    running: false,
+    startedAt: 0,
+    error: null,
+    result: null,
+    at: 0,
+    missingNotion: false
+  };
+  var ssAbort = null;
+  var ssTickTimer = null;
+
+  function ssChannel(key) {
+    return SS_CHANNELS.filter(function (c) { return c.key === key; })[0] || SS_CHANNELS[0];
+  }
+  function ssChannelLabel(key) {
+    var c = ssChannel(key);
+    return c.flag + ' ' + c.name;
+  }
+  function ssLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(SS_STORE); } catch (e) { raw = null; }
+    if (!raw) return;
+    try {
+      var d = JSON.parse(raw) || {};
+      shortsState.channel = ssChannel(d.channel).key;
+      shortsState.topic = String(d.topic || '');
+      shortsState.notes = String(d.notes || '');
+      shortsState.result = d.result && typeof d.result === 'object' ? d.result : null;
+      shortsState.at = Number(d.at) || 0;
+    } catch (e) { /* 깨진 저장값은 무시 */ }
+  }
+  var ssSaveTimer = null;
+  function ssSaveSoon() {
+    clearTimeout(ssSaveTimer);
+    ssSaveTimer = setTimeout(ssSave, 400);
+  }
+  function ssSave() {
+    try {
+      localStorage.setItem(SS_STORE, JSON.stringify({
+        channel: shortsState.channel,
+        topic: shortsState.topic,
+        notes: shortsState.notes,
+        result: shortsState.result,
+        at: shortsState.at
+      }));
+    } catch (e) { /* 저장 실패는 조용히 */ }
+  }
+
+  function ssClock(ts) {
+    if (!ts) return '—';
+    var d = new Date(ts);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function ssNotionStamp(result) {
+    var pages = (result && result.notion && result.notion.pages) || [];
+    var master = pages.filter(function (p) { return p.name === 'master'; })[0] || pages[0];
+    if (!master || !master.lastEdited) return '';
+    var d = new Date(master.lastEdited);
+    if (isNaN(d.getTime())) return '';
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function ssMultiLine(text) {
+    return esc(text || '').replace(/\n/g, '<br>');
+  }
+
+  /* ── 화면 HTML ─────────────────────────────────────────────── */
+  function ssChannelsHtml() {
+    return '<div class="ss-channels" role="group" aria-label="채널 선택">' +
+      SS_CHANNELS.map(function (c) {
+        var on = shortsState.channel === c.key;
+        return '<button type="button" class="ss-ch" data-ss="ch:' + c.key + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+          (shortsState.running ? ' disabled' : '') + '>' +
+          '<span class="ss-ch-flag" aria-hidden="true">' + c.flag + '</span>' +
+          '<b>' + esc(c.name) + '</b>' +
+          '<small>' + esc(c.hint) + '</small></button>';
+      }).join('') + '</div>';
+  }
+
+  function ssCopyBtn(act, label) {
+    return '<button type="button" class="ss-mini" data-ss="copy:' + act + '">' + label + '</button>';
+  }
+
+  function ssResultHtml() {
+    var r = shortsState.result;
+    if (!r) {
+      return '<div class="ai-empty ss-empty">' +
+        '<p><b>주제만 넣으면 한 편 세트가 나옵니다.</b> 채널을 고르고 소재(기사 제목·URL·메모)를 넣어 주세요.</p>' +
+        '<ul>' +
+        '<li><b>🇰🇷 별별해외이슈</b> — 25초 도파민 포맷 · 썸네일 문구는 2~5단어 · 도파민 7/10 미만은 반려</li>' +
+        '<li><b>🇯🇵 ショッと見て</b> — 일본어 18~30초 · 일본이 소재의 주인공이거나 일본인이 한국을 보는 각도</li>' +
+        '<li><b>🎬 숏까뜨</b> — 30~45초 · 실제 현장 클립 전제 · 연예 이슈는 확인된 사실만</li>' +
+        '</ul>' +
+        '<p class="ss-empty-foot">채널 규칙은 노션 <b>02 - 채널 규칙 요약</b>·<b>숏까뜨 지침서</b>를 서버가 직접 읽어 씁니다(10분 캐시).</p>' +
+        '</div>';
+    }
+    var p = r.package || {};
+    var script = r.script || {};
+    var dopa = r.dopamine || {};
+    var clips = r.clips || {};
+    var notion = r.notion || {};
+    var out = [];
+
+    out.push('<section class="ss-result" aria-live="polite">');
+    out.push('<div class="ss-res-head">' +
+      '<div class="ss-res-title"><b>' + esc(r.channelLabel || ssChannelLabel(r.channel)) + ' 세트</b>' +
+      '<small>' + esc(ssClock(shortsState.at)) + ' · ' + esc(r.providerLabel || r.provider || '무료 AI') +
+      (r.elapsedMs ? ' · ' + (Math.round(r.elapsedMs / 100) / 10) + '초' : '') + '</small></div>' +
+      '<div class="ss-res-acts">' + ssCopyBtn('all', '📋 수지에게 전달용 전체 복사') + '</div></div>');
+
+    /* 배지 — 도파민·길이·노션 */
+    var pass = String(dopa.verdict || '') === 'PASS' && !dopa.needsRewrite;
+    out.push('<div class="ss-badges">' +
+      '<span class="ss-badge" data-state="' + (pass ? 'pass' : 'fail') + '">🔥 도파민 <b>' + (dopa.score == null ? '—' : dopa.score) + '/10</b> ' +
+      (pass ? 'PASS' : '반려') + '</span>' +
+      '<span class="ss-badge" data-state="' + (script.lengthOk ? 'pass' : 'warn') + '">✍️ <b>' + (script.charCount || 0) + '자</b> · 약 ' +
+      (script.estSeconds || '—') + '초 · 목표 ' + esc(script.range || '') + '</span>' +
+      (notion.ok
+        ? '<span class="ss-badge notion">📚 노션 지침서 ' + esc(ssNotionStamp(r) || '연동') + ' 기준' + (notion.cached ? ' · 캐시' : '') + '</span>'
+        : '<span class="ss-badge" data-state="warn">📚 노션 지침서 못 읽음 — 기본 규칙으로 만듦</span>') +
+      '</div>');
+
+    if (dopa.needsRewrite) {
+      out.push('<p class="ss-alert">⚠️ <b>도파민 ' + (dopa.score || 0) + '/10 — 검수 반려</b>. ' +
+        (dopa.reasons && dopa.reasons.length ? esc(dopa.reasons[0]) : '0.5초 안에 스크롤을 멈출 자극이 부족합니다.') +
+        '<br><button type="button" class="ss-mini strong" data-ss="retry">🔁 도파민 더 세게 다시 쓰기</button></p>');
+    }
+    if (dopa.fixes && dopa.fixes.length) {
+      out.push('<ul class="ss-fixes">' + dopa.fixes.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>');
+    }
+
+    /* 1. 썸네일 + 제목 */
+    out.push('<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>🖼️ 썸네일 문구 &amp; 제목</h3>' + ssCopyBtn('titles', '복사') + '</div>' +
+      '<div class="ss-thumb"><span class="ss-thumb-main">' + esc(p.thumbMain || '—') + '</span>' +
+      (p.thumbSub ? '<span class="ss-thumb-sub">' + esc(p.thumbSub) + '</span>' : '') + '</div>' +
+      '<dl class="ss-dl">' +
+      '<dt>제목' + (r.channel === 'jp' ? ' (일본어)' : '') + '</dt><dd>' + esc(p.title || '—') + '</dd>' +
+      (p.titleEn ? '<dt>영어 제목</dt><dd>' + esc(p.titleEn) + '</dd>' : '') +
+      (p.titleJa ? '<dt>일본어 제목</dt><dd>' + esc(p.titleJa) + '</dd>' : '') +
+      '</dl></section>');
+
+    /* 2. 상단 고정 제목 */
+    out.push('<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>🔝 상단 고정 제목 (2줄)</h3>' + ssCopyBtn('pinned', '복사') + '</div>' +
+      '<p class="ss-pinned">' + (p.pinnedTitle || []).map(function (line) {
+        return '<span>' + esc(line) + '</span>';
+      }).join('') + '</p></section>');
+
+    /* 3. 대본 */
+    out.push('<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>🎙️ 내레이션 대본 <small>' + (script.charCount || 0) + '자 · 약 ' + (script.estSeconds || '—') + '초</small></h3>' +
+      ssCopyBtn('script', '복사') + '</div>' +
+      '<pre class="ss-script">' + esc(p.script || '') + '</pre>' +
+      ((p.subs && p.subs.length) ? '<div class="ss-subs"><span class="ss-subs-label">화면 자막</span>' +
+        p.subs.map(function (s) { return '<span class="ss-sub-chip">' + esc(s) + '</span>'; }).join('') + '</div>' : '') +
+      '</section>');
+
+    /* 4. 고정 댓글 */
+    out.push('<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>📌 고정 댓글</h3>' + ssCopyBtn('comment', '복사') + '</div>' +
+      '<p class="ss-comment">' + ssMultiLine(p.pinnedComment || '—') + '</p></section>');
+
+    /* 5. 설명란 */
+    out.push('<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>📝 설명란 &amp; 해시태그</h3>' + ssCopyBtn('desc', '복사') + '</div>' +
+      '<pre class="ss-desc">' + esc(p.description || '—') + '</pre>' +
+      ((p.hashtags && p.hashtags.length) ? '<p class="ss-hashtags">' + p.hashtags.map(function (h) { return esc(h); }).join(' ') + '</p>' : '') +
+      '</section>');
+
+    /* 6. 팩트·리스크 */
+    if ((p.facts && p.facts.length) || p.risk) {
+      out.push('<section class="ss-card">' +
+        '<div class="ss-card-head"><h3>🧾 팩트 · 리스크</h3></div>' +
+        ((p.facts && p.facts.length) ? '<ul class="ss-facts">' + p.facts.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' : '') +
+        (p.risk ? '<p class="ss-risk">🛡️ ' + esc(p.risk) + '</p>' : '') +
+        '</section>');
+    }
+
+    /* 7. 클립 후보 */
+    var links = clips.searchLinks || [];
+    out.push('<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>🎞️ 유튜브 클립 후보</h3>' +
+      '<small>' + (clips.videos && clips.videos.length ? clips.source + ' 실검색' : '검색 링크') + '</small></div>' +
+      '<div class="ss-links">' + links.map(function (l) {
+        var label = l.lang === 'ko' ? '🇰🇷' : l.lang === 'en' ? '🇺🇸' : '🇯🇵';
+        return '<a class="ss-link" href="' + esc(l.url) + '" target="_blank" rel="noopener">' + label + ' ' + esc(l.query) + '</a>';
+      }).join('') + '</div>' +
+      ((clips.videos && clips.videos.length)
+        ? '<div class="ss-clips">' + clips.videos.map(function (v, i) {
+          return '<div class="ss-clip">' +
+            '<span class="ss-clip-n">' + (i + 1) + '</span>' +
+            '<div class="ss-clip-body"><b>' + esc(v.title) + '</b><small>' + esc(v.channel || '') +
+            (v.publishedAt ? ' · ' + esc(String(v.publishedAt).slice(0, 10)) : '') + '</small></div>' +
+            '<div class="ss-clip-acts">' +
+            '<a class="ss-mini" href="' + esc(v.url) + '" target="_blank" rel="noopener">▶ 원본</a>' +
+            '<button type="button" class="ss-mini" data-ss="copy:url:' + esc(v.url) + '">🔗 링크</button>' +
+            '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a>' +
+            '</div></div>';
+        }).join('') + '</div>'
+        : '<p class="ss-note">' + (clips.videoError
+          ? '실검색은 지금 안 됩니다(' + esc(clips.videoError) + '). 위 검색어를 눌러 유튜브에서 직접 고르세요.'
+          : '실검색 결과가 없습니다. 위 검색어를 눌러 유튜브에서 직접 고르세요.') + '</p>') +
+      '<p class="ss-note">영상 받는 순서 — ① 마음에 드는 클립의 <b>🔗 링크</b> 복사 → ② <b>cnvmp3</b> 열어 붙여넣기 → ③ 내려받은 MP4를 드라이브에 올리기.</p>' +
+      '<div class="ss-actions">' +
+      '<a class="ai-btn" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3.com/v55 열기</a>' +
+      '</div></section>');
+
+    /* 8. 드라이브 업로드 → 수지에게 */
+    out.push('<section class="ss-card ss-drive">' +
+      '<div class="ss-card-head"><h3>📁 클립은 드라이브로</h3></div>' +
+      '<p class="ss-note">용량이 큰 원본 클립은 채팅 첨부가 어렵습니다. 내려받은 파일을 드라이브 <b>쇼츠 업로드함</b>에 올린 뒤 수지에게 한마디만 하면 됩니다.</p>' +
+      '<div class="ss-actions">' +
+      '<a class="ai-btn primary" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener">📁 구글 드라이브 업로드함 열기</a>' +
+      '<button type="button" class="ai-btn" data-ss="copy:drive">📋 “드라이브에 올렸어” 복사</button>' +
+      '</div></section>');
+
+    out.push('<p class="ss-foot">무료 AI(글쓰기 ' + esc(r.providerLabel || r.provider || '—') + ' · 검수 ' +
+      esc((dopa.reviewer && dopa.reviewer.label) || '—') + ') · 피클 토큰 0 · 결과는 이 기기에만 저장됩니다</p>');
+    out.push('</section>');
+    return out.join('');
+  }
+
+  function shortsBodyHtml() {
+    var out = [];
+    out.push('<div class="ai-head ss-head">' +
+      '<div class="ai-head-text">' +
+      '<h2><span aria-hidden="true">🎬</span> 쇼츠 제작실</h2>' +
+      '<p class="ai-sub" data-state="' + (shortsState.error ? 'error' : (shortsState.running ? 'busy' : 'idle')) + '">' +
+      esc(shortsState.running
+        ? '만드는 중… ' + ssChannelLabel(shortsState.channel) + ' · 보통 10~25초'
+        : '채널 고르고 주제만 넣으면 대본·제목·썸네일·고정 댓글이 한 번에 나옵니다') + '</p>' +
+      '</div>' +
+      '<div class="ai-head-actions">' +
+      '<a class="ai-btn ghost" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener" title="구글 드라이브 업로드함">📁 드라이브</a>' +
+      '<button type="button" class="ai-btn ghost" data-ss="close">돌아가기</button>' +
+      '</div></div>');
+
+    out.push(ssChannelsHtml());
+
+    out.push('<section class="ai-card ss-form">' +
+      '<label class="ai-field"><span>주제 / 소재</span>' +
+      '<textarea id="ssTopic" rows="3" maxlength="500" placeholder="예: 일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유 (기사 제목·URL 만 붙여넣어도 됩니다)" ' +
+      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.topic) + '</textarea></label>' +
+      '<label class="ai-field"><span>참고 링크 · 메모 <small>(선택)</small></span>' +
+      '<textarea id="ssNotes" rows="2" maxlength="2000" placeholder="원문 링크, 확인된 수치, 꼭 넣을 문구, 금지 사항" ' +
+      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.notes) + '</textarea></label>' +
+      '<div class="ai-actions">' +
+      (shortsState.running
+        ? '<button type="button" class="ai-btn danger" data-ss="stop">■ 그만 만들기</button>'
+        : '<button type="button" class="ai-btn primary" data-ss="run">🚀 AI 팀장 제작 시작</button>') +
+      '<span class="ai-time-hint">노션 최신 지침서 반영 · 도파민 검수까지</span>' +
+      '</div></section>');
+
+    if (shortsState.error) out.push('<p class="ai-error">⚠️ ' + esc(shortsState.error) + '</p>');
+
+    out.push(ssResultHtml());
+    return out.join('');
+  }
+
+  function renderShortsRoom() {
+    var box = $('#ssScroll');
+    if (!box) return;
+    keepScroll(box, function () { box.innerHTML = shortsBodyHtml(); });
+  }
+
+  /* ── 열기/닫기 ─────────────────────────────────────────────── */
+  function openShortsRoom() {
+    shortsState.open = true;
+    ui.shortsOpen = true;
+    closeDrawer();
+    renderAll();
+    var sc = $('#ssScroll');
+    if (sc) sc.scrollTop = 0;
+    if (!shortsState.topic) {
+      var t = $('#ssTopic');
+      if (t) setTimeout(function () { try { t.focus(); } catch (e) { /* ignore */ } }, 140);
+    }
+  }
+  function closeShortsRoom() {
+    shortsState.open = false;
+    ui.shortsOpen = false;
+    renderAll();
+  }
+
+  /* ── 실행 ──────────────────────────────────────────────────── */
+  function ssHeaders() {
+    return aiHeaders({ 'Content-Type': 'application/json' });
+  }
+
+  async function ssRun(opts) {
+    opts = opts || {};
+    if (shortsState.running) return;
+    var topic = String(shortsState.topic || '').trim();
+    if (!topic) {
+      toast('주제/소재를 먼저 넣어 주세요.');
+      var t = $('#ssTopic');
+      if (t) t.focus();
+      return;
+    }
+    var url = CFG.aiMeetingFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/run-ai-meeting');
+    if (!url || url.indexOf('http') !== 0) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+
+    var notes = String(shortsState.notes || '').trim();
+    if (opts.retry && shortsState.result && shortsState.result.dopamine) {
+      var fixes = (shortsState.result.dopamine.fixes || []).join(' / ');
+      var reasons = (shortsState.result.dopamine.reasons || []).join(' / ');
+      notes = (notes ? notes + '\n\n' : '') + '[이전 초안 반려 사유 — 반드시 더 세게 다시 쓴다]\n' +
+        '사유: ' + reasons + '\n고칠 것: ' + fixes +
+        '\n이전 초안 첫 문장: ' + ((shortsState.result.package && shortsState.result.package.hook) || '');
+      if (notes.length > 2000) notes = notes.slice(0, 2000);
+    }
+
+    shortsState.running = true;
+    shortsState.error = null;
+    shortsState.startedAt = Date.now();
+    renderShortsRoom();
+
+    ssAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ssAbort) { try { ssAbort.abort(); } catch (e) { /* ignore */ } } }, SS_TIMEOUT_MS);
+    clearInterval(ssTickTimer);
+    ssTickTimer = setInterval(function () {
+      if (!shortsState.running) { clearInterval(ssTickTimer); return; }
+      var el = document.querySelector('.ss-head .ai-sub');
+      if (el) {
+        var sec = Math.round((Date.now() - shortsState.startedAt) / 1000);
+        el.textContent = '만드는 중… ' + ssChannelLabel(shortsState.channel) + ' · ' + sec + '초';
+      }
+    }, 1000);
+
+    try {
+      var init = {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({
+          action: 'shorts_studio',
+          channel: shortsState.channel,
+          topic: topic,
+          notes: notes,
+          refresh: opts.refresh === true
+        }),
+        cache: 'no-store'
+      };
+      if (ssAbort) init.signal = ssAbort.signal;
+      var res = await fetch(url, init);
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        var msg = (data && (data.message || data.error)) || ('HTTP ' + res.status);
+        if (data && data.attempts && data.attempts.length) {
+          var last = data.attempts.filter(function (a) { return !a.ok; }).slice(-1)[0];
+          if (last && last.error) msg += ' (' + last.provider + ': ' + last.error + ')';
+        }
+        throw new Error(String(msg));
+      }
+      shortsState.result = data;
+      shortsState.at = Date.now();
+      shortsState.error = null;
+      ssSave();
+      toast('✅ ' + ssChannelLabel(data.channel) + ' 세트 완성' +
+        (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : ''));
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        shortsState.error = '시간이 너무 오래 걸려 멈췄습니다(90초). 잠시 뒤 다시 시도해 주세요.';
+      } else {
+        shortsState.error = '만들지 못했습니다 — ' + ((e && e.message) || '알 수 없는 오류');
+      }
+    } finally {
+      shortsState.running = false;
+      clearTimeout(timer);
+      clearInterval(ssTickTimer);
+      ssAbort = null;
+      renderShortsRoom();
+    }
+  }
+
+  /* ── 복사 ──────────────────────────────────────────────────── */
+  function ssResultText() {
+    var r = shortsState.result;
+    if (!r) return '';
+    var p = r.package || {};
+    var s = r.script || {};
+    var d = r.dopamine || {};
+    var c = r.clips || {};
+    var out = [];
+    out.push('🎬 쇼츠 제작실 — ' + (r.channelLabel || ssChannelLabel(r.channel)));
+    out.push('주제: ' + (r.topic || shortsState.topic));
+    out.push('만든 시각: ' + ssClock(shortsState.at) + ' · ' + (r.providerLabel || r.provider || ''));
+    out.push('도파민 검수: ' + (d.score == null ? '—' : d.score + '/10') + ' ' + (d.needsRewrite ? '반려' : 'PASS') +
+      (d.reviewer ? ' (검수 ' + (d.reviewer.label || d.reviewer.provider) + ')' : ''));
+    out.push('대본: ' + (s.charCount || 0) + '자 · 약 ' + (s.estSeconds || '—') + '초 (목표 ' + (s.range || '') + ')');
+    out.push('');
+    out.push('[썸네일 문구] ' + (p.thumbMain || '') + (p.thumbSub ? ' / 보조: ' + p.thumbSub : ''));
+    out.push('[제목] ' + (p.title || ''));
+    if (p.titleEn) out.push('[영어 제목] ' + p.titleEn);
+    if (p.titleJa) out.push('[일본어 제목] ' + p.titleJa);
+    out.push('[상단 고정 제목] ' + (p.pinnedTitle || []).join(' / '));
+    out.push('');
+    out.push('[내레이션 대본]');
+    out.push(p.script || '');
+    out.push('');
+    out.push('[고정 댓글]');
+    out.push(p.pinnedComment || '');
+    out.push('');
+    out.push('[설명란]');
+    out.push(p.description || '');
+    if (p.hashtags && p.hashtags.length) out.push((p.hashtags || []).join(' '));
+    if (p.facts && p.facts.length) {
+      out.push('');
+      out.push('[팩트]');
+      p.facts.forEach(function (f) { out.push('- ' + f); });
+    }
+    if (p.risk) {
+      out.push('');
+      out.push('[리스크] ' + p.risk);
+    }
+    var kw = c.keywords || {};
+    if (kw.primary || kw.ko || kw.en || kw.ja) {
+      out.push('');
+      out.push('[클립 검색어] ' + [kw.ko, kw.en, kw.ja].filter(Boolean).join(' / '));
+    }
+    if (c.videos && c.videos.length) {
+      out.push('[클립 후보]');
+      c.videos.forEach(function (v, i) { out.push((i + 1) + '. ' + v.title + ' — ' + v.url); });
+    }
+    out.push('');
+    out.push('[받는 순서] 클립 링크 복사 → cnvmp3.com/v55 에 붙여넣어 MP4 받기 → 구글 드라이브 업로드함에 올리기 → 수지에게 "드라이브에 올렸어"');
+    return out.join('\n');
+  }
+
+  function ssCopy(payload) {
+    var r = shortsState.result;
+    var p = (r && r.package) || {};
+    if (payload === 'all') {
+      var all = ssResultText();
+      if (all) aiCopyText(all, '📋 수지에게 전달할 세트를 복사했습니다 (' + all.length.toLocaleString() + '자)');
+      return;
+    }
+    if (payload === 'drive') {
+      aiCopyText('드라이브에 올렸어 — 🎬 쇼츠 제작실에서 만든 대본(' + (shortsState.topic || '') + ')이랑 같이 봐줘.',
+        '📋 “드라이브에 올렸어” 문구를 복사했습니다');
+      return;
+    }
+    if (payload.indexOf('url:') === 0) {
+      aiCopyText(payload.slice(4), '🔗 클립 링크를 복사했습니다');
+      return;
+    }
+    if (!r) return;
+    if (payload === 'script') { aiCopyText(p.script || '', '대본을 복사했습니다'); return; }
+    if (payload === 'comment') { aiCopyText(p.pinnedComment || '', '고정 댓글을 복사했습니다'); return; }
+    if (payload === 'desc') {
+      aiCopyText((p.description || '') + ((p.hashtags && p.hashtags.length) ? '\n\n' + p.hashtags.join(' ') : ''), '설명란을 복사했습니다');
+      return;
+    }
+    if (payload === 'titles') {
+      var t = [];
+      t.push('썸네일: ' + (p.thumbMain || '') + (p.thumbSub ? ' / ' + p.thumbSub : ''));
+      t.push('제목: ' + (p.title || ''));
+      if (p.titleEn) t.push('영어: ' + p.titleEn);
+      if (p.titleJa) t.push('일본어: ' + p.titleJa);
+      aiCopyText(t.join('\n'), '썸네일·제목을 복사했습니다');
+      return;
+    }
+    if (payload === 'pinned') {
+      aiCopyText((p.pinnedTitle || []).join('\n'), '상단 고정 제목을 복사했습니다');
+    }
+  }
+
+  function bindShortsRoom() {
+    var root = $('#shortsView');
+    if (!root) return;
+    root.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-ss]');
+      if (!btn) return;
+      var act = btn.getAttribute('data-ss');
+      if (act === 'close') { closeShortsRoom(); return; }
+      if (act === 'run') { ssRun(); return; }
+      if (act === 'retry') { ssRun({ retry: true }); return; }
+      if (act === 'stop') {
+        if (ssAbort) { try { ssAbort.abort(); } catch (err) { /* ignore */ } }
+        return;
+      }
+      if (act.indexOf('ch:') === 0) {
+        if (shortsState.running) return;
+        shortsState.channel = ssChannel(act.slice(3)).key;
+        ssSaveSoon();
+        renderShortsRoom();
+        return;
+      }
+      if (act.indexOf('copy:') === 0) { ssCopy(act.slice(5)); return; }
+    });
+    root.addEventListener('input', function (e) {
+      var id = e.target && e.target.id;
+      if (id === 'ssTopic') shortsState.topic = e.target.value;
+      else if (id === 'ssNotes') shortsState.notes = e.target.value;
+      else return;
+      ssSaveSoon();
+    });
+    root.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !shortsState.running) closeShortsRoom();
+    });
+  }
+
+
   /* ── 상태 문구 ───────────────────────────────────────────── */
   function aiRunLabel() {
     if (aiState.running) {
@@ -2958,16 +3495,20 @@
   /* 채널방과 회의실의 화면·컴포저를 서로 섮이지 않게 전환한다 */
   function applyRoomMode() {
     var ai = !!ui.aiOpen;
-    var quota = !ai && isQuotaRoom();
-    var cal = !ai && isCalendarRoom();
-    var yt = !ai && isYoutubeRoom();
-    var channel = quota || cal || yt || ai;
+    var ss = !ai && !!ui.shortsOpen;
+    var quota = !ai && !ss && isQuotaRoom();
+    var cal = !ai && !ss && isCalendarRoom();
+    var yt = !ai && !ss && isYoutubeRoom();
+    var channel = quota || cal || yt || ai || ss;
     document.body.classList.toggle('quota-mode', quota);
     document.body.classList.toggle('calendar-mode', cal);
     document.body.classList.toggle('yt-mode', yt);
-    document.body.classList.toggle('ai-mode', ai);
+    document.body.classList.toggle('ai-mode', ai || ss);
+    document.body.classList.toggle('ss-mode', ss);
     var av = $('#aiMeetingView');
     if (av) av.hidden = !ai;
+    var sv = $('#shortsView');
+    if (sv) sv.hidden = !ss;
     var qv = $('#quotaView');
     if (qv) qv.hidden = !quota;
     var cv = $('#calendarView');
@@ -2983,7 +3524,7 @@
     var sBtn = $('#searchBtn');
     if (sBtn) sBtn.hidden = channel;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', (ai || cal) ? '#0f1115' : (yt ? (ytState.theme === 'dark' ? '#0B1120' : '#F1F5F9') : '#f2f3f5'));
+    if (meta) meta.setAttribute('content', (ai || ss || cal) ? '#0f1115' : (yt ? (ytState.theme === 'dark' ? '#0B1120' : '#F1F5F9') : '#f2f3f5'));
     if (channel) {
       $('#chatView').hidden = true;
       $('#dashboard').hidden = true;
@@ -3027,6 +3568,8 @@
 
   function goRoom(r) {
     var wasAi = !!ui.aiOpen;
+    var wasShorts = !!ui.shortsOpen;
+    if (wasShorts) { ui.shortsOpen = false; shortsState.open = false; }
     if (wasAi) { ui.aiOpen = false; aiState.open = false; }
     if (r.id !== state.activeRoomId) {
       state.activeRoomId = r.id;
@@ -3039,7 +3582,7 @@
       toast('# ' + r.name + ((r.slug === QUOTA_SLUG || r.slug === CAL_SLUG || r.slug === YT_SLUG) ? ' 채널방으로 이동했습니다.' : ' 회의실로 이동했습니다.'));
     } else {
       closeDrawer();
-      if (wasAi) renderAll();
+      if (wasAi || wasShorts) renderAll();
     }
   }
 
@@ -3075,6 +3618,21 @@
         '<small>' + esc(aiBadge) + '</small>';
       aiBtn.addEventListener('click', function () { openAiRoom(); });
       chEl.appendChild(aiBtn);
+      /* 🎬 쇼츠 제작실 — AI 회의실과 같은 '화면 안의 도구'라 DB 방이 필요 없다 */
+      var ssBtn = document.createElement('button');
+      ssBtn.type = 'button';
+      ssBtn.className = 'room-item channel ss' + (ui.shortsOpen ? ' active' : '');
+      var ssBadge = shortsState.running
+        ? '만드는 중'
+        : (shortsState.result
+          ? ssChannel(shortsState.result.channel).flag + ' ' + (shortsState.result.dopamine && shortsState.result.dopamine.score != null
+            ? '도파민 ' + shortsState.result.dopamine.score + '/10'
+            : '세트 있음')
+          : '대본·제목·클립');
+      ssBtn.innerHTML = '<span class="hash">#</span><span class="rname">🎬 쇼츠 제작실</span>' +
+        '<small>' + esc(ssBadge) + '</small>';
+      ssBtn.addEventListener('click', function () { openShortsRoom(); });
+      chEl.appendChild(ssBtn);
       state.rooms.filter(function (r) { return r.slug === QUOTA_SLUG || r.slug === CAL_SLUG || r.slug === YT_SLUG; }).forEach(function (r) {
         var b = document.createElement('button');
         b.type = 'button';
@@ -3253,6 +3811,7 @@
     renderDrawer();
     applyRoomMode();
     if (ui.aiOpen) { renderAiRoom(); return; }
+    if (ui.shortsOpen) { renderShortsRoom(); return; }
     if (isQuotaRoom()) { renderQuota(); return; }
     if (isCalendarRoom()) {
       if (!calState.started) {
@@ -4023,6 +4582,7 @@
     bindCalendar();
     bindYoutube();
     bindAiRoom();
+    bindShortsRoom();
 
     $('#dashBody').addEventListener('click', function (e) {
       var btn = e.target.closest('[data-act="edit"]');
@@ -4257,6 +4817,7 @@
 
     if (viewParam === 'dashboard') ui.dashboardOpen = true;
     if (viewParam === 'ai') { aiState.open = true; ui.aiOpen = true; }
+    if (viewParam === 'shorts') { shortsState.open = true; ui.shortsOpen = true; }
     pendingSlug = roomParam;
 
     /* 첫 화면은 무조건 📺 유튜브-대시보드 — 단, ?room=·?invite=·?view= 로 분명히 지정한 때는 그대로 따른다.
@@ -4270,6 +4831,7 @@
     ytLoadTheme();
     ytApplyTheme();
     aiLoad();
+    ssLoad();
     bind();
     setConn('connecting');
     renderAll();

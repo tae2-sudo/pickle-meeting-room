@@ -20,6 +20,33 @@
 - 기본 회의실 3개와 **보리(태희님 비서)** 가 시드되어 있어, 처음 열어도 살아 있는 회의실이 보입니다.
 - 서비스워커 캐시를 v5 로 올려 이전 `localStorage` 버전이 캐시로 남지 않게 했습니다.
 
+## 이번 버전(v1.8.7)에서 달라진 점 — 🎬 쇼츠 제작실 탭 · 숏까뜨 아이콘 🎬 통일
+
+- 드로어 `채널방` 목록에 **`# 🎬 쇼츠 제작실`** 이 생겼습니다(AI 팀 회의실과 같은 화면 안의 도구 · DB 시드 필요 없음 · 딥링크 `?view=shorts`).
+  - 채널 선택: `🇰🇷 별별해외이슈` · `🇯🇵 ショッと見て` · `🎬 숏까뜨`
+  - 주제/소재(+참고 링크·메모)를 넣고 **`🚀 AI 팀장 제작 시작`** 을 누르면 한 세트가 나옵니다.
+  - 결과 카드: 썸네일 문구(메인·보조) → 제목(한국어/영어/일본어) → 상단 고정 제목 2줄 → 내레이션 대본(글자수·예상 초·목표 범위) →
+    고정 댓글 → 설명란·해시태그 → 팩트·리스크 → **`🔥 도파민 N/10 PASS|반려`**(검수 사유·고칠 것, 반려면 `🔁 다시 쓰기`) →
+    **유튜브 클립 후보**(검색어 3개 언어 링크 + YouTube Data API 실검색 결과 · `▶ 원본`/`🔗 링크`/`⬇ cnvmp3`) →
+    **`📁 구글 드라이브 업로드함 열기`** + `📋 “드라이브에 올렸어” 복사`.
+  - **`📋 수지에게 전달용 전체 복사`** 한 번으로 대본·제목·썸네일·고정 댓글·클립 후보·받는 순서까지 깔끔한 텍스트로 복사됩니다.
+- **노션 최신 지침서 실시간 연동**: Edge Function 이 `NOTION_API_KEY`(기존 업로드 캘린더와 같은 시크릿)로
+  `02 - 채널 규칙 요약 (마스터 지침서)` · `리센느(숏까뜨) 쇼츠 제작 지침서` 블록을 직접 읽어(10분 캐시) 채널별 규칙 절만 골라 프롬프트에 넣습니다.
+  응답의 `notion.pages[]` 에 지침서 제목·마지막 수정 시각이 실려 화면 배지에 그대로 표시됩니다.
+- **도파민 검수는 별도 무료 AI**: 글쓰기 Gemini→Groq→Upstage→Cohere→OpenRouter 폴백, 검수는 글쓴 곳과 다른 제공자 우선.
+  7/10 미만은 `반려`로 표시하고 반려 사유·수정안을 함께 보여 줍니다.
+- **숏까뜨 아이콘 `🎬` 통일** — 업로드 캘린더·유튜브 대시보드 필터/카드까지 `🎬 숏까뜨`로 맞췄습니다(Edge Function 두 곳의 채널 flag 포함).
+- 계약: `POST /functions/v1/run-ai-meeting`
+  ```json
+  { "action": "shorts_studio", "channel": "kr" | "jp" | "sk", "topic": "...", "notes": "...", "refresh": false }
+  ```
+  → `{ ok, channel, channelLabel, package{ thumbMain, thumbSub, title, titleEn, titleJa, pinnedTitle[], hook, script, subs[], pinnedComment, description, hashtags[], clipKeywords{}, facts[], dopamine{}, risk },
+       script{ charCount, estSeconds, lengthOk, range }, dopamine{ score, verdict, needsRewrite, reasons[], fixes[], reviewer, selfScore },
+       notion{ ok, cached, fetchedAt, pages[], digestChars, error }, clips{ keywords, primary, searchLinks[], videos[], videoError, converter, driveFolder },
+       provider, providerLabel, model, elapsedMs, attempts[] }`
+  `GET` 은 `shortsStudio` 절에 채널 목록·시크릿 설정 여부·폴백 순서를 돌려줍니다.
+- 자산 버전 `1.8.7`, 서비스워커 캐시 `v39`.
+
 ## 이번 버전(v1.8.6)에서 달라진 점 — 📺 유튜브 대시보드 `🤖 AI 채널 분석` · `🏛️ AI 회의실로 넘기기`
 
 - 대시보드 상단(전체 채널)과 **채널 카드마다** 두 버튼이 생겼습니다.

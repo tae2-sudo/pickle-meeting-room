@@ -90,7 +90,7 @@ const HTTP_TIMEOUT = 20_000;
 const CHANNEL_META: Dict = {
   kr: { key: "kr", label: "별별해외이슈", flag: "🇰🇷", short: "KR" },
   jp: { key: "jp", label: "쇼츠 좀 봐", flag: "🇯🇵", short: "JP", alias: "ショッと見て" },
-  sk: { key: "sk", label: "숏까뜨", flag: "⭐", short: "SK" },
+  sk: { key: "sk", label: "숏까뜨", flag: "🎬", short: "SK" },
   etc: { key: "etc", label: "기타", flag: "🗓", short: "ETC" },
 };
 

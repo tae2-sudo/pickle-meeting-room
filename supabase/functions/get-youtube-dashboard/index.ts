@@ -115,7 +115,7 @@ const CHANNELS: Dict[] = [
     // 한국 연예·핫이슈 쇼츠 채널 — 전용 토큰(YT_REFRESH_TOKEN_SK)이 생기면 분석까지 채워진다
     key: "sk",
     label: "숏까뜨",
-    flag: "⭐",
+    flag: "🎬",
     channelId: "UCfxVHXwRxYGGInnytvCb2FA",
     env: "YT_REFRESH_TOKEN_SK",
     // 숏까뜨 토큰은 별도 데스크톱 OAuth 클라이언트(google-oauth-desktop)로 발급돼
