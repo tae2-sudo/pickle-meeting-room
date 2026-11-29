@@ -2488,6 +2488,14 @@
     if (field === 'notes') shortsState.notes = text;
     else shortsState.topic = text;
   }
+  function ssVoiceCommit() {
+    var field = ssVoice.field;
+    var el = document.getElementById(ssVoiceInputId(field));
+    if (!el) return;
+    el.value = ssVoice.base.slice(0, ssVoiceLimit(field));
+    if (field === 'notes') shortsState.notes = el.value;
+    else shortsState.topic = el.value;
+  }
   function ssVoiceFail(code) {
     var msg;
     if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -2541,12 +2549,7 @@
       if (ssVoice.rec !== rec) return;
       ssVoice.rec = null;
       ssVoice.listening = false;
-      var el = document.getElementById(ssVoiceInputId(ssVoice.field));
-      if (el) {
-        el.value = ssVoice.base.slice(0, ssVoiceLimit(ssVoice.field));
-        if (ssVoice.field === 'notes') shortsState.notes = el.value;
-        else shortsState.topic = el.value;
-      }
+      ssVoiceCommit();
       ssVoiceSetUI();
       ssSaveSoon();
     };
@@ -2562,13 +2565,16 @@
     ssVoiceSetUI();
     toast('듣는 중… 다 말한 뒤 🎤 를 다시 누르면 멈춥니다.');
   }
-  function ssVoiceStop() {
+  function ssVoiceStop(quiet) {
     var rec = ssVoice.rec;
     ssVoice.rec = null;
     ssVoice.listening = false;
+    /* 정지할 때는 아직 확정되지 않은 중간 결과를 버리고 확정된 글만 남긴다 */
+    ssVoiceCommit();
     if (rec) { try { rec.stop(); } catch (e) { /* ignore */ } }
     ssVoiceSetUI();
     ssSaveSoon();
+    if (!quiet) toast('음성 입력을 멈췄습니다. 이어서 입력하려면 🎤 를 다시 누르세요.');
   }
   function ssVoiceToggle(field) {
     if (shortsState.running) { toast('제작 중에는 음성 입력을 쓸 수 없습니다.'); return; }
@@ -2578,7 +2584,7 @@
     }
     if (ssVoice.listening) {
       if (ssVoice.field === field) { ssVoiceStop(); return; }
-      ssVoiceStop();
+      ssVoiceStop(true);
       /* 앞 인식기를 닫은 뒤 다음 칸을 연다(마이크는 한 번에 하나만) */
       setTimeout(function () { ssVoiceStart(field); }, 260);
       return;
@@ -2784,13 +2790,13 @@
     out.push('<section class="ai-card ss-form">' +
       '<label class="ai-field"><span>주제 / 소재</span>' +
       '<span class="ss-input-row">' +
-      '<textarea id="ssTopic" rows="3" maxlength="500" placeholder="예: 일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유 (기사 제목·URL 만 붙여넣어도 됩니다)" ' +
+      '<textarea id="ssTopic" rows="3" maxlength="500" aria-label="주제 / 소재" placeholder="예: 일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유 (기사 제목·URL 만 붙여넣어도 됩니다)" ' +
       (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.topic) + '</textarea>' +
       ssMicBtn('topic', '주제 음성 입력', shortsState.running) + '</span>' +
       ssMicHint('topic') + '</label>' +
       '<label class="ai-field"><span>참고 링크 · 메모 <small>(선택)</small></span>' +
       '<span class="ss-input-row">' +
-      '<textarea id="ssNotes" rows="2" maxlength="2000" placeholder="원문 링크, 확인된 수치, 꼭 넣을 문구, 금지 사항" ' +
+      '<textarea id="ssNotes" rows="2" maxlength="2000" aria-label="참고 링크 · 메모 (선택)" placeholder="원문 링크, 확인된 수치, 꼭 넣을 문구, 금지 사항" ' +
       (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.notes) + '</textarea>' +
       ssMicBtn('notes', '참고 메모 음성 입력', shortsState.running) + '</span>' +
       ssMicHint('notes') + '</label>' +
@@ -2830,7 +2836,7 @@
   function closeShortsRoom() {
     shortsState.open = false;
     ui.shortsOpen = false;
-    if (ssVoice.listening) ssVoiceStop();
+    if (ssVoice.listening) ssVoiceStop(true);
     renderAll();
   }
 
@@ -2865,7 +2871,7 @@
     shortsState.running = true;
     shortsState.error = null;
     shortsState.startedAt = Date.now();
-    if (ssVoice.listening) ssVoiceStop();
+    if (ssVoice.listening) ssVoiceStop(true);
     renderShortsRoom();
 
     ssAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
