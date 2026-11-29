@@ -1917,7 +1917,7 @@
         days: ok ? (an.days || []).slice(-7).map(function (d) { return { date: d.date, views: ytAiNum(d.views) || 0 }; }) : [],
         videos: (c.videos || []).slice(0, 20).map(function (v) {
           return {
-            title: v.title, publishedAt: v.publishedAt || null,
+            title: ytCleanTitle(v.title), publishedAt: v.publishedAt || null,
             views: ytAiNum(v.views), likes: ytAiNum(v.likes), comments: ytAiNum(v.comments),
             durationSeconds: ytAiNum(v.durationSeconds), isShort: !!v.isShort,
             hot: !!v.hot, vsAvg: ytAiNum(v.vsAvg), privacy: v.privacy || 'public'
@@ -2133,7 +2133,7 @@
       out.push('- 구독자 ' + ytNum(c.subscribers) + ' · 최근 7일 조회 ' + ytNum(c.views7d) +
         ' (직전 7일 ' + ytNum(c.prevViews7d) + ' ' + pctTxt(c.changePct) + ')' +
         (c.minutesWatched7d == null ? '' : ' · 7일 시청 ' + ytNum(Math.round(c.minutesWatched7d / 60 * 10) / 10) + '시간') +
-        ' · 영상 ' + ytNum(c.videos) + '개 · 영상당 평균 ' + ytNum(c.avgViews) + '회 · 급상승 ' + ytNum(c.hotCount) + '편 · 미응답 댓글 ' + ytNum(c.unanswered) + '건');
+        ' · 영상 ' + ytNum(c.videoCount) + '개 · 영상당 평균 ' + ytNum(c.avgViews) + '회 · 급상승 ' + ytNum(c.hotCount) + '편 · 미응답 댓글 ' + ytNum(c.unanswered) + '건');
       if (c.days && c.days.length) {
         out.push('- 7일 일별 조회: ' + c.days.map(function (x) { return ytMMDD(x.date) + ' ' + ytNum(x.views); }).join(' → '));
       }
