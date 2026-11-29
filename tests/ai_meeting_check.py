@@ -98,8 +98,11 @@ def main():
     check('모든 팀장의 Secret 설정', not missing, ', '.join(missing))
 
     modes = data.get('modes') or {}
-    check('모드 fast=2 / full=5 라운드',
-          (modes.get('fast') or {}).get('totalRounds') == 2 and (modes.get('full') or {}).get('totalRounds') == 5,
+    fast_titles = (modes.get('fast') or {}).get('titles') or []
+    check('모드 fast=3 / full=5 라운드 · R2 반박·보완 토론 포함',
+          (modes.get('fast') or {}).get('totalRounds') == 3 and (modes.get('full') or {}).get('totalRounds') == 5
+          and len(fast_titles) > 1 and '반박' in fast_titles[1]
+          and '반박' in ((modes.get('full') or {}).get('titles') or ['', ''])[1],
           modes)
 
     # 3) 🎬 쇼츠 제작실 계약 (GET 만 · 한도 0)
