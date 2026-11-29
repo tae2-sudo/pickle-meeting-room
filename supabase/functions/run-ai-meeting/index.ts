@@ -756,6 +756,8 @@ const METRIC_LABELS: [RegExp, string][] = [
   [/\bviews7d\b/g, "최근 7일 조회수"],
   [/\bprevViews7d\b/g, "직전 7일 조회수"],
   [/\bminutesWatched7d\b/g, "7일 시청시간"],
+  [/\bhoursWatched7d\b/g, "7일 시청시간"],
+  [/\bchannelsCount\b/g, "채널 수"],
   [/\bchangePct\b/g, "7일 증감률"],
   [/\bvideoCount\b/g, "영상 수"],
   [/\bavgViews\b/g, "평균 조회수"],
