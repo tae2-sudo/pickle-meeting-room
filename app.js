@@ -1303,7 +1303,7 @@
         (key === today ? ' today' : '') + (key === calState.selected ? ' sel' : '');
       var label = (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
       var chips = '';
-      ['kr', 'jp', 'sk', 'etc'].forEach(function (ch) {
+      ['kr', 'jp', 'sk', 'rs', 'etc'].forEach(function (ch) {
         if (calState.filter !== 'all' && calState.filter !== ch) return;
         var part = list.filter(function (it) { return it.channel === ch; });
         if (!part.length) return;
@@ -2692,6 +2692,8 @@
     }
     if (shortsState.ideasBusy && !ideas.length) {
       out.push('<p class="ss-note">주제를 뽑는 중… 보통 3~6초</p>');
+    } else if (!ideas.length && !shortsState.ideasError) {
+      out.push('<p class="ss-note">추천 주제를 아직 못 뽑았습니다 — <b>🔄 다른 주제 뽑기</b>를 눌러 주세요.</p>');
     }
     if (ideas.length) {
       out.push('<div class="ss-idea-list">' + ideas.map(function (it, i) {
@@ -2980,6 +2982,11 @@
     if (!box) return;
     keepScroll(box, function () { box.innerHTML = shortsBodyHtml(); });
     ssVoiceSetUI();
+    /* 첫 진입(딥링크 ?view=shorts 포함)이면 추천 주제를 한 번 뽑아 둔다 */
+    if (shortsState.open && !shortsState._ideasTried && !shortsState.ideasBusy && !shortsState.ideas.length) {
+      shortsState._ideasTried = true;
+      setTimeout(function () { if (shortsState.open) ssLoadIdeas(false); }, 200);
+    }
   }
 
   /* ── 열기/닫기 ─────────────────────────────────────────────── */

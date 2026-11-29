@@ -472,7 +472,8 @@ async function buildPayload(key: string, opts: { force: boolean }): Promise<Dict
       if (cols.note < 0) noteText = noteOf(statusCell.text);
 
       // 제목 칸이 없거나 비어 있으면 채널 칸에서 편 코드 뒤에 붙은 제목을 쓴다
-      let title = titleText || ch.rest || "";
+      // 노션에 마크다운 링크([제목](url))로 적힌 경우 화면에는 제목만 남긴다
+      let title = (titleText || ch.rest || "").replace(/\[([^\]]+)\]\(<?[^)]*>?\)/g, "$1").trim();
 
       items.push(baseItem({
         date: date || "",

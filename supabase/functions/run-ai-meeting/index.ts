@@ -2008,8 +2008,52 @@ function ssSelectedClipOut(src: Dict, captions: Dict): Dict {
   };
 }
 
+/** Innertube(player) 응답에서 자막 트랙을 읽는다 — 시청 페이지가 429 일 때의 대체 경로 */
+async function ssInnertubeCaptions(videoId: string, langs: string[]): Promise<Dict | null> {
+  try {
+    const res = await fetch("https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
+        "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8,ja;q=0.7",
+      },
+      body: JSON.stringify({
+        videoId,
+        context: { client: { clientName: "ANDROID", clientVersion: "19.09.37", androidSdkVersion: 30, hl: "ko", gl: "KR" } },
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    const tracks: Dict[] = arr(body?.captions?.playerCaptionsTracklistRenderer?.captionTracks);
+    if (!tracks.length) return null;
+    for (const want of langs) {
+      const tr = tracks.find((t: Dict) => String(t?.languageCode || "").toLowerCase().startsWith(want));
+      if (!tr) continue;
+      const base = String(tr.baseUrl || "").replace(/\\u0026/g, "&");
+      if (!base) continue;
+      const xmlRes = await fetch(base, { signal: AbortSignal.timeout(12_000) });
+      const xml = await xmlRes.text();
+      const text = [...xml.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)]
+        .map((x) => x[1]
+          .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+          .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .join(" ").trim();
+      if (text) return { ok: true, lang: want, text: text.slice(0, 6_000), error: null };
+    }
+    return null;
+  } catch (_e) {
+    return null;
+  }
+}
+
 /** 유튜브 시청 페이지의 자막 트랙을 한 번 시도한다(막히면 실패로 두고 제목·설명으로 진행) */
 async function ssYtCaptions(videoId: string, langs: string[]): Promise<Dict> {
+  const viaApi = await ssInnertubeCaptions(videoId, langs);
+  if (viaApi && viaApi.ok) return viaApi;
   try {
     const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=ko`, {
       headers: {
@@ -2083,7 +2127,7 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
     ];
     if (src.tags && src.tags.length) lines.push("", "## 태그", src.tags.join(", "));
     if (captions.ok && captions.text) lines.push("", `## 자막 발췌(${captions.lang} · 앞부분)`, String(captions.text).slice(0, 5_000));
-    else lines.push("", "## 자막", "(이 영상의 자막을 읽지 못했다 — 대사 인용 금지, 제목·설명의 사실만 쓴다)");
+    else lines.push("", "## 자막", "(이 영상의 자막을 읽지 못했다 — 대사 인용·(자막) 표기 금지. 제목·설명에 적힌 사실과 장면 묘사로만 쓴다)");
     sourceBlock = lines.join("\n");
   }
 
