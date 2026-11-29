@@ -34,6 +34,27 @@
     });
   }
   function escapeRegExp(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  /* 국기 이모지(🇰🇷·🇯🇵)는 윈도우 PC 에서 국기가 아니라 KR/JP 글자로 보인다.
+     화면에 그릴 때는 이미지로 바꾸고(flagHTML), 글자·프롬프트로 넘길 때는 이모지로 되돌린다(flagText). */
+  var FLAG_IMGS = {
+    '\uD83C\uDDF0\uD83C\uDDF7': '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">',
+    '\uD83C\uDDEF\uD83C\uDDF5': '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">'
+  };
+  function flagHTML(v) {
+    var s = String(v == null ? '' : v);
+    var t = s.trim();
+    if (FLAG_IMGS[t]) return FLAG_IMGS[t];
+    if (t === '\u2B50') return '\uD83C\uDFAC';   /* ⭐ → 🎬 */
+    return s;
+  }
+  function flagText(v) {
+    var s = String(v == null ? '' : v);
+    if (s.indexOf('<img') === -1) return s;
+    if (/kr\.png/.test(s)) return '\uD83C\uDDF0\uD83C\uDDF7';
+    if (/jp\.png/.test(s)) return '\uD83C\uDDEF\uD83C\uDDF5';
+    return '';
+  }
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -1086,9 +1107,9 @@
   var CAL_DOW = ['일', '월', '화', '수', '목', '금', '토'];
   /* 화면에 보이는 이름은 한글 — 일본어 채널 ショッと見て(쇼츠+ちょっと見て)는 '쇼츠 좀 봐' 로 옮긴다 */
   var CAL_CH = {
-    kr: { flag: '🇰🇷', name: '별별해외이슈' },
-    jp: { flag: '🇯🇵', name: '쇼츠 좀 봐', orig: 'ショッと見て' },
-    sk: { flag: '⭐', name: '숏까뜨' },
+    kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
+    jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '쇼츠 좀 봐', orig: 'ショッと見て' },
+    sk: { flag: '🎬', name: '숏까뜨' },
     etc: { flag: '🗓', name: '기타' }
   };
   var CAL_STATUS = {
@@ -1277,7 +1298,7 @@
         var meta = CAL_CH[ch] || CAL_CH.etc;
         // 기타(스레드 등)는 공개/전체 비율이 의미가 없어 건수만 보여 준다
         var count = ch === 'etc' ? String(part.length) : ('<b>' + done + '</b>/' + part.length);
-        chips += '<span class="c-chip" data-ch="' + ch + '" data-s="' + st + '"><span class="cf" aria-hidden="true">' + meta.flag + '</span>' +
+        chips += '<span class="c-chip" data-ch="' + ch + '" data-s="' + st + '"><span class="cf" aria-hidden="true">' + flagHTML(meta.flag) + '</span>' +
           count + '<i class="c-dot" data-s="' + st + '"></i></span>';
         label += ', ' + meta.name + ' ' + part.length + '건 중 ' + done + '건 공개';
       });
@@ -1331,7 +1352,7 @@
           '<div class="c-time">' + esc(it.time || '—') + '</div>' +
           '<article class="c-card" data-s="' + esc(it.status) + '">' +
             '<div class="c-card-top">' +
-              '<span class="c-badge ch" data-ch="' + esc(it.channel) + '">' + ch.flag + ' ' + esc(ch.name) + '</span>' +
+              '<span class="c-badge ch" data-ch="' + esc(it.channel) + '">' + flagHTML(ch.flag) + ' ' + esc(ch.name) + '</span>' +
               (it.episode ? '<span class="c-badge code">' + esc(it.episode) + '</span>' : '') +
               '<span class="c-badge st" data-s="' + esc(it.status) + '">' + st.icon + ' ' + esc(st.label) + '</span>' +
             '</div>' +
@@ -1410,9 +1431,9 @@
   var YT_CH_LABEL = { kr: '별별해외이슈', jp: '쇼츠 좀 봐', sk: '숏까뜨' };
   var YT_CH_ORIG = { jp: 'ショッと見て' };
   var YT_FALLBACK = {
-    kr: { flag: '🇰🇷', name: '별별해외이슈' },
-    jp: { flag: '🇯🇵', name: '쇼츠 좀 봐' },
-    sk: { flag: '⭐', name: '숏까뜨' }
+    kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
+    jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '쇼츠 좀 봐' },
+    sk: { flag: '🎬', name: '숏까뜨' }
   };
   var ytState = {
     data: null, fetchedAt: 0, lastAttempt: 0, error: null,
@@ -1611,7 +1632,7 @@
     return '<div class="y-cardwrap">' +
       '<a class="y-card" data-ch="' + esc(ch.key || '') + '" href="' + esc(ch.url || '#') + '" target="_blank" rel="noopener noreferrer">' +
         '<div class="y-card-top"><span class="y-badge" title="' + esc(YT_CH_ORIG[ch.key] || ytName(ch)) + '">' +
-          '<span class="y-flag">' + (ch.flag || meta.flag) + '</span>' + esc(ytName(ch)) + '</span></div>' +
+          '<span class="y-flag">' + flagHTML(ch.flag || meta.flag) + '</span>' + esc(ytName(ch)) + '</span></div>' +
         body +
         (ch.publicOnly ? '<p class="y-hint">최근 7일 분석은 이 채널의 유튜브 승인이 끝나면 채워집니다.</p>' : '') +
         (chips ? '<div class="y-card-badges">' + chips + '</div>' : '') +
@@ -1646,7 +1667,7 @@
     var meta = ytMetaOf(ch.key);
     var key = esc(ch.key || '');
     var isShort = !!v.isShort;
-    var tags = '<span class="y-pill" data-ch="' + key + '">' + (ch.flag || meta.flag) + ' ' + esc(ytName(ch)) + '</span>';
+    var tags = '<span class="y-pill" data-ch="' + key + '">' + flagHTML(ch.flag || meta.flag) + ' ' + esc(ytName(ch)) + '</span>';
     if (v.hot) tags += '<span class="y-pill hot">🔥 급상승' + (v.vsAvg ? ' ' + v.vsAvg + '배' : '') + '</span>';
     if (v.privacy && v.privacy !== 'public') {
       var pcls = v.privacy === 'scheduled' ? 'scheduled' : v.privacy;
@@ -1724,7 +1745,7 @@
       '<span class="y-ctext">' + esc(c.text || '') + '</span>' +
       (c.videoTitle ? '<span class="y-cvid">🎬 ' + esc(ytCleanTitle(c.videoTitle)) + '</span>' : '') +
       '<span class="y-cfoot">' +
-        '<span class="y-pill" data-ch="' + esc(ch.key || '') + '">' + (ch.flag || meta.flag) + ' ' + esc(ytName(ch)) + '</span>' +
+        '<span class="y-pill" data-ch="' + esc(ch.key || '') + '">' + flagHTML(ch.flag || meta.flag) + ' ' + esc(ytName(ch)) + '</span>' +
         '<span class="y-cfoot-r">' +
           (c.likes ? '<span class="y-clike">👍 ' + ytNum(c.likes) + '</span>' : '') +
           '<span class="y-reply">답글 달기 ↗</span>' +
@@ -1878,7 +1899,7 @@
   }
   function ytAiFlag(scope) {
     var ch = ytChannelByKey(scope);
-    return (ch && ch.flag) || (scope === 'all' ? '📺' : '');
+    return flagText((ch && ch.flag) || (scope === 'all' ? '📺' : ''));
   }
   function ytAiPct(cur, prev) {
     if (cur == null || prev == null || !prev || prev < 100) return null;
@@ -1903,7 +1924,7 @@
       return {
         key: c.key,
         name: ytName(c),
-        flag: c.flag || '',
+        flag: flagText(c.flag || ''),
         subscribers: ytAiNum(st.subscribers),
         views: ytAiNum(st.views),
         videoCount: ytAiNum(st.videos),
@@ -2129,7 +2150,7 @@
       ' · 미응답 댓글 ' + ytNum(d.unanswered) + '건 · 급상승 ' + ytNum(d.hot) + '편');
     d.channels.forEach(function (c) {
       out.push('');
-      out.push('### ' + (c.flag ? c.flag + ' ' : '') + c.name);
+      out.push('### ' + (c.flag ? flagText(c.flag) + ' ' : '') + c.name);
       out.push('- 구독자 ' + ytNum(c.subscribers) + ' · 최근 7일 조회 ' + ytNum(c.views7d) +
         ' (직전 7일 ' + ytNum(c.prevViews7d) + ' ' + pctTxt(c.changePct) + ')' +
         (c.minutesWatched7d == null ? '' : ' · 7일 시청 ' + ytNum(Math.round(c.minutesWatched7d / 60 * 10) / 10) + '시간') +
@@ -3139,7 +3160,7 @@
         var chMeta = CAL_CH[it.channel] || CAL_CH.etc;
         var stMeta = CAL_STATUS[it.status] || CAL_STATUS.unknown;
         row.innerHTML = '<span class="dot" data-state="' + (CAL_DRAWER_STATE[it.status] || 'unknown') + '"></span>' +
-          '<span class="da-name">' + esc(it.time) + ' ' + chMeta.flag + ' ' + esc(it.episode || it.title) + '</span>' +
+          '<span class="da-name">' + esc(it.time) + ' ' + flagHTML(chMeta.flag) + ' ' + esc(it.episode || it.title) + '</span>' +
           '<span class="da-pct">' + esc(stMeta.short) + '</span>';
         listEl.appendChild(row);
       });
@@ -3161,7 +3182,7 @@
         row.className = 'da-row';
         var meta = ytMetaOf(r.ch.key);
         row.innerHTML = '<span class="dot" data-state="risk"></span>' +
-          '<span class="da-name">' + (r.ch.flag || meta.flag) + ' ' + esc(r.cm.author || '익명') + ' — ' + esc(String(r.cm.text || '').slice(0, 34)) + '</span>' +
+          '<span class="da-name">' + flagHTML(r.ch.flag || meta.flag) + ' ' + esc(r.cm.author || '익명') + ' — ' + esc(String(r.cm.text || '').slice(0, 34)) + '</span>' +
           '<span class="da-pct">' + esc(relTime(ytParse(r.cm.publishedAt))) + '</span>';
         listEl.appendChild(row);
       });
