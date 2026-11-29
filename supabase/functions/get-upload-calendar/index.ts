@@ -560,7 +560,7 @@ function baseItem(x: Dict, idx: number): Item {
 
 function buildSummary(items: Item[]): Dict {
   const blank = () => ({ total: 0, done: 0, scheduled: 0, warn: 0, missing: 0, unknown: 0 });
-  const byChannel: Dict = { kr: blank(), jp: blank(), etc: blank() };
+  const byChannel: Dict = Object.fromEntries(Object.keys(CHANNEL_META).map((k) => [k, blank()]));
   const byDate: Dict = {};
   const byMonth: Dict = {};
 
@@ -578,7 +578,7 @@ function buildSummary(items: Item[]): Dict {
         warn: 0,
         missing: 0,
         unknown: 0,
-        channels: { kr: blank(), jp: blank(), etc: blank() },
+        channels: Object.fromEntries(Object.keys(CHANNEL_META).map((k) => [k, blank()])),
       };
     }
     const day = byDate[it.date];
