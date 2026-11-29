@@ -2242,12 +2242,12 @@
   var AI_STORE_V1 = 'pickle-meeting-room.ai-meeting.v1';   // 기본 모드가 바뀐 뒤로는 주제·메모만 이어받는다
   var AI_MODES = {
     fast: {
-      label: '⚡ 고속 2라운드', hint: '추천 · 1~2분', total: 2,
-      titles: ['개별 제안', '교차 비평 + 최종 확정']
+      label: '⚡ 고속 3라운드', hint: '추천 · 2~3분', total: 3,
+      titles: ['개별 제안', '반박·보완 토론', '최종 확정']
     },
     full: {
       label: '🔥 풀 5라운드', hint: '신규 기획', total: 5,
-      titles: ['개별 제안', '상호 비평', '대본 3안', '팩트·발음 대조', '최종 확정']
+      titles: ['개별 제안', '반박·보완 토론', '대본 3안', '팩트·발음 대조', '최종 확정']
     }
   };
   /* 서버(GET /run-ai-meeting) 명단과 같은 순서·id — 응답 전 화면 표시용 */
@@ -3903,6 +3903,7 @@
       '<div class="ai-final-actions">' +
       '<button type="button" class="ai-btn primary" data-ai="copy-final">📋 마지에게 보낼 최종안 복사</button>' +
       '<button type="button" class="ai-btn ghost" data-ai="copy-all">회의 전문 복사</button>' +
+      (aiState.running ? '' : '<button type="button" class="ai-btn handoff" data-ai="to-shorts" title="이 주제로 쇼츠 제작실에서 실제 클립 후보를 바로 찾습니다">🎬 쇼츠 제작실로 넘기기</button>') +
       '</div></div>' +
       secHtml + '</section>';
   }
@@ -3952,7 +3953,7 @@
       (running
         ? '<button type="button" class="ai-btn danger" data-ai="stop">■ 회의 중지</button>'
         : '<button type="button" class="ai-btn primary" data-ai="start">▶ 회의 시작</button>') +
-      '<span class="ai-time-hint">' + (aiState.mode === 'fast' ? '라운드당 최대 20초 · 대략 1~2분' : '라운드당 최대 20초 · 대략 3~5분') + '</span>' +
+      '<span class="ai-time-hint">' + (aiState.mode === 'fast' ? '라운드당 최대 20초 · 대략 2~3분' : '라운드당 최대 20초 · 대략 4~6분') + '</span>' +
       '</div></section>');
 
     /* 오류 */
@@ -3967,8 +3968,8 @@
       out.push('<div class="ai-empty">' +
         '<p>아직 회의가 없습니다. 주제를 넣고 <b>회의 시작</b>을 누르면 5팀장이 라운드마다 동시에 답합니다.</p>' +
         '<ul>' +
-        '<li><b>⚡ 고속 2라운드</b> — R1 개별 제안 → R2 교차 비평 + 최종 확정 (빠른 소재 검증·제목·대본)</li>' +
-        '<li><b>🔥 풀 5라운드</b> — R1 제안 → R2 비평 → R3 대본 3안 → R4 팩트·발음 대조 → R5 최종 확정 (신규 기획)</li>' +
+        '<li><b>⚡ 고속 3라운드</b> — R1 개별 제안 → R2 서로 반박·보완 토론 → R3 최종 확정 (빠른 소재 검증·제목·대본)</li>' +
+        '<li><b>🔥 풀 5라운드</b> — R1 제안 → R2 반박·보완 토론 → R3 대본 3안 → R4 팩트·발음 대조 → R5 최종 확정 (신규 기획)</li>' +
         '</ul></div>');
     }
 
@@ -4024,6 +4025,10 @@
         aiCopyText(aiTranscriptMarkdown(), '회의 전문을 복사했습니다.');
         return;
       }
+      if (act === 'to-shorts') {
+        pnHandoff('shorts');
+        return;
+      }
     });
     root.addEventListener('input', function (e) {
       var id = e.target && e.target.id;
@@ -4070,7 +4075,7 @@
     var sBtn = $('#searchBtn');
     if (sBtn) sBtn.hidden = channel;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', (ai || ss || cal) ? '#0f1115' : (yt ? (ytState.theme === 'dark' ? '#0B1120' : '#F1F5F9') : '#f2f3f5'));
+    if (meta) meta.setAttribute('content', '#0b0d12');
     if (channel) {
       $('#chatView').hidden = true;
       $('#dashboard').hidden = true;
@@ -4356,6 +4361,7 @@
     renderTop();
     renderDrawer();
     applyRoomMode();
+    pnSync();
     if (ui.aiOpen) { renderAiRoom(); return; }
     if (ui.shortsOpen) { renderShortsRoom(); return; }
     if (isQuotaRoom()) { renderQuota(); return; }
@@ -5353,6 +5359,140 @@
 
   var installEvent = null;
 
+  /* ──────────────────────────────────────────────────────────────
+     v2.0 UI 셸 — v0 시안 「Pickle AI 참모실 허브」
+     · PC: 왼쪽 사이드바(248px) / 폴드: 72px 아이콘 레일 / 폰: 하단 6탭 + 햄버거(기존 드로어)
+     · 기존 화면 전환 함수(openAiRoom·openShortsRoom·goRoom·setDashboard)를 그대로 호출한다.
+       화면 렌더·API 호출은 한 줄도 바꾸지 않고, 이동 입구만 새로 만든 것.
+     ─────────────────────────────────────────────────────────────── */
+  var PN_NAV = [
+    { id: 'ai', icon: '🏛️', label: 'AI 팀 회의실', short: 'AI 회의실' },
+    { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
+    { id: 'yt', icon: '📺', label: '유튜브 대시보드', short: '대시보드' },
+    { id: 'cal', icon: '📅', label: '업로드 캘린더', short: '캘린더' },
+    { id: 'chat', icon: '💬', label: '비서 통합 회의실', short: '비서실' },
+    { id: 'usage', icon: '📊', label: 'AI-API-사용량', short: '사용량' }
+  ];
+
+  function pnRoomBySlug(slug) {
+    return state.rooms.filter(function (r) { return r.slug === slug; })[0] || null;
+  }
+
+  /* 지금 보고 있는 화면 → 셸의 활성 탭 */
+  function pnActiveId() {
+    if (ui.aiOpen) return 'ai';
+    if (ui.shortsOpen) return 'shorts';
+    var room = currentRoom();
+    if (!room) return '';
+    if (room.slug === YT_SLUG) return 'yt';
+    if (room.slug === CAL_SLUG) return 'cal';
+    if (room.slug === QUOTA_SLUG) return 'usage';
+    return 'chat';
+  }
+
+  function pnBuild() {
+    var side = $('#pnNav');
+    if (side) {
+      side.innerHTML = PN_NAV.map(function (n) {
+        return '<button type="button" data-pn="' + n.id + '" aria-label="' + n.label + '" title="' + n.label + '">' +
+          '<span class="icon" aria-hidden="true">' + n.icon + '</span>' +
+          '<span class="label">' + n.label + '</span></button>';
+      }).join('');
+    }
+    var bottom = $('#pnBottomNav');
+    if (bottom) {
+      bottom.innerHTML = PN_NAV.map(function (n) {
+        return '<button type="button" data-pn="' + n.id + '" aria-label="' + n.label + '">' +
+          '<span class="icon" aria-hidden="true">' + n.icon + '</span>' +
+          '<span>' + n.short + '</span></button>';
+      }).join('');
+    }
+    var ver = $('#pnVersion');
+    if (ver) ver.textContent = APP_VERSION;
+  }
+
+  function pnSync() {
+    var id = pnActiveId();
+    $$('[data-pn]').forEach(function (b) {
+      var on = b.getAttribute('data-pn') === id;
+      b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+  }
+
+  function pnCloseStudios() {
+    if (ui.aiOpen) { aiState.open = false; ui.aiOpen = false; }
+    if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
+  }
+
+  /* 탭 이동 — 방 자료가 아직 없으면 pendingSlug 로 이어 받는다 */
+  function pnGo(id) {
+    if (id === 'ai') {
+      if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
+      openAiRoom();
+      return;
+    }
+    if (id === 'shorts') {
+      if (ui.aiOpen) { aiState.open = false; ui.aiOpen = false; }
+      openShortsRoom();
+      return;
+    }
+    var slug = id === 'yt' ? YT_SLUG : (id === 'cal' ? CAL_SLUG : (id === 'usage' ? QUOTA_SLUG : null));
+    pnCloseStudios();
+    if (!slug) {
+      /* 비서 통합 회의실 — 채널방이 아닌 첫 회의실 */
+      if (ui.dashboardOpen) ui.dashboardOpen = false;
+      var chatRoom = state.rooms.filter(function (r) {
+        return r.slug !== YT_SLUG && r.slug !== CAL_SLUG && r.slug !== QUOTA_SLUG;
+      })[0];
+      if (chatRoom) { goRoom(chatRoom); setDashboard(false); }
+      else { renderAll(); toast('회의실을 불러오는 중입니다.'); }
+      return;
+    }
+    var r = pnRoomBySlug(slug);
+    if (r) { goRoom(r); }
+    else { pendingSlug = slug; renderAll(); toast('채널방을 여는 중…'); }
+  }
+
+  function bindShell() {
+    pnBuild();
+    [['#pnNav', 'pn'], ['#pnBottomNav', 'pn']].forEach(function (pair) {
+      var el = $(pair[0]);
+      if (!el) return;
+      el.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-pn]');
+        if (!b) return;
+        pnGo(b.getAttribute('data-pn'));
+      });
+    });
+    var rooms = $('#pnRooms');
+    if (rooms) rooms.addEventListener('click', openDrawer);
+    var inv = $('#pnInvite');
+    if (inv) inv.addEventListener('click', function () { openModal('inviteModal'); });
+    var set = $('#pnSettings');
+    if (set) set.addEventListener('click', function () { openModal('settingsModal'); });
+    pnSync();
+  }
+
+  /* 다른 화면으로 열리는 길(드로어·닫기 버튼·유튜브 '회의실로' 등)도 셸 탭과 맞춘다 */
+  function pnHandoff(where) {
+    /* 🎬 AI 회의실 → 쇼츠 제작실: 주제를 그대로 가져가 1단계 클립 후보까지 바로 찾는다 */
+    if (where === 'shorts') {
+      var t = String(aiState.topic || '').trim();
+      if (t) shortsState.topic = t;
+      if (ui.aiOpen) { aiState.open = false; ui.aiOpen = false; }
+      shortsState.selectedVideoId = '';
+      shortsState.candidates = [];
+      shortsState.result = null;
+      shortsState.clipsError = null;
+      shortsState.error = null;
+      ssSave();
+      openShortsRoom();
+      if (t) setTimeout(function () { if (shortsState.open) ssFindClips({ topic: t }); }, 260);
+      return;
+    }
+  }
+
   /* ── boot ────────────────────────────────────────────────── */
   function boot() {
     var params = null;
@@ -5379,6 +5519,7 @@
     aiLoad();
     ssLoad();
     bind();
+    bindShell();
     setConn('connecting');
     renderAll();
     setDashboard(ui.dashboardOpen);

@@ -1,15 +1,15 @@
 {
-  "name": "# 비서-통합-회의실",
-  "short_name": "비서 회의실",
-  "description": "여러 비서(Pickle)의 사용량과 대화를 한 곳에서 관리하는 모바일 회의실",
+  "name": "Pickle AI 참모실",
+  "short_name": "Pickle 참모실",
+  "description": "AI 팀 회의실 · 쇼츠 제작실 · 유튜브 대시보드 · 업로드 캘린더를 한 화면에서",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#f3f4f6",
-  "theme_color": "#f3f4f6",
+  "orientation": "any",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
   "categories": ["productivity", "utilities"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
@@ -17,7 +17,7 @@
     { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "사용량 대시보드", "short_name": "사용량", "url": "./?view=dashboard" },
+    { "name": "쇼츠 제작실", "short_name": "쇼츠", "url": "./?view=shorts" },
     { "name": "AI 팀 회의실", "short_name": "AI 회의", "url": "./?view=ai" }
   ]
 }
