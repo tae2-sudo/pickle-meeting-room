@@ -20,6 +20,29 @@
 - 기본 회의실 3개와 **보리(태희님 비서)** 가 시드되어 있어, 처음 열어도 살아 있는 회의실이 보입니다.
 - 서비스워커 캐시를 v5 로 올려 이전 `localStorage` 버전이 캐시로 남지 않게 했습니다.
 
+## 이번 버전(v1.10.0)에서 달라진 점 — ① 실제 클립 후보 먼저 → ② 고른 영상 내용으로 대본 · 🔥 추천 주제 · 🎤 리센뉴스
+
+- 쇼츠 제작실 순서를 뒤집었습니다.
+  - **`🔍 1단계: 실제 클립 후보 찾기`** — 주제를 유튜브에 실제로 검색해 **후보 6~8개**를 카드로 깝니다. 카드에는 썸네일·원제목·**한국어 한 줄 요약**·채널·조회수·길이·올린 시기와 `▶ 원본`·`✅ 이 영상으로 대본 짜기` 가 붙습니다.
+  - **`✅ 이 영상으로 대본 짜기`** — 고른 영상의 `videos.list(part=snippet,contentDetails,statistics)` 로 제목·설명 전문·태그·조회수를 읽고, 자막(ko/ja/en)은 Innertube→시청 페이지 순으로 시도합니다. 프롬프트에 **"영상에 없는 사건·수치·인물을 절대 지어내지 마라"** 를 못 박아 대본·제목·썸네일·고정 댓글을 그 영상 내용에 맞춥니다.
+  - 대본을 썰어도 **후보 목록은 그대로 남고**, 고른 카드만 `✅ 선택됨`으로 강조됩니다. 다른 후보를 눌러 곧바로 비교 생성할 수 있습니다.
+  - 자막을 못 읽는 환경(유튜브가 데이터센터 IP에 429/LOGIN_REQUIRED)에서는 자막 대사·`(자막)` 표기를 금지하고 제목·설명의 사실만으로 쓰며, 화면에 `📄 제목·설명만으로 씀` 으로 표시합니다.
+- **`🔥 오늘의 추천 주제`** — 채널 성격과 노션 `01 - 이미 올린 쇼츠 목록`(중복 금지)을 함께 읽어 소재 5개(제목형 한 줄 + 검색 키워드 + 왜 터지는지)를 띄웁니다. `🔄 다른 주제 뽑기` 는 방금 보여 준 후보를 빼고 다시 뽑습니다. 주제를 누르면 입력칸에 들어가고 **1단계 클립 찾기까지 자동으로** 이어집니다.
+- **네 번째 채널 `🎤 리센뉴스`(key `rescenews`)** — 리센느·K팝 연예 뉴스 25~45초. 쇼츠 제작실·유튜브 대시보드(`UC9J24L1HvgClSOSLo_oyLIA`)·업로드 캘린더 필터/카드/집계에 모두 연결했습니다(대시보드 분석은 `YT_REFRESH_TOKEN_RS` 가 생기면 채워지고, 그전에는 공개 데이터만).
+- 계약 추가
+  ```json
+  { "action": "clip_search", "channel": "kr|jp|sk|rescenews", "topic": "...", "notes": "..." }
+  → { ok, queries[], candidates[{ videoId, url, watchUrl, title, titleKo, summaryKo, channelTitle, thumbnail, thumbnailHq,
+        viewCount, durationSec, durationText, publishedAt, description, source: "search|direct" }], source, queryProvider, summaryProvider, note, error }
+  { "action": "topic_ideas", "channel": "...", "avoid": ["..."] }
+  → { ok, ideas[{ id, title, keywords, angle }], provider, providerLabel, published{ ok, count, lastEdited, error } }
+  { "action": "shorts_studio", "channel": "...", "topic": "...", "notes": "...", "selectedVideoId": "영상ID" }
+  → 기존 세트 + { selectedClip{ videoId, url, title, channelTitle, viewCount, durationText, publishedAt, thumbnail, captions{ ok, lang, chars, error } }, sourceNote }
+  ```
+  참고 메모에 `youtube.com`/`youtu.be` 링크를 넣으면 그 영상이 후보 맨 위 `📌 직접 입력` 으로 올라옵니다.
+- 점검 스크립트: `python3 tests/ai_meeting_check.py --clips kr` (1단계 후보·추천 주제 실호출) · `--studio kr --video <영상ID>` (선택 영상 기반 세트).
+- 자산 버전 `1.10.0`, 서비스워커 캐시 `v46`.
+
 ## 이번 버전(v1.9.1)에서 달라진 점 — 🎬 쇼츠 제작실 탭 · 숏까뜨 아이콘 🎬 통일
 
 - 드로어 `채널방` 목록에 **`# 🎬 쇼츠 제작실`** 이 생겼습니다(AI 팀 회의실과 같은 화면 안의 도구 · DB 시드 필요 없음 · 딥링크 `?view=shorts`).
