@@ -749,6 +749,34 @@ function analyzeUserPrompt(digest: Dict): string {
   ].join("\n");
 }
 
+/* 모델이 JSON 키 이름을 그대로 쓸 때가 있어, 화면에 보이기 전에 한국어 지표 이름으로 바꾼다 */
+const METRIC_LABELS: [RegExp, string][] = [
+  [/\bcommentsSample\b/g, "댓글"],
+  [/\bvideosSample\b/g, "영상"],
+  [/\bviews7d\b/g, "최근 7일 조회수"],
+  [/\bprevViews7d\b/g, "직전 7일 조회수"],
+  [/\bminutesWatched7d\b/g, "7일 시청시간"],
+  [/\bchangePct\b/g, "7일 증감률"],
+  [/\bvideoCount\b/g, "영상 수"],
+  [/\bavgViews\b/g, "평균 조회수"],
+  [/\bvsAvg\b/g, "평균 대비 배수"],
+  [/\bunanswered\b/g, "미응답 댓글"],
+  [/\bhotCount\b/g, "급상승"],
+  [/\bsubscribers\b/g, "구독자"],
+  [/\bhot\b/g, "급상승"],
+  [/\bdays\b/g, "일별 조회수"],
+  [/\bprivacy\b/g, "공개 상태"],
+];
+function humanizeMetrics(text: string): string {
+  let out = String(text || "");
+  out = out.replace(/\(\s*(?:hot|isShort|privacy)\s*:\s*(?:true|false|\"[a-z]+\")\s*\)/g, "");
+  for (const [re, label] of METRIC_LABELS) out = out.replace(re, label);
+  out = out.replace(/`([^`\n]{1,24})`/g, "$1"); // 코드 표시(백틱)는 벗긴다
+  // '댓글 샘플(댓글)' 처럼 치환 뒤 괄호만 겹친 경우를 정리
+  out = out.replace(/\(\s*(?:댓글|영상|최근 7일 조회수|직전 7일 조회수|7일 시청시간|7일 증감률|영상 수|평균 조회수|평균 대비 배수|미응답 댓글|급상승|구독자|일별 조회수|공개 상태)\s*\)/g, "");
+  return out;
+}
+
 /** 제공자 응답에서 본문 텍스트만 뽑는다(회의실 callLeader 와 같은 규칙) */
 function probeText(provider: string, r: Probe): { text: string; warning?: string } {
   let text = "";
@@ -854,7 +882,7 @@ async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
         provider: analyst.provider,
         providerLabel: analyst.label,
         model: analyst.model,
-        text: clip(text, ANALYZE_MAX_OUTPUT),
+        text: clip(humanizeMetrics(text), ANALYZE_MAX_OUTPUT),
         warning: warning || null,
         elapsedMs: Date.now() - t0,
         attempts,
