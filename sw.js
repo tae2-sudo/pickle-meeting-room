@@ -18,16 +18,17 @@
    v43: 쇼츠 제작실 - 드로어 배지 정리 (v1.9.1)
    v44: 쇼츠 제작실 - 🎤 주제·메모 음성 입력 버튼 (v1.9.2)
    v45: 음성 정지 시 중간 결과 정리 · 입력칸 aria-label (v1.9.3)
-   v46: 쇼츠 제작실 1단계(클립 후보 6~8개) → 2단계(선택 영상 내용 기반 대본) · 추천 주제 5개 · 🎤 리센뉴스 채널 (v1.10.0) */
-const CACHE = 'pickle-meeting-room-v46';
+   v46: 쇼츠 제작실 1단계(클립 후보 6~8개) → 2단계(선택 영상 내용 기반 대본) · 추천 주제 5개 · 🎤 리센뉴스 채널 (v1.10.0)
+   v47: 리센뉴스 필터·캘린더 칩 · 첫 진입 추천 주제 자동 로드 (v1.10.1) */
+const CACHE = 'pickle-meeting-room-v47';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=1.10.0',
-  './config.js?v=1.10.0',
+  './styles.css?v=1.10.1',
+  './config.js?v=1.10.1',
   './vendor/supabase.js',
-  './app.js?v=1.10.0',
-  './manifest.webmanifest?v=1.10.0',
+  './app.js?v=1.10.1',
+  './manifest.webmanifest?v=1.10.1',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png'
