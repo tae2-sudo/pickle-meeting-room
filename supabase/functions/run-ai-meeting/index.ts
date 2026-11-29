@@ -927,6 +927,7 @@ type ShortsChannelSpec = {
   target: string;      // 길이 목표(사람이 읽는 문구)
   minChars: number;
   maxChars: number;
+  lengthNote: string;
   rules: string;
 };
 
@@ -955,6 +956,7 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
     target: "25초 기본(공백 포함 130~150자) · 내용이 탄탄하면 25~45초(최대 200자)",
     minChars: 110,
     maxChars: 215,
+    lengthNote: "25초 기본 · 130~150자가 가장 좋고, 내용이 탄탄하면 45초까지 늘려도 됩니다.",
     rules: [
       "- 구조: 0~4초 충격 투하(인사·배경 설명 없이 가장 자극적인 사실/수치) → 4~11초 갈등·극단적 대비 → 11~19초 팩트·숫자 쐐기(실제 통계·외신 2~3개) → 19~25초 논란 유발 질문 1개. 12~15초에 반전 1회.",
       "- 마지막 2초의 질문은 고정 댓글의 질문과 같은 것이어야 한다.",
@@ -978,6 +980,7 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
     target: "18~30초(일본어 대본 110~240자)",
     minChars: 100,
     maxChars: 260,
+    lengthNote: "일본 채널은 18~30초 초단타입니다. 30초를 넘기면 잘라냅니다.",
     rules: [
       "- 구조: 첫 2초 훅 → 놀라운 사실·대처법 → 해외(한국) 반응·비교 반전 → 짧은 질문 마무리.",
       "- 일본이 소재의 주인공이거나, 일본인이 한국을 보는 각도여야 한다.",
@@ -998,9 +1001,10 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
     sub: "한국어 · 연예·이슈 30~45초",
     lang: "한국어",
     ytLang: "ko",
-    target: "30~45초 권장(최대 50초 엄수 · 대본 165~270자)",
-    minChars: 140,
+    target: "30~45초 권장(최대 50초 엄수 · 내레이션 120~270자 + 실제 클립·자막)",
+    minChars: 100,
     maxChars: 320,
+    lengthNote: "숏까뜨는 내레이션이 짧습니다(도입·마무리만). 본편은 실제 클립과 자막으로 채워 30~45초를 만듭니다.",
     rules: [
       "- 길이: 30~45초 권장, 50초를 넘기지 않는다. 길이는 대본 글자수로 조절한다.",
       "- 구성: 도입 상황 설명 → 본편(실제 육성·자막 중심) → 마무리 정리·짧은 여운. 도입·마무리만 내레이션, 본편은 실제 대사와 자막으로 간다.",
@@ -1365,44 +1369,58 @@ async function ssYoutubeToken(): Promise<string> {
   return body.access_token;
 }
 
+async function ssYtSearch(query: string, lang: string, token: string, shortOnly: boolean): Promise<Dict[]> {
+  const q = new URLSearchParams({
+    part: "snippet",
+    q: query,
+    type: "video",
+    maxResults: "6",
+    order: "relevance",
+    relevanceLanguage: lang,
+  });
+  if (shortOnly) q.set("videoDuration", "short");
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${q.toString()}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(14_000),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
+  return arr(body.items).map((it: Dict) => {
+    const id = String(it?.id?.videoId || "");
+    const sn = it?.snippet || {};
+    return {
+      id,
+      title: ssText(sn?.title, 120),
+      channel: ssText(sn?.channelTitle, 60),
+      publishedAt: String(sn?.publishedAt || ""),
+      thumb: String(sn?.thumbnails?.medium?.url || sn?.thumbnails?.default?.url || ""),
+      url: id ? `https://www.youtube.com/watch?v=${id}` : "",
+    };
+  }).filter((v: Dict) => !!v.id);
+}
+
+/* 채널 언어 대표 검색어 1개를 실제로 검색한다.
+   · 1차: 쇼츠(60초 이하)만 → 결과가 없으면 같은 검색어로 필터 없이 한 번 더(할당량 100 추가)
+   · 10분 캐시 · 시크릿이 없으면 오류만 돌려주고 화면은 검색 링크로 안내한다 */
 async function ssSearchClips(query: string, lang: string): Promise<Dict> {
   const key = `${lang}|${query.toLowerCase()}`;
   const hit = ssSearchCache[key];
   if (hit && Date.now() - hit.at < SS_CLIP_TTL_MS) return hit.data;
   try {
     const token = await ssYoutubeToken();
-    const q = new URLSearchParams({
-      part: "snippet",
-      q: query,
-      type: "video",
-      videoDuration: "short",
-      maxResults: "6",
-      order: "relevance",
-      relevanceLanguage: lang,
-    });
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${q.toString()}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      signal: AbortSignal.timeout(14_000),
-    });
-    const body = await res.json();
-    if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
-    const videos = arr(body.items).map((it: Dict) => {
-      const id = String(it?.id?.videoId || "");
-      const sn = it?.snippet || {};
-      return {
-        id,
-        title: ssText(sn?.title, 120),
-        channel: ssText(sn?.channelTitle, 60),
-        publishedAt: String(sn?.publishedAt || ""),
-        thumb: String(sn?.thumbnails?.medium?.url || sn?.thumbnails?.default?.url || ""),
-        url: id ? `https://www.youtube.com/watch?v=${id}` : "",
-      };
-    }).filter((v: Dict) => !!v.id);
-    const data = { ok: true, query, lang, source: "YouTube Data API", videos, error: null };
+    let videos = await ssYtSearch(query, lang, token, true);
+    let filter = "쇼츠(60초 이하)";
+    let note: string | null = null;
+    if (!videos.length) {
+      videos = await ssYtSearch(query, lang, token, false);
+      filter = "전체 길이";
+      note = "쇼츠로 좁힌 결과가 없어 전체 길이에서 다시 찾았습니다.";
+    }
+    const data = { ok: true, query, lang, source: "YouTube Data API", filter, videos, note, error: null };
     ssSearchCache[key] = { at: Date.now(), data };
     return data;
   } catch (e) {
-    return { ok: false, query, lang, source: null, videos: [], error: scrubKeys((e as Error)?.message || "검색 실패") };
+    return { ok: false, query, lang, source: null, filter: null, videos: [], note: null, error: scrubKeys((e as Error)?.message || "검색 실패") };
   }
 }
 
@@ -1518,6 +1536,7 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
       estSeconds,
       lengthOk,
       range: `${spec.minChars}~${spec.maxChars}자`,
+      note: spec.lengthNote,
     },
     dopamine: {
       score,
@@ -1551,6 +1570,8 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
         ssSearchLink("ja", kw.ja || kw.primary || topic),
       ].filter(Boolean),
       videos: clips.videos || [],
+      videoFilter: clips.filter || null,
+      videoNote: clips.note || null,
       videoError: clips.error || null,
       source: clips.source,
       converter: SS_CNVMP3,

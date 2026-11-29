@@ -2532,6 +2532,7 @@
     out.push('<section class="ss-card">' +
       '<div class="ss-card-head"><h3>🎙️ 내레이션 대본 <small>' + (script.charCount || 0) + '자 · 약 ' + (script.estSeconds || '—') + '초</small></h3>' +
       ssCopyBtn('script', '복사') + '</div>' +
+      (script.note ? '<p class="ss-note">' + esc(script.note) + '</p>' : '') +
       '<pre class="ss-script">' + esc(p.script || '') + '</pre>' +
       ((p.subs && p.subs.length) ? '<div class="ss-subs"><span class="ss-subs-label">화면 자막</span>' +
         p.subs.map(function (s) { return '<span class="ss-sub-chip">' + esc(s) + '</span>'; }).join('') + '</div>' : '') +
@@ -2562,7 +2563,10 @@
     var links = clips.searchLinks || [];
     out.push('<section class="ss-card">' +
       '<div class="ss-card-head"><h3>🎞️ 유튜브 클립 후보</h3>' +
-      '<small>' + (clips.videos && clips.videos.length ? clips.source + ' 실검색' : '검색 링크') + '</small></div>' +
+      '<small>' + (clips.videos && clips.videos.length
+        ? esc(clips.source || 'YouTube') + ' 실검색' + (clips.videoFilter ? ' · ' + esc(clips.videoFilter) : '')
+        : '검색 링크') + '</small></div>' +
+      (clips.videoNote ? '<p class="ss-note">' + esc(clips.videoNote) + '</p>' : '') +
       '<div class="ss-links">' + links.map(function (l) {
         var label = l.lang === 'ko' ? '🇰🇷' : l.lang === 'en' ? '🇺🇸' : '🇯🇵';
         return '<a class="ss-link" href="' + esc(l.url) + '" target="_blank" rel="noopener">' + label + ' ' + esc(l.query) + '</a>';
