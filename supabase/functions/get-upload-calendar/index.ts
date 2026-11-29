@@ -91,6 +91,7 @@ const CHANNEL_META: Dict = {
   kr: { key: "kr", label: "별별해외이슈", flag: "🇰🇷", short: "KR" },
   jp: { key: "jp", label: "쇼츠 좀 봐", flag: "🇯🇵", short: "JP", alias: "ショッと見て" },
   sk: { key: "sk", label: "숏까뜨", flag: "🎬", short: "SK" },
+  rs: { key: "rs", label: "리센뉴스", flag: "🎤", short: "RS" },
   etc: { key: "etc", label: "기타", flag: "🗓", short: "ETC" },
 };
 
@@ -291,19 +292,22 @@ function channelOf(text: string): { key: string; episode: string; rest: string }
   const segs = s.split(/[·•|]/).map((x) => x.trim()).filter(Boolean);
   const first = segs[0] || s;
   let key = "etc";
+  if (/리센\s*뉴스|리센뉴스/.test(first)) key = "rs";
   if (/숏\s*까뜨/.test(first)) key = "sk";
   if (/별별\s*해외\s*이슈|별별해외이슈/.test(first) || /별별/.test(s) && !/ショッと/.test(first) && key === "etc") key = "kr";
   if (/ショッと|ショット見て/.test(first)) key = "jp";
   if (key === "etc" && /별별해외이슈/.test(s)) key = "kr";
   if (/JP\s*\d+/i.test(s) && key === "etc") key = "jp";
   if (/SK\s*\d+/i.test(s) && key === "etc") key = "sk";
+  if (key === "etc" && /리센\s*뉴스/.test(s)) key = "rs";
+  if (/RS\s*\d+/i.test(s) && key === "etc") key = "rs";
   let episode = segs.length > 1 ? segs.slice(1).join(" · ") : "";
   if (!episode) {
-    const m = s.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+)/i);
+    const m = s.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+|리센\s*뉴스\s*\d+|RS\s*\d+)/i);
     episode = m ? m[1] : "";
   }
   // '쇼츠 12 팁 0원 …' 처럼 편 번호 뒤에 제목이 붙은 경우 편 코드와 나머지를 나눈다
-  const code = episode.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+)/i);
+  const code = episode.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+|리센\s*뉴스\s*\d+|RS\s*\d+)/i);
   const episodeCode = code ? code[1].replace(/\s+/g, " ") : episode;
   let rest = code ? episode.slice(code.index! + code[1].length) : episode;
   rest = rest.replace(/^[\s·\-–—:,，、()|]+/, "").trim();
@@ -590,7 +594,7 @@ function buildSummary(items: Item[]): Dict {
   }
 
   const dates = items.map((i) => i.date).filter(Boolean).sort();
-  const totals = blank();
+  const totals: Dict = blank();
   for (const k of Object.keys(byChannel)) {
     for (const f of Object.keys(byChannel[k])) {
       if (f === "total") totals.total += byChannel[k].total;
@@ -599,8 +603,8 @@ function buildSummary(items: Item[]): Dict {
   }
 
   return {
-    total: items.length,
     ...totals,
+    total: items.length,
     byChannel,
     byDate,
     byMonth,

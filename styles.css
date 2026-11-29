@@ -2217,7 +2217,7 @@ body.ai-mode .stage { padding-bottom: 0; }
 .ss-scroll::-webkit-scrollbar-thumb { background: #2a2f3a; border-radius: 999px; }
 
 /* 채널 선택 */
-.ss-channels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; padding: 0 0 10px; }
+.ss-channels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0 0 10px; }
 .ss-ch {
   text-align: left; min-width: 0; display: flex; flex-direction: column; gap: 2px;
   border: 1px solid rgba(255, 255, 255, .1); background: #131720; color: #c7ccd8;
@@ -2357,7 +2357,7 @@ body.ai-mode .stage { padding-bottom: 0; }
 .ss-foot { margin: 4px 2px 0; font-size: 10.5px; line-height: 1.5; color: #6f7787; text-align: center; }
 
 @media (max-width: 380px) {
-  .ss-channels { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .ss-channels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
   .ss-ch { padding: 8px 7px; }
   .ss-ch b { font-size: 11.5px; }
   .ss-ch small { display: none; }
@@ -2375,3 +2375,57 @@ body.ss-mode .ssroom { display: flex; }
 
 /* ── 국기: 윈도우 PC 에서 이모지가 KR/JP 글자로 보이는 문제 → 이미지로 표시 ── */
 .flag-img { width: 1.15em; height: auto; vertical-align: -0.18em; border-radius: 2px; }
+
+/* ── 🔥 추천 주제 · 🎞️ 실제 클립 후보 (v1.10) ───────────────── */
+.ss-ideas { border-color: rgba(240, 163, 10, .26); background: #16130c; }
+.ss-idea-list { display: flex; flex-direction: column; gap: 6px; }
+.ss-idea {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; width: 100%;
+  border: 1px solid rgba(240, 163, 10, .28); background: rgba(240, 163, 10, .08); color: #f4e7cd;
+  border-radius: 11px; padding: 9px 11px; cursor: pointer; font-family: inherit;
+}
+.ss-idea:active { transform: translateY(1px); }
+.ss-idea b { font-size: 13.2px; font-weight: 800; color: #fff; line-height: 1.4; }
+.ss-idea span { font-size: 11.2px; color: #d9c49a; line-height: 1.5; }
+.ss-idea small { font-size: 10.5px; color: #9aa3b4; font-weight: 600; }
+.ss-note.warn { color: #fcd34d; }
+
+.ss-clip-grid { display: grid; grid-template-columns: 1fr; gap: 9px; }
+.ss-clip-card {
+  display: flex; gap: 9px; align-items: stretch; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .1); background: #0d1118; border-radius: 13px; padding: 8px;
+  transition: border-color .12s, background .12s;
+}
+.ss-clip-card:hover { border-color: rgba(59, 110, 246, .5); }
+.ss-clip-card.selected { border-color: #f0a30a; background: #17130b; box-shadow: 0 0 0 1px rgba(240, 163, 10, .45) inset; }
+.ss-clip-thumb { position: relative; flex: 0 0 108px; width: 108px; height: 61px; border-radius: 9px; overflow: hidden; background: #000; }
+.ss-clip-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ss-clip-dur {
+  position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .78); color: #fff;
+  font-size: 9.5px; font-weight: 800; border-radius: 5px; padding: 1px 4px;
+}
+.ss-clip-badge { position: absolute; left: 4px; top: 4px; background: rgba(240, 163, 10, .92); color: #221a06; font-size: 9px; font-weight: 900; border-radius: 5px; padding: 1px 4px; }
+.ss-clip-pick { position: absolute; left: 4px; bottom: 4px; background: rgba(16, 122, 87, .94); color: #eafff5; font-size: 9px; font-weight: 900; border-radius: 5px; padding: 1px 4px; }
+.ss-clip-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ss-clip-body b { font-size: 12.8px; font-weight: 800; color: #f1f4fa; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ss-clip-orig { font-size: 10px; color: #6f7787; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-clip-body p { margin: 0; font-size: 11.2px; line-height: 1.5; color: #c2c9d6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ss-clip-meta { font-size: 10px; color: #7f8695; font-weight: 600; }
+.ss-clip-acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.ss-clip-acts .ss-mini { padding: 5px 8px; font-size: 10.5px; }
+
+.ss-selected { border-color: rgba(16, 122, 87, .45); background: #0c1512; }
+.ss-sel-row { display: flex; gap: 9px; align-items: flex-start; }
+.ss-sel-thumb { flex: 0 0 120px; width: 120px; height: 68px; object-fit: cover; border-radius: 9px; background: #000; }
+.ss-sel-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ss-sel-body b { font-size: 13px; font-weight: 800; color: #f1f4fa; line-height: 1.35; }
+.ss-sel-body small { font-size: 10.5px; color: #8b93a3; font-weight: 600; }
+.ss-sel-acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+
+@media (min-width: 700px) {
+  .ss-clip-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 380px) {
+  .ss-clip-thumb { flex-basis: 88px; width: 88px; height: 50px; }
+  .ss-sel-thumb { flex-basis: 96px; width: 96px; height: 54px; }
+}

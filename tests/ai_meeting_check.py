@@ -105,9 +105,10 @@ def main():
     # 3) 🎬 쇼츠 제작실 계약 (GET 만 · 한도 0)
     studio = data.get('shortsStudio') or {}
     chans = studio.get('channels') or []
-    check('쇼츠 제작실 채널 3개', [c.get('key') for c in chans] == ['kr', 'jp', 'sk'], [c.get('key') for c in chans])
-    check('쇼츠 제작실 아이콘 (🇰🇷/🇯🇵/🎬)',
-          [c.get('flag') for c in chans] == ['🇰🇷', '🇯🇵', '🎬'], [c.get('flag') for c in chans])
+    check('쇼츠 제작실 채널 4개 (별별·쇼츠 좀 봐·숏까뜨·리센뉴스)',
+          [c.get('key') for c in chans] == ['kr', 'jp', 'sk', 'rescenews'], [c.get('key') for c in chans])
+    check('쇼츠 제작실 아이콘 (🇰🇷/🇯🇵/🎬/🎤)',
+          [c.get('flag') for c in chans] == ['🇰🇷', '🇯🇵', '🎬', '🎤'], [c.get('flag') for c in chans])
     check('노션 지침서 키 설정', bool((studio.get('notion') or {}).get('keySet')), studio.get('notion'))
     check('유튜브 클립 검색 토큰 설정', bool((studio.get('clips') or {}).get('youtubeTokenSet')), studio.get('clips'))
     check('cnvmp3 변환기 주소', (studio.get('clips') or {}).get('converter') == 'https://cnvmp3.com/v55', studio.get('clips'))
@@ -131,7 +132,11 @@ def main():
         ch = sys.argv[sys.argv.index('--studio') + 1] if len(sys.argv) > sys.argv.index('--studio') + 1 else 'kr'
         topic = '일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유'
         print('\n실제 쇼츠 제작실 호출 — 무료 AI 2회 + 유튜브 검색 1회를 씁니다:', ch, '/', topic)
-        status, data, _ = call('POST', {'action': 'shorts_studio', 'channel': ch, 'topic': topic, 'notes': ''})
+        vid = sys.argv[sys.argv.index('--video') + 1] if '--video' in sys.argv else ''
+        body = {'action': 'shorts_studio', 'channel': ch, 'topic': topic, 'notes': ''}
+        if vid:
+            body['selectedVideoId'] = vid
+        status, data, _ = call('POST', body)
         check('shorts_studio 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
         if isinstance(data, dict) and data.get('ok'):
             pack = data.get('package') or {}
@@ -146,7 +151,9 @@ def main():
             check('도파민 점수 0~10', isinstance(dopa.get('score'), int) and 0 <= dopa.get('score') <= 10, dopa.get('score'))
             check('노션 지침서 읽음', bool(notion.get('ok')), notion.get('error'))
             check('클립 검색 링크 3개', len(clips.get('searchLinks') or []) == 3, len(clips.get('searchLinks') or []))
-            check('유튜브 실검색 결과', len(clips.get('videos') or []) > 0, clips.get('videoError'))
+            if vid:
+                check('선택 영상 정보(selectedClip)', bool((data.get('selectedClip') or {}).get('videoId')), data.get('selectedClip'))
+                check('선택 영상 근거 표기', bool(data.get('sourceNote')), data.get('sourceNote'))
             print('  도파민 %s/10 %s · %s자/%s초 · 글쓰기 %s · 검수 %s' % (
                 dopa.get('score'), dopa.get('verdict'), script.get('charCount'), script.get('estSeconds'),
                 data.get('providerLabel'), (dopa.get('reviewer') or {}).get('label')))
@@ -154,6 +161,31 @@ def main():
                 '  %s %s (수정 %s)' % (p.get('name'), p.get('title'), (p.get('lastEdited') or '')[:16]) for p in (notion.get('pages') or [])))
             for v in (clips.get('videos') or [])[:3]:
                 print('  클립: ' + str(v.get('title'))[:60] + ' — ' + str(v.get('url')))
+
+    # 6) 선택: 1단계 클립 후보 + 추천 주제 (유튜브 검색 2회 + 무료 AI 2회 = 한도 소모)
+    if '--clips' in sys.argv:
+        ch = sys.argv[sys.argv.index('--clips') + 1] if len(sys.argv) > sys.argv.index('--clips') + 1 else 'kr'
+        topic = '일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유'
+        print('\n1단계 clip_search — 유튜브 검색 + 무료 AI 요약:', ch, '/', topic)
+        status, data, _ = call('POST', {'action': 'clip_search', 'channel': ch, 'topic': topic, 'notes': ''})
+        check('clip_search 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
+        cands = (data or {}).get('candidates') or []
+        check('클립 후보 4개 이상', len(cands) >= 4, len(cands))
+        if cands:
+            c0 = cands[0]
+            check('후보 필드(videoId·url·thumbnail·durationSec·viewCount)',
+                  bool(c0.get('videoId') and c0.get('url') and c0.get('thumbnail') and c0.get('durationSec') is not None),
+                  {k: c0.get(k) for k in ('videoId', 'url', 'thumbnail', 'durationSec')})
+            check('한국어 한 줄 요약', any((x.get('summaryKo') or '').strip() for x in cands), (c0.get('summaryKo') or '')[:60])
+            for x in cands[:5]:
+                print('  클립: ' + str(x.get('titleKo') or x.get('title'))[:54] + ' — ' + str(x.get('url')))
+        print('\n추천 주제 topic_ideas:', ch)
+        status, data, _ = call('POST', {'action': 'topic_ideas', 'channel': ch, 'avoid': []})
+        check('topic_ideas 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
+        ideas = (data or {}).get('ideas') or []
+        check('추천 주제 4~5개', 4 <= len(ideas) <= 5, len(ideas))
+        for it in ideas:
+            print('  주제: ' + str(it.get('title'))[:60] + ' / ' + str(it.get('keywords'))[:40])
 
     failed = [r for r in results if not r[1]]
     print('\n%d개 검사 · 통과 %d · 실패 %d' % (len(results), len(results) - len(failed), len(failed)))

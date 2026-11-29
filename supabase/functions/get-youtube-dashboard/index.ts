@@ -124,6 +124,16 @@ const CHANNELS: Dict[] = [
     publicEnv: "YT_REFRESH_TOKEN_KR",   // 공개 데이터만 읽을 때 빌려 쓰는 토큰
     url: "https://www.youtube.com/@숏까뜨",
   },
+  {
+    // 🎤 리센뉴스 — 리센느·K팝 연예 뉴스 채널. 전용 토큰(YT_REFRESH_TOKEN_RS)이 생기면 분석까지 채워진다
+    key: "rs",
+    label: "리센뉴스",
+    flag: "🎤",
+    channelId: "UC9J24L1HvgClSOSLo_oyLIA",
+    env: "YT_REFRESH_TOKEN_RS",
+    publicEnv: "YT_REFRESH_TOKEN_KR",   // 공개 데이터(구독·영상·댓글)를 읽을 때 빌려 쓰는 토큰
+    url: "https://www.youtube.com/@리센뉴스",
+  },
 ];
 
 let cache: { at: number; payload: Dict } | null = null;
@@ -606,7 +616,7 @@ Deno.serve(async (req: Request) => {
         comments: { ok: false, scanned: 0, unanswered: 0, items: [], error: (err as Error).message },
         analytics: { ok: false, days: [], views7d: null, prevViews7d: null, changePct: null, minutesWatched7d: null, error: (err as Error).message },
         error: (err as Error).message,
-      }));
+      } as Dict));
     }),
   );
 

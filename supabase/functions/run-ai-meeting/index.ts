@@ -915,7 +915,7 @@ async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
 // 별도 무료 AI 검수자에게 도파민 점수(7/10 미만 = 반려)를 받는다.
 // 같은 응답에 유튜브 클립 검색어 · 검색 링크 · (시크릿이 있으면) 실제 영상 후보까지 담는다.
 // AI 키 · 노션 키 · 유튜브 토큰은 Edge Function Secrets 에만 있고 브라우저로 오지 않는다.
-type ShortsKey = "kr" | "jp" | "sk";
+type ShortsKey = "kr" | "jp" | "sk" | "rescenews";
 
 type ShortsChannelSpec = {
   key: ShortsKey;
@@ -944,6 +944,29 @@ const SS_GUIDE_PAGES = {
   master: "42184f0c-8f19-81be-98cc-df39e743cb20",   // 02 - 채널 규칙 요약 (마스터 지침서)
   sk: "42684f0c-8f19-812d-81c5-efe87c84c0b0",       // 리센느(숏까뜨) 쇼츠 제작 지침서
 };
+
+// 01 - 이미 올린 쇼츠 목록 (중복 금지) — 추천 주제가 이미 올린 소재를 다시 내지 않게 읽는다
+const SS_PUBLISHED_PAGE = "42184f0c-8f19-8187-afd8-fd2c0b0a9694";
+const SS_IDEA_TTL_MS = 10 * 60 * 1000;
+const SS_MAX_CLIPS = 8;
+
+const SS_CHANNEL_ALIAS: Dict = {
+  kr: "kr",
+  jp: "jp",
+  sk: "sk",
+  shortkkatte: "sk",
+  shortkkat: "sk",
+  rescenews: "rescenews",
+  rescene: "rescenews",
+  rs: "rescenews",
+};
+
+/** 채널 키를 정규화한다(별칭 shortkkatte·rs 등 → 내부 키) */
+function ssSpecOf(key: unknown): ShortsChannelSpec {
+  const raw = String(key == null ? "" : key).trim();
+  const want = SS_CHANNEL_ALIAS[raw.toLowerCase()] || SS_CHANNEL_ALIAS[raw] || raw.toLowerCase();
+  return SHORTS_CHANNELS.find((c) => c.key === want) || SHORTS_CHANNELS[0];
+}
 
 const SHORTS_CHANNELS: ShortsChannelSpec[] = [
   {
@@ -1016,6 +1039,30 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
       "- 썸네일 문구는 숫자·결과·인물만 2~5단어, 제목은 맥락. 둘이 같은 말을 반복하지 않는다.",
       "- 고정 댓글: 궁금증 유발 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
       "- 도파민 7/10 미만은 반려. 팬덤·안티 어느 쪽도 근거 없이 비하하지 않는다.",
+    ].join("\n"),
+  },
+  {
+    key: "rescenews",
+    flag: "🎤",
+    name: "리센뉴스",
+    sub: "한국어 · 리센느·K팝 연예 뉴스 25~45초",
+    lang: "한국어",
+    ytLang: "ko",
+    target: "25~45초(내레이션 120~270자 + 실제 클립·자막)",
+    minChars: 90,
+    maxChars: 300,
+    lengthNote: "리센뉴스는 리센느·K팝 연예 뉴스 전용 채널입니다. 숫자·랭킹·반응으로 짧게 끊습니다.",
+    rules: [
+      "- 채널 성격: 리센느(RESCENE)를 중심으로 K팝·연예 뉴스를 다루는 뉴스형 쇼츠. 근거는 기사·공식 발표·방송 클립이다.",
+      "- 구조: 0~4초 숫자·랭킹 훅(예: '브랜드평판 1위, 2위와 두 배 차이') → 4~15초 근거 수치·순위 → 15~25초 반응·해석 → 마지막 한 줄 질문.",
+      "- 확인된 기사·발표에 있는 수치와 사실만 쓴다. 루머·미확인 열애설·악플성 추측은 쓰지 않고, 출처가 없으면 수치 없이 사실만 쓴다.",
+      "- 100% 실제 클립·화면(방송·무대·기사 캡처)으로 만든다. 정지 사진·글씨 카드만으로 채우지 않는다.",
+      "- 팬덤·안티 어느 쪽도 근거 없이 비하하지 않는다. 특정 멤버를 조롱하는 표현 금지.",
+      "- 상단 고정 제목: 2줄, 각 12자 안팎. 1줄 사실, 2줄 반전·의미.",
+      "- 유튜브 제목 15~22자, 숫자·궁금증형. 영어·일본어 제목도 함께 낸다.",
+      "- 썸네일 문구는 숫자·순위·인물만 2~5단어, 제목은 맥락. 둘이 같은 말을 반복하지 않는다.",
+      "- 고정 댓글: 궁금증 유발 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
+      "- 도파민 7/10 미만은 반려.",
     ].join("\n"),
   },
 ];
@@ -1160,7 +1207,7 @@ async function ssLoadGuides(force: boolean): Promise<Dict> {
 
 /** 채널에 필요한 절만 골라 프롬프트에 넣는다(전체는 너무 길다) */
 function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
-  const keys = spec.key === "sk"
+  const keys = spec.key === "sk" || spec.key === "rescenews"
     ? ["숏까뜨", "리센느", "제목", "자막", "고정", "길이", "TTS", "구성"]
     : spec.key === "jp"
     ? ["ショッと見て", "일본", "대본", "제목", "썸네일", "고정", "TTS"]
@@ -1214,8 +1261,8 @@ function ssFormatSpec(spec: ShortsChannelSpec): string {
   ].join("\n");
 }
 
-function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, digest: string): string {
-  return [
+function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, digest: string, sourceBlock?: string): string {
+  const out = [
     "# 채널",
     `${spec.flag} ${spec.name} — ${spec.sub}`,
     `대본 언어: ${spec.lang} / 길이: ${spec.target}`,
@@ -1227,9 +1274,18 @@ function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, di
     "# 이번 소재",
     `주제/소재: ${topic}`,
     notes ? `참고 링크·메모:\n${notes}` : "참고 링크·메모: (없음)",
-    "",
-    ssFormatSpec(spec),
-  ].join("\n");
+  ];
+  if (sourceBlock) {
+    out.push("", sourceBlock, "", "# 절대 규칙 — 이 영상에 없는 것은 쓰지 않는다", [
+      "- 대본·자막·제목·썸네일·고정 댓글에 나오는 사건·인물·수치·인용은 반드시 위 선택된 실제 영상의 제목·설명·자막에 있는 것만 쓴다.",
+      "- 영상에 없는 사건·인물·수치·반응을 절대 지어내지 마라. 근거가 부족하면 영상에 있는 사실만으로 각도를 좁혀라.",
+      "- 자막이 없거나 일부만 읽혔다면, 들리지 않는 대사를 만들어 인용하지 말고 설명에 적힌 사실만 쓴다.",
+      "- 장면·자막 지시는 이 영상의 실제 내용 순서를 따른다. 다른 영상의 장면을 섞지 않는다.",
+      "- 팩트 항목에는 위 영상에서 가져온 근거만 적고, 영상에 없는 외부 통계를 새로 넣지 않는다.",
+    ].join("\n"));
+  }
+  out.push("", ssFormatSpec(spec));
+  return out.join("\n");
 }
 
 function ssReviewPrompt(spec: ShortsChannelSpec, pack: Dict): string {
@@ -1434,14 +1490,606 @@ function ssSearchLink(lang: string, query: string): Dict | null {
   };
 }
 
+/* ── 🔍 1단계: 실제 클립 후보군 ────────────────────────────────
+   주제를 유튜브에 실제로 검색해 6~8개 후보를 만들고, videos.list 로
+   길이·조회수·설명까지 붙인다. 후보마다 '무슨 내용인지' 한국어 한 줄 요약도 붙인다. */
+function ssPad2(n: number): string {
+  return (n < 10 ? "0" : "") + n;
+}
+
+function ssIsoSeconds(iso: string): number | null {
+  const m = String(iso || "").match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!m) return null;
+  const [, d, h, mi, s] = m;
+  const total = (+(d || 0)) * 86400 + (+(h || 0)) * 3600 + (+(mi || 0)) * 60 + (+(s || 0));
+  return total > 0 ? total : null;
+}
+
+function ssDurText(sec: number | null): string {
+  if (sec == null || sec <= 0) return "";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return h ? `${h}:${ssPad2(m)}:${ssPad2(s)}` : `${m}:${ssPad2(s)}`;
+}
+
+/** youtube.com/watch?v=… · youtu.be/… · /shorts/… · 11자 ID 를 모두 videoId 로 만든다 */
+function ssVideoIdOf(input: unknown): string {
+  const s = String(input == null ? "" : input).trim();
+  if (!s) return "";
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  const m = s.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : "";
+}
+
+function ssYtUrlsIn(text: string): string[] {
+  const out: string[] = [];
+  const re = /(https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/[^\s<>"')\]}]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const url = m[1].replace(/[.,;]+$/, "");
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+async function ssYtVideosByIds(ids: string[], token: string): Promise<Dict[]> {
+  const keep = ids.map((x) => String(x || "").trim()).filter((x) => /^[A-Za-z0-9_-]{11}$/.test(x));
+  if (!keep.length) return [];
+  const out: Dict[] = [];
+  for (let i = 0; i < keep.length; i += 25) {
+    const q = new URLSearchParams({ part: "snippet,contentDetails,statistics", id: keep.slice(i, i + 25).join(",") });
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?${q.toString()}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
+    out.push(...arr(body.items));
+  }
+  return out;
+}
+
+/** 영상 1건을 후보 카드용으로 다듬는다 */
+function ssClipCard(v: Dict, extra: Dict = {}): Dict {
+  const sn = v?.snippet || {};
+  const st = v?.statistics || {};
+  const id = String(v?.id || extra.videoId || "");
+  const secs = ssIsoSeconds(v?.contentDetails?.duration || "");
+  const isShort = secs != null && secs <= 62;
+  return {
+    videoId: id,
+    url: isShort ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`,
+    watchUrl: `https://www.youtube.com/watch?v=${id}`,
+    title: ssText(sn.title, 160),
+    channelTitle: ssText(sn.channelTitle, 70),
+    thumbnail: String(sn?.thumbnails?.mqdefault?.url || `https://i.ytimg.com/vi/${id}/mqdefault.jpg`),
+    thumbnailHq: String(sn?.thumbnails?.hqdefault?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`),
+    viewCount: Number(st.viewCount || 0),
+    likeCount: Number(st.likeCount || 0),
+    commentCount: Number(st.commentCount || 0),
+    durationSec: secs,
+    durationText: ssDurText(secs),
+    isShort,
+    publishedAt: String(sn.publishedAt || ""),
+    description: ssText(sn.description, 320),
+    tags: arr(sn.tags).slice(0, 12).map((t: unknown) => String(t || "")).filter(Boolean),
+    summaryKo: "",
+    titleKo: "",
+    ...extra,
+  };
+}
+
+/** 채널 성격에 맞는 실제 검색어 2~3개 (첫 번째가 대표) */
+function ssClipQueries(spec: ShortsChannelSpec, topic: string, notes: string): string[] {
+  const base = String(topic || "").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().slice(0, 70);
+  const out: string[] = [];
+  const add = (q: string) => {
+    const t = String(q || "").replace(/\s+/g, " ").trim().slice(0, 90);
+    if (t && !out.includes(t)) out.push(t);
+  };
+  add(base);
+  if (spec.key === "jp") {
+    add(`${base} 日本`);
+    add(`${base} 韓国`);
+  } else if (spec.key === "rescenews") {
+    add(`${base} 리센느`);
+    add(`${base} 아이돌 뉴스`);
+  } else if (spec.key === "sk") {
+    add(`${base} 예능`);
+    add(`${base} 숏까뜨`);
+  } else {
+    add(`${base} shorts`);
+    add(`${base} 외국인 반응`);
+  }
+  return out.slice(0, 3);
+}
+
+/** 주제 문장에서 실제 유튜브 검색어 2~3개를 뽑는다(긴 문장을 그대로 넣으면 엉뚱한 영상이 나온다) */
+async function ssQueryPlan(spec: ShortsChannelSpec, topic: string): Promise<{ queries: string[]; provider: string | null }> {
+  const cleaned = String(topic || "").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const fallback = ssClipQueries(spec, cleaned, "");
+  const system = [
+    "너는 유튜브 검색어를 만드는 사람이다. 주어진 소재 문장에서 유튜브에서 실제 영상을 찾을 수 있는 짧은 검색어를 만든다.",
+    "- 검색어는 2~5단어. 문장·질문 형태 금지(예: '일본 편의점 도시락' O / '왜 두 배인데 줄 서는 이유' X).",
+    "- 소재의 핵심 대상 + 장소/국가를 넣는다.",
+    "- 출력은 JSON 하나뿐. 설명·코드블록을 붙이지 않는다.",
+  ].join("\n");
+  const user = [
+    `# 채널: ${spec.flag} ${spec.name} (${spec.sub})`,
+    `# 소재: ${cleaned}`,
+    "# 출력 형식",
+    '{"ko":"한국어 검색어","en":"영어 검색어","ja":"일본어 검색어"}',
+  ].join("\n");
+  for (const w of SS_WRITERS.slice(0, 2)) {
+    const attempts: SSAttempt[] = [];
+    const got = await ssCallStructured(w, system, user, 220, 12_000, "write", attempts);
+    const j = got.json;
+    if (!j) continue;
+    const k = String(j.ko || "").trim().slice(0, 60);
+    const e = String(j.en || "").trim().slice(0, 60);
+    const ja = String(j.ja || "").trim().slice(0, 60);
+    const out: string[] = [];
+    const primary = spec.key === "jp" ? (ja || k || e) : (k || e || ja);
+    const second = spec.key === "jp" ? (k || e) : (e || ja);
+    for (const q of [primary, second, ...fallback]) {
+      const t = String(q || "").replace(/\s+/g, " ").trim();
+      if (t && !out.includes(t)) out.push(t);
+    }
+    if (out.length) return { queries: out.slice(0, 3), provider: got.label || got.provider || null };
+  }
+  return { queries: fallback, provider: null };
+}
+
+async function ssYtSearchIds(query: string, lang: string, token: string, shortOnly: boolean, max: number): Promise<string[]> {
+  const q = new URLSearchParams({
+    part: "snippet",
+    q: query,
+    type: "video",
+    maxResults: String(Math.max(1, Math.min(20, max))),
+    order: "relevance",
+    relevanceLanguage: lang,
+  });
+  if (shortOnly) q.set("videoDuration", "short");
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${q.toString()}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
+  return arr(body.items).map((it: Dict) => String(it?.id?.videoId || "")).filter(Boolean);
+}
+
+/* 후보들의 제목·설명만 보고 한국어 한 줄 요약을 붙인다(한 번의 무료 AI 호출) */
+async function ssSummarizeClips(spec: ShortsChannelSpec, list: Dict[]): Promise<Dict> {
+  const items = list.slice(0, SS_MAX_CLIPS).map((c) => ({
+    id: c.videoId,
+    title: String(c.title || "").slice(0, 120),
+    channel: String(c.channelTitle || "").slice(0, 50),
+    desc: String(c.description || "").slice(0, 260),
+  }));
+  if (!items.length) return { ok: false, provider: null };
+  const system = [
+    "너는 유튜브 쇼츠 제작 보조다. 주어진 영상들의 제목·채널·설명만 보고 '무슨 내용의 영상인지'를 정리한다.",
+    "- 설명에 없는 사실·수치·인물을 절대 지어내지 않는다.",
+    "- 한국어 한 줄(25~45자, 문장 하나)로 '누가/무엇을/어떻게'가 보이게 쓴다.",
+    "- 제목이 외국어면 titleKo 에 자연스러운 한국어 제목을 쓴다.",
+    "- 출력은 JSON 하나뿐이다. 인사·설명·코드블록을 붙이지 않는다.",
+  ].join("\n");
+  const user = [
+    `# 채널: ${spec.flag} ${spec.name} — ${spec.sub}`,
+    "# 출력 형식",
+    '{"items":[{"id":"영상ID","titleKo":"한국어 제목","summary":"한국어 한 줄 요약"}]}',
+    "",
+    "# 영상 목록",
+    ...items.map((it) => `- id: ${it.id}\n  제목: ${it.title}\n  채널: ${it.channel}\n  설명: ${it.desc || "(설명 없음)"}`),
+  ].join("\n");
+  for (const w of SS_WRITERS.slice(0, 3)) {
+    const attempts: SSAttempt[] = [];
+    const got = await ssCallStructured(w, system, user, 1_100, 15_000, "write", attempts);
+    if (got.json && arr(got.json.items).length) {
+      return { ok: true, provider: got.provider, label: got.label, items: arr(got.json.items) };
+    }
+  }
+  return { ok: false, provider: null, label: null, items: [] };
+}
+
+const ssClipCache: Dict = {};
+
+/** 1단계 — 주제로 실제 유튜브 클립 후보군 6~8개 (직접 입력한 URL 은 맨 위) */
+async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: string): Promise<Dict> {
+  const t0 = Date.now();
+  const key = `${spec.key}|${topic.toLowerCase()}|${notes.slice(0, 200).toLowerCase()}`;
+  const hit = ssClipCache[key];
+  if (hit && Date.now() - hit.at < SS_CLIP_TTL_MS) {
+    return { ...hit.data, cached: true, elapsedMs: Date.now() - t0 };
+  }
+
+  let queries = ssClipQueries(spec, topic, notes);
+  let queryProvider: string | null = null;
+  if (topic) {
+    try {
+      const plan = await ssQueryPlan(spec, topic);
+      if (plan.queries.length) {
+        queries = plan.queries;
+        queryProvider = plan.provider;
+      }
+    } catch (_e) { /* 검색어 뽑기 실패 → 기본 검색어로 */ }
+  }
+  let token = "";
+  let tokenError: string | null = null;
+  try {
+    token = await ssYoutubeToken();
+  } catch (e) {
+    tokenError = scrubKeys((e as Error)?.message || "유튜브 토큰 발급 실패");
+  }
+  if (!token) {
+    return {
+      ok: false,
+      action: "clip_search",
+      channel: spec.key,
+      channelLabel: `${spec.flag} ${spec.name}`,
+      topic,
+      queries,
+      candidates: [],
+      source: null,
+      note: null,
+      error: tokenError || "유튜브 검색을 쓸 수 없습니다.",
+      elapsedMs: Date.now() - t0,
+    };
+  }
+
+  const lang = spec.ytLang || "ko";
+  const ids: string[] = [];
+  const used: string[] = [];
+  let searchError: string | null = null;
+  const pushIds = (list: string[]) => {
+    for (const id of list) if (id && !ids.includes(id)) ids.push(id);
+  };
+
+  try {
+    // 1차: 쇼츠(60초 이하) 두 검색어
+    for (const q of queries.slice(0, 2)) {
+      try {
+        pushIds(await ssYtSearchIds(q, lang, token, true, 6));
+        used.push(q);
+      } catch (e) {
+        searchError = scrubKeys((e as Error)?.message || "검색 실패");
+      }
+      if (ids.length >= SS_MAX_CLIPS) break;
+    }
+    // 2차: 쇼츠로 좁힌 결과가 적으면 같은 검색어로 전체 길이 한 번 더
+    if (ids.length < 4) {
+      for (const q of queries.slice(0, 1)) {
+        try {
+          pushIds(await ssYtSearchIds(q, lang, token, false, 6));
+          if (!used.includes(q)) used.push(q);
+        } catch (e) {
+          searchError = searchError || scrubKeys((e as Error)?.message || "검색 실패");
+        }
+        if (ids.length >= 6) break;
+      }
+    }
+  } catch (e) {
+    searchError = scrubKeys((e as Error)?.message || "검색 실패");
+  }
+
+  const wanted = ids.slice(0, SS_MAX_CLIPS);
+  let details: Dict[] = [];
+  try {
+    details = await ssYtVideosByIds(wanted, token);
+  } catch (e) {
+    searchError = searchError || scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
+  }
+
+  let candidates: Dict[] = wanted
+    .map((id) => details.find((v: Dict) => String(v?.id) === id))
+    .filter((v): v is Dict => !!v)
+    .map((v: Dict) => ssClipCard(v, { source: "search" }));
+
+  // 참고 메모에 직접 넣은 유튜브 링크 → 맨 위 '직접 입력한 영상'
+  const directIds: string[] = [];
+  for (const url of ssYtUrlsIn(notes)) {
+    const id = ssVideoIdOf(url);
+    if (id && !directIds.includes(id)) directIds.push(id);
+  }
+  if (directIds.length) {
+    try {
+      const dv = await ssYtVideosByIds(directIds.slice(0, 3), token);
+      const cards = dv.map((v: Dict) => ssClipCard(v, { source: "direct", badge: "직접 입력한 영상" }));
+      const directSet = cards.map((c) => c.videoId);
+      candidates = cards.concat(candidates.filter((c) => !directSet.includes(c.videoId)));
+    } catch (_e) { /* 직접 링크 조회 실패는 무시하고 검색 결과로 간다 */ }
+  }
+
+  candidates = candidates.slice(0, SS_MAX_CLIPS + directIds.length);
+
+  // 한국어 한 줄 요약 — 실패해도 후보 목록 자체는 그대로 쓴다
+  let summaryProvider: string | null = null;
+  if (candidates.length) {
+    const sum = await ssSummarizeClips(spec, candidates);
+    if (sum.ok) {
+      summaryProvider = sum.label || sum.provider || null;
+      const byId: Dict = {};
+      for (const it of arr(sum.items)) byId[String(it?.id || "")] = it;
+      candidates = candidates.map((c) => {
+        const it = byId[c.videoId];
+        return it
+          ? { ...c, titleKo: ssText(it.titleKo, 120), summaryKo: ssText(it.summary, 120) }
+          : c;
+      });
+    }
+  }
+
+  const data = {
+    ok: candidates.length > 0,
+    action: "clip_search",
+    channel: spec.key,
+    channelLabel: `${spec.flag} ${spec.name}`,
+    topic,
+    queries: used.length ? used : queries.slice(0, 1),
+    source: "YouTube Data API",
+    candidates,
+    count: candidates.length,
+    directCount: directIds.length,
+    summaryProvider,
+    queryProvider,
+    note: candidates.length
+      ? null
+      : "이 주제로는 쇼츠 검색 결과를 찾지 못했습니다. 주제를 조금 넓히거나 참고 메모에 유튜브 링크를 넣어 주세요.",
+    error: searchError && !candidates.length ? searchError : null,
+    elapsedMs: Date.now() - t0,
+  };
+  if (candidates.length) ssClipCache[key] = { at: Date.now(), data };
+  if (Object.keys(ssClipCache).length > 40) {
+    for (const k of Object.keys(ssClipCache).slice(0, 10)) delete ssClipCache[k];
+  }
+  return data;
+}
+
+/* ── 🔥 오늘의 추천 주제 (이미 올린 소재는 빼고) ───────────────── */
+function ssPubTopics(text: string): string[] {
+  const out: string[] = [];
+  for (const line of String(text || "").split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("|")) continue;
+    const cells = t.split("|").map((x) => x.trim());
+    if (cells.length < 4) continue;
+    const topic = (cells[2] || "").replace(/\\/g, "").replace(/\*\*/g, "").trim();
+    if (!topic || /^:?-{2,}:?$/.test(topic) || topic === "소재") continue;
+    if (out.includes(topic)) continue;
+    out.push(topic.slice(0, 140));
+  }
+  return out;
+}
+
+let ssPubCache: { at: number; data: Dict } | null = null;
+
+async function ssPublishedTopics(): Promise<Dict> {
+  if (ssPubCache && Date.now() - ssPubCache.at < SS_IDEA_TTL_MS) {
+    return { ...ssPubCache.data, cached: true };
+  }
+  try {
+    const page = await ssNotionPageText(SS_PUBLISHED_PAGE, 2);
+    const topics = ssPubTopics(String(page.text || ""));
+    const data = { ok: true, topics, count: topics.length, lastEdited: page.lastEdited || "", error: null };
+    ssPubCache = { at: Date.now(), data };
+    return { ...data, cached: false };
+  } catch (e) {
+    return { ok: false, topics: [], count: 0, lastEdited: "", error: scrubKeys((e as Error)?.message || "노션 목록을 읽지 못했습니다."), cached: false };
+  }
+}
+
+const SS_IDEA_STYLE: Dict = {
+  kr: "해외(미국·일본·유럽·동남아)와 한국을 비교해 숫자·생활비·제도·문화 차이가 선명한 실제 영상 소재. 역관광·감동·황당 사건도 좋다.",
+  jp: "일본이 소재의 주인공이거나 일본인이 한국을 보는 각도. 일본 사회·생활·교통·문화의 의외성, 한일 비교.",
+  sk: "연예·아이돌·레전드 예능·논란. 실제 방송·라이브 클립이 존재하는 소재.",
+  rescenews: "리센느(RESCENE)·K팝·연예 뉴스. 브랜드평판·차트·컴백·무대·인터뷰처럼 기사·공식 발표로 확인되는 숫자와 순위가 있는 소재.",
+};
+
+async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boolean): Promise<Dict> {
+  const t0 = Date.now();
+  const pub = await ssPublishedTopics();
+  const avoidSet = new Set(avoid.map((x) => String(x || "").trim()).filter(Boolean));
+  const published: string[] = arr(pub.topics).slice(-45).map((x: unknown) => String(x || ""));
+  const digest = ssGuideDigest(await ssLoadGuides(force), spec);
+  const system = [
+    "너는 유튜브 쇼츠 채널의 소재 발굴 담당이다. 지금 바로 제작할 수 있는 구체적인 소재만 낸다.",
+    "- 이미 올린 소재와 같은 소재는 절대 내지 않는다(같은 사건의 다른 각도도 금지).",
+    "- 확인할 수 없는 사건·수치·루머는 쓰지 않는다. 실제 영상·기사가 존재하는 소재만.",
+    "- 출력은 JSON 하나뿐이다. 인사·설명·코드블록을 붙이지 않는다.",
+  ].join("\n");
+  const user = [
+    `# 채널\n${spec.flag} ${spec.name} — ${spec.sub}\n길이: ${spec.target}`,
+    `# 이 채널이 다루는 소재\n${SS_IDEA_STYLE[spec.key] || SS_IDEA_STYLE.kr}`,
+    `# 채널 규칙 발췌\n${(digest || spec.rules).slice(0, 1_600)}`,
+    `# 이미 올린 소재 (중복 금지)\n${published.length ? published.map((x) => `- ${x.slice(0, 90)}`).join("\n") : "(목록 없음)"}`,
+    avoidSet.size ? `# 방금 화면에 보여 준 후보 (다시 내지 말 것)\n${[...avoidSet].map((x) => `- ${x.slice(0, 90)}`).join("\n")}` : "",
+    "# 요청",
+    "서로 완전히 다른 소재 5개. 각 소재마다:",
+    "- title: 제목형 한 줄(한국어, 18~30자, 숫자나 대비가 보이게)",
+    "- keywords: 유튜브에서 실제 클립을 찾을 검색어 1줄(한국어, 필요하면 영어/일본어 병기)",
+    "- angle: 왜 터지는지 1줄(시청자가 멈추는 이유)",
+    "",
+    "# 출력 형식",
+    '{"ideas":[{"title":"","keywords":"","angle":""}]}',
+  ].filter(Boolean).join("\n");
+
+  for (const w of SS_WRITERS.slice(0, 3)) {
+    const attempts: SSAttempt[] = [];
+    const got = await ssCallStructured(w, system, user, 1_300, 16_000, "write", attempts);
+    if (!got.json) continue;
+    const ideas = arr(got.json.ideas)
+      .map((it: Dict, i: number) => ({
+        id: `idea-${i + 1}`,
+        title: ssText(it?.title, 80),
+        keywords: ssText(it?.keywords, 90),
+        angle: ssText(it?.angle, 120),
+      }))
+      .filter((it) => it.title)
+      .slice(0, 5);
+    if (!ideas.length) continue;
+    return {
+      ok: true,
+      action: "topic_ideas",
+      channel: spec.key,
+      channelLabel: `${spec.flag} ${spec.name}`,
+      ideas,
+      provider: got.provider,
+      providerLabel: got.label,
+      published: { ok: pub.ok, count: publicCount(pub.topics), cached: !!pub.cached, lastEdited: pub.lastEdited, error: pub.error || null },
+      elapsedMs: Date.now() - t0,
+    };
+  }
+  return {
+    ok: false,
+    action: "topic_ideas",
+    channel: spec.key,
+    channelLabel: `${spec.flag} ${spec.name}`,
+    ideas: [],
+    message: "추천 주제를 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+    published: { ok: pub.ok, count: publicCount(pub.topics), cached: !!pub.cached, lastEdited: pub.lastEdited, error: pub.error || null },
+    elapsedMs: Date.now() - t0,
+  };
+}
+
+function publicCount(topics: string[] | undefined): number {
+  return Array.isArray(topics) ? topics.length : 0;
+}
+
+/* ── 선택한 영상의 실제 내용 읽기 (제목·설명·태그·자막) ───────── */
+async function ssVideoSource(videoId: string): Promise<Dict> {
+  const token = await ssYoutubeToken();
+  const items = await ssYtVideosByIds([videoId], token);
+  const v = items[0];
+  if (!v) throw new Error("선택한 영상 정보를 찾지 못했습니다(삭제·비공개일 수 있습니다).");
+  const sn = v.snippet || {};
+  const st = v.statistics || {};
+  const secs = ssIsoSeconds(v?.contentDetails?.duration || "");
+  return {
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    title: ssText(sn.title, 200),
+    channelTitle: ssText(sn.channelTitle, 80),
+    publishedAt: String(sn.publishedAt || ""),
+    viewCount: Number(st.viewCount || 0),
+    likeCount: Number(st.likeCount || 0),
+    commentCount: Number(st.commentCount || 0),
+    durationSec: secs,
+    durationText: ssDurText(secs),
+    thumbnail: String(sn?.thumbnails?.mqdefault?.url || `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`),
+    thumbnailHq: String(sn?.thumbnails?.hqdefault?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`),
+    description: ssText(sn.description, 4_000),
+    tags: arr(sn.tags).slice(0, 20).map((x: unknown) => String(x || "")).filter(Boolean),
+  };
+}
+
+/* 화면·복사용 — 선택한 영상의 카드 정보 */
+function ssSelectedClipOut(src: Dict, captions: Dict): Dict {
+  return {
+    videoId: src.videoId,
+    url: src.url,
+    title: src.title,
+    channelTitle: src.channelTitle,
+    viewCount: src.viewCount,
+    durationSec: src.durationSec,
+    durationText: src.durationText,
+    publishedAt: src.publishedAt,
+    thumbnail: src.thumbnail,
+    thumbnailHq: src.thumbnailHq,
+    descriptionPreview: ssText(src.description, 400),
+    tags: arr(src.tags).slice(0, 10),
+    captions: {
+      ok: !!captions?.ok,
+      lang: captions?.lang || null,
+      chars: captions?.ok ? String(captions.text || "").length : 0,
+      error: captions?.ok ? null : (captions?.error || null),
+    },
+  };
+}
+
+/** 유튜브 시청 페이지의 자막 트랙을 한 번 시도한다(막히면 실패로 두고 제목·설명으로 진행) */
+async function ssYtCaptions(videoId: string, langs: string[]): Promise<Dict> {
+  try {
+    const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=ko`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8,ja;q=0.7",
+      },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return { ok: false, lang: null, text: "", error: `시청 페이지 HTTP ${res.status}` };
+    const html = await res.text();
+    const m = html.match(/"captionTracks":(\[[^\]]*\])/);
+    if (!m) return { ok: false, lang: null, text: "", error: "자막 트랙 없음" };
+    let tracks: Dict[] = [];
+    try {
+      tracks = JSON.parse(m[1].replace(/\\u0026/g, "&"));
+    } catch (_e) {
+      tracks = [];
+    }
+    for (const want of langs) {
+      const tr = tracks.find((t: Dict) => String(t?.languageCode || "").toLowerCase().startsWith(want));
+      if (!tr) continue;
+      const base = String(tr.baseUrl || "").replace(/\\u0026/g, "&").replace(/&fmt=\w+/, "");
+      if (!base) continue;
+      const xmlRes = await fetch(base, { signal: AbortSignal.timeout(12_000) });
+      const xml = await xmlRes.text();
+      const text = [...xml.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)]
+        .map((x) => x[1]
+          .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+          .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      if (text) return { ok: true, lang: want, text: text.slice(0, 6_000), error: null };
+    }
+    return { ok: false, lang: null, text: "", error: "원하는 언어 자막 없음" };
+  } catch (e) {
+    return { ok: false, lang: null, text: "", error: scrubKeys((e as Error)?.message || "자막 읽기 실패") };
+  }
+}
+
 /* ── 실행: 쓰기 → 검수 → 클립 ───────────────────────────────── */
-async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: string, forceGuide: boolean): Promise<Dict> {
+async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: string, forceGuide: boolean, selectedVideoId?: string): Promise<Dict> {
   const t0 = Date.now();
   const attempts: SSAttempt[] = [];
 
+  /* 2단계 — 선택한 실제 영상의 제목·설명·태그·자막을 읽는다 */
+  let src: Dict | null = null;
+  let captions: Dict = { ok: false, lang: null, text: "", error: null };
+  let sourceError: string | null = null;
+  if (selectedVideoId) {
+    try {
+      src = await ssVideoSource(selectedVideoId);
+      const langs = spec.key === "jp" ? ["ja", "ko", "en"] : spec.key === "kr" ? ["ko", "en", "ja"] : ["ko", "en", "ja"];
+      captions = await ssYtCaptions(selectedVideoId, langs);
+    } catch (e) {
+      sourceError = scrubKeys((e as Error)?.message || "선택한 영상을 읽지 못했습니다.");
+    }
+  }
+
+  let sourceBlock = "";
+  if (src) {
+    const lines = [
+      "# 선택한 실제 영상 — 대본의 유일한 사실 근거",
+      `영상 제목(원제): ${src.title}`,
+      `채널: ${src.channelTitle} · 조회수 ${src.viewCount.toLocaleString("en-US")} · 길이 ${src.durationText || "?"} · 올린 날 ${String(src.publishedAt || "").slice(0, 10)}`,
+      `영상 URL: ${src.url}`,
+      "",
+      "## 영상 설명 전문",
+      String(src.description || "(설명 없음)").slice(0, 3_600),
+    ];
+    if (src.tags && src.tags.length) lines.push("", "## 태그", src.tags.join(", "));
+    if (captions.ok && captions.text) lines.push("", `## 자막 발췌(${captions.lang} · 앞부분)`, String(captions.text).slice(0, 5_000));
+    else lines.push("", "## 자막", "(이 영상의 자막을 읽지 못했다 — 대사 인용 금지, 제목·설명의 사실만 쓴다)");
+    sourceBlock = lines.join("\n");
+  }
+
   const guides = await ssLoadGuides(forceGuide);
   const digest = guides.ok ? ssGuideDigest(guides, spec) : "";
-  const user = ssWritePrompt(spec, topic, notes, digest);
+  const user = ssWritePrompt(spec, topic, notes, digest, sourceBlock || undefined);
 
   let pack: Dict | null = null;
   let writer: { provider: string; label: string; model: string } | null = null;
@@ -1464,7 +2112,10 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
       action: "shorts_studio",
       channel: spec.key,
       channelLabel: `${spec.flag} ${spec.name}`,
-      message: "무료 AI가 모두 응답하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+      message: sourceError
+        ? `선택한 영상을 읽지 못했습니다 — ${sourceError}`
+        : "무료 AI가 모두 응답하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+      selectedClip: src ? ssSelectedClipOut(src, captions) : null,
       notion: { ok: guides.ok, cached: guides.cached, pages: guides.pages, error: guides.error },
       elapsedMs: Date.now() - t0,
       attempts,
@@ -1514,25 +2165,11 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
   const score = review ? review.score : pack.dopamine.score;
   const verdict = review ? review.verdict : (pack.dopamine.score >= 7 ? "PASS" : "FAIL");
 
-  /* 클립 검색 — 채널 언어 검색어로 실제 검색한다(유튜브 할당량 100/회).
-     · 1순위 AI 가 뽑은 primary → 결과가 없으면 채널 언어 검색어(ko/ja), 그래도 없으면 주제 그대로 */
+  /* 클립 검색어 — 실제 후보 검색은 1단계(clip_search)에서 끝냈다.
+     이 단계는 AI 가 뽑은 검색어와 검색 링크만 정리한다(유튜브 할당량 0). */
   const kw = pack.clipKeywords;
   const searchLang = spec.key === "jp" ? "ja" : "ko";
   const primary = kw.primary || (searchLang === "ja" ? kw.ja : kw.ko) || topic;
-  const candidates: string[] = [];
-  for (const q of [primary, searchLang === "ja" ? kw.ja : kw.ko, topic.slice(0, 60)]) {
-    const t = String(q || "").trim();
-    if (t && !candidates.includes(t)) candidates.push(t);
-  }
-  let clips: Dict = { ok: false, query: primary, lang: searchLang, videos: [], error: null, filter: null, note: null };
-  for (const q of candidates.slice(0, 2)) {
-    clips = await ssSearchClips(q, searchLang);
-    if (clips.ok && arr(clips.videos).length) break;
-    if (!clips.ok && clips.error) break;   // 토큰·할당량 문제면 다음 검색어도 같은 결과
-  }
-  if (!arr(clips.videos).length && candidates.length > 1) {
-    clips = { ...clips, note: (clips.note ? clips.note + " " : "") + "검색어를 바꿔 한 번 더 찾아봤지만 결과가 없습니다." };
-  }
 
   return {
     ok: true,
@@ -1566,6 +2203,12 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
     provider: writer.provider,
     providerLabel: writer.label,
     model: writer.model,
+    selectedClip: src ? ssSelectedClipOut(src, captions) : null,
+    sourceNote: src
+      ? (captions.ok
+        ? `선택한 영상의 설명과 자막(${captions.lang})을 읽고 대본을 썰습니다.`
+        : `선택한 영상의 제목·설명을 읽고 대본을 썼습니다. 자막은 읽지 못했습니다(${captions.error || "자막 없음"}).`)
+      : (sourceError ? `선택한 영상을 읽지 못했습니다 — ${sourceError}` : null),
     notion: {
       ok: guides.ok,
       cached: guides.cached,
@@ -1583,11 +2226,11 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
         ssSearchLink("en", kw.en || kw.primary || topic),
         ssSearchLink("ja", kw.ja || kw.primary || topic),
       ].filter(Boolean),
-      videos: clips.videos || [],
-      videoFilter: clips.filter || null,
-      videoNote: clips.note || null,
-      videoError: clips.error || null,
-      source: clips.source,
+      videos: [],
+      videoFilter: null,
+      videoNote: null,
+      videoError: null,
+      source: src ? "YouTube Data API" : null,
       converter: SS_CNVMP3,
       driveFolder: "https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08",
     },
@@ -1651,7 +2294,9 @@ Deno.serve(async (req: Request) => {
         },
         writers: SS_WRITERS.map((w) => ({ provider: w.provider, label: w.label, model: w.model })),
         reviewer: SS_REVIEWERS.map((w) => ({ provider: w.provider, label: w.label })),
-        note: "POST { action: 'shorts_studio', channel: 'kr'|'jp'|'sk', topic, notes, refresh } 로 썸네일·제목·대본·고정 댓글 세트 1건을 만듭니다.",
+        publishedPage: SS_PUBLISHED_PAGE,
+        maxClips: SS_MAX_CLIPS,
+        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보 6~8개 · { action: 'topic_ideas', channel, avoid } → 추천 주소 5개 · { action: 'shorts_studio', channel, topic, notes, selectedVideoId } → 선택 영상 내용 기반 한 편 세트.",
       },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });
@@ -1690,25 +2335,42 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 
-  // 🎬 쇼츠 제작실 — 검색어만으로 클립 후보를 다시 찾는 가지(생성 없이 · 유튜브 할당량만)
+  // 🔍 1단계 — 주제로 실제 유튜브 클립 후보군(6~8개) 찾기
   if (body.action === "clip_search") {
-    const q = String(body.q || "").trim().slice(0, 120);
-    const lang = String(body.lang || "ko").trim().slice(0, 5) || "ko";
-    if (!q) return jsonResponse(req, { ok: false, error: "q_required", message: "검색어가 없습니다." }, 400);
-    const clip = await ssSearchClips(q, lang);
-    return jsonResponse(req, { ok: clip.ok, action: "clip_search", ...clip }, clip.ok ? 200 : 502);
-  }
-
-  // 🎬 쇼츠 제작실 — 채널 규칙(노션 최신 지침서)대로 한 편 세트를 만드는 가지
-  if (body.action === "shorts_studio") {
-    const want = String(body.channel || "kr").trim();
-    const spec = SHORTS_CHANNELS.find((c) => c.key === want) || SHORTS_CHANNELS[0];
-    const topic = String(body.topic || "").trim().slice(0, SS_MAX_TOPIC);
+    const spec = ssSpecOf(body.channel);
+    const topic = String(body.topic || body.q || "").trim().slice(0, SS_MAX_TOPIC);
     const notes = String(body.notes || "").trim().slice(0, SS_MAX_NOTES);
-    if (!topic) {
+    if (!topic && !ssYtUrlsIn(notes).length) {
       return jsonResponse(req, { ok: false, error: "topic_required", message: "주제/소재를 입력하세요." }, 400);
     }
-    const result = await runShortsStudio(spec, topic, notes, body.refresh === true || body.refresh === 1);
+    const result = await ssClipSearch(spec, topic || "참고 링크 영상", notes);
+    return jsonResponse(req, result, result.ok ? 200 : 502);
+  }
+
+  // 🔥 오늘의 추천 주제 후보 — 이미 올린 소재는 빼고 5개
+  if (body.action === "topic_ideas") {
+    const spec = ssSpecOf(body.channel);
+    const avoid = arr(body.avoid).map((x: unknown) => String(x || "").trim()).filter(Boolean).slice(0, 20);
+    const result = await ssTopicIdeas(spec, avoid, body.refresh === true || body.refresh === 1);
+    return jsonResponse(req, result, result.ok ? 200 : 502);
+  }
+
+  // 🎬 쇼츠 제작실 — 선택한 실제 영상의 내용으로 한 편 세트를 만드는 가지
+  if (body.action === "shorts_studio") {
+    const spec = ssSpecOf(body.channel);
+    const topic = String(body.topic || "").trim().slice(0, SS_MAX_TOPIC);
+    const notes = String(body.notes || "").trim().slice(0, SS_MAX_NOTES);
+    const selectedVideoId = ssVideoIdOf(body.selectedVideoId || body.selectedVideoUrl || "");
+    if (!topic && !selectedVideoId) {
+      return jsonResponse(req, { ok: false, error: "topic_required", message: "주제/소재를 입력하거나 클립 후보를 먼저 선택하세요." }, 400);
+    }
+    const result = await runShortsStudio(
+      spec,
+      topic || "선택한 영상",
+      notes,
+      body.refresh === true || body.refresh === 1,
+      selectedVideoId || undefined,
+    );
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 

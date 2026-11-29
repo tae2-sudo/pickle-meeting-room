@@ -1123,6 +1123,7 @@
     kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
     jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '쇼츠 좀 봐', orig: 'ショッと見て' },
     sk: { flag: '🎬', name: '숏까뜨' },
+    rs: { flag: '🎤', name: '리센뉴스' },
     etc: { flag: '🗓', name: '기타' }
   };
   var CAL_STATUS = {
@@ -1441,12 +1442,13 @@
   /* ── 📺 유튜브-대시보드 채널방 (YouTube Data·Analytics · Edge Function이 직접 읽는다) ── */
   var YT_SLUG = 'youtube-dashboard';
   /* 채널 이름표 — 일본어 채널은 한글로 옮겨 적는다(핸들 @shottomite 는 그대로) */
-  var YT_CH_LABEL = { kr: '별별해외이슈', jp: '쇼츠 좀 봐', sk: '숏까뜨' };
+  var YT_CH_LABEL = { kr: '별별해외이슈', jp: '쇼츠 좀 봐', sk: '숏까뜨', rs: '리센뉴스' };
   var YT_CH_ORIG = { jp: 'ショッと見て' };
   var YT_FALLBACK = {
     kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
     jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '쇼츠 좀 봐' },
-    sk: { flag: '🎬', name: '숏까뜨' }
+    sk: { flag: '🎬', name: '숏까뜨' },
+    rs: { flag: '🎤', name: '리센뉴스' }
   };
   var ytState = {
     data: null, fetchedAt: 0, lastAttempt: 0, error: null,
@@ -1496,7 +1498,7 @@
       if (have[k]) return;
       list.push({
         key: k, label: YT_FALLBACK[k].name, flag: YT_FALLBACK[k].flag, pending: true,
-        url: k === 'sk' ? 'https://www.youtube.com/@숏까뜨' : (k === 'jp' ? 'https://www.youtube.com/@shottomite' : 'https://www.youtube.com/@별별해외이슈'),
+        url: k === 'sk' ? 'https://www.youtube.com/@숏까뜨' : (k === 'jp' ? 'https://www.youtube.com/@shottomite' : (k === 'rs' ? 'https://www.youtube.com/@리센뉴스' : 'https://www.youtube.com/@별별해외이슈')),
         stats: null, videos: [], avgViews: 0, hotCount: 0, comments: {}, analytics: {}
       });
     });
@@ -1673,7 +1675,7 @@
   }
 
   function ytCleanTitle(t) {
-    return String(t || '').replace(/\s*[|｜]\s*(별별해외이슈|ショッと見て|쇼츠 좀 봐|숏까뜨)\s*$/, '').trim() || String(t || '');
+    return String(t || '').replace(/\s*[|｜]\s*(별별해외이슈|ショッと見て|쇼츠 좀 봐|숏까뜨|리센뉴스)\s*$/, '').trim() || String(t || '');
   }
 
   function ytVideoRowHTML(ch, v) {
@@ -2362,29 +2364,55 @@
      · API 키는 Supabase Secrets 에만 있고 브라우저로 오지 않는다(피클 토큰 0).
      · 결과는 이 기기 localStorage 에만 남는다(서버·DB 로 보내지 않음).
      ─────────────────────────────────────────────────────────────── */
-  var SS_STORE = 'pickle-meeting-room.shorts-studio.v1';
+  var SS_STORE = 'pickle-meeting-room.shorts-studio.v2';
+  var SS_STORE_OLD = 'pickle-meeting-room.shorts-studio.v1';
   var SS_DRIVE = 'https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08';
   var SS_CONVERTER = 'https://cnvmp3.com/v55';
-  var SS_TIMEOUT_MS = 90_000;
+  var SS_TIMEOUT_MS = 120_000;
+  var SS_CLIP_TIMEOUT_MS = 75_000;
   var SS_CHANNELS = [
     { key: 'kr', flag: '🇰🇷', name: '별별해외이슈', hint: '한국어 · 25초 도파민', short: 'KR' },
     { key: 'jp', flag: '🇯🇵', name: 'ショッと見て', hint: '일본어 · 18~30초', short: 'JP' },
-    { key: 'sk', flag: '🎬', name: '숏까뜨', hint: '한국어 · 30~45초', short: 'SK' }
+    { key: 'sk', flag: '🎬', name: '숏까뜨', hint: '한국어 · 30~45초', short: 'SK' },
+    { key: 'rescenews', flag: '🎤', name: '리센뉴스', hint: '리센느·K팝 뉴스', short: 'RS' }
   ];
   var shortsState = {
     open: false,
     channel: 'kr',
     topic: '',
     notes: '',
+    /* 2단계(대본) 진행 */
     running: false,
     startedAt: 0,
     error: null,
     result: null,
     at: 0,
-    missingNotion: false
+    missingNotion: false,
+    /* 1단계(클립 후보) */
+    clipsBusy: false,
+    clipsError: null,
+    candidates: [],
+    clipsTopic: '',
+    clipsNote: '',
+    clipsAt: 0,
+    clipsStartedAt: 0,
+    selectedVideoId: '',
+    /* 추천 주제 */
+    ideas: [],
+    ideasAt: 0,
+    ideasBusy: false,
+    ideasError: null,
+    ideasProvider: '',
+    ideasTried: 0
   };
   var ssAbort = null;
+  var ssClipAbort = null;
+  var ssIdeasAbort = null;
   var ssTickTimer = null;
+
+  function ssBusy() {
+    return !!(shortsState.running || shortsState.clipsBusy);
+  }
 
   function ssChannel(key) {
     return SS_CHANNELS.filter(function (c) { return c.key === key; })[0] || SS_CHANNELS[0];
@@ -2400,7 +2428,7 @@
   }
   function ssLoad() {
     var raw = null;
-    try { raw = localStorage.getItem(SS_STORE); } catch (e) { raw = null; }
+    try { raw = localStorage.getItem(SS_STORE) || localStorage.getItem(SS_STORE_OLD); } catch (e) { raw = null; }
     if (!raw) return;
     try {
       var d = JSON.parse(raw) || {};
@@ -2409,6 +2437,19 @@
       shortsState.notes = String(d.notes || '');
       shortsState.result = d.result && typeof d.result === 'object' ? d.result : null;
       shortsState.at = Number(d.at) || 0;
+      shortsState.candidates = Array.isArray(d.candidates) ? d.candidates : [];
+      shortsState.clipsTopic = String(d.clipsTopic || '');
+      shortsState.clipsNote = String(d.clipsNote || '');
+      shortsState.clipsAt = Number(d.clipsAt) || 0;
+      shortsState.selectedVideoId = String(d.selectedVideoId || '');
+      shortsState.ideas = Array.isArray(d.ideas) ? d.ideas : [];
+      shortsState.ideasAt = Number(d.ideasAt) || 0;
+      shortsState.ideasProvider = String(d.ideasProvider || '');
+      /* 저장된 후보가 다른 채널 것이면 버린다 */
+      if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
+        shortsState.candidates = [];
+        shortsState.selectedVideoId = '';
+      }
     } catch (e) { /* 깨진 저장값은 무시 */ }
   }
   var ssSaveTimer = null;
@@ -2423,7 +2464,16 @@
         topic: shortsState.topic,
         notes: shortsState.notes,
         result: shortsState.result,
-        at: shortsState.at
+        at: shortsState.at,
+        candidates: shortsState.candidates,
+        candidatesChannel: shortsState.channel,
+        clipsTopic: shortsState.clipsTopic,
+        clipsNote: shortsState.clipsNote,
+        clipsAt: shortsState.clipsAt,
+        selectedVideoId: shortsState.selectedVideoId,
+        ideas: shortsState.ideas,
+        ideasAt: shortsState.ideasAt,
+        ideasProvider: shortsState.ideasProvider
       }));
     } catch (e) { /* 저장 실패는 조용히 */ }
   }
@@ -2577,7 +2627,7 @@
     if (!quiet) toast('음성 입력을 멈췄습니다. 이어서 입력하려면 🎤 를 다시 누르세요.');
   }
   function ssVoiceToggle(field) {
-    if (shortsState.running) { toast('제작 중에는 음성 입력을 쓸 수 없습니다.'); return; }
+    if (ssBusy()) { toast('만드는 중에는 음성 입력을 쓸 수 없습니다.'); return; }
     if (!ssVoiceSupported()) {
       toast('이 브라우저는 음성 입력을 지원하지 않습니다. 크롬·엣지(안드로이드는 크롬)에서 열어 주세요.');
       return;
@@ -2597,8 +2647,132 @@
     var d = new Date(ts);
     return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
-  function ssNotionStamp(result) {
-    var pages = (result && result.notion && result.notion.pages) || [];
+  /* ── 🔥 추천 주제 · 🎞️ 클립 후보 ─────────────────────────── */
+  function ssFmtNum(n) {
+    var v = Number(n) || 0;
+    if (v >= 100000000) return (Math.round(v / 10000000) / 10) + '억';
+    if (v >= 10000) return (Math.round(v / 1000) / 10) + '만';
+    if (v >= 1000) return (Math.round(v / 100) / 10) + '천';
+    return String(v);
+  }
+  function ssDurText(sec) {
+    var s = Number(sec) || 0;
+    if (s <= 0) return '';
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var r = s % 60;
+    return h ? (h + ':' + pad2(m) + ':' + pad2(r)) : (m + ':' + pad2(r));
+  }
+  function ssAgo(iso) {
+    var t = new Date(String(iso || '')).getTime();
+    if (!t || isNaN(t)) return '';
+    var days = Math.floor((Date.now() - t) / 86400000);
+    if (days <= 0) return '오늘';
+    if (days === 1) return '어제';
+    if (days < 30) return days + '일 전';
+    if (days < 365) return Math.floor(days / 30) + '개월 전';
+    return Math.floor(days / 365) + '년 전';
+  }
+  function ssClipById(id) {
+    if (!id) return null;
+    return (shortsState.candidates || []).filter(function (c) { return c && c.videoId === id; })[0] || null;
+  }
+
+  function ssIdeasHtml() {
+    var out = [];
+    var ideas = shortsState.ideas || [];
+    out.push('<section class="ss-card ss-ideas" aria-live="polite">');
+    out.push('<div class="ss-card-head"><h3>🔥 오늘의 추천 주제 <small>' + ssLabelHtml(shortsState.channel) +
+      (ideas.length && shortsState.ideasProvider ? ' · ' + esc(shortsState.ideasProvider) : '') + '</small></h3>' +
+      '<button type="button" class="ss-mini strong" data-ss="ideas"' + (shortsState.ideasBusy ? ' disabled' : '') + '>' +
+      (shortsState.ideasBusy ? '뽑는 중…' : '🔄 다른 주제 뽑기') + '</button></div>');
+    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고 골랐습니다. 누르면 주제가 입력되고 <b>1단계 클립 찾기</b>까지 바로 이어집니다.</p>');
+    if (shortsState.ideasError) {
+      out.push('<p class="ss-note warn">' + esc(shortsState.ideasError) + '</p>');
+    }
+    if (shortsState.ideasBusy && !ideas.length) {
+      out.push('<p class="ss-note">주제를 뽑는 중… 보통 3~6초</p>');
+    }
+    if (ideas.length) {
+      out.push('<div class="ss-idea-list">' + ideas.map(function (it, i) {
+        return '<button type="button" class="ss-idea" data-ss="idea:' + i + '"' + (ssBusy() ? ' disabled' : '') + '>' +
+          '<b>' + esc(it.title || '') + '</b>' +
+          (it.angle ? '<span>' + esc(it.angle) + '</span>' : '') +
+          (it.keywords ? '<small>🔎 ' + esc(it.keywords) + '</small>' : '') + '</button>';
+      }).join('') + '</div>');
+    }
+    out.push('</section>');
+    return out.join('');
+  }
+
+  function ssCandidatesHtml() {
+    var list = shortsState.candidates || [];
+    if (!list.length && !shortsState.clipsBusy && !shortsState.clipsError) return '';
+    var out = [];
+    out.push('<section class="ss-card ss-clips" id="ssClips" aria-live="polite">');
+    out.push('<div class="ss-card-head"><h3>🎞️ 실제 클립 후보 ' +
+      (list.length ? '<small>' + list.length + '개 · ' + esc(shortsState.clipsTopic || '') + '</small>' : '') + '</h3>' +
+      (shortsState.clipsBusy ? '<small>찾는 중…</small>' :
+        '<button type="button" class="ss-mini" data-ss="findclips"' + (ssBusy() && !shortsState.clipsBusy ? ' disabled' : '') + '>🔍 다시 찾기</button>') +
+      '</div>');
+    if (shortsState.clipsBusy) {
+      out.push('<p class="ss-note">유튜브에서 실제 클립을 찾고 있어요… 보통 3~8초</p>');
+    }
+    if (shortsState.clipsError) {
+      out.push('<p class="ss-note warn">' + esc(shortsState.clipsError) + '</p>');
+    }
+    if (list.length) {
+      out.push('<p class="ss-note">마음에 드는 영상을 고르면 <b>그 영상의 제목·설명·자막을 읽고</b> 대본을 썰어요. 하나로 대본을 썰어도 아래 후보는 그대로 남습니다.</p>');
+      out.push('<div class="ss-clip-grid">' + list.map(function (c) {
+        var on = !!shortsState.selectedVideoId && shortsState.selectedVideoId === c.videoId;
+        var title = c.titleKo || c.title || '';
+        var sub = c.summaryKo || c.description || '';
+        return '<article class="ss-clip-card' + (on ? ' selected' : '') + '" data-ss="pick:' + esc(c.videoId) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          '<div class="ss-clip-thumb"><img src="' + esc(c.thumbnail || '') + '" alt="" loading="lazy" referrerpolicy="no-referrer">' +
+          (c.durationText ? '<span class="ss-clip-dur">' + esc(c.durationText) + '</span>' : '') +
+          (c.source === 'direct' ? '<span class="ss-clip-badge">📌 직접 입력</span>' : '') +
+          (on ? '<span class="ss-clip-pick">✅ 선택됨</span>' : '') + '</div>' +
+          '<div class="ss-clip-body">' +
+          '<b>' + esc(title) + '</b>' +
+          (c.titleKo && c.title && c.titleKo !== c.title ? '<small class="ss-clip-orig">' + esc(c.title) + '</small>' : '') +
+          (sub ? '<p>' + esc(sub) + '</p>' : '') +
+          '<small class="ss-clip-meta">' + esc(c.channelTitle || '') +
+          (c.viewCount ? ' · 조회 ' + ssFmtNum(c.viewCount) : '') +
+          (c.durationText ? ' · ' + esc(c.durationText) : '') +
+          (c.publishedAt ? ' · ' + esc(ssAgo(c.publishedAt)) : '') + '</small>' +
+          '<div class="ss-clip-acts">' +
+          '<a class="ss-mini" href="' + esc(c.watchUrl || c.url || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본</a>' +
+          '<button type="button" class="ss-mini strong" data-ss="pick:' + esc(c.videoId) + '"' + (shortsState.running ? ' disabled' : '') + '>' +
+          (on ? '🔁 이 영상으로 다시 짜기' : '✅ 이 영상으로 대본 짜기') + '</button>' +
+          '</div></div></article>';
+      }).join('') + '</div>');
+      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 필요하면 cnvmp3 로 MP4 저장 → 구글 드라이브 업로드함에 올리기.</p>');
+    }
+    out.push('</section>');
+    return out.join('');
+  }
+
+  function ssSelectedCardHtml() {
+    var sel = (shortsState.result && shortsState.result.selectedClip) || ssClipById(shortsState.selectedVideoId);
+    if (!sel) return '';
+    var caps = sel.captions || {};
+    return '<section class="ss-card ss-selected">' +
+      '<div class="ss-card-head"><h3>🎯 대본을 쓴 실제 영상</h3>' +
+      '<button type="button" class="ss-mini" data-ss="copy:url:' + esc(sel.url || sel.watchUrl || '') + '">🔗 링크 복사</button></div>' +
+      '<div class="ss-sel-row">' +
+      '<img class="ss-sel-thumb" src="' + esc(sel.thumbnailHq || sel.thumbnail || '') + '" alt="" loading="lazy" referrerpolicy="no-referrer">' +
+      '<div class="ss-sel-body"><b>' + esc(sel.title || '') + '</b>' +
+      '<small>' + esc(sel.channelTitle || '') + (sel.viewCount ? ' · 조회 ' + ssFmtNum(sel.viewCount) : '') +
+      (sel.durationText ? ' · ' + esc(sel.durationText) : '') + '</small>' +
+      '<small>' + (caps.ok ? '✅ 자막 읽음(' + esc(caps.lang || '') + ' · ' + ssFmtNum(caps.chars || 0) + '자)' : '📄 제목·설명만으로 씀') + '</small>' +
+      '<div class="ss-sel-acts"><a class="ss-mini" href="' + esc(sel.url || sel.watchUrl || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본 보기</a>' +
+      '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a></div>' +
+      '</div></div>' +
+      (shortsState.result && shortsState.result.sourceNote ? '<p class="ss-note">' + esc(shortsState.result.sourceNote) + '</p>' : '') +
+      '</section>';
+  }
+
+  function ssNotionStamp(result) {    var pages = (result && result.notion && result.notion.pages) || [];
     var master = pages.filter(function (p) { return p.name === 'master'; })[0] || pages[0];
     if (!master || !master.lastEdited) return '';
     var d = new Date(master.lastEdited);
@@ -2615,7 +2789,7 @@
       SS_CHANNELS.map(function (c) {
         var on = shortsState.channel === c.key;
         return '<button type="button" class="ss-ch" data-ss="ch:' + c.key + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
-          (shortsState.running ? ' disabled' : '') + '>' +
+          (ssBusy() ? ' disabled' : '') + '>' +
           '<span class="ss-ch-flag" aria-hidden="true">' + flagHTML(c.flag) + '</span>' +
           '<b>' + esc(c.name) + '</b>' +
           '<small>' + esc(c.hint) + '</small></button>';
@@ -2630,11 +2804,11 @@
     var r = shortsState.result;
     if (!r) {
       return '<div class="ai-empty ss-empty">' +
-        '<p><b>주제만 넣으면 한 편 세트가 나옵니다.</b> 채널을 고르고 소재(기사 제목·URL·메모)를 넣어 주세요.</p>' +
+        '<p><b>① 실제 클립 후보를 먼저 찾고 → ② 고른 영상 내용으로 대본을 썰어요.</b></p>' +
         '<ul>' +
-        '<li><b>🇰🇷 별별해외이슈</b> — 25초 도파민 포맷 · 썸네일 문구는 2~5단어 · 도파민 7/10 미만은 반려</li>' +
-        '<li><b>🇯🇵 ショッと見て</b> — 일본어 18~30초 · 일본이 소재의 주인공이거나 일본인이 한국을 보는 각도</li>' +
-        '<li><b>🎬 숏까뜨</b> — 30~45초 · 실제 현장 클립 전제 · 연예 이슈는 확인된 사실만</li>' +
+        '<li><b>1단계</b> 🔍 주제를 넣으면 실제 유튜브 클립 후보 6~8개를 찾습니다</li>' +
+        '<li><b>2단계</b> 후보 중 하나를 고르면 그 영상의 제목·설명·자막을 읽고 대본·제목·썸네일·고정 댓글을 썰어요</li>' +
+        '<li><b>🇰🇷 별별해외이슈</b> 25초 도파민 · <b>🇯🇵 ショッと見て</b> 18~30초 · <b>🎬 숏까뜨</b> 30~45초 · <b>🎤 리센뉴스</b> 리센느·K팝 뉴스</li>' +
         '</ul>' +
         '<p class="ss-empty-foot">채널 규칙은 노션 <b>02 - 채널 규칙 요약</b>·<b>숏까뜨 지침서</b>를 서버가 직접 읽어 씁니다(10분 캐시).</p>' +
         '</div>';
@@ -2642,7 +2816,6 @@
     var p = r.package || {};
     var script = r.script || {};
     var dopa = r.dopamine || {};
-    var clips = r.clips || {};
     var notion = r.notion || {};
     var out = [];
 
@@ -2652,6 +2825,7 @@
       '<small>' + esc(ssClock(shortsState.at)) + ' · ' + esc(r.providerLabel || r.provider || '무료 AI') +
       (r.elapsedMs ? ' · ' + (Math.round(r.elapsedMs / 100) / 10) + '초' : '') + '</small></div>' +
       '<div class="ss-res-acts">' + ssCopyBtn('all', '📋 수지에게 전달용 전체 복사') + '</div></div>');
+    out.push(ssSelectedCardHtml());
 
     /* 배지 — 도파민·길이·노션 */
     var pass = String(dopa.verdict || '') === 'PASS' && !dopa.needsRewrite;
@@ -2723,37 +2897,17 @@
         '</section>');
     }
 
-    /* 7. 클립 후보 */
-    var links = clips.searchLinks || [];
-    out.push('<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>🎞️ 유튜브 클립 후보</h3>' +
-      '<small>' + (clips.videos && clips.videos.length
-        ? esc(clips.source || 'YouTube') + ' · ' + esc(clips.primary || '') + (clips.videoFilter ? ' · ' + esc(clips.videoFilter) : '')
-        : '검색 링크') + '</small></div>' +
-      (clips.videoNote ? '<p class="ss-note">' + esc(clips.videoNote) + '</p>' : '') +
-      '<div class="ss-links">' + links.map(function (l) {
-        var label = l.lang === 'ko' ? '🇰🇷' : l.lang === 'en' ? '🇺🇸' : '🇯🇵';
-        return '<a class="ss-link" href="' + esc(l.url) + '" target="_blank" rel="noopener">' + label + ' ' + esc(l.query) + '</a>';
-      }).join('') + '</div>' +
-      ((clips.videos && clips.videos.length)
-        ? '<div class="ss-clips">' + clips.videos.map(function (v, i) {
-          return '<div class="ss-clip">' +
-            '<span class="ss-clip-n">' + (i + 1) + '</span>' +
-            '<div class="ss-clip-body"><b>' + esc(v.title) + '</b><small>' + esc(v.channel || '') +
-            (v.publishedAt ? ' · ' + esc(String(v.publishedAt).slice(0, 10)) : '') + '</small></div>' +
-            '<div class="ss-clip-acts">' +
-            '<a class="ss-mini" href="' + esc(v.url) + '" target="_blank" rel="noopener">▶ 원본</a>' +
-            '<button type="button" class="ss-mini" data-ss="copy:url:' + esc(v.url) + '">🔗 링크</button>' +
-            '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a>' +
-            '</div></div>';
-        }).join('') + '</div>'
-        : '<p class="ss-note">' + (clips.videoError
-          ? '실검색은 지금 안 됩니다(' + esc(clips.videoError) + '). 위 검색어를 눌러 유튜브에서 직접 고르세요.'
-          : '실검색 결과가 없습니다. 위 검색어를 눌러 유튜브에서 직접 고르세요.') + '</p>') +
-      '<p class="ss-note">영상 받는 순서 — ① 마음에 드는 클립의 <b>🔗 링크</b> 복사 → ② <b>cnvmp3</b> 열어 붙여넣기 → ③ 내려받은 MP4를 드라이브에 올리기.</p>' +
-      '<div class="ss-actions">' +
-      '<a class="ai-btn" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3.com/v55 열기</a>' +
-      '</div></section>');
+    /* 클립 검색어 — 후보 목록은 위 1단계 카드에 그대로 남아 있다 */
+    var c2 = r.clips || {};
+    var links2 = c2.searchLinks || [];
+    if (links2.length) {
+      out.push('<section class="ss-card">' +
+        '<div class="ss-card-head"><h3>🔎 대본이 뽑은 검색어</h3><small>다른 클립도 찾아볼 때</small></div>' +
+        '<div class="ss-links">' + links2.map(function (l) {
+          var label = l.lang === 'ko' ? '🇰🇷' : l.lang === 'en' ? '🇺🇸' : '🇯🇵';
+          return '<a class="ss-link" href="' + esc(l.url) + '" target="_blank" rel="noopener">' + label + ' ' + esc(l.query) + '</a>';
+        }).join('') + '</div></section>');
+    }
 
     /* 8. 드라이브 업로드 → 수지에게 */
     out.push('<section class="ss-card ss-drive">' +
@@ -2772,13 +2926,16 @@
 
   function shortsBodyHtml() {
     var out = [];
+    var headBusy = shortsState.running || shortsState.clipsBusy;
     out.push('<div class="ai-head ss-head">' +
       '<div class="ai-head-text">' +
       '<h2><span aria-hidden="true">🎬</span> 쇼츠 제작실</h2>' +
-      '<p class="ai-sub" data-state="' + (shortsState.error ? 'error' : (shortsState.running ? 'busy' : 'idle')) + '">' +
+      '<p class="ai-sub" data-state="' + (shortsState.error ? 'error' : (headBusy ? 'busy' : 'idle')) + '">' +
       esc(shortsState.running
-        ? '만드는 중… ' + ssChannelLabel(shortsState.channel) + ' · 보통 10~25초'
-        : '채널 고르고 주제만 넣으면 대본·제목·썸네일·고정 댓글이 한 번에 나옵니다') + '</p>' +
+        ? '2단계 · 대본 썰는 중… ' + ssChannelLabel(shortsState.channel) + ' · 보통 10~25초'
+        : (shortsState.clipsBusy
+          ? '1단계 · 실제 클립 찾는 중… ' + ssChannelLabel(shortsState.channel)
+          : '① 실제 클립 후보 찾기 → ② 고른 영상 내용으로 대본 썰기')) + '</p>' +
       '</div>' +
       '<div class="ai-head-actions">' +
       '<a class="ai-btn ghost" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener" title="구글 드라이브 업로드함">📁 드라이브</a>' +
@@ -2786,29 +2943,34 @@
       '</div></div>');
 
     out.push(ssChannelsHtml());
+    out.push(ssIdeasHtml());
 
     out.push('<section class="ai-card ss-form">' +
       '<label class="ai-field"><span>주제 / 소재</span>' +
       '<span class="ss-input-row">' +
       '<textarea id="ssTopic" rows="3" maxlength="500" aria-label="주제 / 소재" placeholder="예: 일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유 (기사 제목·URL 만 붙여넣어도 됩니다)" ' +
-      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.topic) + '</textarea>' +
-      ssMicBtn('topic', '주제 음성 입력', shortsState.running) + '</span>' +
+      (ssBusy() ? 'disabled' : '') + '>' + esc(shortsState.topic) + '</textarea>' +
+      ssMicBtn('topic', '주제 음성 입력', ssBusy()) + '</span>' +
       ssMicHint('topic') + '</label>' +
       '<label class="ai-field"><span>참고 링크 · 메모 <small>(선택)</small></span>' +
       '<span class="ss-input-row">' +
-      '<textarea id="ssNotes" rows="2" maxlength="2000" aria-label="참고 링크 · 메모 (선택)" placeholder="원문 링크, 확인된 수치, 꼭 넣을 문구, 금지 사항" ' +
-      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.notes) + '</textarea>' +
-      ssMicBtn('notes', '참고 메모 음성 입력', shortsState.running) + '</span>' +
+      '<textarea id="ssNotes" rows="2" maxlength="2000" aria-label="참고 링크 · 메모 (선택)" placeholder="유튜브 링크를 넣으면 그 영상이 후보 맨 위에 올라갑니다 · 확인된 수치, 꼭 넣을 문구, 금지 사항" ' +
+      (ssBusy() ? 'disabled' : '') + '>' + esc(shortsState.notes) + '</textarea>' +
+      ssMicBtn('notes', '참고 메모 음성 입력', ssBusy()) + '</span>' +
       ssMicHint('notes') + '</label>' +
       '<div class="ai-actions">' +
-      (shortsState.running
-        ? '<button type="button" class="ai-btn danger" data-ss="stop">■ 그만 만들기</button>'
-        : '<button type="button" class="ai-btn primary" data-ss="run">🚀 AI 팀장 제작 시작</button>') +
-      '<span class="ai-time-hint">노션 최신 지침서 반영 · 도파민 검수까지</span>' +
+      (shortsState.clipsBusy
+        ? '<button type="button" class="ai-btn danger" data-ss="stop">■ 그만 찾기</button>'
+        : (shortsState.running
+          ? '<button type="button" class="ai-btn danger" data-ss="stop">■ 그만 썰기</button>'
+          : '<button type="button" class="ai-btn primary" data-ss="findclips">🔍 1단계: 실제 클립 후보 찾기</button>')) +
+      '<button type="button" class="ai-btn ghost" data-ss="script"' + (ssBusy() ? ' disabled' : '') + ' title="클립 없이 주제·메모만으로 대본을 썰기">✍️ 클립 없이 대본만</button>' +
+      '<span class="ai-time-hint">1단계 유튜브 실검색 6~8개 · 2단계 고른 영상 내용 기반 · 도파민 검수까지</span>' +
       '</div></section>');
 
     if (shortsState.error) out.push('<p class="ai-error">⚠️ ' + esc(shortsState.error) + '</p>');
 
+    out.push(ssCandidatesHtml());
     out.push(ssResultHtml());
     return out.join('');
   }
@@ -2832,6 +2994,11 @@
       var t = $('#ssTopic');
       if (t) setTimeout(function () { try { t.focus(); } catch (e) { /* ignore */ } }, 140);
     }
+    /* 열면 추천 주제를 미리 띄워 둔다(10분 지났으면 새로) */
+    var fresh = shortsState.ideas.length && (Date.now() - shortsState.ideasAt) < 10 * 60 * 1000;
+    if (!fresh && !shortsState.ideasBusy) {
+      setTimeout(function () { if (shortsState.open) ssLoadIdeas(false); }, 250);
+    }
   }
   function closeShortsRoom() {
     shortsState.open = false;
@@ -2845,18 +3012,134 @@
     return aiHeaders({ 'Content-Type': 'application/json' });
   }
 
-  async function ssRun(opts) {
+  function ssFnUrl() {
+    var url = CFG.aiMeetingFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/run-ai-meeting');
+    return (url && url.indexOf('http') === 0) ? url : '';
+  }
+
+  /* ── 🔥 추천 주제 5개 (다른 주제 뽑기) ─────────────────────── */
+  async function ssLoadIdeas(refresh) {
+    if (shortsState.ideasBusy) return;
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    var avoid = (shortsState.ideas || []).map(function (x) { return x.title || ''; }).filter(Boolean);
+    shortsState.ideasBusy = true;
+    shortsState.ideasError = null;
+    renderShortsRoom();
+    ssIdeasAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ssIdeasAbort) { try { ssIdeasAbort.abort(); } catch (e) { /* ignore */ } } }, 45000);
+    try {
+      var init = {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({ action: 'topic_ideas', channel: shortsState.channel, avoid: avoid, refresh: refresh === true }),
+        cache: 'no-store'
+      };
+      if (ssIdeasAbort) init.signal = ssIdeasAbort.signal;
+      var res = await fetch(url, init);
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+      }
+      shortsState.ideas = Array.isArray(data.ideas) ? data.ideas : [];
+      shortsState.ideasAt = Date.now();
+      shortsState.ideasProvider = data.providerLabel || '';
+      shortsState.ideasError = shortsState.ideas.length ? null : '추천 주제가 비어 있어요. 한 번 더 눌러 주세요.';
+      ssSaveSoon();
+    } catch (e) {
+      shortsState.ideasError = (e && e.name === 'AbortError')
+        ? '추천 주제를 뽑다가 시간이 넘었습니다. 한 번 더 눌러 주세요.'
+        : '추천 주제를 못 뽑았습니다 — ' + ((e && e.message) || '알 수 없는 오류');
+    } finally {
+      shortsState.ideasBusy = false;
+      clearTimeout(timer);
+      ssIdeasAbort = null;
+      renderShortsRoom();
+    }
+  }
+
+  /* ── 1단계: 실제 클립 후보 찾기 ─────────────────────────────── */
+  async function ssFindClips(opts) {
     opts = opts || {};
-    if (shortsState.running) return;
-    var topic = String(shortsState.topic || '').trim();
+    if (ssBusy()) return;
+    var topic = String(opts.topic != null ? opts.topic : shortsState.topic || '').trim();
     if (!topic) {
       toast('주제/소재를 먼저 넣어 주세요.');
       var t = $('#ssTopic');
       if (t) t.focus();
       return;
     }
-    var url = CFG.aiMeetingFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/run-ai-meeting');
-    if (!url || url.indexOf('http') !== 0) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+
+    if (opts.topic != null) shortsState.topic = topic;
+    shortsState.clipsBusy = true;
+    shortsState.clipsError = null;
+    shortsState.clipsTopic = topic;
+    shortsState.clipsNote = String(shortsState.notes || '').trim();
+    shortsState.selectedVideoId = '';
+    if (ssVoice.listening) ssVoiceStop(true);
+    renderShortsRoom();
+
+    ssClipAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ssClipAbort) { try { ssClipAbort.abort(); } catch (e) { /* ignore */ } } }, SS_CLIP_TIMEOUT_MS);
+    shortsState.clipsStartedAt = Date.now();
+    clearInterval(ssTickTimer);
+    ssTickTimer = setInterval(function () {
+      if (!shortsState.clipsBusy) { clearInterval(ssTickTimer); return; }
+      var el = document.querySelector('.ss-head .ai-sub');
+      if (el) el.textContent = '1단계 · 실제 클립 찾는 중… ' + ssChannelLabel(shortsState.channel) + ' · ' + Math.round((Date.now() - shortsState.clipsStartedAt) / 1000) + '초';
+    }, 1000);
+
+    try {
+      var init = {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({ action: 'clip_search', channel: shortsState.channel, topic: topic, notes: shortsState.clipsNote }),
+        cache: 'no-store'
+      };
+      if (ssClipAbort) init.signal = ssClipAbort.signal;
+      var res = await fetch(url, init);
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+      }
+      shortsState.candidates = Array.isArray(data.candidates) ? data.candidates : [];
+      shortsState.clipsAt = Date.now();
+      shortsState.clipsError = shortsState.candidates.length ? null : (data.note || '클립 후보가 없습니다.');
+      shortsState.result = null;
+      shortsState.error = null;
+      ssSave();
+      toast('🎞️ 클립 후보 ' + shortsState.candidates.length + '개 · 마음에 드는 영상을 골라 주세요');
+    } catch (e) {
+      shortsState.clipsError = (e && e.name === 'AbortError')
+        ? '클립을 찾다가 75초가 넘어 멈췄습니다. 잠시 뒤 다시 눌러 주세요.'
+        : '클립을 찾지 못했습니다 — ' + ((e && e.message) || '알 수 없는 오류');
+    } finally {
+      shortsState.clipsBusy = false;
+      clearTimeout(timer);
+      clearInterval(ssTickTimer);
+      ssClipAbort = null;
+      renderShortsRoom();
+    }
+  }
+
+  /* ── 2단계: 고른 실제 영상 내용으로 대본 썰기 ────────────────── */
+  async function ssMakeScript(videoId, opts) {
+    opts = opts || {};
+    if (shortsState.running) return;
+    var topic = String(shortsState.topic || '').trim();
+    var selId = String(videoId || '').trim();
+    if (!topic && !selId) {
+      toast('주제/소재를 먼저 넣어 주세요.');
+      var t = $('#ssTopic');
+      if (t) t.focus();
+      return;
+    }
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
 
     var notes = String(shortsState.notes || '').trim();
     if (opts.retry && shortsState.result && shortsState.result.dopamine) {
@@ -2868,6 +3151,7 @@
       if (notes.length > 2000) notes = notes.slice(0, 2000);
     }
 
+    if (selId) shortsState.selectedVideoId = selId;
     shortsState.running = true;
     shortsState.error = null;
     shortsState.startedAt = Date.now();
@@ -2882,7 +3166,7 @@
       var el = document.querySelector('.ss-head .ai-sub');
       if (el) {
         var sec = Math.round((Date.now() - shortsState.startedAt) / 1000);
-        el.textContent = '만드는 중… ' + ssChannelLabel(shortsState.channel) + ' · ' + sec + '초';
+        el.textContent = '2단계 · 대본 썰는 중… ' + ssChannelLabel(shortsState.channel) + ' · ' + sec + '초';
       }
     }, 1000);
 
@@ -2895,6 +3179,7 @@
           channel: shortsState.channel,
           topic: topic,
           notes: notes,
+          selectedVideoId: selId || '',
           refresh: opts.refresh === true
         }),
         cache: 'no-store'
@@ -2919,9 +3204,9 @@
         (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : ''));
     } catch (e) {
       if (e && e.name === 'AbortError') {
-        shortsState.error = '시간이 너무 오래 걸려 멈췄습니다(90초). 잠시 뒤 다시 시도해 주세요.';
+        shortsState.error = '시간이 너무 오래 걸려 멈췄습니다(120초). 잠시 뒤 다시 시도해 주세요.';
       } else {
-        shortsState.error = '만들지 못했습니다 — ' + ((e && e.message) || '알 수 없는 오류');
+        shortsState.error = '썰지 못했습니다 — ' + ((e && e.message) || '알 수 없는 오류');
       }
     } finally {
       shortsState.running = false;
@@ -2977,9 +3262,23 @@
       out.push('');
       out.push('[클립 검색어] ' + [kw.ko, kw.en, kw.ja].filter(Boolean).join(' / '));
     }
-    if (c.videos && c.videos.length) {
-      out.push('[클립 후보]');
-      c.videos.forEach(function (v, i) { out.push((i + 1) + '. ' + v.title + ' — ' + v.url); });
+    var sel = r.selectedClip || null;
+    if (sel) {
+      out.push('');
+      out.push('[대본을 쓴 실제 영상]');
+      out.push(sel.title + ' — ' + (sel.url || ''));
+      out.push('채널: ' + (sel.channelTitle || '') + (sel.viewCount ? ' · 조회 ' + ssFmtNum(sel.viewCount) : '') +
+        (sel.durationText ? ' · ' + sel.durationText : ''));
+      out.push('자막: ' + ((sel.captions && sel.captions.ok) ? sel.captions.lang + ' 자막 읽음' : '제목·설명만 사용'));
+    }
+    var list = shortsState.candidates || [];
+    if (list.length) {
+      out.push('');
+      out.push('[클립 후보 ' + list.length + '개]');
+      list.forEach(function (v, i) {
+        out.push((i + 1) + '. ' + (v.titleKo || v.title) + ' — ' + (v.watchUrl || v.url) +
+          (v.videoId === shortsState.selectedVideoId ? ' ✅ 선택' : ''));
+      });
     }
     out.push('');
     out.push('[받는 순서] 클립 링크 복사 → cnvmp3.com/v55 에 붙여넣어 MP4 받기 → 구글 드라이브 업로드함에 올리기 → 수지에게 "드라이브에 올렸어"');
@@ -3031,18 +3330,47 @@
       var btn = e.target.closest('[data-ss]');
       if (!btn) return;
       var act = btn.getAttribute('data-ss');
+      if (act === 'open') return;               /* 원본 링크는 그대로 새 탭으로 */
       if (act === 'close') { closeShortsRoom(); return; }
-      if (act === 'run') { ssRun(); return; }
-      if (act === 'retry') { ssRun({ retry: true }); return; }
+      if (act === 'findclips') { ssFindClips(); return; }
+      if (act === 'script') { ssMakeScript(''); return; }
+      if (act === 'retry') { ssMakeScript(shortsState.selectedVideoId || '', { retry: true }); return; }
       if (act === 'stop') {
         if (ssAbort) { try { ssAbort.abort(); } catch (err) { /* ignore */ } }
+        if (ssClipAbort) { try { ssClipAbort.abort(); } catch (err2) { /* ignore */ } }
+        return;
+      }
+      if (act === 'ideas') { ssLoadIdeas(true); return; }
+      if (act.indexOf('idea:') === 0) {
+        if (ssBusy()) return;
+        var it = (shortsState.ideas || [])[Number(act.slice(5))];
+        if (!it) return;
+        shortsState.topic = String(it.title || '');
+        ssSaveSoon();
+        renderShortsRoom();
+        ssFindClips({ topic: shortsState.topic });
+        return;
+      }
+      if (act.indexOf('pick:') === 0) {
+        if (ssBusy()) return;
+        ssMakeScript(act.slice(5));
         return;
       }
       if (act.indexOf('ch:') === 0) {
-        if (shortsState.running) return;
-        shortsState.channel = ssChannel(act.slice(3)).key;
-        ssSaveSoon();
+        if (ssBusy()) return;
+        var next = ssChannel(act.slice(3)).key;
+        if (next === shortsState.channel) return;
+        shortsState.channel = next;
+        shortsState.candidates = [];
+        shortsState.selectedVideoId = '';
+        shortsState.result = null;
+        shortsState.ideas = [];
+        shortsState.ideasAt = 0;
+        shortsState.clipsError = null;
+        shortsState.error = null;
+        ssSave();
         renderShortsRoom();
+        ssLoadIdeas(false);
         return;
       }
       if (act.indexOf('copy:') === 0) { ssCopy(act.slice(5)); return; }
@@ -3056,7 +3384,14 @@
       ssSaveSoon();
     });
     root.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !shortsState.running) closeShortsRoom();
+      if (e.key === 'Escape' && !ssBusy()) closeShortsRoom();
+      /* 클립 카드를 키보드로도 고를 수 있게 */
+      if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.getAttribute && e.target.getAttribute('role') === 'button' && e.target.getAttribute('data-ss')) {
+        if (e.target.getAttribute('data-ss').indexOf('pick:') === 0) {
+          e.preventDefault();
+          e.target.click();
+        }
+      }
     });
   }
 
