@@ -16,8 +16,9 @@
    v41: 쇼츠 제작실 - 클립 검색 폴백·길이 기준 문구 (v1.8.9)
    v42: 쇼츠 제작실 - 검색어 폴백·실검색 표기 (v1.9.0)
    v43: 쇼츠 제작실 - 드로어 배지 정리 (v1.9.1)
-   v44: 쇼츠 제작실 - 🎤 주제·메모 음성 입력 버튼 (v1.9.2) */
-const CACHE = 'pickle-meeting-room-v44';
+   v44: 쇼츠 제작실 - 🎤 주제·메모 음성 입력 버튼 (v1.9.2)
+   v45: 음성 정지 시 중간 결과 정리 · 입력칸 aria-label (v1.9.3) */
+const CACHE = 'pickle-meeting-room-v45';
 const ASSETS = [
   './',
   './index.html',
