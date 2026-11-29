@@ -15,16 +15,17 @@
    v40: 🎬 쇼츠 제작실 탭 (v1.8.8)
    v41: 쇼츠 제작실 - 클립 검색 폴백·길이 기준 문구 (v1.8.9)
    v42: 쇼츠 제작실 - 검색어 폴백·실검색 표기 (v1.9.0)
-   v43: 쇼츠 제작실 - 드로어 배지 정리 (v1.9.1) */
-const CACHE = 'pickle-meeting-room-v43';
+   v43: 쇼츠 제작실 - 드로어 배지 정리 (v1.9.1)
+   v44: 쇼츠 제작실 - 🎤 주제·메모 음성 입력 버튼 (v1.9.2) */
+const CACHE = 'pickle-meeting-room-v44';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=1.8.7',
-  './config.js?v=1.8.7',
+  './styles.css?v=1.9.2',
+  './config.js?v=1.9.2',
   './vendor/supabase.js',
-  './app.js?v=1.8.7',
-  './manifest.webmanifest?v=1.8.7',
+  './app.js?v=1.9.2',
+  './manifest.webmanifest?v=1.9.2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png'

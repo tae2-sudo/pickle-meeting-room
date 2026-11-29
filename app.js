@@ -2428,6 +2428,164 @@
     } catch (e) { /* 저장 실패는 조용히 */ }
   }
 
+  /* ── 🎤 음성 입력 (Web Speech API · ko-KR) ────────────────────
+     주제/소재·참고 메모 칸의 마이크 버튼. 누르면 듣기 시작, 다시 누르면 정지.
+     인식 결과는 기존 글 뒤에 자연스럽게 이어 붙이고, 듣는 동안에는 중간 결과를
+     입력칸에 미리 보여 준다(interimResults). */
+  var ssVoice = { rec: null, field: '', base: '', listening: false };
+
+  function ssVoiceInputId(field) { return field === 'notes' ? 'ssNotes' : 'ssTopic'; }
+  function ssVoiceLimit(field) { return field === 'notes' ? 2000 : 500; }
+  function ssVoiceSupported() {
+    return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  }
+  function ssVoiceJoin(base, add) {
+    var a = String(add || '').replace(/^\s+|\s+$/g, '');
+    if (!a) return base;
+    if (!base) return a;
+    return /\s$/.test(base) ? base + a : base + ' ' + a;
+  }
+  function ssMicBtn(field, label, disabled) {
+    var on = ssVoice.listening && ssVoice.field === field;
+    return '<button type="button" class="ss-mic' + (on ? ' listening' : '') + '" data-ss="mic:' + field + '"' +
+      ' aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"' +
+      ' title="' + esc(on ? '음성 입력 정지' : label) + '"' + (disabled ? ' disabled' : '') + '>' +
+      '<span class="ss-mic-ico" aria-hidden="true">🎤</span>' +
+      '<span class="ss-mic-dot" aria-hidden="true"></span></button>';
+  }
+  function ssMicHint(field) {
+    return '<span class="ss-mic-hint" id="ssMicHint-' + field + '" hidden>' +
+      '<span class="ss-mic-dot" aria-hidden="true"></span> 듣는 중… 말한 내용이 입력칸에 그대로 들어갑니다 · ' +
+      '<b>🎤 다시 누르면 정지</b></span>';
+  }
+  function ssVoiceSetUI() {
+    ['topic', 'notes'].forEach(function (f) {
+      var on = ssVoice.listening && ssVoice.field === f;
+      var input = document.getElementById(ssVoiceInputId(f));
+      var row = input && input.parentNode;
+      if (row && row.classList) row.classList.toggle('listening', on);
+      var hint = document.getElementById('ssMicHint-' + f);
+      if (hint) hint.hidden = !on;
+    });
+    var btns = document.querySelectorAll('.ss-mic');
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      var hit = ssVoice.listening && b.getAttribute('data-ss') === 'mic:' + ssVoice.field;
+      b.classList.toggle('listening', hit);
+      b.setAttribute('aria-pressed', hit ? 'true' : 'false');
+      if (!b.disabled) b.title = hit ? '음성 입력 정지' : '말해서 입력하기';
+    }
+  }
+  function ssVoicePaint(base, interim) {
+    var field = ssVoice.field;
+    var input = document.getElementById(ssVoiceInputId(field));
+    if (!input) return;
+    var text = base + (interim ? ((base && !/\s$/.test(base) ? ' ' : '') + interim) : '');
+    var lim = ssVoiceLimit(field);
+    if (text.length > lim) text = text.slice(0, lim);
+    input.value = text;
+    try { input.scrollTop = input.scrollHeight; } catch (e) { /* ignore */ }
+    if (field === 'notes') shortsState.notes = text;
+    else shortsState.topic = text;
+  }
+  function ssVoiceFail(code) {
+    var msg;
+    if (code === 'not-allowed' || code === 'service-not-allowed') {
+      msg = '마이크 권한이 막혀 있습니다. 주소창 옆 자물쇠(사이트 설정)에서 마이크를 허용한 뒤 다시 눌러 주세요.';
+    } else if (code === 'audio-capture') {
+      msg = '마이크를 찾지 못했습니다. 마이크가 연결돼 있는지 확인해 주세요.';
+    } else if (code === 'no-speech') {
+      msg = '아무 소리도 들리지 않았습니다. 🎤 를 다시 누르고 조금 크게 말해 주세요.';
+    } else if (code === 'network') {
+      msg = '음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.';
+    } else if (code === 'aborted') {
+      msg = '음성 입력을 멈췄습니다.';
+    } else {
+      msg = '음성 인식을 하지 못했습니다. 잠시 뒤 🎤 를 다시 눌러 주세요.';
+    }
+    toast(msg);
+  }
+  function ssVoiceStart(field) {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      toast('이 브라우저는 음성 입력을 지원하지 않습니다. 크롬·엣지에서 열어 주세요.');
+      return;
+    }
+    var input = document.getElementById(ssVoiceInputId(field));
+    var rec = new SR();
+    ssVoice.rec = rec;
+    ssVoice.field = field;
+    ssVoice.base = input ? String(input.value || '') : '';
+    ssVoice.listening = true;
+    rec.lang = 'ko-KR';
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 1;
+    rec.onresult = function (e) {
+      var finals = '', interims = '';
+      var from = typeof e.resultIndex === 'number' ? e.resultIndex : 0;
+      for (var i = from; i < e.results.length; i++) {
+        var r = e.results[i];
+        var t = (r && r[0] && r[0].transcript) || '';
+        if (r && r.isFinal) finals += t;
+        else interims += t;
+      }
+      if (finals) {
+        ssVoice.base = ssVoiceJoin(ssVoice.base, finals);
+        ssSaveSoon();
+      }
+      ssVoicePaint(ssVoice.base, interims);
+    };
+    rec.onerror = function (e) { ssVoiceFail((e && e.error) || ''); };
+    rec.onend = function () {
+      if (ssVoice.rec !== rec) return;
+      ssVoice.rec = null;
+      ssVoice.listening = false;
+      var el = document.getElementById(ssVoiceInputId(ssVoice.field));
+      if (el) {
+        el.value = ssVoice.base.slice(0, ssVoiceLimit(ssVoice.field));
+        if (ssVoice.field === 'notes') shortsState.notes = el.value;
+        else shortsState.topic = el.value;
+      }
+      ssVoiceSetUI();
+      ssSaveSoon();
+    };
+    try {
+      rec.start();
+    } catch (err) {
+      ssVoice.rec = null;
+      ssVoice.listening = false;
+      ssVoiceSetUI();
+      toast('마이크를 시작하지 못했습니다. 잠시 뒤 다시 눌러 주세요.');
+      return;
+    }
+    ssVoiceSetUI();
+    toast('듣는 중… 다 말한 뒤 🎤 를 다시 누르면 멈춥니다.');
+  }
+  function ssVoiceStop() {
+    var rec = ssVoice.rec;
+    ssVoice.rec = null;
+    ssVoice.listening = false;
+    if (rec) { try { rec.stop(); } catch (e) { /* ignore */ } }
+    ssVoiceSetUI();
+    ssSaveSoon();
+  }
+  function ssVoiceToggle(field) {
+    if (shortsState.running) { toast('제작 중에는 음성 입력을 쓸 수 없습니다.'); return; }
+    if (!ssVoiceSupported()) {
+      toast('이 브라우저는 음성 입력을 지원하지 않습니다. 크롬·엣지(안드로이드는 크롬)에서 열어 주세요.');
+      return;
+    }
+    if (ssVoice.listening) {
+      if (ssVoice.field === field) { ssVoiceStop(); return; }
+      ssVoiceStop();
+      /* 앞 인식기를 닫은 뒤 다음 칸을 연다(마이크는 한 번에 하나만) */
+      setTimeout(function () { ssVoiceStart(field); }, 260);
+      return;
+    }
+    ssVoiceStart(field);
+  }
+
   function ssClock(ts) {
     if (!ts) return '—';
     var d = new Date(ts);
@@ -2625,11 +2783,17 @@
 
     out.push('<section class="ai-card ss-form">' +
       '<label class="ai-field"><span>주제 / 소재</span>' +
+      '<span class="ss-input-row">' +
       '<textarea id="ssTopic" rows="3" maxlength="500" placeholder="예: 일본 편의점 도시락이 한국보다 두 배 비싼데도 줄 서는 이유 (기사 제목·URL 만 붙여넣어도 됩니다)" ' +
-      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.topic) + '</textarea></label>' +
+      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.topic) + '</textarea>' +
+      ssMicBtn('topic', '주제 음성 입력', shortsState.running) + '</span>' +
+      ssMicHint('topic') + '</label>' +
       '<label class="ai-field"><span>참고 링크 · 메모 <small>(선택)</small></span>' +
+      '<span class="ss-input-row">' +
       '<textarea id="ssNotes" rows="2" maxlength="2000" placeholder="원문 링크, 확인된 수치, 꼭 넣을 문구, 금지 사항" ' +
-      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.notes) + '</textarea></label>' +
+      (shortsState.running ? 'disabled' : '') + '>' + esc(shortsState.notes) + '</textarea>' +
+      ssMicBtn('notes', '참고 메모 음성 입력', shortsState.running) + '</span>' +
+      ssMicHint('notes') + '</label>' +
       '<div class="ai-actions">' +
       (shortsState.running
         ? '<button type="button" class="ai-btn danger" data-ss="stop">■ 그만 만들기</button>'
@@ -2647,6 +2811,7 @@
     var box = $('#ssScroll');
     if (!box) return;
     keepScroll(box, function () { box.innerHTML = shortsBodyHtml(); });
+    ssVoiceSetUI();
   }
 
   /* ── 열기/닫기 ─────────────────────────────────────────────── */
@@ -2665,6 +2830,7 @@
   function closeShortsRoom() {
     shortsState.open = false;
     ui.shortsOpen = false;
+    if (ssVoice.listening) ssVoiceStop();
     renderAll();
   }
 
@@ -2699,6 +2865,7 @@
     shortsState.running = true;
     shortsState.error = null;
     shortsState.startedAt = Date.now();
+    if (ssVoice.listening) ssVoiceStop();
     renderShortsRoom();
 
     ssAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -2873,6 +3040,7 @@
         return;
       }
       if (act.indexOf('copy:') === 0) { ssCopy(act.slice(5)); return; }
+      if (act.indexOf('mic:') === 0) { ssVoiceToggle(act.slice(4)); return; }
     });
     root.addEventListener('input', function (e) {
       var id = e.target && e.target.id;

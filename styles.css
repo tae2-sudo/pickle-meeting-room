@@ -2073,6 +2073,45 @@ body.ai-mode .stage { padding-bottom: 0; }
 .ai-field textarea:focus { outline: none; border-color: #3b6ef6; box-shadow: 0 0 0 3px rgba(59, 110, 246, .15); }
 .ai-field textarea[disabled] { opacity: .6; }
 
+/* 🎤 음성 입력 (쇼츠 제작실) */
+.ss-input-row { display: flex; align-items: flex-start; gap: 6px; }
+.ss-input-row > textarea { flex: 1 1 auto; min-width: 0; }
+.ss-input-row.listening > textarea { border-color: rgba(244, 63, 94, .55); box-shadow: 0 0 0 3px rgba(244, 63, 94, .12); }
+.ss-mic {
+  flex: 0 0 auto; position: relative; width: 38px; height: 38px; padding: 0; border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, .12); background: #0d1118; color: #e7e9ee;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 17px; line-height: 1; cursor: pointer;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.ss-mic:hover { border-color: rgba(59, 110, 246, .55); background: #121a2b; }
+.ss-mic:focus-visible { outline: 2px solid #3b6ef6; outline-offset: 2px; }
+.ss-mic[disabled] { opacity: .45; cursor: default; }
+.ss-mic.listening { border-color: #f0a8a8; background: rgba(244, 63, 94, .16); box-shadow: 0 0 0 3px rgba(244, 63, 94, .16); }
+.ss-mic .ss-mic-dot { display: none; }
+.ss-mic.listening .ss-mic-dot {
+  display: block; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%;
+  background: #f43f5e; animation: ssMicPulse 1.2s infinite;
+}
+@keyframes ssMicPulse {
+  0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, .55); }
+  70% { box-shadow: 0 0 0 7px rgba(244, 63, 94, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+}
+.ss-mic-hint {
+  margin: 1px 0 0; display: flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 700; color: #fda4af; letter-spacing: -.01em;
+}
+.ss-mic-hint[hidden] { display: none; }
+.ss-mic-hint b { color: #fecdd3; font-weight: 800; }
+.ss-mic-hint .ss-mic-dot {
+  display: inline-block; position: static; width: 7px; height: 7px; border-radius: 50%;
+  background: #f43f5e; animation: ssMicPulse 1.2s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ss-mic.listening .ss-mic-dot, .ss-mic-hint .ss-mic-dot { animation: none; }
+}
+
 .ai-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ai-modebtn {
   text-align: left; border: 1px solid rgba(255, 255, 255, .1); background: #0d1118;
