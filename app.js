@@ -3268,7 +3268,6 @@
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
           '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
-          '<input id="ssDriveFileInput" type="file" accept="video/*" style="display:none" />' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
             (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
           '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="영상 1개 또는 여러 링크(쉼표 구분)" ' +
@@ -3422,6 +3421,12 @@
           : '① 실제 클립 후보 찾기 → ② 고른 영상 내용으로 대본 썰기')) + '</p>' +
       '</div>' +
       '<div class="ai-head-actions">' +
+      '<button type="button" class="ai-btn ghost" data-ss="drive_upload"' + ((shortsState.render && shortsState.render.uploading) ? ' disabled' : '') + '>' +
+        ((shortsState.render && shortsState.render.uploading) ? '⏳ 올리는 중…' : '📤 폰에서 영상 올리기') + '</button>' +
+      '<input id="ssDriveFileInput" type="file" accept="video/*" style="display:none" />' +
+      ((shortsState.render && shortsState.render.mp4Url)
+        ? '<a class="ai-btn ghost" href="' + esc(shortsState.render.mp4Url) + '" target="_blank" rel="noopener">⬇️ 완성 영상</a>'
+        : '') +
       '<a class="ai-btn ghost" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener" title="구글 드라이브 업로드함">📁 드라이브</a>' +
       '<button type="button" class="ai-btn ghost" data-ss="close">돌아가기</button>' +
       '</div></div>');

@@ -34,8 +34,9 @@
    v59: 📱 모바일 가로 드래그·밀림 방지 (overflow-x: hidden 고정) (v2.3.4)
    v60: 🎬 자동 렌더링 완성본(MP4·썸네일) 회의실 원클릭 전송 추가 (v2.3.5)
    v61: 💾 새로고침 시 렌더링 결과(MP4·썸네일 링크) 유지 저장 (v2.3.6)
-   v62: 🎬 멀티클립 자동 컷 분할·하이라이트 추출·TTS 무음 압축 엔진 v2 (v2.3.7) */
-const CACHE = 'pickle-meeting-room-v62';
+   v62: 🎬 멀티클립 자동 컷 분할·하이라이트 추출·TTS 무음 압축 엔진 v2 (v2.3.7)
+   v63: 📤 대본 생성 전 상단에도 폰 영상 업로드·완성 영상 다운로드 버튼 상시 표시 (v2.3.8) */
+const CACHE = 'pickle-meeting-room-v63';
 const ASSETS = [
   './',
   './index.html',
