@@ -2658,6 +2658,19 @@
       shortsState.editOpen = (d.editOpen && typeof d.editOpen === 'object') ? d.editOpen : {};
       shortsState.titleHistory = Array.isArray(d.titleHistory) ? d.titleHistory.filter(function (x) { return typeof x === 'string' && x; }) : [];
       shortsState.titlesAt = Number(d.titlesAt) || 0;
+      if (d.render && typeof d.render === 'object') {
+        shortsState.render = {
+          busy: false,
+          runId: d.render.runId || null,
+          status: String(d.render.status || ''),
+          conclusion: String(d.render.conclusion || ''),
+          htmlUrl: String(d.render.htmlUrl || ''),
+          mp4Url: String(d.render.mp4Url || ''),
+          thumbUrl: String(d.render.thumbUrl || ''),
+          error: '',
+          sourceUrl: String(d.render.sourceUrl || '')
+        };
+      }
       /* 저장된 후보가 다른 채널 것이면 버린다 */
       if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
         shortsState.candidates = [];
@@ -2691,7 +2704,16 @@
         edits: shortsState.edits,
         editOpen: shortsState.editOpen,
         titleHistory: shortsState.titleHistory,
-        titlesAt: shortsState.titlesAt
+        titlesAt: shortsState.titlesAt,
+        render: shortsState.render ? {
+          runId: shortsState.render.runId || null,
+          status: shortsState.render.status || '',
+          conclusion: shortsState.render.conclusion || '',
+          htmlUrl: shortsState.render.htmlUrl || '',
+          mp4Url: shortsState.render.mp4Url || '',
+          thumbUrl: shortsState.render.thumbUrl || '',
+          sourceUrl: shortsState.render.sourceUrl || ''
+        } : null
       }));
     } catch (e) { /* 저장 실패는 조용히 */ }
   }
