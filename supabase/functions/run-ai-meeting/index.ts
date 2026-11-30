@@ -1901,7 +1901,93 @@ async function ssQueryPlan(spec: ShortsChannelSpec, topic: string): Promise<{ qu
   return { queries: fallback, provider: null };
 }
 
+const ssPublicMetaCache: Record<string, Dict> = {};
+
+function parseDurationText(txt: string): number {
+  const parts = String(txt || "").trim().split(":").map((x) => Number(x));
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+async function ssYtPublicSearchIds(query: string, lang: string, max: number): Promise<string[]> {
+  try {
+    const hl = lang === "ja" ? "ja" : lang === "en" ? "en" : "ko";
+    const gl = lang === "ja" ? "JP" : lang === "en" ? "US" : "KR";
+    const u = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=${hl}&gl=${gl}`;
+    const res = await fetch(u, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": `${hl},en;q=0.8`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const m = html.match(/var ytInitialData\s*=\s*(\{.*?\});\s*<\/script>/s);
+    const out: string[] = [];
+    if (m) {
+      const root = JSON.parse(m[1]);
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== "object" || out.length >= max) return;
+        if (Array.isArray(node)) {
+          for (const it of node) walk(it);
+          return;
+        }
+        const obj = node as Dict;
+        if (obj.videoRenderer && typeof obj.videoRenderer === "object") {
+          const vr = obj.videoRenderer as Dict;
+          const vid = String(vr.videoId || "");
+          if (vid && !out.includes(vid)) {
+            out.push(vid);
+            const titleRuns = arr((vr.title as Dict)?.runs);
+            const title = titleRuns.map((r) => String((r as Dict)?.text || "")).join("") || String((vr.title as Dict)?.simpleText || "");
+            const chRuns = arr((vr.ownerText as Dict)?.runs);
+            const ch = String((chRuns[0] as Dict)?.text || "");
+            const durTxt = String((vr.lengthText as Dict)?.simpleText || "");
+            const viewTxt = String((vr.viewCountText as Dict)?.simpleText || "").replace(/[^0-9]/g, "");
+            ssPublicMetaCache[vid] = {
+              id: vid,
+              snippet: {
+                title,
+                channelTitle: ch,
+                description: "",
+                publishedAt: "",
+                thumbnails: { medium: { url: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` } },
+              },
+              contentDetails: { duration: durTxt ? `PT${parseDurationText(durTxt)}S` : "PT0S" },
+              statistics: { viewCount: viewTxt || "0" },
+              _publicDurationSec: parseDurationText(durTxt),
+            };
+          }
+        }
+        for (const k of Object.keys(obj)) walk(obj[k]);
+      };
+      walk(root);
+    }
+    if (!out.length) {
+      for (const rm of html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
+        const vid = rm[1];
+        if (vid && !out.includes(vid)) {
+          out.push(vid);
+          if (out.length >= max) break;
+        }
+      }
+    }
+    return out;
+  } catch (_e) {
+    return [];
+  }
+}
+
 async function ssYtSearchIds(query: string, lang: string, token: string, shortOnly: boolean, max: number): Promise<string[]> {
+  // 1순위: 유튜브 공개 검색 (API 할당량 0포인트 소모)
+  if (!shortOnly) {
+    const pub = await ssYtPublicSearchIds(query, lang, max);
+    if (pub.length >= 3) return pub;
+  }
+  // 2순위(예비): 공개 검색 실패/부족 시 공식 search.list API 사용
   const q = new URLSearchParams({
     part: "snippet",
     q: query,
@@ -2039,7 +2125,11 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   try {
     details = await ssYtVideosByIds(wanted, token);
   } catch (e) {
-    searchError = searchError || scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
+    // 할당량 초과 등 API 실패 시 공개 검색에서 캐시한 메타(0포인트)로 폴백
+    details = wanted.map((id) => ssPublicMetaCache[id]).filter((v): v is Dict => !!v);
+    if (!details.length) {
+      searchError = searchError || scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
+    }
   }
 
   const clipScore = (c: Dict): number => {
