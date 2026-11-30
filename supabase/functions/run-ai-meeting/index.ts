@@ -2364,9 +2364,10 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     })
     .filter((x): x is Dict => !!x && !!x.videoId)
     .filter((c) => {
-      // 남이 자막·워터마크 박은 2차 쇼츠(60초 이하)와 모음·요약 채널은 뺀다
+      // 남이 자본·워터마크 박은 2차 쇼츠(60초 이하), 모음·몰아보기·합본, 30분 넘는 장시간 방송은 뺀다
       if (c.isShort || (Number(c.durationSec || 0) > 0 && Number(c.durationSec) <= 62)) return false;
-      if (/랭킹|모음|요약|정리|top\s*\d|best\s*\d/i.test(`${c.channelTitle} ${c.title}`)) return false;
+      if (Number(c.durationSec || 0) > 1_800) return false;
+      if (/랭킹|모음|몰아보기|컴필|합본|요약|정리|playlist|compilation|top\s*\d|best\s*\d/i.test(`${c.channelTitle} ${c.title}`)) return false;
       return true;
     });
   const allIds = new Set(cards.map((c) => c.videoId));
