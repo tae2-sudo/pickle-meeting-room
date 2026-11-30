@@ -3203,14 +3203,53 @@
 
     /* 🎬 원클릭 GitHub 자동 영상 만들기 */
     var rnd = shortsState.render || {};
+    var dl = shortsState.driveList || { busy: false, open: false, files: [], error: '' };
     var defSrc = rnd.sourceUrl || ((r.sourceVideo && r.sourceVideo.url) ? r.sourceVideo.url : '');
+    var defCredit = (rnd.bottomCredit !== undefined)
+      ? rnd.bottomCredit
+      : ((r.sourceVideo && r.sourceVideo.channel) ? ('출처: ' + r.sourceVideo.channel) : '');
+    var defBgm = rnd.bgm || 'auto';
+    var driveChips = '';
+    if (dl.open) {
+      if (dl.busy) {
+        driveChips = '<div style="margin-top:6px;font-size:12px;opacity:.8">⏳ 구글 드라이브 쇼츠 업로드함 불러오는 중…</div>';
+      } else if (dl.error) {
+        driveChips = '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(dl.error) + '</div>';
+      } else if (dl.files && dl.files.length) {
+        driveChips = '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+          dl.files.map(function (f) {
+            var mb = f.size ? (' (' + (Number(f.size) / 1048576).toFixed(1) + 'MB)') : '';
+            var active = (defSrc === 'drive:' + f.id);
+            return '<button type="button" class="ss-mini' + (active ? ' strong' : '') + '" data-ss="drive_pick" data-id="' + esc(f.id) + '" data-name="' + esc(f.name || '') + '">' +
+              (active ? '✅ ' : '🎬 ') + esc((f.name || '영상').slice(0, 34)) + esc(mb) + '</button>';
+          }).join('') +
+        '</div>';
+      } else {
+        driveChips = '<div style="margin-top:6px;font-size:12px;opacity:.75">쇼츠 업로드함에 올라간 영상 파일이 아직 없어요.</div>';
+      }
+    }
     out.push('<div class="ss-retrybar ss-renderbar" style="margin-top:8px">' +
       '<div class="ss-retrybar-text" style="flex:1;min-width:220px">' +
         '<b>🎬 원클릭 자동 영상 만들기</b> ' +
-        '<small>(GitHub 무료 서버 · Gemini 원본 음성 + 1080×1920 자막)</small>' +
+        '<small>(브금대통령 BGM + Gemini 원본 음성 + 출처 자동)</small>' +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-          '<input id="ssRenderSrc" type="url" value="' + esc(defSrc) + '" placeholder="구글 드라이브 공유 링크 또는 직접 MP4 주소 (유튜브 링크도 가능)" ' +
-            'style="flex:1;min-width:200px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
+          '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
+            (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
+          '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="드라이브에서 고르거나 영상 링크 붙여넣기" ' +
+            'style="flex:1;min-width:190px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
+        '</div>' +
+        driveChips +
+        '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          '<select id="ssRenderBgm" aria-label="브금대통령 BGM 선택" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
+            '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 브금대통령 자동 선곡</option>' +
+            '<option value="lucky7"' + (defBgm === 'lucky7' ? ' selected' : '') + '>🎵 Lucky 7 (경쾌·어그로)</option>' +
+            '<option value="modern_times"' + (defBgm === 'modern_times' ? ' selected' : '') + '>🎵 Modern Times (리듬·정보)</option>' +
+            '<option value="sunrise"' + (defBgm === 'sunrise' ? ' selected' : '') + '>🎵 Sunrise (감동·피아노)</option>' +
+            '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +
+            '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
+          '</select>' +
+          '<input id="ssRenderCredit" type="text" value="' + esc(defCredit) + '" placeholder="하단 출처 (예: 출처: 채널명)" ' +
+            'style="flex:1;min-width:160px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
           '<button type="button" class="ss-mini strong" data-ss="render"' + (rnd.busy ? ' disabled' : '') + '>' +
             (rnd.busy ? '⏳ 만드는 중…' : '🎬 자동 영상 만들기') + '</button>' +
         '</div>' +
@@ -3640,6 +3679,38 @@
     }
   }
 
+  /* ── 📁 Google Drive 쇼츠 업로드함 최신 영상 목록 ───────────────── */
+  async function ssLoadDriveList() {
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    shortsState.driveList = { busy: true, open: true, files: [], error: '' };
+    renderShortsRoom();
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({ action: 'drive_list' })
+      });
+      var data = await res.json();
+      if (!res.ok || !data || !data.ok) {
+        shortsState.driveList = { busy: false, open: true, files: [], error: (data && data.message) ? data.message : ('조회 실패 (' + res.status + ')') };
+      } else {
+        shortsState.driveList = { busy: false, open: true, files: data.files || [], error: '' };
+      }
+    } catch (e) {
+      shortsState.driveList = { busy: false, open: true, files: [], error: (e && e.message) ? e.message : '네트워크 오류' };
+    }
+    renderShortsRoom();
+  }
+
+  function ssPickDriveFile(id, name) {
+    if (!id) return;
+    if (!shortsState.render) shortsState.render = {};
+    shortsState.render.sourceUrl = 'drive:' + id;
+    toast('📁 선택됨: ' + (name || id));
+    renderShortsRoom();
+  }
+
   /* ── 🎬 원클릭 GitHub Actions 자동 영상 만들기 ───────────────── */
   async function ssStartRender() {
     var rnd = shortsState.render || (shortsState.render = {});
@@ -3652,7 +3723,15 @@
     var script = String(p.script || '').trim();
     if (script.length < 10) { toast('대본이 비어 있습니다.'); return; }
     var srcEl = document.getElementById('ssRenderSrc');
+    var bgmEl = document.getElementById('ssRenderBgm');
+    var credEl = document.getElementById('ssRenderCredit');
     var sourceUrl = srcEl ? String(srcEl.value || '').trim() : String(rnd.sourceUrl || '');
+    var bgm = bgmEl ? String(bgmEl.value || 'auto').trim() : (rnd.bgm || 'auto');
+    var bottomCredit = credEl ? String(credEl.value || '').trim() : (rnd.bottomCredit || '');
+    if (!sourceUrl) {
+      toast('먼저 📁 드라이브 최신 영상 고르기 또는 영상 주소를 넣어 주세요!');
+      return;
+    }
     var pinned = Array.isArray(p.pinnedTitle) ? p.pinnedTitle : String(p.pinnedTitle || '').split('\n');
     var top1 = String(pinned[0] || p.thumbMain || p.title || '').trim();
     var top2 = String(pinned[1] || p.thumbSub || '').trim();
@@ -3660,7 +3739,8 @@
 
     shortsState.render = {
       busy: true, runId: null, status: 'dispatching', conclusion: '',
-      htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: sourceUrl
+      htmlUrl: '', mp4Url: '', thumbUrl: '', error: '',
+      sourceUrl: sourceUrl, bgm: bgm, bottomCredit: bottomCredit
     };
     renderShortsRoom();
     try {
@@ -3675,8 +3755,9 @@
           script: script,
           subs: subs,
           source_url: sourceUrl,
-          bottom_credit: '',
-          allow_placeholder: sourceUrl ? false : true
+          bgm: bgm,
+          bottom_credit: bottomCredit,
+          allow_placeholder: false
         })
       });
       var data = await res.json();
@@ -3930,6 +4011,8 @@
       if (act === 'script') { ssMakeScript(''); return; }
       if (act === 'retry') { ssMakeScript(shortsState.selectedVideoId || '', { retry: true }); return; }
       if (act === 'retitle') { ssRetitle(); return; }
+      if (act === 'drive_list') { ssLoadDriveList(); return; }
+      if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
       if (act === 'render') { ssStartRender(); return; }
       if (act === 'stop') {
         if (ssAbort) { try { ssAbort.abort(); } catch (err) { /* ignore */ } }

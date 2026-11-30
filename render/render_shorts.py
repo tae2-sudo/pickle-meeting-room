@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub Actions 자동 쇼츠 렌더러 (1080x1920, 상단 320 / 미디어 1240 / 하단 360)."""
+"""GitHub Actions 자동 쇼츠 렌더러 (1080x1920, 상단 320 / 미디어 1240 / 하단 360 + 브금대통령 BGM + 출처)."""
 from __future__ import annotations
 
 import base64
@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
+BGM_DIR = ROOT / "bgm"
 OUT_DIR = Path(os.environ.get("OUT_DIR", "out"))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -36,6 +38,36 @@ CHANNEL_VOICE = {
     "shortkkatte": "Puck",
     "rescenews": "Puck",
 }
+
+BGM_TRACKS = {
+    "lucky7": ("13-lucky7.mp3", "브금대통령 - Lucky 7", 4.0, 0.14),
+    "modern_times": ("14-modern-times.mp3", "브금대통령 - Modern Times", 4.0, 0.14),
+    "sunrise": ("16-sunrise.mp3", "브금대통령 - Sunrise", 8.0, 0.14),
+    "ready_to_eat": ("17-ready-to-eat.mp3", "브금대통령 - Ready To Eat", 4.0, 0.14),
+}
+
+
+def pick_bgm(bgm_opt: str, channel: str, script: str) -> tuple[Path, str, float, float] | None:
+    opt = (bgm_opt or "auto").strip().lower()
+    if opt == "none":
+        return None
+    if opt in BGM_TRACKS:
+        fn, label, start_s, vol = BGM_TRACKS[opt]
+        p = BGM_DIR / fn
+        return (p, label, start_s, vol) if p.exists() else None
+    # auto: 대본/채널 분위기에 맞춰 선곡
+    txt = script or ""
+    if any(k in txt for k in ("눈물", "감동", "구조", "기적", "울었", "어머니", "강아지")):
+        key = "sunrise"
+    elif any(k in txt for k in ("음식", "라면", "도시락", "편의점", "먹", "맛")):
+        key = "ready_to_eat"
+    elif channel in ("shortkkatte", "rescenews") or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
+        key = "lucky7"
+    else:
+        key = "modern_times"
+    fn, label, start_s, vol = BGM_TRACKS[key]
+    p = BGM_DIR / fn
+    return (p, label, start_s, vol) if p.exists() else None
 
 
 def find_sub_font(channel: str) -> str:
@@ -72,19 +104,9 @@ def pcm_to_wav(pcm: bytes, sample_rate: int = 24000) -> bytes:
     data_size = len(pcm)
     header = struct.pack(
         "<4sI4s4sIHHIIHH4sI",
-        b"RIFF",
-        36 + data_size,
-        b"WAVE",
-        b"fmt ",
-        16,
-        1,
-        num_channels,
-        sample_rate,
-        byte_rate,
-        block_align,
-        bits_per_sample,
-        b"data",
-        data_size,
+        b"RIFF", 36 + data_size, b"WAVE", b"fmt ", 16, 1,
+        num_channels, sample_rate, byte_rate, block_align, bits_per_sample,
+        b"data", data_size,
     )
     return header + pcm
 
@@ -107,21 +129,14 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path) -> None
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
-            "speechConfig": {
-                "voiceConfig": {
-                    "prebuiltVoiceConfig": {"voiceName": voice}
-                }
-            },
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
         },
     }).encode("utf-8")
 
     last_err = None
     for idx, key in enumerate(keys, 1):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{TTS_MODEL}:generateContent?key={key}"
-        req = urllib.request.Request(
-            url, data=payload, method="POST",
-            headers={"Content-Type": "application/json"},
-        )
+        req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=90) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -157,15 +172,41 @@ def probe_duration(path: Path) -> float:
     return float(r.stdout.strip())
 
 
+def download_from_drive_oauth(file_id: str, dst: Path) -> bool:
+    cid = os.environ.get("GOOGLE_DRIVE_CLIENT_ID", "").strip()
+    csec = os.environ.get("GOOGLE_DRIVE_CLIENT_SECRET", "").strip()
+    ref = os.environ.get("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()
+    if not (cid and csec and ref):
+        return False
+    tok_body = urllib.parse.urlencode({
+        "client_id": cid, "client_secret": csec, "refresh_token": ref, "grant_type": "refresh_token",
+    }).encode()
+    tok = json.loads(urllib.request.urlopen(urllib.request.Request(
+        "https://oauth2.googleapis.com/token", data=tok_body, method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    ), timeout=20).read().decode())
+    access = tok["access_token"]
+    req = urllib.request.Request(
+        f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp, open(dst, "wb") as f:
+        shutil.copyfileobj(resp, f)
+    print(f"[source] Drive OAuth download ok ({dst.stat().st_size} bytes)")
+    return dst.exists() and dst.stat().st_size > 10000
+
+
 def download_source(source_url: str, work_dir: Path, allow_placeholder: bool, duration: float) -> Path:
     dst = work_dir / "source.mp4"
     url = (source_url or "").strip()
     if url:
-        # Google Drive 공유 링크 → gdown
-        m = re.search(r"(?:drive\.google\.com/file/d/|id=)([A-Za-z0-9_-]{20,})", url)
+        # drive:<id> 또는 Google Drive 공유 링크
+        m = re.match(r"^drive:([A-Za-z0-9_-]{15,})$", url) or re.search(r"(?:drive\.google\.com/file/d/|id=)([A-Za-z0-9_-]{20,})", url)
         if m:
             fid = m.group(1)
             print(f"[source] downloading from Google Drive id={fid}")
+            if download_from_drive_oauth(fid, dst):
+                return dst
             subprocess.run(["gdown", f"https://drive.google.com/uc?id={fid}", "-O", str(dst)], check=True)
             return dst
 
@@ -180,7 +221,7 @@ def download_source(source_url: str, work_dir: Path, allow_placeholder: bool, du
                 return dst
             print(f"[source] yt-dlp failed: {r.stderr[-400:]}", file=sys.stderr)
             if not allow_placeholder:
-                raise RuntimeError("유튜브 봇 차단으로 소스 영상을 받지 못했습니다. 구글 드라이브 링크나 직접 MP4 URL을 넣어 주세요.")
+                raise RuntimeError("유튜브 봇 차단으로 소스 영상을 받지 못했습니다. 드라이브 영상 고르기나 직접 MP4 주소를 사용해 주세요.")
 
         # 일반 직접 MP4 URL
         if url.startswith("http://") or url.startswith("https://"):
@@ -192,7 +233,7 @@ def download_source(source_url: str, work_dir: Path, allow_placeholder: bool, du
                 return dst
 
     if not allow_placeholder:
-        raise RuntimeError("유효한 소스 영상 URL이 없습니다.")
+        raise RuntimeError("유효한 소스 영상이 지정되지 않았습니다.")
 
     print(f"[source] generating placeholder motion clip ({duration:.2f}s)")
     subprocess.run([
@@ -230,13 +271,7 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
         for w, ww in zip(words, word_ws):
             d.text((cur_x + ww // 2, th // 2), w, font=f, fill=color + (255,), anchor="mm")
             cur_x += ww + gap_w
-        sheared = canvas.transform(
-            (tw + 40, th),
-            Image.AFFINE,
-            (1, 0.22, -20, 0, 1, 0),
-            resample=Image.BICUBIC,
-        )
-        return sheared
+        return canvas.transform((tw + 40, th), Image.AFFINE, (1, 0.22, -20, 0, 1, 0), resample=Image.BICUBIC)
 
     items = []
     if line1.strip():
@@ -247,24 +282,25 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
     if len(items) == 2:
         total_h = items[0].height + items[1].height - 16
         y = max(12, (TOP_H - total_h) // 2)
-        for idx, item in enumerate(items):
-            x = (W - item.width) // 2
-            im.alpha_composite(item, (x, y))
+        for item in items:
+            im.alpha_composite(item, ((W - item.width) // 2, y))
             y += item.height - 16
     elif len(items) == 1:
-        x = (W - items[0].width) // 2
-        y = (TOP_H - items[0].height) // 2
-        im.alpha_composite(items[0], (x, y))
+        im.alpha_composite(items[0], ((W - items[0].width) // 2, (TOP_H - items[0].height) // 2))
 
     im.save(out_png)
 
 
-def make_bottom_band(credit: str, channel: str, out_png: Path) -> None:
+def make_bottom_band(credit_lines: list[str], channel: str, out_png: Path) -> None:
     im = Image.new("RGBA", (W, H - BOT_Y), (12, 12, 12, 255))
-    if credit.strip():
+    lines = [ln.strip() for ln in credit_lines if ln.strip()]
+    if lines:
         d = ImageDraw.Draw(im)
-        f = ImageFont.truetype(find_sub_font(channel), 32)
-        d.text((W // 2, 180), credit.strip(), font=f, fill=(180, 180, 180, 220), anchor="mm")
+        f = ImageFont.truetype(find_sub_font(channel), 28)
+        y = 140 if len(lines) > 1 else 170
+        for ln in lines:
+            d.text((W // 2, y), ln, font=f, fill=(185, 185, 185, 225), anchor="mm")
+            y += 42
     im.save(out_png)
 
 
@@ -297,7 +333,6 @@ def make_subtitle_png(text: str, font_path: str, out_png: Path) -> None:
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     f = ImageFont.truetype(font_path, SUB_PX)
-    # 2줄 래핑
     lines = []
     if len(text) > 17 and " " in text:
         mid = len(text) // 2
@@ -314,12 +349,7 @@ def make_subtitle_png(text: str, font_path: str, out_png: Path) -> None:
     total_h = line_h * len(lines) + gap * (len(lines) - 1)
     pad_x, pad_y = 32, 20
     cy = (SUB_TOP + SUB_BOT) // 2
-    box = [
-        (W - max_w) // 2 - pad_x,
-        cy - total_h // 2 - pad_y,
-        (W + max_w) // 2 + pad_x,
-        cy + total_h // 2 + pad_y,
-    ]
+    box = [(W - max_w) // 2 - pad_x, cy - total_h // 2 - pad_y, (W + max_w) // 2 + pad_x, cy + total_h // 2 + pad_y]
     d.rounded_rectangle(box, radius=18, fill=(0, 0, 0, int(255 * 0.72)))
     y = cy - total_h // 2 + line_h // 2
     for ln in lines:
@@ -337,8 +367,9 @@ def main() -> None:
     script = job["script"]
     top1 = job.get("top_line1", "")
     top2 = job.get("top_line2", "")
-    credit = job.get("bottom_credit", "")
+    credit = (job.get("bottom_credit") or "").strip()
     source_url = job.get("source_url", "")
+    bgm_opt = job.get("bgm", "auto")
     allow_placeholder = str(job.get("allow_placeholder", "false")).lower() == "true"
 
     work = OUT_DIR / "_work"
@@ -350,11 +381,19 @@ def main() -> None:
     print(f"[audio] duration={dur:.2f}s")
 
     src_mp4 = download_source(source_url, work, allow_placeholder, dur)
+    bgm_pick = pick_bgm(bgm_opt, channel, script)
+
+    credit_lines = []
+    if credit:
+        credit_lines.append(credit if credit.startswith("출처") or credit.startswith("원본") else f"출처: {credit}")
+    if bgm_pick:
+        print(f"[bgm] selected {bgm_pick[1]} (start={bgm_pick[2]}s, vol={bgm_pick[3]})")
+        credit_lines.append(f"BGM: {bgm_pick[1]}")
 
     top_png = work / "top.png"
     bot_png = work / "bot.png"
     make_top_band(top1, top2, channel, top_png)
-    make_bottom_band(credit, channel, bot_png)
+    make_bottom_band(credit_lines, channel, bot_png)
 
     subs = split_subs(script, job.get("subs", ""))
     sub_font = find_sub_font(channel)
@@ -369,10 +408,13 @@ def main() -> None:
         sub_files.append((sp, t, t + dt))
         t += dt
 
-    # ffmpeg 합성
     inputs = ["-stream_loop", "-1", "-i", str(src_mp4), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
     for sp, _, _ in sub_files:
         inputs.extend(["-i", str(sp)])
+    bgm_idx = None
+    if bgm_pick:
+        bgm_idx = 4 + len(sub_files)
+        inputs.extend(["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])])
 
     fc = [
         f"[0:v]scale={W}:{MEDIA_H}:force_original_aspect_ratio=increase,crop={W}:{MEDIA_H},fps={FPS}[vid]",
@@ -388,14 +430,21 @@ def main() -> None:
         fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
         prev = nxt
 
+    if bgm_idx is not None:
+        fc.append(f"[{bgm_idx}:a]volume={bgm_pick[3]}[bgm]")
+        fc.append(f"[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+        audio_map = "[aout]"
+    else:
+        fc.append(f"[1:a]loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+        audio_map = "[aout]"
+
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     out_thumb = OUT_DIR / "thumb.png"
 
     cmd = [
         "ffmpeg", "-y", *inputs,
         "-filter_complex", ";".join(fc),
-        "-map", f"[{prev}]", "-map", "1:a",
-        "-af", "loudnorm=I=-14.5:TP=-1.5:LRA=11",
+        "-map", f"[{prev}]", "-map", audio_map,
         "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
         "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out_mp4),

@@ -1690,13 +1690,13 @@ async function ssSearchClips(query: string, lang: string): Promise<Dict> {
   if (hit && Date.now() - hit.at < SS_CLIP_TTL_MS) return hit.data;
   try {
     const token = await ssYoutubeToken();
-    let videos = await ssYtSearch(query, lang, token, true);
-    let filter = "쇼츠(60초 이하)";
+    let videos = await ssYtSearch(query, lang, token, false);
+    let filter = "원본 영상 우선";
     let note: string | null = null;
     if (!videos.length) {
-      videos = await ssYtSearch(query, lang, token, false);
-      filter = "전체 길이";
-      note = "쇼츠로 좁힌 결과가 없어 전체 길이에서 다시 찾았습니다.";
+      videos = await ssYtSearch(query, lang, token, true);
+      filter = "짧은 영상";
+      note = "일반 영상 검색 결과가 없어 짧은 영상에서 다시 찾았습니다.";
     }
     const data = { ok: true, query, lang, source: "YouTube Data API", filter, videos, note, error: null };
     ssSearchCache[key] = { at: Date.now(), data };
@@ -1974,17 +1974,17 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   };
 
   try {
-    // 1차: 쇼츠(60초 이하) 두 검색어
+    // 1차: 원본 일반 영상(쇼츠 제외) 우선 검색
     for (const q of queries.slice(0, 2)) {
       try {
-        pushIds(await ssYtSearchIds(q, lang, token, true, 6));
+        pushIds(await ssYtSearchIds(`${q} -shorts -#shorts`, lang, token, false, 6));
         used.push(q);
       } catch (e) {
         searchError = scrubKeys((e as Error)?.message || "검색 실패");
       }
       if (ids.length >= SS_MAX_CLIPS) break;
     }
-    // 2차: 쇼츠로 좁힌 결과가 적으면 같은 검색어로 전체 길이 한 번 더
+    // 2차: 결과가 적으면 일반 검색어로 보충
     if (ids.length < 4) {
       for (const q of queries.slice(0, 1)) {
         try {
@@ -2011,7 +2011,13 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   let candidates: Dict[] = wanted
     .map((id) => details.find((v: Dict) => String(v?.id) === id))
     .filter((v): v is Dict => !!v)
-    .map((v: Dict) => ssClipCard(v, { source: "search" }));
+    .map((v: Dict) => ssClipCard(v, { source: "search" }))
+    .sort((a: Dict, b: Dict) => {
+      const aShort = /#shorts|shorts|쇼츠/i.test(String(a.title || "")) || Number(a.durationSec || 0) <= 61;
+      const bShort = /#shorts|shorts|쇼츠/i.test(String(b.title || "")) || Number(b.durationSec || 0) <= 61;
+      if (aShort !== bShort) return aShort ? 1 : -1;
+      return 0;
+    });
 
   // 참고 메모에 직접 넣은 유튜브 링크 → 맨 위 '직접 입력한 영상'
   const directIds: string[] = [];
@@ -2646,6 +2652,45 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 
+  // 📁 Google Drive '쇼츠 업로드함' 최신 영상 목록 조회
+  if (body.action === "drive_list") {
+    const cid = (Deno.env.get("GOOGLE_DRIVE_CLIENT_ID") || "").trim();
+    const csec = (Deno.env.get("GOOGLE_DRIVE_CLIENT_SECRET") || "").trim();
+    const ref = (Deno.env.get("GOOGLE_DRIVE_REFRESH_TOKEN") || "").trim();
+    const folderId = "1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08";
+    if (!cid || !csec || !ref) {
+      return jsonResponse(req, { ok: false, error: "missing_drive_oauth", message: "드라이브 인증 정보가 아직 설정되지 않았습니다." }, 500);
+    }
+    try {
+      const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: cid,
+          client_secret: csec,
+          refresh_token: ref,
+          grant_type: "refresh_token",
+        }),
+      });
+      const tok = await tokRes.json();
+      if (!tokRes.ok || !tok.access_token) {
+        return jsonResponse(req, { ok: false, error: "drive_token_failed", message: "구글 드라이브 토큰 갱신 실패" }, 502);
+      }
+      const q = `'${folderId}' in parents and trashed = false and mimeType contains 'video/'`;
+      const dRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime+desc&pageSize=12&fields=files(id,name,size,modifiedTime,webViewLink)`,
+        { headers: { Authorization: `Bearer ${tok.access_token}` } },
+      );
+      const dData = await dRes.json();
+      if (!dRes.ok) {
+        return jsonResponse(req, { ok: false, error: "drive_list_failed", message: String(dData?.error?.message || "드라이브 목록 조회 실패") }, 502);
+      }
+      return jsonResponse(req, { ok: true, files: arr(dData.files) });
+    } catch (e) {
+      return jsonResponse(req, { ok: false, error: "drive_list_error", message: String((e as Error)?.message || "조회 오류") }, 500);
+    }
+  }
+
   // 🎬 GitHub Actions 원클릭 자동 영상 렌더 시작 / 상태 조회
   if (body.action === "render_start") {
     const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
@@ -2658,6 +2703,7 @@ Deno.serve(async (req: Request) => {
     const script = String(body.script || "").trim().slice(0, 2000);
     const subs = String(body.subs || "").trim().slice(0, 2500);
     const sourceUrl = String(body.source_url || "").trim().slice(0, 500);
+    const bgm = String(body.bgm || "auto").trim().slice(0, 40);
     const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
     const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
     if (!script) {
@@ -2683,6 +2729,7 @@ Deno.serve(async (req: Request) => {
             script,
             subs,
             source_url: sourceUrl,
+            bgm,
             bottom_credit: bottomCredit,
             allow_placeholder: allowPlaceholder,
           },
