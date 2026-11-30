@@ -3219,6 +3219,9 @@
         : '<span class="ss-badge" data-state="warn">📚 노션 지침서 못 읽음 — 기본 규칙으로 만듦</span>') +
       '</div>');
 
+    if (r.sourceVideo && (!r.captions || !r.captions.ok)) {
+      out.push('<p class="ss-alert">⚠️ <b>영상 자막을 못 읽어 제목·설명만 보고 대본을 짰어요!</b> 실제 영상 내용이랑 다를 수 있으니 꼭 확인하시거나, 참고 메모에 핵심 내용을 적고 다시 뽑아 주세요.</p>');
+    }
     if (dopa.needsRewrite) {
       out.push('<p class="ss-alert">⚠️ <b>도파민 ' + (dopa.score || 0) + '/10 — 검수 반려</b>. ' +
         (dopa.reasons && dopa.reasons.length ? esc(dopa.reasons[0]) : '0.5초 안에 스크롤을 멈출 자극이 부족합니다.') + '</p>');
