@@ -45,7 +45,12 @@
 }
 
 /* ── 2. 베이스 ────────────────────────────────────────────────── */
-html { background: #07080c; }
+html {
+  background: #07080c;
+  overflow-x: hidden;
+  max-width: 100%;
+  overscroll-behavior-x: none;
+}
 body {
   background:
     radial-gradient(ellipse at 78% 4%, rgba(124, 92, 255, .13), transparent 34%),
@@ -54,6 +59,10 @@ body {
   color: var(--text);
   color-scheme: dark;
   min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
 }
 body.yt-mode, body.joining { background: var(--bg); }
 ::selection { background: rgba(124, 92, 255, .42); color: #fff; }
@@ -74,10 +83,12 @@ body.ai-mode .app, body.ss-mode .app, body.calendar-mode .app, body.yt-mode .app
   grid-template-columns: var(--pn-cols);
   grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   height: 100dvh;
-  max-width: none;
+  width: 100%;
+  max-width: 100vw;
   margin: 0;
   background: transparent;
   overflow: hidden;
+  overflow-x: hidden;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -86,7 +97,7 @@ body.ai-mode, body.ss-mode, body.calendar-mode, body.yt-mode { background: trans
 .app > header.topbar { grid-column: 2; grid-row: 1; }
 .app > section.summary { grid-column: 2; grid-row: 2; }
 .app > .searchbar { grid-column: 2; grid-row: 3; }
-.app > main.stage { grid-column: 2; grid-row: 4; min-height: 0; }
+.app > main.stage { grid-column: 2; grid-row: 4; min-height: 0; min-width: 0; max-width: 100%; overflow-x: hidden; }
 .app > footer.composer { grid-column: 2; grid-row: 5; }
 
 /* 사이드바 (PC) */
@@ -907,6 +918,18 @@ body.yt-dark .y-aibtn.primary { background: linear-gradient(110deg, #7557f5, #9b
   .composer { padding: 6px 12px calc(env(safe-area-inset-bottom, 0px) + 74px); }
   .q-scroll, .c-scroll, .yt-scroll, .ai-scroll, .ss-scroll {
     padding: 2px 13px calc(env(safe-area-inset-bottom, 0px) + 86px);
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+    box-sizing: border-box;
+  }
+  .ss-panel, .ai-panel, .yt-panel, .c-panel, .q-panel,
+  .ss-idea, .ss-clip, .ss-result, .ss-card, .ss-form, .ai-card, .msg-card {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .ai-head h2, .q-head h2, .c-head h2, .y-title { font-size: 17.5px; }
   .q-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
