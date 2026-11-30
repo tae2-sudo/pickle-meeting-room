@@ -27,17 +27,18 @@
    v52: 답글·수정 입력칸이 포커스 때 흰 배경에 묻히던 문제 수정 (v2.0.4)
    v53: 쇼츠 제작실 — 도파민 PASS 뒤에도 🔁 제목만 다시 뽑기 · 🔁 전체 더 세게 다시 쓰기 상시 노출(이전 제목 제외) (v2.2.0)
    v54: 원클릭 GitHub Actions 자동 영상 만들기 연결 (v2.2.0)
-   v55: 📁 드라이브 최신 영상 고르기 · 브금대통령 BGM · 하단 출처 · 원본 영상 우선 검색 (v2.3.0) */
-const CACHE = 'pickle-meeting-room-v55';
+   v55: 📁 드라이브 최신 영상 고르기 · 브금대통령 BGM · 하단 출처 · 원본 영상 우선 검색 (v2.3.0)
+   v56: 📤 폰에서 영상 바로 올리기(구글 드라이브 직통 업로드) (v2.3.1) */
+const CACHE = 'pickle-meeting-room-v56';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2.3.0',
-  './shell-v2.css?v=2.3.0',
-  './config.js?v=2.3.0',
+  './styles.css?v=2.3.1',
+  './shell-v2.css?v=2.3.1',
+  './config.js?v=2.3.1',
   './vendor/supabase.js',
-  './app.js?v=2.3.0',
-  './manifest.webmanifest?v=2.3.0',
+  './app.js?v=2.3.1',
+  './manifest.webmanifest?v=2.3.1',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png'

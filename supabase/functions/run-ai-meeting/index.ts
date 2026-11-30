@@ -2691,6 +2691,60 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // 📤 폰/PC에서 구글 드라이브 '쇼츠 업로드함'으로 바로 올리기 위한 Resumable Upload URL 발급
+  if (body.action === "drive_upload_session") {
+    const cid = (Deno.env.get("GOOGLE_DRIVE_CLIENT_ID") || "").trim();
+    const csec = (Deno.env.get("GOOGLE_DRIVE_CLIENT_SECRET") || "").trim();
+    const ref = (Deno.env.get("GOOGLE_DRIVE_REFRESH_TOKEN") || "").trim();
+    const folderId = "1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08";
+    if (!cid || !csec || !ref) {
+      return jsonResponse(req, { ok: false, error: "missing_drive_oauth", message: "드라이브 인증 정보가 아직 설정되지 않았습니다." }, 500);
+    }
+    const fileName = String(body.fileName || "shorts_clip.mp4").trim().slice(0, 140) || "shorts_clip.mp4";
+    const mimeType = String(body.mimeType || "video/mp4").trim().slice(0, 80) || "video/mp4";
+    const origin = req.headers.get("origin") || "https://tae2-sudo.github.io";
+    try {
+      const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: cid,
+          client_secret: csec,
+          refresh_token: ref,
+          grant_type: "refresh_token",
+        }),
+      });
+      const tok = await tokRes.json();
+      if (!tokRes.ok || !tok.access_token) {
+        return jsonResponse(req, { ok: false, error: "drive_token_failed", message: "구글 드라이브 토큰 갱신 실패" }, 502);
+      }
+      const initRes = await fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,webViewLink",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${tok.access_token}`,
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": mimeType,
+            "Origin": origin,
+          },
+          body: JSON.stringify({
+            name: fileName,
+            parents: [folderId],
+          }),
+        },
+      );
+      const uploadUrl = initRes.headers.get("location");
+      if (!initRes.ok || !uploadUrl) {
+        const errTxt = await initRes.text();
+        return jsonResponse(req, { ok: false, error: "drive_init_failed", message: `업로드 세션 생성 실패 (${initRes.status}): ${errTxt.slice(0, 160)}` }, 502);
+      }
+      return jsonResponse(req, { ok: true, uploadUrl });
+    } catch (e) {
+      return jsonResponse(req, { ok: false, error: "drive_init_error", message: String((e as Error)?.message || "세션 오류") }, 500);
+    }
+  }
+
   // 🎬 GitHub Actions 원클릭 자동 영상 렌더 시작 / 상태 조회
   if (body.action === "render_start") {
     const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();

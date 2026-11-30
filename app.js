@@ -3233,9 +3233,12 @@
         '<b>🎬 원클릭 자동 영상 만들기</b> ' +
         '<small>(브금대통령 BGM + Gemini 원본 음성 + 출처 자동)</small>' +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
+            (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
+          '<input id="ssDriveFileInput" type="file" accept="video/*" style="display:none" />' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
             (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
-          '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="드라이브에서 고르거나 영상 링크 붙여넣기" ' +
+          '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="위 버튼으로 올리거나 영상 링크 붙여넣기" ' +
             'style="flex:1;min-width:190px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
         '</div>' +
         driveChips +
@@ -3711,6 +3714,68 @@
     renderShortsRoom();
   }
 
+  function ssTriggerDriveUpload() {
+    var inp = document.getElementById('ssDriveFileInput');
+    if (!inp) return;
+    inp.value = '';
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0];
+      if (f) ssUploadFileToDrive(f);
+    };
+    inp.click();
+  }
+
+  async function ssUploadFileToDrive(file) {
+    var url = ssFnUrl();
+    if (!url || !file) return;
+    if (!shortsState.render) shortsState.render = {};
+    shortsState.render.uploading = true;
+    shortsState.render.error = '';
+    renderShortsRoom();
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({
+          action: 'drive_upload_session',
+          fileName: file.name || 'shorts_clip.mp4',
+          mimeType: file.type || 'video/mp4'
+        })
+      });
+      var data = await res.json();
+      if (!res.ok || !data || !data.ok || !data.uploadUrl) {
+        shortsState.render.uploading = false;
+        shortsState.render.error = (data && data.message) ? data.message : ('업로드 세션 실패 (' + res.status + ')');
+        renderShortsRoom();
+        return;
+      }
+      var putRes = await fetch(data.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'video/mp4' },
+        body: file
+      });
+      if (!putRes.ok) {
+        shortsState.render.uploading = false;
+        shortsState.render.error = '드라이브 업로드 실패 (' + putRes.status + ')';
+        renderShortsRoom();
+        return;
+      }
+      var uploaded = await putRes.json();
+      shortsState.render.uploading = false;
+      if (uploaded && uploaded.id) {
+        shortsState.render.sourceUrl = 'drive:' + uploaded.id;
+        toast('📤 드라이브 업로드 & 자동 선택 완료: ' + (uploaded.name || file.name));
+        ssLoadDriveList();
+      } else {
+        renderShortsRoom();
+      }
+    } catch (e) {
+      shortsState.render.uploading = false;
+      shortsState.render.error = (e && e.message) ? e.message : '업로드 오류';
+      renderShortsRoom();
+    }
+  }
+
   /* ── 🎬 원클릭 GitHub Actions 자동 영상 만들기 ───────────────── */
   async function ssStartRender() {
     var rnd = shortsState.render || (shortsState.render = {});
@@ -4011,6 +4076,7 @@
       if (act === 'script') { ssMakeScript(''); return; }
       if (act === 'retry') { ssMakeScript(shortsState.selectedVideoId || '', { retry: true }); return; }
       if (act === 'retitle') { ssRetitle(); return; }
+      if (act === 'drive_upload') { ssTriggerDriveUpload(); return; }
       if (act === 'drive_list') { ssLoadDriveList(); return; }
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
       if (act === 'render') { ssStartRender(); return; }
