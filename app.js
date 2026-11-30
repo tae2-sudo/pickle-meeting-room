@@ -3274,6 +3274,8 @@
         (rnd.mp4Url ? '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
           '<a class="ss-mini strong" href="' + esc(rnd.mp4Url) + '" target="_blank" rel="noopener" style="text-decoration:none">⬇️ 완성 영상(MP4) 받기</a>' +
           (rnd.thumbUrl ? '<a class="ss-mini" href="' + esc(rnd.thumbUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🖼️ 썸네일 받기</a>' : '') +
+          '<button type="button" class="ss-mini primary" data-ss="sendroom"' + (shortsState.sending ? ' disabled' : '') + '>' +
+            (shortsState.sending ? '📨 보내는 중…' : '📨 완성본 회의실로 보내기') + '</button>' +
         '</div>' : '') +
       '</div></div>');
     if (dopa.fixes && dopa.fixes.length) {
@@ -3982,6 +3984,12 @@
       (d.reviewer ? ' (검수 ' + (d.reviewer.label || d.reviewer.provider) + ')' : ''));
     out.push('대본: ' + (s.charCount || 0) + '자 · 약 ' + (s.estSeconds || '—') + '초 (목표 ' + (s.range || '') + ')' +
       (ssIsEdit('script') ? ' ✏️ 수정본' : ''));
+    if (shortsState.render && shortsState.render.mp4Url) {
+      out.push('');
+      out.push('[자동 렌더링 완성본]');
+      out.push('완성 영상(MP4): ' + shortsState.render.mp4Url);
+      if (shortsState.render.thumbUrl) out.push('썸네일(PNG): ' + shortsState.render.thumbUrl);
+    }
     out.push('');
     if (p.thumbMain || ssIsEdit('thumbMain')) {
       out.push('[썸네일 문구] ' + (p.thumbMain || '') + (p.thumbSub ? ' / 보조: ' + p.thumbSub : ''));

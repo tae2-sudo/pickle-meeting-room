@@ -31,8 +31,9 @@
    v56: 📤 폰에서 영상 바로 올리기(구글 드라이브 직통 업로드) (v2.3.1)
    v57: 🎬 숏까뜨 리센느 집중 / 연예·이슈 종합 모드 전환 (v2.3.2)
    v58: 📨 비서 통합 회의실 넘기기·전체 복사 태그 @수지 → @모두 변경 (v2.3.3)
-   v59: 📱 모바일 가로 드래그·밀림 방지 (overflow-x: hidden 고정) (v2.3.4) */
-const CACHE = 'pickle-meeting-room-v59';
+   v59: 📱 모바일 가로 드래그·밀림 방지 (overflow-x: hidden 고정) (v2.3.4)
+   v60: 🎬 자동 렌더링 완성본(MP4·썸네일) 회의실 원클릭 전송 추가 (v2.3.5) */
+const CACHE = 'pickle-meeting-room-v60';
 const ASSETS = [
   './',
   './index.html',
