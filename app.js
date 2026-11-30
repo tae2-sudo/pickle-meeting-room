@@ -2564,6 +2564,7 @@
   var SS_ROOM_ID = '11111111-1111-4111-8111-111111111111';   /* # 비서-통합-회의실 */
   var SS_DRIVE = 'https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08';
   var SS_CONVERTER = 'https://cnvmp3.com/v55';
+  var SS_CONVERTER2 = 'https://9convert.org/youtube-to-mp4/';
   var SS_TIMEOUT_MS = 120_000;
   var SS_CLIP_TIMEOUT_MS = 75_000;
   var SS_CHANNELS = [
@@ -2988,7 +2989,7 @@
           (on ? '🔁 이 영상으로 다시 짜기' : '✅ 이 영상으로 대본 짜기') + '</button>' +
           '</div></div></article>';
       }).join('') + '</div>');
-      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 필요하면 cnvmp3 로 MP4 저장 → 구글 드라이브 업로드함에 올리기.</p>');
+      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 필요하면 cnvmp3 (안 되면 9convert)로 MP4 저장 → 📤 폰에서 영상 올리기.</p>');
     }
     out.push('</section>');
     return out.join('');
@@ -3008,7 +3009,8 @@
       (sel.durationText ? ' · ' + esc(sel.durationText) : '') + '</small>' +
       '<small>' + (caps.ok ? '✅ 자막 읽음(' + esc(caps.lang || '') + ' · ' + ssFmtNum(caps.chars || 0) + '자)' : '📄 제목·설명만으로 씀') + '</small>' +
       '<div class="ss-sel-acts"><a class="ss-mini" href="' + esc(sel.url || sel.watchUrl || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본 보기</a>' +
-      '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a></div>' +
+      '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a>' +
+      '<a class="ss-mini" href="' + esc(SS_CONVERTER2) + '" target="_blank" rel="noopener">⬇ 9convert</a></div>' +
       '</div></div>' +
       (shortsState.result && shortsState.result.sourceNote ? '<p class="ss-note">' + esc(shortsState.result.sourceNote) + '</p>' : '') +
       '</section>';
