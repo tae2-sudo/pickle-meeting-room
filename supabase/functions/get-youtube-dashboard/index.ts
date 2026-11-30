@@ -87,6 +87,92 @@ const DATA_API = "https://www.googleapis.com/youtube/v3";
 const ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
+// ────────────────────────────── ✍️ 댓글 답글 등록 (POST action:'reply') ──────────────────────────────
+// 대시보드의 '✅ 답글 달기' 버튼만 이 가지를 부른다 — 채널 주인 계정 명의의 공개 답글이므로
+// 사용자가 버튼을 누를 때만 실행된다.
+// · 그 채널의 전용 토큰으로만 단다. 공개 데이터를 빌려 읽는 토큰(다른 채널 계정)으로 달면
+//   엉뚱한 채널 명의로 답글이 나가므로, 토큰 주인이 이 채널인지 channels?mine=true 로 확인한다.
+// · YouTube Data API comments.insert (parentId = 답글을 달 원 댓글 ID)
+const REPLY_MAX_CHARS = 10_000;
+
+async function handleReply(req: Request, body: Dict): Promise<Response> {
+  const raw = String(body.channel ?? body.ch ?? "kr").trim().toLowerCase();
+  const meta = CHANNELS.find((c) => c.key === raw || c.channelId === raw) || null;
+  if (!meta) {
+    return json(req, { ok: false, error: "unknown_channel", message: "channel 은 kr | jp | sk | rs 중 하나입니다." }, 400);
+  }
+  const commentId = String(body.commentId ?? body.comment_id ?? "").trim();
+  const text = String(body.text ?? body.reply ?? "").trim();
+  const videoId = String(body.videoId ?? body.video_id ?? "").trim();
+  if (!commentId) return json(req, { ok: false, error: "commentId_required", message: "commentId 가 필요합니다." }, 400);
+  if (!text) return json(req, { ok: false, error: "text_required", message: "답글 본문(text)이 필요합니다." }, 400);
+  if (text.length > REPLY_MAX_CHARS) {
+    return json(req, { ok: false, error: "text_too_long", message: `답글은 ${REPLY_MAX_CHARS}자 이내여야 합니다.` }, 400);
+  }
+
+  const rt = (Deno.env.get(meta.env) || "").trim();
+  if (!rt) {
+    return json(req, {
+      ok: false,
+      error: "channel_token_missing",
+      message: `${meta.label} 채널의 전용 토큰(${meta.env})이 없어 이 채널 명의로는 답글을 달 수 없습니다.`,
+    }, 409);
+  }
+
+  try {
+    const token = await accessToken(rt, meta.key, meta.clientEnv);
+    // 토큰 주인이 이 채널인지 확인 — 아니면 답글이 다른 채널 명의로 나간다
+    const who = await apiGet(token, `${DATA_API}/channels`, { part: "id", mine: "true" });
+    const ownerId = who.items?.[0]?.id || "";
+    if (ownerId !== meta.channelId) {
+      return json(req, {
+        ok: false,
+        error: "channel_token_mismatch",
+        message: `${meta.label} 채널 계정이 아닌 토큰이라 답글을 달지 않았습니다(다른 채널 명의로 나갈 수 있음).`,
+      }, 409);
+    }
+
+    const res = await fetchJson(`${DATA_API}/comments?part=snippet`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ snippet: { parentId: commentId, textOriginal: text } }),
+    });
+    if (res.status !== 200) {
+      const reason = googleError(res.body);
+      const quota = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(reason);
+      const perm = /forbidden|insufficient|commentsDisabled|accessNotConfigured/i.test(reason) || res.status === 403;
+      return json(req, {
+        ok: false,
+        error: quota ? "quota_exceeded" : (perm ? "reply_forbidden" : "youtube_api_error"),
+        message: quota
+          ? `${meta.label} 답글 — YouTube API 일일 쿼터가 소진되었습니다. 내일 0시(태평양시) 이후 다시 시도하세요.`
+          : (perm
+            ? `${meta.label} 답글 — 이 채널 토큰에 댓글 쓰기 권한(youtube.force-ssl)이 없거나 답글이 막혀 있습니다. (${reason || res.status})`
+            : `${meta.label} 답글 — ${reason || "요청 실패"}`),
+        httpStatus: res.status,
+      }, 502);
+    }
+
+    const replyId = res.body.id || null;
+    cache = null;   // 다음 새로고침이 미응답 목록을 새로 계산하게
+    return json(req, {
+      ok: true,
+      action: "reply",
+      channel: { key: meta.key, label: meta.label, channelId: meta.channelId },
+      commentId,
+      replyId,
+      videoId: videoId || null,
+      url: replyId
+        ? `https://www.youtube.com/${videoId ? `watch?v=${videoId}&` : ""}lc=${replyId}`
+        : null,
+      text: res.body.snippet?.textDisplay || text,
+      publishedAt: res.body.snippet?.publishedAt || null,
+    }, 200);
+  } catch (err) {
+    return json(req, { ok: false, error: "internal_error", message: (err as Error).message || "알 수 없는 오류" }, 500);
+  }
+}
+
 const CACHE_TTL_MS = 60_000;
 const FORCE_MIN_MS = 5_000;
 const HTTP_TIMEOUT = 20_000;
@@ -573,6 +659,24 @@ Deno.serve(async (req: Request) => {
 
   if (req.method !== "GET" && req.method !== "POST") {
     return json(req, { ok: false, error: "method_not_allowed" }, 405);
+  }
+
+  // ✍️ 답글 등록 — POST 본문에 action:'reply' 가 있을 때만 (읽기와 완전히 분리 · 캐시 없음)
+  if (req.method === "POST") {
+    let body: Dict = {};
+    try {
+      const raw = await req.text();
+      if (raw.trim()) body = JSON.parse(raw);
+    } catch {
+      return json(req, { ok: false, error: "bad_json", message: "본문은 JSON 객체여야 합니다." }, 400);
+    }
+    const action = String(body.action || body.type || "").trim().toLowerCase();
+    if (action === "reply" || action === "comment-reply" || action === "comment_reply") {
+      return await handleReply(req, body && typeof body === "object" && !Array.isArray(body) ? body : {});
+    }
+    if (action) {
+      return json(req, { ok: false, error: "unknown_action", message: `이 함수는 action:'reply' 만 받습니다: ${action}` }, 400);
+    }
   }
 
   const url = new URL(req.url);

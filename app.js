@@ -1576,32 +1576,49 @@
     var p = String(iso || '').split('-');
     return p.length === 3 ? Number(p[1]) + '/' + Number(p[2]) : String(iso || '');
   }
-  /* 최근 7일 일별 조회수 — 선명한 막대 + 최고값 표시 + 요일 숫자 */
+  /* 좁은 화면용 짧은 숫자 — 12,752 → 1.3만 · 1,234 → 그대로(콤마) */
+  function ytShortNum(v) {
+    var n = Number(v) || 0;
+    if (n >= 100000000) return (Math.round(n / 1000000) / 100) + '억';
+    if (n >= 10000) {
+      var man = Math.round(n / 1000) / 10;
+      return (man % 1 === 0 ? String(Math.round(man)) : man.toFixed(1)) + '만';
+    }
+    return n.toLocaleString('ko-KR');
+  }
+
+  /* 최근 7일 일별 조회수 — 날짜 막대 7개 모두 위에 숫자(0 포함) + 요일 숫자 */
   function ytChartHTML(days) {
     var list = (days || []).slice(-7);
     if (!list.length) return '';
-    var max = 1, peak = null, todayKey = ytDayKey(new Date());
+    var max = 0, peak = null, todayKey = ytDayKey(new Date());
     list.forEach(function (d) {
       var v = Number(d.views) || 0;
-      if (v > max) { max = v; peak = d; }
+      if (!peak || v > max) { max = v; peak = d; }
     });
+    if (max <= 0) max = 1;
+    var BAR_PX = 76;            /* 막대가 설 수 있는 높이 — 위에 숫자 한 줄 자리를 비워 둔다 */
     var cols = list.map(function (d) {
       var v = Number(d.views) || 0;
-      var h = v > 0 ? Math.max(12, Math.round((v / max) * 100)) : 0;
-      var isPeak = peak && v === (Number(peak.views) || 0);
+      var h = v > 0 ? Math.max(10, Math.round((v / max) * BAR_PX)) : 8;
+      var isPeak = !!peak && v > 0 && v === (Number(peak.views) || 0);
       var parts = String(d.date || '').split('-');
       var dayNum = parts.length === 3 ? Number(parts[2]) : '';
+      var full = ytNum(v), short = ytShortNum(v);
       return '<div class="y-bar-col' + (isPeak ? ' peak' : '') + '">' +
-        '<div class="y-bar-wrap">' +
-          (isPeak ? '<span class="y-peak">' + ytNum(v) + '</span>' : '') +
-          '<span class="y-bar' + (v > 0 ? '' : ' zero') + '" style="--h:' + h + '" title="' + esc(d.date) + ' · ' + ytNum(v) + '회"></span>' +
+        '<div class="y-bar-wrap" title="' + esc(d.date) + ' · ' + full + '회">' +
+          '<span class="y-val">' +
+            '<span class="y-val-full">' + full + '</span>' +
+            '<span class="y-val-comp">' + esc(short) + '</span>' +
+          '</span>' +
+          '<span class="y-bar' + (v > 0 ? '' : ' zero') + '" style="height:' + h + 'px"></span>' +
         '</div>' +
         '<span class="y-day' + (d.date === todayKey ? ' today' : '') + '">' + dayNum + '</span>' +
       '</div>';
     }).join('');
     var first = list[0];
     var month = String(first.date || '').split('-')[1];
-    return '<div class="y-chart" aria-hidden="true">' + cols + '</div>' +
+    return '<div class="y-chart">' + cols + '</div>' +
       '<div class="y-chart-cap"><span>최근 7일 추이' + (month ? ' (' + Number(month) + '월)' : '') + '</span>' +
         '<span>' + (peak ? '최고 ' + ytMMDD(peak.date) + ' · ' + ytNum(peak.views) + '회' : '데이터 없음') + '</span></div>';
   }
@@ -1747,26 +1764,178 @@
     el.innerHTML = shown.map(function (r) { return ytVideoRowHTML(r.ch, r.v); }).join('');
   }
 
+  /* ── 💬 미응답 댓글 → AI 답글 초안 · 원클릭 답글 ──────────────
+     · 초안: Edge Function(run-ai-meeting · action:'comment_reply_draft')이 무료 AI로 쓴다.
+       아직 배포 전이거나 실패하면 채널 언어에 맞는 기본 문구를 채워 준다.
+     · 등록: get-youtube-dashboard(action:'reply')가 그 채널의 OAuth 토큰으로
+       comments.insert(parentId)를 대신 호출한다 — 채널 주인 계정 명의의 공개 답글이므로
+       사용자가 '✅ 답글 달기'를 누를 때만 나간다. */
+  var ytReplyStore = {};
+  var YT_REPLY_TIMEOUT_MS = 40000;
+  function ytReplyOf(cid) {
+    if (!ytReplyStore[cid]) {
+      ytReplyStore[cid] = { open: false, loading: false, text: '', error: '', sending: false, sent: false, sentUrl: '', provider: '' };
+    }
+    return ytReplyStore[cid];
+  }
+  function ytCommentById(cid) {
+    var found = null;
+    ((ytState.data && ytState.data.channels) || []).forEach(function (ch) {
+      ((ch.comments && ch.comments.items) || []).forEach(function (c) {
+        if (!found && c.commentId === cid) found = { ch: ch, c: c };
+      });
+    });
+    return found;
+  }
+  function ytReplyFallback(chKey, c) {
+    var name = String((c && c.author) || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    if (chKey === 'jp') return (name ? name + 'さん、' : '') + 'コメントありがとうございます！次回の動画もお楽しみに🙏';
+    return (name ? name + '님, ' : '') + '댓글 남겨 주셔서 감사합니다! 다음 영상도 기대해 주세요 🙏';
+  }
+  function ytReplyFocus(cid) {
+    setTimeout(function () {
+      var ta = document.querySelector('[data-ytreply-text="' + cid + '"]');
+      if (!ta) return;
+      try { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* ignore */ }
+    }, 30);
+  }
+  async function ytReplyDraft(chKey, cid) {
+    var rep = ytReplyOf(cid);
+    var row = ytCommentById(cid);
+    if (!row) { toast('댓글을 찾지 못했습니다. 새로고침 뒤 다시 시도해 주세요.'); return; }
+    if (rep.loading) return;
+    var url = CFG.aiMeetingFunctionUrl;
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    rep.loading = true;
+    rep.error = '';
+    renderYoutube();
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: functionHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          action: 'comment_reply_draft',
+          channel: chKey,
+          comment: {
+            author: row.c.author,
+            text: row.c.text,
+            videoTitle: row.c.videoTitle || '',
+            publishedAt: row.c.publishedAt || '',
+            likes: row.c.likes || 0
+          }
+        }),
+        cache: 'no-store'
+      });
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+      }
+      var draft = String(data.draft || '').trim();
+      if (!draft) throw new Error('빈 초안');
+      rep.text = draft;
+      rep.provider = '✨ ' + (data.providerLabel || data.provider || '무료 AI') +
+        (data.elapsedMs ? ' · ' + (Math.round(data.elapsedMs / 100) / 10) + '초' : '');
+      rep.open = true;
+    } catch (err) {
+      rep.text = ytReplyFallback(chKey, row.c);
+      rep.open = true;
+      rep.error = 'AI 초안을 받지 못해 기본 문구를 채웠습니다 — ' + ((err && err.message) || '오류');
+    } finally {
+      rep.loading = false;
+      renderYoutube();
+      ytReplyFocus(cid);
+    }
+  }
+  async function ytReplySend(chKey, cid) {
+    var rep = ytReplyOf(cid);
+    var text = String(rep.text || '').trim();
+    if (!text) { toast('답글 내용을 먼저 써 주세요.'); return; }
+    if (rep.sending || rep.sent) return;
+    var url = CFG.youtubeFunctionUrl;
+    if (!url) { toast('유튜브 함수 주소가 설정되지 않았습니다.'); return; }
+    rep.sending = true;
+    rep.error = '';
+    renderYoutube();
+    var target = ytCommentById(cid);
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: functionHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ action: 'reply', channel: chKey, commentId: cid, text: text, videoId: (target && target.c && target.c.videoId) || '' }),
+        cache: 'no-store'
+      });
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+      }
+      rep.sent = true;
+      rep.open = false;
+      rep.sentUrl = data.url || '';
+      var row = ytCommentById(cid);      if (row && row.c) row.c.replied = true;
+      var chData = ytChannelByKey(chKey);
+      if (chData && chData.comments) {
+        /* 목록에서 지우지 않고 '✅ 답글 등록' 표시만 단다 — 다음 새로고침이 서버 값으로 정리한다 */
+        chData.comments.unanswered = Math.max(0, (Number(chData.comments.unanswered) || 0) - 1);
+      }
+      toast('✅ ' + ytName(chData || { key: chKey }) + ' 채널 계정으로 답글을 달았습니다');
+    } catch (err) {
+      rep.error = '답글을 등록하지 못했습니다 — ' + ((err && err.message) || '오류') + ' · 초안을 복사해 유튜브에서 붙여넣어 주세요.';
+      toast('답글 등록 실패 — 초안 복사 뒤 유튜브에서 붙여넣어 주세요.');
+    } finally {
+      rep.sending = false;
+      renderYoutube();
+    }
+  }
+
   function ytCommentRowHTML(ch, c) {
     var meta = ytMetaOf(ch.key);
     var fresh = (Date.now() - ytParse(c.publishedAt)) < 24 * HOUR;
-    return '<a class="y-crow' + (fresh ? ' fresh' : '') + '" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer"' +
-      ' aria-label="' + esc((c.author || '익명') + ' 님의 댓글에 유튜브에서 답글 달기 (새 탭)') + '">' +
-      '<span class="y-chead">' +
-        '<span class="y-cauthor">' + esc(c.author || '익명') + '</span>' +
-        (fresh ? '<span class="y-new">NEW</span>' : '') +
-        '<span class="y-ago">' + esc(relTime(ytParse(c.publishedAt))) + '</span>' +
-      '</span>' +
-      '<span class="y-ctext">' + esc(c.text || '') + '</span>' +
-      (c.videoTitle ? '<span class="y-cvid">🎬 ' + esc(ytCleanTitle(c.videoTitle)) + '</span>' : '') +
-      '<span class="y-cfoot">' +
-        '<span class="y-pill" data-ch="' + esc(ch.key || '') + '">' + flagHTML(ch.flag || meta.flag) + ' ' + esc(ytName(ch)) + '</span>' +
-        '<span class="y-cfoot-r">' +
-          (c.likes ? '<span class="y-clike">👍 ' + ytNum(c.likes) + '</span>' : '') +
-          '<span class="y-reply">답글 달기 ↗</span>' +
+    var rep = ytReplyOf(c.commentId);
+    var done = !!rep.sent || !!c.replied;
+    var ctl = done
+      ? '<p class="y-creply-done">✅ 답글을 등록했습니다' +
+          (rep.sentUrl ? ' · <a href="' + esc(rep.sentUrl) + '" target="_blank" rel="noopener">유튜브에서 보기</a>' : '') + '</p>'
+      : (rep.open
+        ? '<div class="y-creply-edit">' +
+            '<textarea class="y-creply-ta" rows="3" data-ytreply-text="' + esc(c.commentId) + '"' +
+              ' aria-label="' + esc((c.author || '익명') + ' 님에게 달 답글') + '" placeholder="답글 내용을 다듬어 보세요">' + esc(rep.text) + '</textarea>' +
+            '<div class="y-creply-bar">' +
+              '<button type="button" class="y-aibtn primary small" data-ytreply="send" data-cid="' + esc(c.commentId) + '" data-ch="' + esc(ch.key || '') + '"' + (rep.sending ? ' disabled' : '') + '>' +
+                (rep.sending ? '⏳ 등록 중…' : '✅ 답글 달기') + '</button>' +
+              '<button type="button" class="y-aibtn small" data-ytreply="copy" data-cid="' + esc(c.commentId) + '">📋 초안 복사</button>' +
+              '<a class="y-aibtn small ghost" href="' + esc(c.url) + '" target="_blank" rel="noopener" title="유튜브에서 직접 답글 달기">↗ 유튜브 댓글</a>' +
+              '<button type="button" class="y-aibtn small ghost" data-ytreply="close" data-cid="' + esc(c.commentId) + '">접기</button>' +
+            '</div>' +
+            (rep.error ? '<p class="y-creply-err">' + esc(rep.error) + '</p>' : '') +
+            (rep.provider ? '<p class="y-creply-meta">' + esc(rep.provider) + '</p>' : '') +
+          '</div>'
+        : '<div class="y-creply-bar">' +
+            '<button type="button" class="y-aibtn primary small" data-ytreply="draft" data-cid="' + esc(c.commentId) + '" data-ch="' + esc(ch.key || '') + '"' + (rep.loading ? ' disabled' : '') + '>' +
+              (rep.loading ? '✨ 초안 쓰는 중…' : '✨ AI 답글 초안') + '</button>' +
+            '<button type="button" class="y-aibtn small ghost" data-ytreply="write" data-cid="' + esc(c.commentId) + '">✍️ 직접 쓰기</button>' +
+          '</div>');
+    return '<div class="y-crow-wrap' + (done ? ' done' : '') + '">' +
+      '<a class="y-crow' + (fresh ? ' fresh' : '') + '" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer"' +
+        ' aria-label="' + esc((c.author || '익명') + ' 님의 댓글 (유튜브에서 열기 · 새 탭)') + '">' +
+        '<span class="y-chead">' +
+          '<span class="y-cauthor">' + esc(c.author || '익명') + '</span>' +
+          (fresh ? '<span class="y-new">NEW</span>' : '') +
+          '<span class="y-ago">' + esc(relTime(ytParse(c.publishedAt))) + '</span>' +
         '</span>' +
-      '</span>' +
-    '</a>';
+        '<span class="y-ctext">' + esc(c.text || '') + '</span>' +
+        (c.videoTitle ? '<span class="y-cvid">🎬 ' + esc(ytCleanTitle(c.videoTitle)) + '</span>' : '') +
+        '<span class="y-cfoot">' +
+          '<span class="y-pill" data-ch="' + esc(ch.key || '') + '">' + flagHTML(ch.flag || meta.flag) + ' ' + esc(ytName(ch)) + '</span>' +
+          '<span class="y-cfoot-r">' +
+            (c.likes ? '<span class="y-clike">👍 ' + ytNum(c.likes) + '</span>' : '') +
+            '<span class="y-reply">유튜브 ↗</span>' +
+          '</span>' +
+        '</span>' +
+      '</a>' +
+      '<div class="y-creply">' + ctl + '</div>' +
+    '</div>';
   }
 
   function renderYtComments() {
@@ -1859,12 +2028,38 @@
     var box = $('#youtubeView');
     if (box) {
       box.addEventListener('click', function (e) {
+        var repBtn = e.target.closest('[data-ytreply]');
+        if (repBtn) {
+          var rAct = repBtn.getAttribute('data-ytreply');
+          var rCid = repBtn.getAttribute('data-cid') || '';
+          if (rAct === 'draft') ytReplyDraft(repBtn.getAttribute('data-ch'), rCid);
+          else if (rAct === 'write') {
+            var rw = ytReplyOf(rCid);
+            rw.open = true;
+            renderYoutube();
+            ytReplyFocus(rCid);
+          } else if (rAct === 'send') ytReplySend(repBtn.getAttribute('data-ch'), rCid);
+          else if (rAct === 'copy') {
+            var rc = ytReplyOf(rCid);
+            aiCopyText(rc.text || '', rc.text ? '📋 답글 초안을 복사했습니다' : '복사할 초안이 없습니다');
+          } else if (rAct === 'close') {
+            ytReplyOf(rCid).open = false;
+            renderYoutube();
+          }
+          return;
+        }
         var aiBtn = e.target.closest('[data-ytai]');
         if (aiBtn) {
           ytAiAction(aiBtn.getAttribute('data-ytai'), aiBtn.getAttribute('data-scope'));
           return;
         }
         if (e.target.closest('[data-act="retry"]')) ytFetch(true);
+      });
+      /* 초안 입력 중에는 다시 그리지 않고 값만 담아 둔다(커서가 튀지 않게) */
+      box.addEventListener('input', function (e) {
+        var cid = e.target && e.target.getAttribute && e.target.getAttribute('data-ytreply-text');
+        if (!cid) return;
+        ytReplyOf(cid).text = e.target.value;
       });
     }
     // 폴드 접기/펼치기로 폭이 바뀌면 영상 개수 기준(1단/2단)을 다시 계산한다
@@ -2366,6 +2561,7 @@
      ─────────────────────────────────────────────────────────────── */
   var SS_STORE = 'pickle-meeting-room.shorts-studio.v2';
   var SS_STORE_OLD = 'pickle-meeting-room.shorts-studio.v1';
+  var SS_ROOM_ID = '11111111-1111-4111-8111-111111111111';   /* # 비서-통합-회의실 */
   var SS_DRIVE = 'https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08';
   var SS_CONVERTER = 'https://cnvmp3.com/v55';
   var SS_TIMEOUT_MS = 120_000;
@@ -2403,7 +2599,11 @@
     ideasBusy: false,
     ideasError: null,
     ideasProvider: '',
-    ideasTried: 0
+    ideasTried: 0,
+    /* 3) 결과 바로 수정 — 항목별 고친 값(복사·회의실 보내기에 그대로 반영) */
+    edits: {},
+    editOpen: {},
+    sending: false
   };
   var ssAbort = null;
   var ssClipAbort = null;
@@ -2445,6 +2645,8 @@
       shortsState.ideas = Array.isArray(d.ideas) ? d.ideas : [];
       shortsState.ideasAt = Number(d.ideasAt) || 0;
       shortsState.ideasProvider = String(d.ideasProvider || '');
+      shortsState.edits = (d.edits && typeof d.edits === 'object') ? d.edits : {};
+      shortsState.editOpen = (d.editOpen && typeof d.editOpen === 'object') ? d.editOpen : {};
       /* 저장된 후보가 다른 채널 것이면 버린다 */
       if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
         shortsState.candidates = [];
@@ -2473,7 +2675,9 @@
         selectedVideoId: shortsState.selectedVideoId,
         ideas: shortsState.ideas,
         ideasAt: shortsState.ideasAt,
-        ideasProvider: shortsState.ideasProvider
+        ideasProvider: shortsState.ideasProvider,
+        edits: shortsState.edits,
+        editOpen: shortsState.editOpen
       }));
     } catch (e) { /* 저장 실패는 조용히 */ }
   }
@@ -2802,6 +3006,107 @@
     return '<button type="button" class="ss-mini" data-ss="copy:' + act + '">' + label + '</button>';
   }
 
+  /* ── 결과 바로 수정 ─────────────────────────────────────────
+     사용자가 1~2단어를 고치면 그 값이 복사·회의실 보내기에 그대로 들어간다.
+     고친 값은 shortsState.edits 에 남고(기기에 저장), 새 세트를 만들면 비운다. */
+  function ssIsEdit(key) {
+    var e = shortsState.edits || {};
+    return e[key] != null;
+  }
+  function ssVal(p, key) {
+    var e = shortsState.edits || {};
+    if (e[key] != null) return String(e[key]);
+    var v = p ? p[key] : '';
+    if (key === 'pinnedTitle') return (v || []).join('\n');
+    if (key === 'hashtags') return (v || []).join(' ');
+    return v == null ? '' : String(v);
+  }
+  function ssEditedPackage() {
+    var r = shortsState.result;
+    var p = (r && r.package) || {};
+    var out = {};
+    for (var k in p) { if (p.hasOwnProperty(k)) out[k] = p[k]; }
+    var e = shortsState.edits || {};
+    ['thumbMain', 'thumbSub', 'title', 'titleEn', 'titleJa', 'script', 'pinnedComment', 'description'].forEach(function (key) {
+      if (e[key] != null) out[key] = String(e[key]);
+    });
+    if (e.pinnedTitle != null) {
+      out.pinnedTitle = String(e.pinnedTitle).split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+    if (e.hashtags != null) {
+      out.hashtags = String(e.hashtags).split(/[\s,]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+    return out;
+  }
+  /* 고친 대본의 글자수·예상 초 — 서버가 준 초당 글자 비율을 그대로 쓴다 */
+  function ssScriptStat(p, serverScript) {
+    var txt = ssVal(p, 'script');
+    var chars = txt.replace(/\s+/g, ' ').trim().length;
+    var sc = serverScript || {};
+    var sec = null;
+    if (Number(sc.charCount) > 0 && Number(sc.estSeconds) > 0) {
+      sec = Math.max(1, Math.round(chars * (Number(sc.estSeconds) / Number(sc.charCount))));
+    }
+    if (!sec) sec = Math.max(1, Math.round(chars / 5.2));
+    return { chars: chars, sec: sec, edited: ssIsEdit('script') };
+  }
+  function ssEditBtn(key, open) {
+    return '<button type="button" class="ss-mini' + (open ? ' strong' : '') + '" data-ss="edit:' + key + '" aria-pressed="' + (open ? 'true' : 'false') + '">' +
+      (open ? '✅ 수정 끝' : '✏️ 수정') + '</button>';
+  }
+  function ssEditBox(key, p, rows, placeholder) {
+    return '<textarea class="ss-edit" data-ss-edit="' + key + '" rows="' + (rows || 2) + '"' +
+      ' spellcheck="false" aria-label="' + esc(key) + ' 수정"' +
+      (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + '>' + esc(ssVal(p, key)) + '</textarea>';
+  }
+
+  /* 입력하는 동안 대본 글자수 표시만 바로 갱신(다시 그리면 커서가 튄다) */
+  function ssLiveEditPreview(key, val) {
+    if (key !== 'script') return;
+    var el = document.getElementById('ssScriptStat');
+    if (!el) return;
+    var r = shortsState.result || {};
+    var chars = String(val || '').replace(/\s+/g, ' ').trim().length;
+    var sc = r.script || {};
+    var sec = Math.max(1, Math.round(chars * (Number(sc.charCount) > 0 && Number(sc.estSeconds) > 0 ? (Number(sc.estSeconds) / Number(sc.charCount)) : (1 / 5.2))));
+    el.textContent = chars + '자 · 약 ' + sec + '초 · ✏️ 수정본';
+  }
+
+  /* 📨 비서 통합 회의실(# 비서-통합-회의실)로 결과를 그대로 보낸다 */
+  async function ssSendToRoom() {
+    if (shortsState.sending) return;
+    if (!shortsState.result) { toast('보낼 결과가 없습니다. 먼저 세트를 만들어 주세요.'); return; }
+    if (!sb) { toast('회의실 연결이 아직 준비되지 않았습니다. 잠시 뒤 다시 시도해 주세요.'); return; }
+    var text = ssResultText();
+    if (!text) { toast('보낼 내용이 없습니다.'); return; }
+    shortsState.sending = true;
+    renderShortsRoom();
+    var res = await insertMessage({
+      room_id: SS_ROOM_ID,
+      sender_id: null,
+      sender_name: '나',
+      sender_role: 'user',
+      kind: 'text',
+      content: text
+    });
+    shortsState.sending = false;
+    if (res && res.error) {
+      toast('회의실로 보내지 못했습니다: ' + (res.error.message || res.error));
+      renderShortsRoom();
+      return;
+    }
+    var room = roomById(SS_ROOM_ID);
+    if (room && res && res.data) {
+      var msg = mapMessage(res.data);
+      if (!room.messages.some(function (m) { return m.id === msg.id; })) {
+        room.messages.push(msg);
+        sortMessages(room.messages);
+      }
+    }
+    toast('📨 비서 통합 회의실로 보냈습니다 (' + text.length.toLocaleString() + '자)');
+    renderShortsRoom();
+  }
+
   function ssResultHtml() {
     var r = shortsState.result;
     if (!r) {
@@ -2815,10 +3120,11 @@
         '<p class="ss-empty-foot">채널 규칙은 노션 <b>02 - 채널 규칙 요약</b>·<b>숏까뜨 지침서</b>를 서버가 직접 읽어 씁니다(10분 캐시).</p>' +
         '</div>';
     }
-    var p = r.package || {};
+    var p = ssEditedPackage();
     var script = r.script || {};
     var dopa = r.dopamine || {};
     var notion = r.notion || {};
+    var stat = ssScriptStat(p, script);
     var out = [];
 
     out.push('<section class="ss-result" aria-live="polite">');
@@ -2826,7 +3132,10 @@
       '<div class="ss-res-title"><b>' + ssLabelHtml(r.channel) + ' 세트</b>' +
       '<small>' + esc(ssClock(shortsState.at)) + ' · ' + esc(r.providerLabel || r.provider || '무료 AI') +
       (r.elapsedMs ? ' · ' + (Math.round(r.elapsedMs / 100) / 10) + '초' : '') + '</small></div>' +
-      '<div class="ss-res-acts">' + ssCopyBtn('all', '📋 수지에게 전달용 전체 복사') + '</div></div>');
+      '<div class="ss-res-acts">' + ssCopyBtn('all', '📋 수지에게 전달용 전체 복사') +
+        '<button type="button" class="ss-mini primary" data-ss="sendroom"' + (shortsState.sending ? ' disabled' : '') + '>' +
+          (shortsState.sending ? '📨 보내는 중…' : '📨 비서 통합 회의실로 바로 보내기') + '</button>' +
+      '</div></div>');
     out.push(ssSelectedCardHtml());
 
     /* 배지 — 도파민·길이·노션 */
@@ -2834,8 +3143,8 @@
     out.push('<div class="ss-badges">' +
       '<span class="ss-badge" data-state="' + (pass ? 'pass' : 'fail') + '">🔥 도파민 <b>' + (dopa.score == null ? '—' : dopa.score) + '/10</b> ' +
       (pass ? 'PASS' : '반려') + '</span>' +
-      '<span class="ss-badge" data-state="' + (script.lengthOk ? 'pass' : 'warn') + '">✍️ <b>' + (script.charCount || 0) + '자</b> · 약 ' +
-      (script.estSeconds || '—') + '초 · 목표 ' + esc(script.range || '') + '</span>' +
+      '<span class="ss-badge" data-state="' + (script.lengthOk ? 'pass' : 'warn') + '">✍️ <b>' + stat.chars + '자</b> · 약 ' +
+      stat.sec + '초 · 목표 ' + esc(script.range || '') + (stat.edited ? ' · ✏️ 수정본' : '') + '</span>' +
       (notion.ok
         ? '<span class="ss-badge notion">📚 노션 지침서 ' + esc(ssNotionStamp(r) || '연동') + ' 기준' + (notion.cached ? ' · 캐시' : '') + '</span>'
         : '<span class="ss-badge" data-state="warn">📚 노션 지침서 못 읽음 — 기본 규칙으로 만듦</span>') +
@@ -2851,43 +3160,71 @@
     }
 
     /* 1. 썸네일 + 제목 */
+    var editTitles = !!shortsState.editOpen.titles;
     out.push('<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>🖼️ 썸네일 문구 &amp; 제목</h3>' + ssCopyBtn('titles', '복사') + '</div>' +
-      '<div class="ss-thumb"><span class="ss-thumb-main">' + esc(p.thumbMain || '—') + '</span>' +
-      (p.thumbSub ? '<span class="ss-thumb-sub">' + esc(p.thumbSub) + '</span>' : '') + '</div>' +
-      '<dl class="ss-dl">' +
-      '<dt>제목' + (r.channel === 'jp' ? ' (일본어)' : '') + '</dt><dd>' + esc(p.title || '—') + '</dd>' +
-      (p.titleEn ? '<dt>영어 제목</dt><dd>' + esc(p.titleEn) + '</dd>' : '') +
-      (p.titleJa ? '<dt>일본어 제목</dt><dd>' + esc(p.titleJa) + '</dd>' : '') +
-      '</dl></section>');
+      '<div class="ss-card-head"><h3>🖼️ 썸네일 문구 &amp; 제목</h3>' +
+        '<div class="ss-card-acts">' + ssEditBtn('titles', editTitles) + ssCopyBtn('titles', '복사') + '</div></div>' +
+      (editTitles
+        ? '<div class="ss-edit-grid">' +
+            '<label class="ss-edit-row"><span>썸네일 문구</span>' + ssEditBox('thumbMain', p, 2) + '</label>' +
+            '<label class="ss-edit-row"><span>보조 문구</span>' + ssEditBox('thumbSub', p, 2) + '</label>' +
+            '<label class="ss-edit-row"><span>제목' + (r.channel === 'jp' ? ' (일본어)' : '') + '</span>' + ssEditBox('title', p, 2) + '</label>' +
+            '<label class="ss-edit-row"><span>영어 제목</span>' + ssEditBox('titleEn', p, 2) + '</label>' +
+            '<label class="ss-edit-row"><span>일본어 제목</span>' + ssEditBox('titleJa', p, 2) + '</label>' +
+          '</div>' +
+          '<p class="ss-note">고친 내용은 <b>복사</b>·<b>📨 회의실로 바로 보내기</b>에 그대로 들어갑니다.</p>'
+        : '<div class="ss-thumb"><span class="ss-thumb-main">' + esc(p.thumbMain || '—') + '</span>' +
+          (p.thumbSub ? '<span class="ss-thumb-sub">' + esc(p.thumbSub) + '</span>' : '') + '</div>' +
+          '<dl class="ss-dl">' +
+          '<dt>제목' + (r.channel === 'jp' ? ' (일본어)' : '') + '</dt><dd>' + esc(p.title || '—') + '</dd>' +
+          (p.titleEn ? '<dt>영어 제목</dt><dd>' + esc(p.titleEn) + '</dd>' : '') +
+          (p.titleJa ? '<dt>일본어 제목</dt><dd>' + esc(p.titleJa) + '</dd>' : '') +
+          '</dl>') +
+      '</section>');
 
     /* 2. 상단 고정 제목 */
+    var editPinned = !!shortsState.editOpen.pinned;
     out.push('<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>🔝 상단 고정 제목 (2줄)</h3>' + ssCopyBtn('pinned', '복사') + '</div>' +
-      '<p class="ss-pinned">' + (p.pinnedTitle || []).map(function (line) {
-        return '<span>' + esc(line) + '</span>';
-      }).join('') + '</p></section>');
+      '<div class="ss-card-head"><h3>🔝 상단 고정 제목 (2줄)</h3>' +
+        '<div class="ss-card-acts">' + ssEditBtn('pinned', editPinned) + ssCopyBtn('pinned', '복사') + '</div></div>' +
+      (editPinned
+        ? ssEditBox('pinnedTitle', p, 2) + '<p class="ss-note">줄바꿈(Enter)으로 두 줄을 나눕니다.</p>'
+        : '<p class="ss-pinned">' + ((p.pinnedTitle || []).map(function (line) {
+            return '<span>' + esc(line) + '</span>';
+          }).join('') || '—') + '</p>') +
+      '</section>');
 
     /* 3. 대본 */
+    var editScript = !!shortsState.editOpen.script;
     out.push('<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>🎙️ 내레이션 대본 <small>' + (script.charCount || 0) + '자 · 약 ' + (script.estSeconds || '—') + '초</small></h3>' +
-      ssCopyBtn('script', '복사') + '</div>' +
-      (script.note ? '<p class="ss-note">' + esc(script.note) + '</p>' : '') +
-      '<pre class="ss-script">' + esc(p.script || '') + '</pre>' +
+      '<div class="ss-card-head"><h3>🎙️ 내레이션 대본 <small id="ssScriptStat">' + stat.chars + '자 · 약 ' + stat.sec + '초' + (stat.edited ? ' · ✏️ 수정본' : '') + '</small></h3>' +
+        '<div class="ss-card-acts">' + ssEditBtn('script', editScript) + ssCopyBtn('script', '복사') + '</div></div>' +
+      (script.note && !editScript ? '<p class="ss-note">' + esc(script.note) + '</p>' : '') +
+      (editScript ? ssEditBox('script', p, 8) : '<pre class="ss-script">' + esc(p.script || '') + '</pre>') +
       ((p.subs && p.subs.length) ? '<div class="ss-subs"><span class="ss-subs-label">화면 자막</span>' +
         p.subs.map(function (s) { return '<span class="ss-sub-chip">' + esc(s) + '</span>'; }).join('') + '</div>' : '') +
       '</section>');
 
     /* 4. 고정 댓글 */
+    var editComment = !!shortsState.editOpen.comment;
     out.push('<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>📌 고정 댓글</h3>' + ssCopyBtn('comment', '복사') + '</div>' +
-      '<p class="ss-comment">' + ssMultiLine(p.pinnedComment || '—') + '</p></section>');
+      '<div class="ss-card-head"><h3>📌 고정 댓글</h3>' +
+        '<div class="ss-card-acts">' + ssEditBtn('comment', editComment) + ssCopyBtn('comment', '복사') + '</div></div>' +
+      (editComment ? ssEditBox('pinnedComment', p, 4) : '<p class="ss-comment">' + ssMultiLine(p.pinnedComment || '—') + '</p>') +
+      '</section>');
 
     /* 5. 설명란 */
+    var editDesc = !!shortsState.editOpen.desc;
     out.push('<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>📝 설명란 &amp; 해시태그</h3>' + ssCopyBtn('desc', '복사') + '</div>' +
-      '<pre class="ss-desc">' + esc(p.description || '—') + '</pre>' +
-      ((p.hashtags && p.hashtags.length) ? '<p class="ss-hashtags">' + p.hashtags.map(function (h) { return esc(h); }).join(' ') + '</p>' : '') +
+      '<div class="ss-card-head"><h3>📝 설명란 &amp; 해시태그</h3>' +
+        '<div class="ss-card-acts">' + ssEditBtn('desc', editDesc) + ssCopyBtn('desc', '복사') + '</div></div>' +
+      (editDesc
+        ? '<div class="ss-edit-grid">' +
+            '<label class="ss-edit-row"><span>설명란</span>' + ssEditBox('description', p, 6) + '</label>' +
+            '<label class="ss-edit-row"><span>해시태그 (공백으로 구분)</span>' + ssEditBox('hashtags', p, 2) + '</label>' +
+          '</div>'
+        : '<pre class="ss-desc">' + esc(p.description || '—') + '</pre>' +
+          ((p.hashtags && p.hashtags.length) ? '<p class="ss-hashtags">' + p.hashtags.map(function (h) { return esc(h); }).join(' ') + '</p>' : '')) +
       '</section>');
 
     /* 6. 팩트·리스크 */
@@ -3206,6 +3543,8 @@
       shortsState.result = data;
       shortsState.at = Date.now();
       shortsState.error = null;
+      shortsState.edits = {};       /* 새 세트는 원본 그대로 — 이전 수정값은 버린다 */
+      shortsState.editOpen = {};
       ssSave();
       toast('✅ ' + ssChannelLabel(data.channel) + ' 세트 완성' +
         (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : ''));
@@ -3228,19 +3567,23 @@
   function ssResultText() {
     var r = shortsState.result;
     if (!r) return '';
-    var p = r.package || {};
+    var p = ssEditedPackage();
     var s = r.script || {};
     var d = r.dopamine || {};
     var c = r.clips || {};
     var out = [];
+    out.push('@수지');
     out.push('🎬 쇼츠 제작실 — ' + (r.channelLabel || ssChannelLabel(r.channel)));
     out.push('주제: ' + (r.topic || shortsState.topic));
     out.push('만든 시각: ' + ssClock(shortsState.at) + ' · ' + (r.providerLabel || r.provider || ''));
     out.push('도파민 검수: ' + (d.score == null ? '—' : d.score + '/10') + ' ' + (d.needsRewrite ? '반려' : 'PASS') +
       (d.reviewer ? ' (검수 ' + (d.reviewer.label || d.reviewer.provider) + ')' : ''));
-    out.push('대본: ' + (s.charCount || 0) + '자 · 약 ' + (s.estSeconds || '—') + '초 (목표 ' + (s.range || '') + ')');
+    out.push('대본: ' + (s.charCount || 0) + '자 · 약 ' + (s.estSeconds || '—') + '초 (목표 ' + (s.range || '') + ')' +
+      (ssIsEdit('script') ? ' ✏️ 수정본' : ''));
     out.push('');
-    out.push('[썸네일 문구] ' + (p.thumbMain || '') + (p.thumbSub ? ' / 보조: ' + p.thumbSub : ''));
+    if (p.thumbMain || ssIsEdit('thumbMain')) {
+      out.push('[썸네일 문구] ' + (p.thumbMain || '') + (p.thumbSub ? ' / 보조: ' + p.thumbSub : ''));
+    }
     out.push('[제목] ' + (p.title || ''));
     if (p.titleEn) out.push('[영어 제목] ' + p.titleEn);
     if (p.titleJa) out.push('[일본어 제목] ' + p.titleJa);
@@ -3294,7 +3637,7 @@
 
   function ssCopy(payload) {
     var r = shortsState.result;
-    var p = (r && r.package) || {};
+    var p = ssEditedPackage();
     if (payload === 'all') {
       var all = ssResultText();
       if (all) aiCopyText(all, '📋 수지에게 전달할 세트를 복사했습니다 (' + all.length.toLocaleString() + '자)');
@@ -3348,6 +3691,18 @@
         return;
       }
       if (act === 'ideas') { ssLoadIdeas(true); return; }
+      if (act === 'sendroom') { ssSendToRoom(); return; }
+      if (act.indexOf('edit:') === 0) {
+        var key = act.slice(5);
+        shortsState.editOpen[key] = !shortsState.editOpen[key];
+        ssSaveSoon();
+        renderShortsRoom();
+        if (shortsState.editOpen[key]) {
+          var box = document.querySelector('[data-ss-edit]');
+          if (box) { try { box.focus(); } catch (err3) { /* ignore */ } }
+        }
+        return;
+      }
       if (act.indexOf('idea:') === 0) {
         if (ssBusy()) return;
         var it = (shortsState.ideas || [])[Number(act.slice(5))];
@@ -3387,7 +3742,14 @@
       var id = e.target && e.target.id;
       if (id === 'ssTopic') shortsState.topic = e.target.value;
       else if (id === 'ssNotes') shortsState.notes = e.target.value;
-      else return;
+      else if (e.target && e.target.getAttribute && e.target.getAttribute('data-ss-edit')) {
+        /* 결과 바로 수정 — 입력 중에는 다시 그리지 않고 값만 담아 둔다 */
+        var key = e.target.getAttribute('data-ss-edit');
+        shortsState.edits[key] = e.target.value;
+        ssSaveSoon();
+        ssLiveEditPreview(key, e.target.value);
+        return;
+      } else return;
       ssSaveSoon();
     });
     root.addEventListener('keydown', function (e) {

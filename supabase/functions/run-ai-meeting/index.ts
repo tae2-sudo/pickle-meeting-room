@@ -893,6 +893,127 @@ async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
   };
 }
 
+// ────────────────────────────── 💬 댓글 답글 초안 (action: "comment_reply_draft") ──────────────────────────────
+// 유튜브 대시보드의 '✨ AI 답글 초안' 버튼 — 미응답 댓글 하나에 달 짧은 답글을 무료 AI 로 쓴다.
+// 실제 등록은 get-youtube-dashboard(action:'reply')가 그 채널 토큰으로 하므로 여기서는 글만 만든다.
+const REPLY_DRAFT_TIMEOUT_MS = 14_000;
+const REPLY_DRAFT_MAX_TOKENS = 400;
+const REPLY_DRAFT_MAX_CHARS = 400;
+
+function replyDraftLang(channel: unknown): "ko" | "ja" {
+  const k = String(channel == null ? "kr" : channel).trim().toLowerCase();
+  return (k === "jp" || k === "ja" || k === "japanese") ? "ja" : "ko";
+}
+
+const REPLY_DRAFT_SYSTEM = `너는 유튜브 쇼츠 채널 주인을 대신해 시청자 댓글에 다는 짧은 답글을 쓴다.
+지켜야 할 것:
+- 인사·자기소개·설명 없이 답글 본문만 쓴다. 따옴표·머리말·해설을 붙이지 않는다.
+- 1~2문장. 한국어는 90자 이내, 일본어는 70자 이내.
+- 댓글에 실제로 적힌 내용에만 반응한다. 영상 내용·사실·약속을 새로 만들어 내지 않는다.
+- 한국어는 정중한 '~요'체, 일본어는 です・ます체. 이모지는 0~1개만.
+- 광고·링크·구독 강요·개인정보 요청은 쓰지 않는다.`;
+
+function cleanReplyDraft(raw: string): string {
+  let t = String(raw || "")
+    .replace(/```[a-z]*\s*/gi, "")
+    .replace(/```/g, "")
+    .replace(/^\s*(답글|답변|reply|コメント|返信)\s*[:：]\s*/i, "")
+    .replace(/^["'“”‘’「」]+|["'“”‘’「」]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t.length > REPLY_DRAFT_MAX_CHARS) t = t.slice(0, REPLY_DRAFT_MAX_CHARS).trim();
+  return t;
+}
+
+async function runCommentReplyDraft(input: Dict): Promise<Dict> {
+  const t0 = Date.now();
+  const lang = replyDraftLang(input.channel);
+  const comment = (input.comment && typeof input.comment === "object") ? input.comment : {};
+  const author = txt(comment.author, 40);
+  const text = txt(comment.text, 600);
+  const videoTitle = txt(comment.videoTitle, 120);
+  const channelName = txt(input.channelLabel, 40) ||
+    (lang === "ja" ? "ショッと見て" : "별별해외이슈");
+
+  const system = REPLY_DRAFT_SYSTEM;
+  const user = [
+    "# 답글을 달 댓글",
+    `채널: ${channelName}`,
+    `답글 언어: ${lang === "ja" ? "일본어" : "한국어"}`,
+    `작성자: ${author || "(표시 없음)"}`,
+    `댓글: ${text || "(내용 없음)"}`,
+    videoTitle ? `영상 제목: ${videoTitle}` : "",
+    "",
+    lang === "ja"
+      ? "이 댓글에 다는 답글 본문만 일본어로 써라."
+      : "이 댓글에 다는 답글 본문만 한국어로 써라.",
+  ].filter(Boolean).join("\n");
+
+  const attempts: AnalyzeAttempt[] = [];
+  for (const analyst of ANALYSTS) {
+    const keys = leaderKeys(analyst);
+    if (!keys.length) {
+      attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: 0, error: `Secret '${analyst.secret}' 미설정`, errorCode: "secret_missing" });
+      continue;
+    }
+    for (const key of keys) {
+      let r: Probe | null = null;
+      let lastError: (Error & { timeout?: boolean }) | null = null;
+      try {
+        r = await postLeader(analyst, key, system, user, REPLY_DRAFT_MAX_TOKENS, REPLY_DRAFT_TIMEOUT_MS);
+      } catch (exc) {
+        lastError = exc as Error & { timeout?: boolean };
+        r = null;
+      }
+      if (!r) {
+        attempts.push({
+          provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: 0,
+          error: lastError && lastError.timeout ? lastError.message : scrubKeys((lastError && lastError.message) || "네트워크 오류"),
+          errorCode: lastError && lastError.timeout ? "timeout" : "network",
+        });
+        continue;
+      }
+      if (!r.ok) {
+        attempts.push({
+          provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: r.ms,
+          error: `HTTP ${r.status}${errorNote(r.json, r.text) ? " · " + errorNote(r.json, r.text) : ""}`,
+          errorCode: r.status === 429 || r.status === 402 ? "limited" : (r.status >= 500 ? "server" : "http"),
+        });
+        if (isRetryableStatus(r.status)) continue;
+        break;
+      }
+      const { text: rawText } = probeText(analyst.provider, r);
+      const draft = cleanReplyDraft(rawText);
+      if (!draft) {
+        attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: r.ms, error: "빈 초안", errorCode: "empty" });
+        continue;
+      }
+      attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: true, ms: r.ms });
+      return {
+        ok: true,
+        action: "comment_reply_draft",
+        lang,
+        draft,
+        commentId: txt(input.commentId, 80) || null,
+        provider: analyst.provider,
+        providerLabel: analyst.label,
+        model: analyst.model,
+        elapsedMs: Date.now() - t0,
+        attempts,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    action: "comment_reply_draft",
+    lang,
+    message: "무료 AI가 답글 초안을 쓰지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+    elapsedMs: Date.now() - t0,
+    attempts,
+  };
+}
+
 // ────────────────────────────── 🎬 쇼츠 제작실 (action: "shorts_studio") ──────────────────────────────
 // 주제만 넣으면 채널별 '노션 최신 지침서'를 실시간으로 읽어
 // 썸네일 문구 · 제목 · 상단 고정 제목 · 내레이션 대본 · 고정 댓글 · 설명란을 한 세트로 뽑고,
@@ -2307,6 +2428,11 @@ Deno.serve(async (req: Request) => {
         chain: ANALYSTS.map((a) => ({ provider: a.provider, label: a.label, model: a.model, secret: a.secret, set: Boolean((Deno.env.get(a.secret) || "").trim()) })),
         note: "POST { action: 'analyze_youtube', scope, data } 로 대시보드 수치 기반 채널 분석 1건을 실행합니다(실패 시 다음 무료 모델로 자동 폴백).",
       },
+      commentReplyDraft: {
+        action: "comment_reply_draft",
+        timeoutMs: REPLY_DRAFT_TIMEOUT_MS,
+        note: "POST { action: 'comment_reply_draft', channel, comment: { author, text, videoTitle } } → 댓글에 달 짧은 답글 초안(한국어/일본어 자동).",
+      },
       shortsStudio: {
         action: "shorts_studio",
         channels: SHORTS_CHANNELS.map((c) => ({ key: c.key, flag: c.flag, name: c.name, sub: c.sub, target: c.target, minChars: c.minChars, maxChars: c.maxChars })),
@@ -2343,6 +2469,22 @@ Deno.serve(async (req: Request) => {
     body = raw ? JSON.parse(raw) : {};
   } catch {
     return jsonResponse(req, { ok: false, error: "bad_json", message: "JSON 본문을 읽지 못했습니다." }, 400);
+  }
+
+  // 💬 유튜브 댓글 답글 초안 — 대시보드 '✨ AI 답글 초안' 버튼
+  if (body.action === "comment_reply_draft") {
+    const comment = (body.comment && typeof body.comment === "object") ? body.comment : {};
+    const text = String(comment.text || body.text || "").trim().slice(0, 600);
+    if (!text) {
+      return jsonResponse(req, { ok: false, error: "comment_required", message: "답글을 달 댓글 내용이 필요합니다." }, 400);
+    }
+    const result = await runCommentReplyDraft({
+      channel: body.channel,
+      channelLabel: body.channelLabel,
+      commentId: body.commentId,
+      comment: { author: comment.author, text, videoTitle: comment.videoTitle, publishedAt: comment.publishedAt },
+    });
+    return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 
   // 📺 유튜브 대시보드의 '🤖 AI 채널 분석' — 회의실 경로와 완전히 분리된 가지
