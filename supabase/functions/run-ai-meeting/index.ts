@@ -2291,8 +2291,12 @@ function ssSelectedClipOut(src: Dict, captions: Dict): Dict {
 
 /** Innertube(player) 응답에서 자막 트랙을 읽는다 — 시청 페이지가 429 일 때의 대체 경로 */
 async function ssInnertubeCaptions(videoId: string, langs: string[]): Promise<Dict | null> {
+  // 키는 코드에 두지 않고 Supabase Secret(YOUTUBE_INNERTUBE_KEY)에서만 읽는다.
+  // 미설정이면 요청을 보내지 않고 바로 실패로 두어 시청 페이지 경로로 넘어간다.
+  const innertubeKey = Deno.env.get("YOUTUBE_INNERTUBE_KEY")?.trim();
+  if (!innertubeKey) return null;
   try {
-    const res = await fetch("https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w", {
+    const res = await fetch(`https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(innertubeKey)}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
