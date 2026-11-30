@@ -300,16 +300,8 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
 
 
 def make_bottom_band(credit_lines: list[str], channel: str, bot_y: int, out_png: Path) -> None:
+    # 화면 하단에는 출처/BGM 텍스트를 넣지 않고(유튜브 설명란에만 표기) 깔끔한 검은 띠만 둔다.
     im = Image.new("RGBA", (W, H - bot_y), (12, 12, 12, 255))
-    lines = [ln.strip() for ln in credit_lines if ln.strip()]
-    if lines:
-        d = ImageDraw.Draw(im)
-        f = ImageFont.truetype(find_sub_font(channel), 26)
-        bh = H - bot_y
-        y = (bh - 55) if len(lines) == 1 else (bh - 95)
-        for ln in lines:
-            d.text((W // 2, y), ln, font=f, fill=(175, 175, 175, 210), anchor="mm")
-            y += 38
     im.save(out_png)
 
 
