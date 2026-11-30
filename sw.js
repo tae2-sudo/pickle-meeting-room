@@ -25,17 +25,17 @@
    v50: 쇼츠→유튜브 대시보드 탭 전환 누락 수정 (v2.0.2)
    v51: 7일 막대 전부 조회수 숫자 · 댓글 AI 답글 초안·원클릭 답글 · 쇼츠 결과 바로 수정·회의실 바로 보내기 (v2.0.3)
    v52: 답글·수정 입력칸이 포커스 때 흰 배경에 묻히던 문제 수정 (v2.0.4)
-   v53: 쇼츠 제작실 — 도파민 PASS 뒤에도 🔁 제목만 다시 뽑기 · 🔁 전체 더 세게 다시 쓰기 상시 노출(이전 제목 제외) (v2.1.0) */
-const CACHE = 'pickle-meeting-room-v53';
+   v53: 쇼츠 제작실 — 도파민 PASS 뒤에도 🔁 제목만 다시 뽑기 · 🔁 전체 더 세게 다시 쓰기 상시 노출(이전 제목 제외) (v2.2.0) */
+const CACHE = 'pickle-meeting-room-v54';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2.1.0',
-  './shell-v2.css?v=2.1.0',
-  './config.js?v=2.1.0',
+  './styles.css?v=2.2.0',
+  './shell-v2.css?v=2.2.0',
+  './config.js?v=2.2.0',
   './vendor/supabase.js',
-  './app.js?v=2.1.0',
-  './manifest.webmanifest?v=2.1.0',
+  './app.js?v=2.2.0',
+  './manifest.webmanifest?v=2.2.0',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png'

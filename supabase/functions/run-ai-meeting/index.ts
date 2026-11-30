@@ -2646,6 +2646,112 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 
+  // 🎬 GitHub Actions 원클릭 자동 영상 렌더 시작 / 상태 조회
+  if (body.action === "render_start") {
+    const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
+    if (!ghPat) {
+      return jsonResponse(req, { ok: false, error: "missing_gh_pat", message: "서버에 GH_WORKFLOW_PAT가 설정되지 않았습니다." }, 500);
+    }
+    const channel = String(body.channel || "kr").trim();
+    const top1 = String(body.top_line1 || "").trim().slice(0, 80);
+    const top2 = String(body.top_line2 || "").trim().slice(0, 80);
+    const script = String(body.script || "").trim().slice(0, 2000);
+    const subs = String(body.subs || "").trim().slice(0, 2500);
+    const sourceUrl = String(body.source_url || "").trim().slice(0, 500);
+    const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
+    const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
+    if (!script) {
+      return jsonResponse(req, { ok: false, error: "script_required", message: "대본이 비어 있습니다." }, 400);
+    }
+    const ghHeaders = {
+      "Authorization": `token ${ghPat}`,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "pickle-meeting-room",
+    };
+    const dispRes = await fetch(
+      "https://api.github.com/repos/tae2-sudo/pickle-meeting-room/actions/workflows/render-shorts.yml/dispatches",
+      {
+        method: "POST",
+        headers: ghHeaders,
+        body: JSON.stringify({
+          ref: "main",
+          inputs: {
+            channel,
+            top_line1: top1 || "쇼츠 자동 제작",
+            top_line2: top2,
+            script,
+            subs,
+            source_url: sourceUrl,
+            bottom_credit: bottomCredit,
+            allow_placeholder: allowPlaceholder,
+          },
+        }),
+      },
+    );
+    if (!dispRes.ok) {
+      const errTxt = await dispRes.text();
+      return jsonResponse(req, { ok: false, error: "github_dispatch_failed", message: `GitHub 실행 요청 실패 (${dispRes.status}): ${errTxt.slice(0, 200)}` }, 502);
+    }
+    await new Promise((r) => setTimeout(r, 2500));
+    const runsRes = await fetch(
+      "https://api.github.com/repos/tae2-sudo/pickle-meeting-room/actions/workflows/render-shorts.yml/runs?per_page=1",
+      { headers: ghHeaders },
+    );
+    let runId: number | null = null;
+    let status = "queued";
+    let htmlUrl = "https://github.com/tae2-sudo/pickle-meeting-room/actions/workflows/render-shorts.yml";
+    if (runsRes.ok) {
+      const rj = await runsRes.json();
+      const first = Array.isArray(rj?.workflow_runs) ? rj.workflow_runs[0] : null;
+      if (first) {
+        runId = first.id;
+        status = first.status || "queued";
+        htmlUrl = first.html_url || htmlUrl;
+      }
+    }
+    return jsonResponse(req, { ok: true, runId, status, htmlUrl });
+  }
+
+  if (body.action === "render_status") {
+    const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
+    const runId = Number(body.runId);
+    if (!ghPat || !runId) {
+      return jsonResponse(req, { ok: false, error: "bad_request" }, 400);
+    }
+    const ghHeaders = {
+      "Authorization": `token ${ghPat}`,
+      "Accept": "application/vnd.github+json",
+      "User-Agent": "pickle-meeting-room",
+    };
+    const rRes = await fetch(`https://api.github.com/repos/tae2-sudo/pickle-meeting-room/actions/runs/${runId}`, { headers: ghHeaders });
+    if (!rRes.ok) {
+      return jsonResponse(req, { ok: false, error: "run_fetch_failed", status: rRes.status }, 502);
+    }
+    const run = await rRes.json();
+    let mp4Url: string | null = null;
+    let thumbUrl: string | null = null;
+    if (run.status === "completed" && run.conclusion === "success") {
+      const relRes = await fetch(`https://api.github.com/repos/tae2-sudo/pickle-meeting-room/releases/tags/render-${runId}`, { headers: ghHeaders });
+      if (relRes.ok) {
+        const rel = await relRes.json();
+        for (const a of (rel.assets || [])) {
+          if (a.name === "shorts_final.mp4") mp4Url = a.browser_download_url;
+          if (a.name === "thumb.png") thumbUrl = a.browser_download_url;
+        }
+      }
+    }
+    return jsonResponse(req, {
+      ok: true,
+      runId,
+      status: run.status,
+      conclusion: run.conclusion,
+      htmlUrl: run.html_url,
+      mp4Url,
+      thumbUrl,
+    });
+  }
+
   // 🔁 제목만 다시 뽑기 — 대본은 그대로, 제목·썸네일·상단 고정 제목만 새 각도로(PASS 뒤에도 계속)
   if (body.action === "shorts_titles") {
     const spec = ssSpecOf(body.channel);

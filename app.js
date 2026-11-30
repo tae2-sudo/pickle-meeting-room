@@ -2606,6 +2606,8 @@
     /* 4) 🔁 제목 다시 뽑기 — 지금까지 낸 제목(다음 요청에서 제외 목록으로 넘긴다) */
     titleHistory: [],
     retitleBusy: false,
+    /* 5) 🎬 GitHub Actions 자동 영상 만들기 */
+    render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '' },
     titlesAt: 0,
     sending: false
   };
@@ -3198,6 +3200,29 @@
         '<button type="button" class="ss-mini strong" data-ss="retry"' + (ssBusy() ? ' disabled' : '') + '>' +
           (shortsState.running ? '⏳ 다시 쓰는 중…' : '🔁 전체 더 세게 다시 쓰기') + '</button>' +
       '</div></div>');
+
+    /* 🎬 원클릭 GitHub 자동 영상 만들기 */
+    var rnd = shortsState.render || {};
+    var defSrc = rnd.sourceUrl || ((r.sourceVideo && r.sourceVideo.url) ? r.sourceVideo.url : '');
+    out.push('<div class="ss-retrybar ss-renderbar" style="margin-top:8px">' +
+      '<div class="ss-retrybar-text" style="flex:1;min-width:220px">' +
+        '<b>🎬 원클릭 자동 영상 만들기</b> ' +
+        '<small>(GitHub 무료 서버 · Gemini 원본 음성 + 1080×1920 자막)</small>' +
+        '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          '<input id="ssRenderSrc" type="url" value="' + esc(defSrc) + '" placeholder="구글 드라이브 공유 링크 또는 직접 MP4 주소 (유튜브 링크도 가능)" ' +
+            'style="flex:1;min-width:200px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
+          '<button type="button" class="ss-mini strong" data-ss="render"' + (rnd.busy ? ' disabled' : '') + '>' +
+            (rnd.busy ? '⏳ 만드는 중…' : '🎬 자동 영상 만들기') + '</button>' +
+        '</div>' +
+        (rnd.busy ? '<div style="margin-top:6px;font-size:12px">⏳ GitHub 서버에서 렌더링 중… (' + esc(rnd.status || 'queued') + ') ' +
+          (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') + '</div>' : '') +
+        (rnd.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(rnd.error) + ' ' +
+          (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">로그 보기 ↗</a>' : '') + '</div>' : '') +
+        (rnd.mp4Url ? '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+          '<a class="ss-mini strong" href="' + esc(rnd.mp4Url) + '" target="_blank" rel="noopener" style="text-decoration:none">⬇️ 완성 영상(MP4) 받기</a>' +
+          (rnd.thumbUrl ? '<a class="ss-mini" href="' + esc(rnd.thumbUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🖼️ 썸네일 받기</a>' : '') +
+        '</div>' : '') +
+      '</div></div>');
     if (dopa.fixes && dopa.fixes.length) {
       out.push('<ul class="ss-fixes">' + dopa.fixes.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>');
     }
@@ -3615,6 +3640,103 @@
     }
   }
 
+  /* ── 🎬 원클릭 GitHub Actions 자동 영상 만들기 ───────────────── */
+  async function ssStartRender() {
+    var rnd = shortsState.render || (shortsState.render = {});
+    if (rnd.busy) return;
+    var r = shortsState.result;
+    if (!r) { toast('먼저 대본을 만들어 주세요.'); return; }
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    var p = ssEditedPackage();
+    var script = String(p.script || '').trim();
+    if (script.length < 10) { toast('대본이 비어 있습니다.'); return; }
+    var srcEl = document.getElementById('ssRenderSrc');
+    var sourceUrl = srcEl ? String(srcEl.value || '').trim() : String(rnd.sourceUrl || '');
+    var pinned = Array.isArray(p.pinnedTitle) ? p.pinnedTitle : String(p.pinnedTitle || '').split('\n');
+    var top1 = String(pinned[0] || p.thumbMain || p.title || '').trim();
+    var top2 = String(pinned[1] || p.thumbSub || '').trim();
+    var subs = Array.isArray(p.subs) ? p.subs.join('\n') : '';
+
+    shortsState.render = {
+      busy: true, runId: null, status: 'dispatching', conclusion: '',
+      htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: sourceUrl
+    };
+    renderShortsRoom();
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({
+          action: 'render_start',
+          channel: r.channel || shortsState.channel || 'kr',
+          top_line1: top1,
+          top_line2: top2,
+          script: script,
+          subs: subs,
+          source_url: sourceUrl,
+          bottom_credit: '',
+          allow_placeholder: sourceUrl ? false : true
+        })
+      });
+      var data = await res.json();
+      if (!res.ok || !data || !data.ok) {
+        shortsState.render.busy = false;
+        shortsState.render.error = (data && data.message) ? data.message : ('요청 실패 (' + res.status + ')');
+        renderShortsRoom();
+        return;
+      }
+      shortsState.render.runId = data.runId;
+      shortsState.render.status = data.status || 'queued';
+      shortsState.render.htmlUrl = data.htmlUrl || '';
+      renderShortsRoom();
+      if (data.runId) ssPollRender(data.runId);
+    } catch (err) {
+      shortsState.render.busy = false;
+      shortsState.render.error = (err && err.message) ? err.message : '네트워크 오류';
+      renderShortsRoom();
+    }
+  }
+
+  async function ssPollRender(runId) {
+    var url = ssFnUrl();
+    if (!url || !runId) return;
+    for (var i = 0; i < 60; i++) {
+      await new Promise(function (resolve) { setTimeout(resolve, 6000); });
+      if (!shortsState.render || shortsState.render.runId !== runId) return;
+      try {
+        var res = await fetch(url, {
+          method: 'POST',
+          headers: ssHeaders(),
+          body: JSON.stringify({ action: 'render_status', runId: runId })
+        });
+        var data = await res.json();
+        if (!data || !data.ok) continue;
+        shortsState.render.status = data.status || '';
+        shortsState.render.conclusion = data.conclusion || '';
+        shortsState.render.htmlUrl = data.htmlUrl || shortsState.render.htmlUrl;
+        if (data.status === 'completed') {
+          shortsState.render.busy = false;
+          if (data.conclusion === 'success' && data.mp4Url) {
+            shortsState.render.mp4Url = data.mp4Url;
+            shortsState.render.thumbUrl = data.thumbUrl || '';
+            toast('🎬 영상 렌더링 완료!');
+          } else {
+            shortsState.render.error = '렌더링 실패 (' + (data.conclusion || 'error') + ') — 소스 링크를 확인해 주세요.';
+          }
+          renderShortsRoom();
+          return;
+        }
+        renderShortsRoom();
+      } catch (_e) { /* 폴링 일시 오류는 다음 주기에 재시도 */ }
+    }
+    if (shortsState.render && shortsState.render.runId === runId) {
+      shortsState.render.busy = false;
+      shortsState.render.error = '시간 초과 — 실행 보기 링크에서 상태를 확인해 주세요.';
+      renderShortsRoom();
+    }
+  }
+
   /* ── 복사 ──────────────────────────────────────────────────── */
   /* ── 🔁 제목만 다시 뽑기 (대본은 그대로, 제목·썸네일만 새 각도) ── */
   async function ssRetitle() {
@@ -3808,6 +3930,7 @@
       if (act === 'script') { ssMakeScript(''); return; }
       if (act === 'retry') { ssMakeScript(shortsState.selectedVideoId || '', { retry: true }); return; }
       if (act === 'retitle') { ssRetitle(); return; }
+      if (act === 'render') { ssStartRender(); return; }
       if (act === 'stop') {
         if (ssAbort) { try { ssAbort.abort(); } catch (err) { /* ignore */ } }
         if (ssClipAbort) { try { ssClipAbort.abort(); } catch (err2) { /* ignore */ } }
