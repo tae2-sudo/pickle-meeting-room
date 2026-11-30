@@ -1959,14 +1959,14 @@ body.yt-dark .y-aibtn.primary { background: var(--y-primary); border-color: var(
 .y-creply { padding: 0 2px; }
 .y-creply-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .y-creply-edit { display: flex; flex-direction: column; gap: 6px; }
-.y-creply-ta {
+textarea.y-creply-ta {
   width: 100%; box-sizing: border-box; min-height: 62px; resize: vertical;
   padding: 9px 11px; border-radius: 12px; border: 1px solid var(--y-line-2);
   background: var(--y-card); color: var(--y-text); font-family: inherit;
   font-size: 13px; font-weight: 600; line-height: 1.55;
 }
-.y-creply-ta:focus { outline: none; border-color: var(--y-primary); box-shadow: 0 0 0 3px rgba(124, 92, 255, .16); }
-.y-creply-ta::placeholder { color: var(--y-text-3); }
+textarea.y-creply-ta:focus { outline: none; border-color: var(--y-primary); box-shadow: 0 0 0 3px rgba(124, 92, 255, .16); }
+textarea.y-creply-ta::placeholder { color: var(--y-text-3); }
 .y-creply-done { margin: 0 2px; font-size: 12px; font-weight: 800; color: var(--y-up, #16a34a); }
 .y-creply-done a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .y-creply-err { margin: 0; font-size: 11.5px; font-weight: 700; line-height: 1.5; color: var(--y-down, #dc2626); }
@@ -2325,14 +2325,14 @@ body.ai-mode .stage { padding-bottom: 0; }
 .ss-edit-grid { display: flex; flex-direction: column; gap: 8px; }
 .ss-edit-row { display: flex; flex-direction: column; gap: 4px; }
 .ss-edit-row > span { font-size: 10.5px; font-weight: 800; color: #8b93a3; }
-.ss-edit {
+textarea.ss-edit {
   width: 100%; box-sizing: border-box; min-height: 38px; padding: 8px 10px;
   border-radius: 10px; border: 1px solid rgba(155, 103, 255, .38); background: rgba(124, 92, 255, .08);
   color: #f1f3f8; font-family: inherit; font-size: 13px; line-height: 1.55; font-weight: 600;
   resize: vertical;
 }
-.ss-edit:focus { outline: none; border-color: #9b67ff; box-shadow: 0 0 0 3px rgba(155, 103, 255, .18); }
-.ss-edit::placeholder { color: #6f7686; }
+textarea.ss-edit:focus { outline: none; border-color: #9b67ff; box-shadow: 0 0 0 3px rgba(155, 103, 255, .18); }
+textarea.ss-edit::placeholder { color: #6f7686; }
 
 /* 썸네일 */
 .ss-thumb {
