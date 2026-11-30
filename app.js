@@ -5450,8 +5450,16 @@
       return;
     }
     var r = pnRoomBySlug(slug);
-    if (r) { goRoom(r); }
-    else { pendingSlug = slug; renderAll(); toast('채널방을 여는 중…'); }
+    if (r) { goRoom(r); return; }
+    /* 방 목록을 아직 못 받았을 수 있다 — 한 번 더 읽고 열린다 */
+    pendingSlug = slug;
+    renderAll();
+    toast('채널방을 여는 중…');
+    Promise.resolve(loadRemote({ silent: true })).then(function () {
+      var t = pnRoomBySlug(slug);
+      if (t) { pendingSlug = null; goRoom(t); }
+      else { renderAll(); toast('이 채널방을 찾지 못했습니다. 새로고침해 주세요.'); }
+    });
   }
 
   function bindShell() {

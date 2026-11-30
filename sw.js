@@ -20,17 +20,18 @@
    v45: 음성 정지 시 중간 결과 정리 · 입력칸 aria-label (v1.9.3)
    v46: 쇼츠 제작실 1단계(클립 후보 6~8개) → 2단계(선택 영상 내용 기반 대본) · 추천 주제 5개 · 🎤 리센뉴스 채널 (v1.10.0)
    v47: 리센뉴스 필터·캘린더 칩 · 첫 진입 추천 주제 자동 로드 (v1.10.1)
-   v48: 🎨 v0 시안 전체 UI 개편 — 다크 글래스·보라 액센트·사이드바/하단 6탭 · AI 회의실 반박 토론(3·5라운드) + 쇼츠 넘기기 (v2.0.0) */
-const CACHE = 'pickle-meeting-room-v48';
+   v48: 🎨 v0 시안 전체 UI 개편 — 다크 글래스·보라 액센트·사이드바/하단 6탭 · AI 회의실 반박 토론(3·5라운드) + 쇼츠 넘기기 (v2.0.0)
+   v49: 탭 전환 견고화(방 목록 재조회) · 폰 채널 필터 가로 스크롤 (v2.0.1) */
+const CACHE = 'pickle-meeting-room-v49';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2.0.0',
-  './shell-v2.css?v=2.0.0',
-  './config.js?v=2.0.0',
+  './styles.css?v=2.0.1',
+  './shell-v2.css?v=2.0.1',
+  './config.js?v=2.0.1',
   './vendor/supabase.js',
-  './app.js?v=2.0.0',
-  './manifest.webmanifest?v=2.0.0',
+  './app.js?v=2.0.1',
+  './manifest.webmanifest?v=2.0.1',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/maskable-512.png'

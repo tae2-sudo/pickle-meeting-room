@@ -537,6 +537,18 @@ select { color-scheme: dark; }
 }
 .c-refresh svg { color: #c4b5fd; }
 .c-filter { gap: 7px; }
+/* 폰에서 채널 이름이 잘리지 않게 — 한 줄 유지 + 가로 스크롤 (v0 헠 허브처럼) */
+.c-filter {
+  display: flex; gap: 7px; padding: 3px; margin-bottom: 12px;
+  background: transparent; border: 0; border-radius: 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.c-filter::-webkit-scrollbar { display: none; }
+.c-filter button {
+  flex: 0 0 auto; min-width: max-content;
+  padding: 8px 13px; border-radius: 20px;
+  white-space: nowrap;
+}
 .c-filter button {
   background: rgba(255, 255, 255, .05); border: 1px solid var(--line);
   color: var(--muted); border-radius: 20px; font-weight: 650;
@@ -888,6 +900,7 @@ body.yt-dark .y-aibtn.primary { background: linear-gradient(110deg, #7557f5, #9b
   .summary-right { font-size: 9.5px; padding: 0 8px; flex: 0 0 auto; max-width: 92px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .q-explain { font-size: 11px; line-height: 1.5; }
   .chat-list { max-width: none; }
+  .c-filter button, .y-tabs button { font-size: 12.5px; padding: 8px 12px; }
 
   .chat { padding: 2px 13px 8px; }
   .dashboard { padding: 4px 13px 8px; }
