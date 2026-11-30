@@ -2603,15 +2603,20 @@
     /* 3) 결과 바로 수정 — 항목별 고친 값(복사·회의실 보내기에 그대로 반영) */
     edits: {},
     editOpen: {},
+    /* 4) 🔁 제목 다시 뽑기 — 지금까지 낸 제목(다음 요청에서 제외 목록으로 넘긴다) */
+    titleHistory: [],
+    retitleBusy: false,
+    titlesAt: 0,
     sending: false
   };
   var ssAbort = null;
   var ssClipAbort = null;
   var ssIdeasAbort = null;
+  var ssTitleAbort = null;
   var ssTickTimer = null;
 
   function ssBusy() {
-    return !!(shortsState.running || shortsState.clipsBusy);
+    return !!(shortsState.running || shortsState.clipsBusy || shortsState.retitleBusy);
   }
 
   function ssChannel(key) {
@@ -2647,6 +2652,8 @@
       shortsState.ideasProvider = String(d.ideasProvider || '');
       shortsState.edits = (d.edits && typeof d.edits === 'object') ? d.edits : {};
       shortsState.editOpen = (d.editOpen && typeof d.editOpen === 'object') ? d.editOpen : {};
+      shortsState.titleHistory = Array.isArray(d.titleHistory) ? d.titleHistory.filter(function (x) { return typeof x === 'string' && x; }) : [];
+      shortsState.titlesAt = Number(d.titlesAt) || 0;
       /* 저장된 후보가 다른 채널 것이면 버린다 */
       if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
         shortsState.candidates = [];
@@ -2677,7 +2684,9 @@
         ideasAt: shortsState.ideasAt,
         ideasProvider: shortsState.ideasProvider,
         edits: shortsState.edits,
-        editOpen: shortsState.editOpen
+        editOpen: shortsState.editOpen,
+        titleHistory: shortsState.titleHistory,
+        titlesAt: shortsState.titlesAt
       }));
     } catch (e) { /* 저장 실패는 조용히 */ }
   }
@@ -3038,6 +3047,29 @@
     }
     return out;
   }
+  /* ── 🔁 제목 다시 뽑기 ────────────────────────────────────
+     PASS·반려와 상관없이 계속 돌릴 수 있게, 지금까지 나온 제목을 모아
+     다음 요청의 제외 목록(avoidTitles)으로 넘긴다 — 매번 새 각도가 나온다. */
+  function ssTitleSet(p) {
+    var out = [];
+    ['title', 'thumbMain', 'thumbSub', 'titleEn', 'titleJa'].forEach(function (k) {
+      var v = String((p && p[k]) || '').trim();
+      if (v) out.push(v);
+    });
+    ((p && p.pinnedTitle) || []).forEach(function (l) { if (l) out.push(String(l).trim()); });
+    return out;
+  }
+  function ssTitleSeen() {
+    var seen = (shortsState.titleHistory || []).slice();
+    if (shortsState.result) seen = seen.concat(ssTitleSet(ssEditedPackage()));
+    var out = [];
+    seen.forEach(function (t) {
+      t = String(t || '').trim();
+      if (t && out.indexOf(t) < 0) out.push(t);
+    });
+    return out.slice(-25);
+  }
+
   /* 고친 대본의 글자수·예상 초 — 서버가 준 초당 글자 비율을 그대로 쓴다 */
   function ssScriptStat(p, serverScript) {
     var txt = ssVal(p, 'script');
@@ -3152,9 +3184,20 @@
 
     if (dopa.needsRewrite) {
       out.push('<p class="ss-alert">⚠️ <b>도파민 ' + (dopa.score || 0) + '/10 — 검수 반려</b>. ' +
-        (dopa.reasons && dopa.reasons.length ? esc(dopa.reasons[0]) : '0.5초 안에 스크롤을 멈출 자극이 부족합니다.') +
-        '<br><button type="button" class="ss-mini strong" data-ss="retry">🔁 도파민 더 세게 다시 쓰기</button></p>');
+        (dopa.reasons && dopa.reasons.length ? esc(dopa.reasons[0]) : '0.5초 안에 스크롤을 멈출 자극이 부족합니다.') + '</p>');
     }
+    /* 🔁 PASS·반려와 상관없이 항상 노출 — 마음에 들 때까지 계속 다시 뽑는다 */
+    var seenCount = ssTitleSeen().length;
+    out.push('<div class="ss-retrybar">' +
+      '<div class="ss-retrybar-text"><b>' + (pass ? '✅ PASS' : '🔥 반려') + '</b> — ' +
+        (pass ? '이대로 써도 되지만, 다른 각도도 계속 뽑을 수 있어요.' : '더 매운맛으로 다시 뽑아 보세요.') +
+        (seenCount > 1 ? ' <small>지금까지 제목 ' + seenCount + '개 제외</small>' : '') + '</div>' +
+      '<div class="ss-retrybar-acts">' +
+        '<button type="button" class="ss-mini" data-ss="retitle"' + (ssBusy() ? ' disabled' : '') + '>' +
+          (shortsState.retitleBusy ? '⏳ 제목 뽑는 중…' : '🔁 제목만 다시 뽑기') + '</button>' +
+        '<button type="button" class="ss-mini strong" data-ss="retry"' + (ssBusy() ? ' disabled' : '') + '>' +
+          (shortsState.running ? '⏳ 다시 쓰는 중…' : '🔁 전체 더 세게 다시 쓰기') + '</button>' +
+      '</div></div>');
     if (dopa.fixes && dopa.fixes.length) {
       out.push('<ul class="ss-fixes">' + dopa.fixes.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>');
     }
@@ -3487,11 +3530,14 @@
 
     var notes = String(shortsState.notes || '').trim();
     if (opts.retry && shortsState.result && shortsState.result.dopamine) {
-      var fixes = (shortsState.result.dopamine.fixes || []).join(' / ');
-      var reasons = (shortsState.result.dopamine.reasons || []).join(' / ');
-      notes = (notes ? notes + '\n\n' : '') + '[이전 초안 반려 사유 — 반드시 더 세게 다시 쓴다]\n' +
-        '사유: ' + reasons + '\n고칠 것: ' + fixes +
-        '\n이전 초안 첫 문장: ' + ((shortsState.result.package && shortsState.result.package.hook) || '');
+      var dp = shortsState.result.dopamine;
+      var fixes = (dp.fixes || []).join(' / ');
+      var reasons = (dp.reasons || []).join(' / ');
+      var prevHook = (shortsState.result.package && shortsState.result.package.hook) || '';
+      var head = dp.needsRewrite
+        ? '[이전 초안 반려 사유 — 반드시 더 세게 다시 쓴다]\n사유: ' + reasons + '\n고칠 것: ' + fixes
+        : '[이전 세트는 PASS — 같은 대본을 반복하지 말고 완전히 다른 각도·다른 도입으로 다시 쓴다]\n유지할 것: 확인된 사실·핵심 수치\n바꿀 것: 첫 문장·구성·반전 지점을 새로\n참고(전 회차 검수 의견): ' + (reasons || '-');
+      notes = (notes ? notes + '\n\n' : '') + head + '\n이전 초안 첫 문장: ' + prevHook;
       if (notes.length > 2000) notes = notes.slice(0, 2000);
     }
 
@@ -3524,6 +3570,7 @@
           topic: topic,
           notes: notes,
           selectedVideoId: selId || '',
+          avoidTitles: ssTitleSeen(),
           refresh: opts.refresh === true
         }),
         cache: 'no-store'
@@ -3545,6 +3592,11 @@
       shortsState.error = null;
       shortsState.edits = {};       /* 새 세트는 원본 그대로 — 이전 수정값은 버린다 */
       shortsState.editOpen = {};
+      /* 방금 나온 제목도 다음 요청에서 제외되도록 이력에 쌓는다 */
+      var fresh = ssTitleSet((data && data.package) || {});
+      var hist = (shortsState.titleHistory || []).slice();
+      fresh.forEach(function (t) { if (hist.indexOf(t) < 0) hist.push(t); });
+      shortsState.titleHistory = hist.slice(-40);
       ssSave();
       toast('✅ ' + ssChannelLabel(data.channel) + ' 세트 완성' +
         (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : ''));
@@ -3564,6 +3616,76 @@
   }
 
   /* ── 복사 ──────────────────────────────────────────────────── */
+  /* ── 🔁 제목만 다시 뽑기 (대본은 그대로, 제목·썸네일만 새 각도) ── */
+  async function ssRetitle() {
+    if (ssBusy()) return;
+    var r = shortsState.result;
+    if (!r) { toast('먼저 대본을 만들어 주세요.'); return; }
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    var p = ssEditedPackage();
+    var script = String(p.script || '').trim();
+    if (script.length < 30) { toast('대본이 너무 짧아 제목을 다시 뽑을 수 없습니다.'); return; }
+
+    shortsState.retitleBusy = true;
+    shortsState.error = null;
+    renderShortsRoom();
+    ssTitleAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ssTitleAbort) { try { ssTitleAbort.abort(); } catch (e) { /* ignore */ } } }, 45000);
+
+    try {
+      var init = {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({
+          action: 'shorts_titles',
+          channel: shortsState.channel,
+          topic: String(r.topic || shortsState.topic || ''),
+          script: script.slice(0, 2000),
+          avoidTitles: ssTitleSeen(),
+          current: {
+            thumbMain: p.thumbMain || '', thumbSub: p.thumbSub || '',
+            title: p.title || '', titleEn: p.titleEn || '', titleJa: p.titleJa || '',
+            pinnedTitle: p.pinnedTitle || []
+          }
+        }),
+        cache: 'no-store'
+      };
+      if (ssTitleAbort) init.signal = ssTitleAbort.signal;
+      var res = await fetch(url, init);
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+      }
+      var t = data.titles || {};
+      if (!t.title) throw new Error('빈 제목이 돌아왔습니다.');
+      var pkg = r.package || {};
+      ['thumbMain', 'thumbSub', 'title', 'titleEn', 'titleJa'].forEach(function (k) {
+        if (t[k]) pkg[k] = t[k];
+      });
+      if (t.pinnedTitle && t.pinnedTitle.length) pkg.pinnedTitle = t.pinnedTitle;
+      r.package = pkg;
+      /* 제목류만 갈아끼우고, 그 항목의 수정본은 새 값으로 대체 */
+      ['thumbMain', 'thumbSub', 'title', 'titleEn', 'titleJa', 'pinnedTitle'].forEach(function (k) { delete shortsState.edits[k]; });
+      shortsState.titlesAt = Date.now();
+      var hist = (shortsState.titleHistory || []).slice();
+      ssTitleSet(pkg).forEach(function (x) { if (hist.indexOf(x) < 0) hist.push(x); });
+      shortsState.titleHistory = hist.slice(-40);
+      ssSave();
+      toast('🔁 새 제목 · ' + (pkg.title || '') + (t.angle ? ' (' + t.angle + ')' : ''));
+    } catch (e) {
+      shortsState.error = (e && e.name === 'AbortError')
+        ? '제목을 뽑다가 시간이 넘었습니다. 한 번 더 눌러 주세요.'
+        : '제목을 다시 뽑지 못했습니다 — ' + ((e && e.message) || '알 수 없는 오류');
+    } finally {
+      shortsState.retitleBusy = false;
+      clearTimeout(timer);
+      ssTitleAbort = null;
+      renderShortsRoom();
+    }
+  }
+
   function ssResultText() {
     var r = shortsState.result;
     if (!r) return '';
@@ -3685,9 +3807,11 @@
       if (act === 'findclips') { ssFindClips(); return; }
       if (act === 'script') { ssMakeScript(''); return; }
       if (act === 'retry') { ssMakeScript(shortsState.selectedVideoId || '', { retry: true }); return; }
+      if (act === 'retitle') { ssRetitle(); return; }
       if (act === 'stop') {
         if (ssAbort) { try { ssAbort.abort(); } catch (err) { /* ignore */ } }
         if (ssClipAbort) { try { ssClipAbort.abort(); } catch (err2) { /* ignore */ } }
+        if (ssTitleAbort) { try { ssTitleAbort.abort(); } catch (err3) { /* ignore */ } }
         return;
       }
       if (act === 'ideas') { ssLoadIdeas(true); return; }

@@ -1185,6 +1185,14 @@ const SS_SYSTEM = `너는 유튜브 쇼츠 채널의 콘텐츠 디렉터이자 �
 - 타인·특정 집단을 근거 없이 비하하거나 명예훼손하는 표현을 쓰지 않는다.
 - 출력은 지정한 JSON 하나뿐이다. 인사·설명·코드블록 표시를 붙이지 않는다.`;
 
+const SS_TITLE_SYSTEM = `너는 유튜브 쇼츠 채널의 제목·썸네일 카피라이터다.
+이미 완성된 대본은 절대 고치지 않고, 같은 대본을 '다른 각도'로 다시 포장해서 제목 세트만 새로 낸다.
+지켜야 할 선:
+- 대본에 없는 수치·사건을 새로 만들지 않는다.
+- 이전에 낸 제목·썸네일 문구와 같은 단어 조합·같은 어순·같은 후킹 포인트의 반복은 금지한다.
+- 썸네일 문구는 설명형 문장이 아니라 결과·숫자·인물만 2~5단어로 박는다.
+- 출력은 지정한 JSON 하나뿐이다. 인사·설명·코드블록 표시를 붙이지 않는다.`;
+
 const SS_REVIEW_SYSTEM = `너는 유튜브 쇼츠 채널의 냉정한 검수 팀장이다. 미사여구 없이 결과만 매긴다.
 평가 기준(순딩 차단 4대 규칙):
 1) 0.5초 안에 스크롤을 멈출 자극도(도파민)를 1~10으로 매긴다. 7점 미만은 무조건 FAIL.
@@ -1366,7 +1374,7 @@ function ssFormatSpec(spec: ShortsChannelSpec): string {
   ].join("\n");
 }
 
-function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, digest: string, sourceBlock?: string): string {
+function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, digest: string, sourceBlock?: string, avoidTitles?: string[]): string {
   const out = [
     "# 채널",
     `${spec.flag} ${spec.name} — ${spec.sub}`,
@@ -1380,6 +1388,11 @@ function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, di
     `주제/소재: ${topic}`,
     notes ? `참고 링크·메모:\n${notes}` : "참고 링크·메모: (없음)",
   ];
+  if (avoidTitles && avoidTitles.length) {
+    out.push("", "# 이미 낸 제목 — 다시 쓰지 말 것 (전부 다른 각도로)",
+      avoidTitles.map((t) => `- ${t}`).join("\n"),
+      "", "위 제목들과 같은 단어 조합·같은 후킹 포인트는 금지한다. 제목·썸네일·첫 문장을 완전히 다른 각도로 새로 뽑는다.");
+  }
   if (sourceBlock) {
     out.push("", sourceBlock, "", "# 절대 규칙 — 이 영상에 없는 것은 쓰지 않는다", [
       "- 대본·자막·제목·썸네일·고정 댓글에 나오는 사건·인물·수치·인용은 반드시 위 선택된 실제 영상의 제목·설명·자막에 있는 것만 쓴다.",
@@ -1391,6 +1404,114 @@ function ssWritePrompt(spec: ShortsChannelSpec, topic: string, notes: string, di
   }
   out.push("", ssFormatSpec(spec));
   return out.join("\n");
+}
+
+function ssTitlePrompt(spec: ShortsChannelSpec, topic: string, script: string, avoid: string[], current?: Dict): string {
+  const out = [
+    "# 채널",
+    `${spec.flag} ${spec.name} — ${spec.sub}`,
+    "",
+    "# 채널 규칙 (제목·썸네일 관련)",
+    spec.rules,
+    "",
+    "# 소재",
+    `주제/소재: ${topic}`,
+    "",
+    "# 이미 완성된 대본 (고치지 않는다 — 제목을 붙일 대상)",
+    script,
+    "",
+    "# 지금 달려 있는 제목 (이것도 다시 쓰면 안 된다)",
+    current
+      ? [`썸네일: ${current.thumbMain || ""}${current.thumbSub ? " / " + current.thumbSub : ""}`,
+         `제목: ${current.title || ""}`,
+         current.titleEn ? `영어: ${current.titleEn}` : "",
+         current.titleJa ? `일본어: ${current.titleJa}` : "",
+         `상단 고정: ${arr(current.pinnedTitle).join(" / ")}`].filter(Boolean).join("\n")
+      : "(없음)",
+    "",
+    "# 이미 낸 제목 전부 — 다시 내지 말 것",
+    avoid.length ? avoid.map((t) => `- ${t}`).join("\n") : "(없음)",
+    "",
+    "# 요구",
+    "- 위 대본을 그대로 두고, 대본에 실제로 들어 있는 사실만으로 제목 세트를 새로 낸다.",
+    "- 이전 제목들과 단어·어순·후킹 포인트가 겹치면 실패다. 대본의 다른 장면·다른 숫자·다른 감정선을 골라 각도를 바꾼다.",
+    "- 썸네일 문구(2~5단어)와 제목이 같은 말을 반복하지 않는다.",
+    "- 한국어 채널도 영어·일본어 제목을 함께 낸다(현지화용).",
+    "",
+    "# 출력 형식 — 아래 JSON 하나만",
+    "{",
+    '  "thumbMain": "썸네일 메인 문구 2~5단어",',
+    '  "thumbSub": "썸네일 보조 문구 1줄 (없으면 빈 문자열)",',
+    `  "title": "${spec.key === "jp" ? "일본어" : "한국어"} 제목",`,
+    '  "titleEn": "영어 제목",',
+    '  "titleJa": "일본어 제목",',
+    '  "pinnedTitle": ["상단 고정 제목 1줄", "2줄"],',
+    '  "angle": "이번에 고른 각도 한 줄 (예: 가격 대비 → 대기 줄)",',
+    "}",
+  ];
+  return out.join("\n");
+}
+
+/** 제목만 다시 뽑기 결과를 화면·복사에 쓸 형태로 다듬는다 */
+function ssCleanTitles(raw: Dict | null): Dict | null {
+  if (!raw) return null;
+  const title = ssText(raw?.title, 120);
+  if (!title) return null;
+  return {
+    thumbMain: ssText(raw?.thumbMain, 40),
+    thumbSub: ssText(raw?.thumbSub, 40),
+    title,
+    titleEn: ssText(raw?.titleEn, 140),
+    titleJa: ssText(raw?.titleJa, 120),
+    pinnedTitle: ssList(raw?.pinnedTitle, 2, 30),
+    angle: ssText(raw?.angle, 80),
+  };
+}
+
+/** 대본은 그대로 두고 제목·썸네일 문구·상단 고정 제목만 새 각도로 다시 뽑는다 */
+async function ssRetitle(
+  spec: ShortsChannelSpec,
+  topic: string,
+  script: string,
+  avoid: string[],
+  current: Dict,
+): Promise<Dict> {
+  const t0 = Date.now();
+  const attempts: SSAttempt[] = [];
+  const user = ssTitlePrompt(spec, topic, script, avoid, current);
+  const base = {
+    action: "shorts_titles",
+    channel: spec.key,
+    channelLabel: `${spec.flag} ${spec.name}`,
+    avoidCount: avoid.length,
+    elapsedMs: 0,
+  };
+  for (const w of SS_WRITERS) {
+    const got = await ssCallStructured(w, SS_TITLE_SYSTEM, user, 700, 14_000, "write", attempts);
+    const clean = got.json ? ssCleanTitles(got.json) : null;
+    if (clean) {
+      return {
+        ok: true,
+        ...base,
+        titles: clean,
+        provider: got.provider,
+        providerLabel: got.label,
+        model: got.model,
+        elapsedMs: Date.now() - t0,
+        attempts,
+      };
+    }
+    if (got.json && !clean) {
+      attempts.push({ provider: got.provider, label: got.label, model: got.model, stage: "write", ok: false, ms: got.ms, error: "제목이 비어 있음", errorCode: "empty" });
+    }
+  }
+  return {
+    ok: false,
+    ...base,
+    message: "제목을 새로 뽑지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
+    elapsedMs: Date.now() - t0,
+    attempts,
+  };
 }
 
 function ssReviewPrompt(spec: ShortsChannelSpec, pack: Dict): string {
@@ -2201,7 +2322,7 @@ async function ssYtCaptions(videoId: string, langs: string[]): Promise<Dict> {
 }
 
 /* ── 실행: 쓰기 → 검수 → 클립 ───────────────────────────────── */
-async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: string, forceGuide: boolean, selectedVideoId?: string): Promise<Dict> {
+async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: string, forceGuide: boolean, selectedVideoId?: string, avoidTitles?: string[]): Promise<Dict> {
   const t0 = Date.now();
   const attempts: SSAttempt[] = [];
 
@@ -2238,7 +2359,7 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
 
   const guides = await ssLoadGuides(forceGuide);
   const digest = guides.ok ? ssGuideDigest(guides, spec) : "";
-  const user = ssWritePrompt(spec, topic, notes, digest, sourceBlock || undefined);
+  const user = ssWritePrompt(spec, topic, notes, digest, sourceBlock || undefined, avoidTitles);
 
   let pack: Dict | null = null;
   let writer: { provider: string; label: string; model: string } | null = null;
@@ -2450,7 +2571,7 @@ Deno.serve(async (req: Request) => {
         reviewer: SS_REVIEWERS.map((w) => ({ provider: w.provider, label: w.label })),
         publishedPage: SS_PUBLISHED_PAGE,
         maxClips: SS_MAX_CLIPS,
-        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보 6~8개 · { action: 'topic_ideas', channel, avoid } → 추천 주소 5개 · { action: 'shorts_studio', channel, topic, notes, selectedVideoId } → 선택 영상 내용 기반 한 편 세트.",
+        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보 6~8개 · { action: 'topic_ideas', channel, avoid } → 추천 주소 5개 · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로.",
       },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });
@@ -2525,6 +2646,23 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 
+  // 🔁 제목만 다시 뽑기 — 대본은 그대로, 제목·썸네일·상단 고정 제목만 새 각도로(PASS 뒤에도 계속)
+  if (body.action === "shorts_titles") {
+    const spec = ssSpecOf(body.channel);
+    const topic = String(body.topic || "").trim().slice(0, SS_MAX_TOPIC);
+    const script = String(body.script || "").trim().slice(0, 2_000);
+    if (script.length < 30) {
+      return jsonResponse(req, { ok: false, error: "script_required", message: "제목을 다시 뽑으려면 먼저 대본이 있어야 합니다." }, 400);
+    }
+    const avoid = arr(body.avoidTitles)
+      .map((x: unknown) => String(x || "").trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(-25);
+    const current = (body.current && typeof body.current === "object" && !Array.isArray(body.current)) ? body.current as Dict : {};
+    const result = await ssRetitle(spec, topic || "선택한 영상", script, avoid, current);
+    return jsonResponse(req, result, result.ok ? 200 : 502);
+  }
+
   // 🎬 쇼츠 제작실 — 선택한 실제 영상의 내용으로 한 편 세트를 만드는 가지
   if (body.action === "shorts_studio") {
     const spec = ssSpecOf(body.channel);
@@ -2534,12 +2672,17 @@ Deno.serve(async (req: Request) => {
     if (!topic && !selectedVideoId) {
       return jsonResponse(req, { ok: false, error: "topic_required", message: "주제/소재를 입력하거나 클립 후보를 먼저 선택하세요." }, 400);
     }
+    const avoidFromBody = arr(body.avoidTitles)
+      .map((x: unknown) => String(x || "").trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(-25);
     const result = await runShortsStudio(
       spec,
       topic || "선택한 영상",
       notes,
       body.refresh === true || body.refresh === 1,
       selectedVideoId || undefined,
+      avoidFromBody,
     );
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }

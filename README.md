@@ -8,6 +8,21 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## 이번 버전(v2.1.0)에서 달라진 점 — 🔁 PASS 뒤에도 제목·초안 계속 다시 뽑기
+
+- 쇼츠 제작실 결과 화면에서 **도파민 `PASS`·`반려`와 상관없이** 다시 뽑기 바가 항상 보입니다.
+  - **`🔁 제목만 다시 뽑기`** — 대본·고정 댓글·설명란은 그대로 두고 **썸네일 문구·제목(한/영/일)·상단 고정 제목만** 새 각도로 교환합니다.
+  - **`🔁 전체 더 세게 다시 쓰기`** — 대본까지 새로 씁니다. 이전 세트가 `PASS`였으면 "같은 대본 반복 금지, 다른 각도·다른 도입"으로, `반려`였으면 기존처럼 반려 사유·고칠 것을 넣어 더 세게 씁니다.
+  - 지금까지 화면에 나온 제목은 기기(`localStorage`)에 쌓이고, 다음 요청의 **제외 목록(`avoidTitles`)** 으로 넘어가 매번 다른 제목·각도가 나옵니다(화면에 `지금까지 제목 N개 제외` 표시).
+- 계약 추가
+  ```json
+  { "action": "shorts_titles", "channel": "kr|jp|sk|rescenews", "topic": "...", "script": "현재 대본",
+    "avoidTitles": ["이미 낸 제목"], "current": { "thumbMain", "thumbSub", "title", "titleEn", "titleJa", "pinnedTitle" } }
+  → { ok, titles{ thumbMain, thumbSub, title, titleEn, titleJa, pinnedTitle[], angle }, provider, providerLabel, elapsedMs, avoidCount }
+  { "action": "shorts_studio", ..., "avoidTitles": ["이미 낸 제목"] }   // 제목·첫 문장을 다른 각도로
+  ```
+- 자산 버전 `2.1.0`, 서비스워커 캐시 `v53`.
+
 ## 이번 버전(v1.1.0)에서 달라진 점
 
 - `localStorage` 목업을 걷어내고 **Supabase Postgres + Realtime** 으로 전환했습니다.
@@ -39,8 +54,7 @@
   { "action": "shorts_studio", "channel": "...", "topic": "...", "notes": "...", "selectedVideoId": "영상ID" }
   → 기존 세트 + { selectedClip{ videoId, url, title, channelTitle, viewCount, durationText, publishedAt, thumbnail, captions{ ok, lang, chars, error } }, sourceNote }
   ```
-  참고 메모에 `youtube.com`/`youtu.be` 링크를 넣으면 그 영상이 후보 맨 위 `📌 직접 입력` 으로 올라옵니다.
-- 점검 스크립트: `python3 tests/ai_meeting_check.py --clips kr` (1단계 후보·추천 주제 실호출) · `--studio kr --video <영상ID>` (선택 영상 기반 세트).
+  참고 메모에 `youtube.com`/`youtu.be` 링크를 넣으면 그 영상이 후보 맨 위 `📌 직접 입력` 으로 올라옵니다.- 점검 스크립트: `python3 tests/ai_meeting_check.py --clips kr` (1단계 후보·추천 주제 실호출) · `--studio kr --video <영상ID>` (선택 영상 기반 세트).
 - 자산 버전 `1.10.0`, 서비스워커 캐시 `v46`.
 
 ## 이번 버전(v1.9.1)에서 달라진 점 — 🎬 쇼츠 제작실 탭 · 숏까뜨 아이콘 🎬 통일

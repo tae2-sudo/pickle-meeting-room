@@ -2298,6 +2298,17 @@ body.ai-mode .stage { padding-bottom: 0; }
 .ss-alert b { color: #fff; }
 .ss-fixes { margin: -2px 0 0; padding-left: 18px; font-size: 11.7px; line-height: 1.6; color: #c7ccd8; }
 
+/* 🔁 PASS·반려 관계없이 항상 보이는 다시 뽑기 바 */
+.ss-retrybar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  border: 1px solid rgba(155, 103, 255, .3); background: linear-gradient(110deg, rgba(117, 87, 245, .12), rgba(155, 103, 255, .06));
+  border-radius: 12px; padding: 8px 10px;
+}
+.ss-retrybar-text { font-size: 11.5px; line-height: 1.55; color: #c7ccd8; }
+.ss-retrybar-text b { color: #fff; }
+.ss-retrybar-text small { color: #8b93a3; font-weight: 700; }
+.ss-retrybar-acts { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+
 .ss-card {
   border: 1px solid rgba(255, 255, 255, .08); background: #131720; border-radius: 16px; padding: 12px;
   display: flex; flex-direction: column; gap: 8px;
