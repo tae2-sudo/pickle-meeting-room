@@ -2575,6 +2575,7 @@
   var shortsState = {
     open: false,
     channel: 'kr',
+    skMode: 'rescene',
     topic: '',
     notes: '',
     /* 2단계(대본) 진행 */
@@ -2640,6 +2641,7 @@
     try {
       var d = JSON.parse(raw) || {};
       shortsState.channel = ssChannel(d.channel).key;
+      shortsState.skMode = d.skMode === 'general' ? 'general' : 'rescene';
       shortsState.topic = String(d.topic || '');
       shortsState.notes = String(d.notes || '');
       shortsState.result = d.result && typeof d.result === 'object' ? d.result : null;
@@ -2672,6 +2674,7 @@
     try {
       localStorage.setItem(SS_STORE, JSON.stringify({
         channel: shortsState.channel,
+        skMode: shortsState.skMode,
         topic: shortsState.topic,
         notes: shortsState.notes,
         result: shortsState.result,
@@ -3002,7 +3005,7 @@
 
   /* ── 화면 HTML ─────────────────────────────────────────────── */
   function ssChannelsHtml() {
-    return '<div class="ss-channels" role="group" aria-label="채널 선택">' +
+    var html = '<div class="ss-channels" role="group" aria-label="채널 선택">' +
       SS_CHANNELS.map(function (c) {
         var on = shortsState.channel === c.key;
         return '<button type="button" class="ss-ch" data-ss="ch:' + c.key + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
@@ -3011,6 +3014,14 @@
           '<b>' + esc(c.name) + '</b>' +
           '<small>' + esc(c.hint) + '</small></button>';
       }).join('') + '</div>';
+    if (shortsState.channel === 'sk') {
+      var isGen = shortsState.skMode === 'general';
+      html += '<div class="ss-sk-modes" role="group" aria-label="숏까뜨 주제 모드">' +
+        '<button type="button" class="ss-sk-mode" data-ss="skmode:rescene" aria-pressed="' + (!isGen ? 'true' : 'false') + '"' + (ssBusy() ? ' disabled' : '') + '>💜 리센느 집중 (지금)</button>' +
+        '<button type="button" class="ss-sk-mode" data-ss="skmode:general" aria-pressed="' + (isGen ? 'true' : 'false') + '"' + (ssBusy() ? ' disabled' : '') + '>🔥 연예·이슈 종합 (확장)</button>' +
+        '</div>';
+    }
+    return html;
   }
 
   function ssCopyBtn(act, label) {
@@ -3486,7 +3497,7 @@
       var init = {
         method: 'POST',
         headers: ssHeaders(),
-        body: JSON.stringify({ action: 'topic_ideas', channel: shortsState.channel, avoid: avoid, refresh: refresh === true }),
+        body: JSON.stringify({ action: 'topic_ideas', channel: shortsState.channel, skMode: shortsState.skMode, avoid: avoid, refresh: refresh === true }),
         cache: 'no-store'
       };
       if (ssIdeasAbort) init.signal = ssIdeasAbort.signal;
@@ -3550,7 +3561,7 @@
       var init = {
         method: 'POST',
         headers: ssHeaders(),
-        body: JSON.stringify({ action: 'clip_search', channel: shortsState.channel, topic: topic, notes: shortsState.clipsNote }),
+        body: JSON.stringify({ action: 'clip_search', channel: shortsState.channel, skMode: shortsState.skMode, topic: topic, notes: shortsState.clipsNote }),
         cache: 'no-store'
       };
       if (ssClipAbort) init.signal = ssClipAbort.signal;
@@ -3634,6 +3645,7 @@
         body: JSON.stringify({
           action: 'shorts_studio',
           channel: shortsState.channel,
+          skMode: shortsState.skMode,
           topic: topic,
           notes: notes,
           selectedVideoId: selId || '',
@@ -4119,6 +4131,23 @@
         var next = ssChannel(act.slice(3)).key;
         if (next === shortsState.channel) return;
         shortsState.channel = next;
+        shortsState.candidates = [];
+        shortsState.selectedVideoId = '';
+        shortsState.result = null;
+        shortsState.ideas = [];
+        shortsState.ideasAt = 0;
+        shortsState.clipsError = null;
+        shortsState.error = null;
+        ssSave();
+        renderShortsRoom();
+        ssLoadIdeas(false);
+        return;
+      }
+      if (act.indexOf('skmode:') === 0) {
+        if (ssBusy()) return;
+        var nextMode = act.slice(7) === 'general' ? 'general' : 'rescene';
+        if (nextMode === shortsState.skMode) return;
+        shortsState.skMode = nextMode;
         shortsState.candidates = [];
         shortsState.selectedVideoId = '';
         shortsState.result = null;

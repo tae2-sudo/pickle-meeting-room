@@ -1034,6 +1034,7 @@ type ShortsChannelSpec = {
   maxChars: number;
   lengthNote: string;
   rules: string;
+  skMode?: "rescene" | "general";
 };
 
 const SS_MAX_TOPIC = 500;
@@ -1066,11 +1067,33 @@ const SS_CHANNEL_ALIAS: Dict = {
   rs: "rescenews",
 };
 
-/** 채널 키를 정규화한다(별칭 shortkkatte·rs 등 → 내부 키) */
-function ssSpecOf(key: unknown): ShortsChannelSpec {
+/** 채널 키를 정규화한다(별칭 shortkkatte·rs 등 → 내부 키). 숏까뜨는 skMode('rescene'|'general') 지원 */
+function ssSpecOf(key: unknown, skModeRaw?: unknown): ShortsChannelSpec {
   const raw = String(key == null ? "" : key).trim();
   const want = SS_CHANNEL_ALIAS[raw.toLowerCase()] || SS_CHANNEL_ALIAS[raw] || raw.toLowerCase();
-  return SHORTS_CHANNELS.find((c) => c.key === want) || SHORTS_CHANNELS[0];
+  const base = SHORTS_CHANNELS.find((c) => c.key === want) || SHORTS_CHANNELS[0];
+  if (base.key !== "sk") return base;
+  const skMode: "rescene" | "general" = String(skModeRaw || "").toLowerCase() === "general" ? "general" : "rescene";
+  if (skMode === "general") {
+    return {
+      ...base,
+      skMode: "general",
+      sub: "한국어 · 연예·이슈 종합 30~45초",
+      rules: [
+        "- 채널 범위: 특정 그룹에 한정하지 않는 한국 연예·아이돌·레전드 예능·이슈 종합 쇼츠. 출연자·당사자의 실제 육성/대사와 현장 클립이 있는 소재를 다룬다(리센느 전용 제한 없음).",
+        base.rules.replace(/멤버의 실제 대사/g, "출연자의 실제 대사"),
+      ].join("\n"),
+    };
+  }
+  return {
+    ...base,
+    skMode: "rescene",
+    sub: "한국어 · 리센느(RESCENE) 집중 30~45초",
+    rules: [
+      "- 채널 범위: 걸그룹 리센느(RESCENE — 원이·리브·미나미·메이·제나) 집중 쇼츠. 반드시 리센느 멤버의 실제 무대·예능·라디오·브이로그·비하인드 육성 클립 소재를 다룬다.",
+      base.rules,
+    ].join("\n"),
+  };
 }
 
 const SHORTS_CHANNELS: ShortsChannelSpec[] = [
@@ -1320,7 +1343,9 @@ async function ssLoadGuides(force: boolean): Promise<Dict> {
 
 /** 채널에 필요한 절만 골라 프롬프트에 넣는다(전체는 너무 길다) */
 function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
-  const keys = spec.key === "sk" || spec.key === "rescenews"
+  const keys = spec.key === "sk" && spec.skMode === "general"
+    ? ["숏까뜨", "제목", "자막", "고정", "길이", "TTS", "구성"]
+    : spec.key === "sk" || spec.key === "rescenews"
     ? ["숏까뜨", "리센느", "제목", "자막", "고정", "길이", "TTS", "구성"]
     : spec.key === "jp"
     ? ["ショッと見て", "일본", "대본", "제목", "썸네일", "고정", "TTS"]
@@ -1339,7 +1364,11 @@ function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
     }
   }
   const text = out.join("\n\n").trim();
-  return text ? text.slice(0, 4_000) : "";
+  if (!text) return "";
+  const prefix = spec.key === "sk" && spec.skMode === "general"
+    ? "[모드 안내: 현재 '연예·이슈 종합' 모드입니다. 아래 지침서에서 '리센느/멤버'로 적힌 규격은 해당 주제의 연예인·출연자로 일반화해서 적용하고, 주제를 리센느로 억지 연결하지 마세요.]\n\n"
+    : "";
+  return `${prefix}${text}`.slice(0, 4_000);
 }
 
 /* ── 프롬프트 ──────────────────────────────────────────────── */
@@ -1822,8 +1851,13 @@ function ssClipQueries(spec: ShortsChannelSpec, topic: string, notes: string): s
     add(`${base} 리센느`);
     add(`${base} 아이돌 뉴스`);
   } else if (spec.key === "sk") {
-    add(`${base} 예능`);
-    add(`${base} 숏까뜨`);
+    if (spec.skMode === "general") {
+      add(`${base} 예능`);
+      add(`${base} 방송`);
+    } else {
+      add(`${base} 리센느`);
+      add(`${base} RESCENE`);
+    }
   } else {
     add(`${base} shorts`);
     add(`${base} 외국인 반응`);
@@ -2115,7 +2149,8 @@ async function ssPublishedTopics(): Promise<Dict> {
 const SS_IDEA_STYLE: Dict = {
   kr: "해외(미국·일본·유럽·동남아)와 한국을 비교해 숫자·생활비·제도·문화 차이가 선명한 실제 영상 소재. 역관광·감동·황당 사건도 좋다.",
   jp: "일본이 소재의 주인공이거나 일본인이 한국을 보는 각도. 일본 사회·생활·교통·문화의 의외성, 한일 비교.",
-  sk: "연예·아이돌·레전드 예능·논란. 실제 방송·라이브 클립이 존재하는 소재.",
+  sk: "걸그룹 리센느(RESCENE — 원이·리브·미나미·메이·제나)의 실제 무대·직캠·예능·라디오·브이로그·비하인드·멤버 육성 케미 클립. 리센느 팬덤과 K팝 대중이 모두 빠져드는 입덕/화제 순간만 낸다(타 연예인·일반 예능 금지).",
+  sk_general: "한국 연예·아이돌·레전드 예능·방송 화제·논란. 실제 방송·라이브 클립이 존재하는 대중적 이슈 소재.",
   rescenews: "리센느(RESCENE)·K팝·연예 뉴스. 브랜드평판·차트·컴백·무대·인터뷰처럼 기사·공식 발표로 확인되는 숫자와 순위가 있는 소재.",
 };
 
@@ -2131,9 +2166,12 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     "- 확인할 수 없는 사건·수치·루머는 쓰지 않는다. 실제 영상·기사가 존재하는 소재만.",
     "- 출력은 JSON 하나뿐이다. 인사·설명·코드블록을 붙이지 않는다.",
   ].join("\n");
+  const ideaStyle = spec.key === "sk" && spec.skMode === "general"
+    ? SS_IDEA_STYLE.sk_general
+    : (SS_IDEA_STYLE[spec.key] || SS_IDEA_STYLE.kr);
   const user = [
     `# 채널\n${spec.flag} ${spec.name} — ${spec.sub}\n길이: ${spec.target}`,
-    `# 이 채널이 다루는 소재\n${SS_IDEA_STYLE[spec.key] || SS_IDEA_STYLE.kr}`,
+    `# 이 채널이 다루는 소재\n${ideaStyle}`,
     `# 채널 규칙 발췌\n${(digest || spec.rules).slice(0, 1_600)}`,
     `# 이미 올린 소재 (중복 금지)\n${published.length ? published.map((x) => `- ${x.slice(0, 90)}`).join("\n") : "(목록 없음)"}`,
     avoidSet.size ? `# 방금 화면에 보여 준 후보 (다시 내지 말 것)\n${[...avoidSet].map((x) => `- ${x.slice(0, 90)}`).join("\n")}` : "",
@@ -2634,7 +2672,7 @@ Deno.serve(async (req: Request) => {
 
   // 🔍 1단계 — 주제로 실제 유튜브 클립 후보군(6~8개) 찾기
   if (body.action === "clip_search") {
-    const spec = ssSpecOf(body.channel);
+    const spec = ssSpecOf(body.channel, body.skMode);
     const topic = String(body.topic || body.q || "").trim().slice(0, SS_MAX_TOPIC);
     const notes = String(body.notes || "").trim().slice(0, SS_MAX_NOTES);
     if (!topic && !ssYtUrlsIn(notes).length) {
@@ -2646,7 +2684,7 @@ Deno.serve(async (req: Request) => {
 
   // 🔥 오늘의 추천 주제 후보 — 이미 올린 소재는 빼고 5개
   if (body.action === "topic_ideas") {
-    const spec = ssSpecOf(body.channel);
+    const spec = ssSpecOf(body.channel, body.skMode);
     const avoid = arr(body.avoid).map((x: unknown) => String(x || "").trim()).filter(Boolean).slice(0, 20);
     const result = await ssTopicIdeas(spec, avoid, body.refresh === true || body.refresh === 1);
     return jsonResponse(req, result, result.ok ? 200 : 502);
@@ -2872,7 +2910,7 @@ Deno.serve(async (req: Request) => {
 
   // 🎬 쇼츠 제작실 — 선택한 실제 영상의 내용으로 한 편 세트를 만드는 가지
   if (body.action === "shorts_studio") {
-    const spec = ssSpecOf(body.channel);
+    const spec = ssSpecOf(body.channel, body.skMode);
     const topic = String(body.topic || "").trim().slice(0, SS_MAX_TOPIC);
     const notes = String(body.notes || "").trim().slice(0, SS_MAX_NOTES);
     const selectedVideoId = ssVideoIdOf(body.selectedVideoId || body.selectedVideoUrl || "");
