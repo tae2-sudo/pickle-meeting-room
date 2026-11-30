@@ -187,8 +187,34 @@ def main():
         check('topic_ideas 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
         ideas = (data or {}).get('ideas') or []
         check('추천 주제 4~5개', 4 <= len(ideas) <= 5, len(ideas))
+        linked = [x for x in ideas if x.get('videoId')]
+        check('실제 영상(videoId) 연결 4개 이상', len(linked) >= 4, len(linked))
+        for x in linked:
+            check('연결 영상 URL 정상: ' + str(x.get('videoId')),
+                  str(x.get('videoUrl', '')).find(str(x.get('videoId'))) > 0, x.get('videoUrl'))
         for it in ideas:
             print('  주제: ' + str(it.get('title'))[:60] + ' / ' + str(it.get('keywords'))[:40])
+            if it.get('videoId'):
+                print('    🎞 ' + str(it.get('videoTitleKo') or it.get('videoTitle'))[:54] +
+                      ' (' + str(it.get('durationText') or '?') + ', 조회 ' + str(it.get('viewCount')) + ') — ' + str(it.get('videoUrl')))
+        print('  영상 풀: ' + str((data or {}).get('sources')))
+
+    # 6-1) 선택: 추천 주제만 단독 점검 (실제 영상 연결 확인)
+    if '--ideas' in sys.argv:
+        ch = sys.argv[sys.argv.index('--ideas') + 1] if len(sys.argv) > sys.argv.index('--ideas') + 1 else 'kr'
+        print('\n추천 주제 topic_ideas (실제 영상 연결):', ch)
+        status, data, _ = call('POST', {'action': 'topic_ideas', 'channel': ch, 'avoid': []})
+        check('topic_ideas 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
+        ideas = (data or {}).get('ideas') or []
+        check('추천 주제 4~5개', 4 <= len(ideas) <= 5, len(ideas))
+        linked = [x for x in ideas if x.get('videoId')]
+        check('실제 영상(videoId) 연결 4개 이상', len(linked) >= 4, len(linked))
+        for it in ideas:
+            print('  주제: ' + str(it.get('title'))[:60])
+            if it.get('videoId'):
+                print('    🎞 ' + str(it.get('videoId')) + ' — ' + str(it.get('videoTitleKo') or it.get('videoTitle'))[:50] +
+                      ' (' + str(it.get('durationText') or '?') + ') ' + str(it.get('videoUrl')))
+        print('  영상 풀: ' + str((data or {}).get('sources')))
 
     # 7) 선택: 🔁 제목만 다시 뽑기 (무료 AI 1회 = 한도 소모) — 이전 제목을 다시 내지 않는지
     if '--titles' in sys.argv:
@@ -210,7 +236,14 @@ def main():
             overlap = [x for x in [t.get('title'), t.get('thumbMain'), t.get('thumbSub')] if x and x in avoid]
             check('이전 제목 재사용 없음', not overlap, overlap)
             check('각도 표기(angle)', bool(t.get('angle')), t.get('angle'))
+            dop = data.get('dopamine') or {}
+            check('도파민 재채점 점수(0~10)', isinstance(dop.get('score'), int) and 0 <= dop.get('score') <= 10, dop)
+            check('도파민 판정(PASS/FAIL)', str(dop.get('verdict')) in ('PASS', 'FAIL'), dop.get('verdict'))
+            check('반려 여부(needsRewrite) 필드', 'needsRewrite' in dop, dop.keys())
             print('  제목: %s / 썸네일: %s / 각도: %s' % (t.get('title'), t.get('thumbMain'), t.get('angle')))
+            print('  도파민: %s/10 %s %s (검수 %s)' % (dop.get('score'), dop.get('verdict'),
+                                                    '반려' if dop.get('needsRewrite') else 'PASS',
+                                                    (dop.get('reviewer') or {}).get('label') or '-'))
 
     failed = [r for r in results if not r[1]]
     print('\n%d개 검사 · 통과 %d · 실패 %d' % (len(results), len(results) - len(failed), len(failed)))

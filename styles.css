@@ -2449,6 +2449,12 @@ body.ss-mode .ssroom { display: flex; }
 .ss-idea b { font-size: 13.2px; font-weight: 800; color: #fff; line-height: 1.4; }
 .ss-idea span { font-size: 11.2px; color: #d9c49a; line-height: 1.5; }
 .ss-idea small { font-size: 10.5px; color: #9aa3b4; font-weight: 600; }
+.ss-idea.linked { flex-direction: row; align-items: center; gap: 9px; }
+.ss-idea.linked .ss-idea-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ss-idea.linked .ss-idea-body b,
+.ss-idea.linked .ss-idea-body span,
+.ss-idea.linked .ss-idea-body small { display: block; }
+.ss-idea-thumb { flex: 0 0 84px; width: 84px; height: 47px; border-radius: 8px; object-fit: cover; background: #000; }
 .ss-note.warn { color: #fcd34d; }
 
 .ss-clip-grid { display: grid; grid-template-columns: 1fr; gap: 9px; }

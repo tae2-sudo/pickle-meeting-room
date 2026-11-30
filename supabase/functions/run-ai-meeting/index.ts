@@ -1497,13 +1497,14 @@ function ssCleanTitles(raw: Dict | null): Dict | null {
   };
 }
 
-/** 대본은 그대로 두고 제목·썸네일 문구·상단 고정 제목만 새 각도로 다시 뽑는다 */
+/** 대본은 그대로 두고 제목·썸네일 문구·상단 고정 제목만 새 각도로 다시 뽑고, 도파민 점수도 새 제목 기준으로 다시 채점한다 */
 async function ssRetitle(
   spec: ShortsChannelSpec,
   topic: string,
   script: string,
   avoid: string[],
   current: Dict,
+  hook = "",
 ): Promise<Dict> {
   const t0 = Date.now();
   const attempts: SSAttempt[] = [];
@@ -1519,10 +1520,33 @@ async function ssRetitle(
     const got = await ssCallStructured(w, SS_TITLE_SYSTEM, user, 700, 14_000, "write", attempts);
     const clean = got.json ? ssCleanTitles(got.json) : null;
     if (clean) {
+      /* 제목·썸네일이 바뀌었으니 검수팀장이 새 결과물 기준으로 도파민을 다시 채점한다 */
+      const reviewPack: Dict = {
+        pinnedTitle: clean.pinnedTitle,
+        thumbMain: clean.thumbMain,
+        thumbSub: clean.thumbSub,
+        title: clean.title,
+        hook: hook || String(script || "").split("\n")[0] || "",
+        script,
+      };
+      const { review, reviewer } = await ssDopaReview(spec, reviewPack, got.provider, attempts);
       return {
         ok: true,
         ...base,
         titles: clean,
+        dopamine: review
+          ? {
+            score: review.score,
+            verdict: review.verdict,
+            needsRewrite: review.score < 7 || review.verdict === "FAIL",
+            reasons: review.reasons,
+            fixes: review.fixes,
+            firstThreeSeconds: review.firstThreeSeconds,
+            reviewer: reviewer ? { provider: reviewer.provider, label: reviewer.label, model: reviewer.model } : null,
+            rescored: true,
+          }
+          : null,
+        reviewError: review ? null : "검수 모델이 응답하지 않아 새 제목의 도파민 점수는 매기지 못했습니다.",
         provider: got.provider,
         providerLabel: got.label,
         model: got.model,
@@ -1552,7 +1576,7 @@ function ssReviewPrompt(spec: ShortsChannelSpec, pack: Dict): string {
     `상단 고정 제목: ${arr(pack.pinnedTitle).join(" / ")}`,
     `썸네일 문구: ${pack.thumbMain}${pack.thumbSub ? " + " + pack.thumbSub : ""}`,
     `제목: ${pack.title}`,
-    `첫 문장: ${pack.hook}`,
+    `첫 문장: ${pack.hook || String(pack.script || "").split("\n")[0] || ""}`,
     `대본:\n${pack.script}`,
     "",
     "# 출력 형식 — 아래 JSON 하나만",
@@ -1565,6 +1589,40 @@ function ssReviewPrompt(spec: ShortsChannelSpec, pack: Dict): string {
     '  "lengthOk": true',
     "}",
   ].join("\n");
+}
+
+/** 도파민 검수팀장 채점 — 글쓴 제공자와 다른 곳을 우선 쓴다(제목 재추첨도 같은 기준으로 다시 채점) */
+async function ssDopaReview(
+  spec: ShortsChannelSpec,
+  pack: Dict,
+  writerProvider: string | null,
+  attempts: SSAttempt[],
+): Promise<{ review: Dict | null; reviewer: { provider: string; label: string; model: string } | null }> {
+  const reviewUser = ssReviewPrompt(spec, pack);
+  const take = (got: { json: Dict | null; provider: string; label: string; model: string }): Dict | null => {
+    if (!got.json || !Number.isFinite(Number(got.json.score))) return null;
+    return {
+      score: Math.max(0, Math.min(10, Math.round(Number(got.json.score)))),
+      verdict: String(got.json.verdict || "").toUpperCase().indexOf("FAIL") >= 0 ? "FAIL" : "PASS",
+      reasons: ssList(got.json.reasons, 3, 200),
+      fixes: ssList(got.json.fixes, 3, 200),
+      firstThreeSeconds: ssText(got.json.firstThreeSeconds, 200),
+      lengthOk: got.json.lengthOk === true,
+    };
+  };
+  for (const rv of SS_REVIEWERS) {
+    if (rv.provider === writerProvider && SS_REVIEWERS.length > 1) continue;
+    const got = await ssCallStructured(rv, SS_REVIEW_SYSTEM, reviewUser, 700, SS_REVIEW_TIMEOUT_MS, "review", attempts);
+    const review = take(got);
+    if (review) return { review, reviewer: { provider: got.provider, label: got.label, model: got.model } };
+  }
+  if (SS_REVIEWERS.length) {
+    /* 글쓴 제공자밖에 없을 때는 같은 곳이라도 한 번 더 부른다 */
+    const got = await ssCallStructured(SS_REVIEWERS[0], SS_REVIEW_SYSTEM, reviewUser, 700, SS_REVIEW_TIMEOUT_MS, "review", attempts);
+    const review = take(got);
+    if (review) return { review, reviewer: { provider: got.provider, label: got.label, model: got.model } };
+  }
+  return { review: null, reviewer: null };
 }
 
 /** 모델이 준 JSON 을 화면·복사에 쓸 형태로 다듬는다(없는 키는 빈 값) */
@@ -2255,48 +2313,185 @@ const SS_IDEA_STYLE: Dict = {
   rescenews: "리센느(RESCENE)·K팝·연예 뉴스. 브랜드평판·차트·컴백·무대·인터뷰처럼 기사·공식 발표로 확인되는 숫자와 순위가 있는 소재.",
 };
 
+/* 채널별 '실제 영상' 씨앗 검색어 — 추천 주제를 상상으로 짓지 않고, 이 검색으로 실제 존재하는 원본을 먼저 찾는다 */
+const SS_IDEA_SEEDS: Dict = {
+  kr: ["외국인 한국 반응", "한국 vs 해외 비교", "외국인 한국 여행 리액션", "해외에서 난리난 한국"],
+  jp: ["韓国 驚き 反応", "日本の常識 韓国 違い", "韓国旅行 リアル"],
+  sk: ["RESCENE 직캠", "리센느 무대", "리센느 예능"],
+  sk_general: ["연예 이슈 화제", "아이돌 직캠 무대"],
+  rescenews: ["RESCENE 리센느", "리센느 컴백 무대"],
+};
+
+/** 추천 주제의 근거가 될 실제 유튜브 영상 풀(제목·설명·조회·날짜) — 검색은 0포인트 공개 경로 우선 */
+async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
+  const lang = spec.ytLang || "ko";
+  const seedKey = spec.key === "sk" && spec.skMode === "general" ? "sk_general" : spec.key;
+  const seeds: string[] = arr(SS_IDEA_SEEDS[seedKey]).length ? SS_IDEA_SEEDS[seedKey] : SS_IDEA_SEEDS.kr;
+  const ids: string[] = [];
+  const queries: string[] = [];
+  for (const q of seeds.slice(0, 4)) {
+    let found: string[] = [];
+    try {
+      found = await ssYtPublicSearchIds(q, lang, 8);
+    } catch (_e) {
+      found = [];
+    }
+    if (!found.length) continue;
+    queries.push(q);
+    for (const id of found) if (id && !ids.includes(id)) ids.push(id);
+    if (ids.length >= 24) break;
+  }
+  if (!ids.length) {
+    return { ok: false, queries, videos: [], error: "유튜브 공개 검색에서 영상을 찾지 못했습니다." };
+  }
+
+  // 설명까지 읽어 근거를 넓힌다 — 실패하면 공개 검색 메타(0포인트)만으로 진행
+  let details: Dict[] = [];
+  let tokenError: string | null = null;
+  try {
+    const token = await ssYoutubeToken();
+    details = await ssYtVideosByIds(ids.slice(0, 24), token);
+  } catch (e) {
+    tokenError = scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
+  }
+  const byId: Dict = {};
+  for (const v of details) byId[String(v?.id || "")] = v;
+
+  const cards: Dict[] = ids
+    .map((id) => {
+      const v = byId[id] || ssPublicMetaCache[id];
+      return v ? ssClipCard(v, { sourceId: id }) : null;
+    })
+    .filter((x): x is Dict => !!x && !!x.videoId)
+    .filter((c) => {
+      // 남이 자막·워터마크 박은 2차 쇼츠(60초 이하)와 모음·요약 채널은 뺀다
+      if (c.isShort || (Number(c.durationSec || 0) > 0 && Number(c.durationSec) <= 62)) return false;
+      if (/랭킹|모음|요약|정리|top\s*\d|best\s*\d/i.test(`${c.channelTitle} ${c.title}`)) return false;
+      return true;
+    });
+  const allIds = new Set(cards.map((c) => c.videoId));
+  const fallback = ids
+    .filter((id) => !allIds.has(id))
+    .map((id) => byId[id] || ssPublicMetaCache[id])
+    .filter((v): v is Dict => !!v)
+    .map((v) => ssClipCard(v))
+    .filter((c) => c.videoId && !(Number(c.durationSec || 0) > 0 && Number(c.durationSec) <= 62));
+
+  const score = (c: Dict): number => {
+    const days = c.publishedAt ? (Date.now() - new Date(c.publishedAt).getTime()) / 86_400_000 : 9_999;
+    let s = Math.log10(Math.max(1, Number(c.viewCount || 0))) * 6;
+    s += days <= 30 ? 8 : days <= 90 ? 4 : days <= 365 ? 1 : 0;
+    if (/official|공식|kbs|mbc|sbs|jtbc|mnet|kpop|studio|직캠|full|풀영상|news|뉴스/i.test(`${c.title} ${c.channelTitle}`)) s += 4;
+    return s;
+  };
+  const ranked = (cards.length >= 6 ? cards : cards.concat(fallback)).sort((a, b) => score(b) - score(a));
+  const pool = ranked.slice(0, 12);
+  return { ok: pool.length > 0, queries, videos: pool, error: pool.length ? null : (tokenError || "쓸 만한 원본 영상을 찾지 못했습니다.") };
+}
+
 async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boolean): Promise<Dict> {
   const t0 = Date.now();
   const pub = await ssPublishedTopics();
   const avoidSet = new Set(avoid.map((x) => String(x || "").trim()).filter(Boolean));
   const published: string[] = arr(pub.topics).slice(-45).map((x: unknown) => String(x || ""));
   const digest = ssGuideDigest(await ssLoadGuides(force), spec);
+  const poolInfo = await ssIdeaSourcePool(spec);
+  const videos: Dict[] = arr(poolInfo.videos).slice(0, 12);
+
+  // 제목·설명만 보고 한국어 한 줄 요약을 붙여, AI가 '영상에 없는 내용'을 지어낼 틈을 줄인다
+  let summaryProvider: string | null = null;
+  if (videos.length) {
+    const sum = await ssSummarizeClips(spec, videos.slice(0, SS_MAX_CLIPS));
+    if (sum.ok) {
+      summaryProvider = sum.label || sum.provider || null;
+      const byId: Dict = {};
+      for (const it of arr(sum.items)) byId[String(it?.id || "")] = it;
+      for (const v of videos) {
+        const it = byId[v.videoId];
+        if (it) {
+          v.titleKo = ssText(it.titleKo, 120);
+          v.summaryKo = ssText(it.summary, 120);
+        }
+      }
+    }
+  }
+
   const system = [
-    "너는 유튜브 쇼츠 채널의 소재 발굴 담당이다. 지금 바로 제작할 수 있는 구체적인 소재만 낸다.",
+    "너는 유튜브 쇼츠 채널의 소재 발굴 담당이다.",
+    "- 아래 '실제 영상 후보' 목록에 있는 영상만 소재로 쓴다. 목록에 없는 영상·사건을 상상해서 만들지 않는다.",
+    "- 각 소재마다 반드시 그 근거가 되는 videoId 하나를 고르고, 제목·각도·키워드는 그 영상의 제목·설명·요약에 실제로 있는 내용만으로 쓴다.",
     "- 이미 올린 소재와 같은 소재는 절대 내지 않는다(같은 사건의 다른 각도도 금지).",
-    "- 확인할 수 없는 사건·수치·루머는 쓰지 않는다. 실제 영상·기사가 존재하는 소재만.",
+    "- 확인할 수 없는 사건·수치·루머는 쓰지 않는다.",
     "- 출력은 JSON 하나뿐이다. 인사·설명·코드블록을 붙이지 않는다.",
   ].join("\n");
   const ideaStyle = spec.key === "sk" && spec.skMode === "general"
     ? SS_IDEA_STYLE.sk_general
     : (SS_IDEA_STYLE[spec.key] || SS_IDEA_STYLE.kr);
+  const videoBlock = videos.length
+    ? videos.map((v, i) => [
+      `${i + 1}. videoId: ${v.videoId}`,
+      `   제목: ${String(v.title || "").slice(0, 140)}`,
+      v.titleKo ? `   한국어 제목: ${v.titleKo}` : "",
+      v.summaryKo ? `   요약: ${v.summaryKo}` : "",
+      `   채널: ${String(v.channelTitle || "").slice(0, 60)} · 조회 ${Number(v.viewCount || 0).toLocaleString("en-US")} · 길이 ${v.durationText || "?"} · 올린 날 ${String(v.publishedAt || "").slice(0, 10)}`,
+      v.description ? `   설명: ${String(v.description).slice(0, 240).replace(/\s+/g, " ")}` : "",
+    ].filter(Boolean).join("\n")).join("\n")
+    : "(후보 없음)";
   const user = [
     `# 채널\n${spec.flag} ${spec.name} — ${spec.sub}\n길이: ${spec.target}`,
     `# 이 채널이 다루는 소재\n${ideaStyle}`,
-    `# 채널 규칙 발췌\n${(digest || spec.rules).slice(0, 1_600)}`,
+    `# 채널 규칙 발췌\n${(digest || spec.rules).slice(0, 1_400)}`,
     `# 이미 올린 소재 (중복 금지)\n${published.length ? published.map((x) => `- ${x.slice(0, 90)}`).join("\n") : "(목록 없음)"}`,
     avoidSet.size ? `# 방금 화면에 보여 준 후보 (다시 내지 말 것)\n${[...avoidSet].map((x) => `- ${x.slice(0, 90)}`).join("\n")}` : "",
+    `# 실제 영상 후보 (여기 있는 영상만 소재로 쓴다)\n${videoBlock}`,
     "# 요청",
     "서로 완전히 다른 소재 5개. 각 소재마다:",
-    "- title: 제목형 한 줄(한국어, 18~30자, 숫자나 대비가 보이게)",
-    "- keywords: 유튜브에서 실제 클립을 찾을 검색어 1줄(한국어, 필요하면 영어/일본어 병기)",
-    "- angle: 왜 터지는지 1줄(시청자가 멈추는 이유)",
+    "- videoId: 위 후보 중 이 소재의 근거 영상 ID 그대로(11자)",
+    "- title: 그 영상의 실제 내용을 가리키는 제목형 한 줄(한국어, 18~30자, 숫자나 대비가 보이게)",
+    "- keywords: 그 영상을 다시 찾을 검색어 1줄(한국어, 필요하면 영어/일본어 병기)",
+    "- angle: 왜 터지는지 1줄(시청자가 멈추는 이유) — 영상에 보이는 장면·사실만",
     "",
     "# 출력 형식",
-    '{"ideas":[{"title":"","keywords":"","angle":""}]}',
+    '{"ideas":[{"videoId":"","title":"","keywords":"","angle":""}]}',
   ].filter(Boolean).join("\n");
+
+  const byVideoId: Dict = {};
+  for (const v of videos) byVideoId[v.videoId] = v;
+  const usedIds = new Set<string>();
+  const attach = (raw: Dict, i: number): Dict => {
+    const wantId = String(raw?.videoId || "").trim();
+    let src = byVideoId[wantId] || null;
+    if (!src) {
+      // 모델이 ID를 틀렸거나 비웠으면 남은 후보 중 조회수·최신 순으로 하나 붙여 실제 영상 없이 내보내지 않는다
+      src = videos.find((v) => !usedIds.has(v.videoId)) || videos[i] || null;
+    }
+    if (src) usedIds.add(src.videoId);
+    return {
+      id: `idea-${i + 1}`,
+      title: ssText(raw?.title, 80),
+      keywords: ssText(raw?.keywords, 90),
+      angle: ssText(raw?.angle, 120),
+      videoId: src ? src.videoId : "",
+      videoUrl: src ? src.watchUrl || src.url : "",
+      videoTitle: src ? src.title : "",
+      videoTitleKo: src ? src.titleKo || "" : "",
+      videoSummary: src ? src.summaryKo || "" : "",
+      channelTitle: src ? src.channelTitle : "",
+      thumbnail: src ? src.thumbnail : "",
+      durationSec: src ? src.durationSec : null,
+      durationText: src ? src.durationText || "" : "",
+      viewCount: src ? src.viewCount : 0,
+      publishedAt: src ? src.publishedAt : "",
+      source: src ? "youtube" : "ai",
+    };
+  };
 
   for (const w of SS_WRITERS.slice(0, 3)) {
     const attempts: SSAttempt[] = [];
-    const got = await ssCallStructured(w, system, user, 1_300, 16_000, "write", attempts);
+    const got = await ssCallStructured(w, system, user, 1_500, 18_000, "write", attempts);
     if (!got.json) continue;
     const ideas = arr(got.json.ideas)
-      .map((it: Dict, i: number) => ({
-        id: `idea-${i + 1}`,
-        title: ssText(it?.title, 80),
-        keywords: ssText(it?.keywords, 90),
-        angle: ssText(it?.angle, 120),
-      }))
+      .map((it: Dict, i: number) => attach(it, i))
       .filter((it) => it.title)
       .slice(0, 5);
     if (!ideas.length) continue;
@@ -2308,6 +2503,13 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       ideas,
       provider: got.provider,
       providerLabel: got.label,
+      sources: {
+        queries: poolInfo.queries,
+        poolCount: videos.length,
+        linkedCount: ideas.filter((it) => it.videoId).length,
+        summaryProvider,
+        error: poolInfo.error || null,
+      },
       published: { ok: pub.ok, count: publicCount(pub.topics), cached: !!pub.cached, lastEdited: pub.lastEdited, error: pub.error || null },
       elapsedMs: Date.now() - t0,
     };
@@ -2318,7 +2520,10 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     channel: spec.key,
     channelLabel: `${spec.flag} ${spec.name}`,
     ideas: [],
-    message: "추천 주제를 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+    message: poolInfo.error
+      ? `추천 주제를 만들지 못했습니다 — ${poolInfo.error}`
+      : "추천 주제를 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+    sources: { queries: poolInfo.queries, poolCount: videos.length, linkedCount: 0, summaryProvider, error: poolInfo.error || null },
     published: { ok: pub.ok, count: publicCount(pub.topics), cached: !!pub.cached, lastEdited: pub.lastEdited, error: pub.error || null },
     elapsedMs: Date.now() - t0,
   };
@@ -2538,40 +2743,7 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
   }
 
   /* 도파민 검수 — 글쓴 제공자와 다른 곳을 우선 쓴다 */
-  let review: Dict | null = null;
-  let reviewer: { provider: string; label: string; model: string } | null = null;
-  const reviewUser = ssReviewPrompt(spec, pack);
-  for (const rv of SS_REVIEWERS) {
-    if (rv.provider === writer.provider && SS_REVIEWERS.length > 1) continue;
-    const got = await ssCallStructured(rv, SS_REVIEW_SYSTEM, reviewUser, 700, SS_REVIEW_TIMEOUT_MS, "review", attempts);
-    if (got.json && Number.isFinite(Number(got.json.score))) {
-      review = {
-        score: Math.max(0, Math.min(10, Math.round(Number(got.json.score)))),
-        verdict: String(got.json.verdict || "").toUpperCase().indexOf("FAIL") >= 0 ? "FAIL" : "PASS",
-        reasons: ssList(got.json.reasons, 3, 200),
-        fixes: ssList(got.json.fixes, 3, 200),
-        firstThreeSeconds: ssText(got.json.firstThreeSeconds, 200),
-        lengthOk: got.json.lengthOk === true,
-      };
-      reviewer = { provider: got.provider, label: got.label, model: got.model };
-      break;
-    }
-  }
-  if (!review && SS_REVIEWERS.length) {
-    /* 글쓴 제공자밖에 없을 때는 같은 곳이라도 한 번 더 부른다 */
-    const got = await ssCallStructured(SS_REVIEWERS[0], SS_REVIEW_SYSTEM, reviewUser, 700, SS_REVIEW_TIMEOUT_MS, "review", attempts);
-    if (got.json && Number.isFinite(Number(got.json.score))) {
-      review = {
-        score: Math.max(0, Math.min(10, Math.round(Number(got.json.score)))),
-        verdict: String(got.json.verdict || "").toUpperCase().indexOf("FAIL") >= 0 ? "FAIL" : "PASS",
-        reasons: ssList(got.json.reasons, 3, 200),
-        fixes: ssList(got.json.fixes, 3, 200),
-        firstThreeSeconds: ssText(got.json.firstThreeSeconds, 200),
-        lengthOk: got.json.lengthOk === true,
-      };
-      reviewer = { provider: got.provider, label: got.label, model: got.model };
-    }
-  }
+  const { review, reviewer } = await ssDopaReview(spec, pack, writer.provider, attempts);
 
   const charCount = [...pack.script].length;
   const charsPerSec = spec.key === "jp" ? 7.5 : 5.4;
@@ -2716,7 +2888,7 @@ Deno.serve(async (req: Request) => {
         reviewer: SS_REVIEWERS.map((w) => ({ provider: w.provider, label: w.label })),
         publishedPage: SS_PUBLISHED_PAGE,
         maxClips: SS_MAX_CLIPS,
-        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보 6~8개 · { action: 'topic_ideas', channel, avoid } → 추천 주소 5개 · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로.",
+        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보 6~8개 · { action: 'topic_ideas', channel, avoid } → 실제 유튜브 영상(videoId)에 연결된 추천 주제 5개 · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, hook, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로 + 새 제목 기준 도파민 재채점(dopamine).",
       },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });
@@ -3005,7 +3177,8 @@ Deno.serve(async (req: Request) => {
       .filter(Boolean)
       .slice(-25);
     const current = (body.current && typeof body.current === "object" && !Array.isArray(body.current)) ? body.current as Dict : {};
-    const result = await ssRetitle(spec, topic || "선택한 영상", script, avoid, current);
+    const hook = String(body.hook || "").trim().slice(0, 200);
+    const result = await ssRetitle(spec, topic || "선택한 영상", script, avoid, current, hook);
     return jsonResponse(req, result, result.ok ? 200 : 502);
   }
 

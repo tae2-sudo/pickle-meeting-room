@@ -8,6 +8,30 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## 이번 버전(v2.4.0)에서 달라진 점 — 실제 영상 기반 추천 주제 · 제목 재추첨 도파민 재채점 · 자막 규격 통일
+
+- **🔥 추천 주제가 실제 유튜브 영상에서 나옵니다 (`topic_ideas`)**
+  - 기존: AI가 상상으로 주제를 지어낸 뒤 나중에 클립을 검색 → 그 장면이 없거나 엉뚱한 영상이 잡혀 대본과 영상이 따로 놀았습니다.
+  - 지금: 채널별 씨앗 검색어로 `ssYtPublicSearchIds`(0포인트 공개 검색)를 먼저 돌려 **실제 최신·인기 원본 영상 12개**를 모으고(60초 이하 2차 쇼츠·모음 채널 제외), 제목·설명·조회·날짜를 읽어 한 줄 요약을 붙인 뒤, **그 영상의 내용만으로 추천 주제 5개 + `videoId`**를 냅니다.
+  - 화면에서 추천 주제를 누르면 **클립 검색을 건너뛰고 그 영상으로 바로 대본(shorts_script)** 까지 이어집니다. 카드에는 썸네일·영상 제목·길이·조회수가 함께 표시됩니다.
+- **🔁 제목만 다시 뽑기에 도파민 재채점 (`shorts_titles`)**
+  - 새 제목·썸네일로 바뀐 결과물을 검수팀장이 **다시 채점**해 `dopamine{score,verdict,needsRewrite,reasons,fixes,reviewer}`를 함께 돌려줍니다. 화면의 `🔥 도파민 N/10 PASS·반려` 배지와 반려 경고가 즉시 갱신됩니다(검수 실패 시 이전 점수를 그대로 두고 안내).
+- **🎬 자동 렌더링 자막을 노션 02 규격과 1:1로**
+  - 별별해외이슈·ショッと見て·리센뉴스: 하단 UI를 피하는 안전영역 `y=1342~1462`, 1줄 68px / 2줄 54px, 최대 2줄, 폭 920px, 반투명 검정 박스 `rgba(0,0,0,0.68)`, 골드 `#F4CE09` (shorts-today `pipeline.py`·`sub_layer_safe` 와 동일).
+  - 숏까뜨: 지침서 v4 그대로 하단 띠 1줄 `y=1592` / 2줄 `y=1560·1668`, 74/68/60px, 검은 테두리 5px.
+  - 자막 문장은 8~14자 단위로 끊고(`split_subs`), 공백 글리프가 없는 폰트에서도 네모(tofu)가 생기지 않게 낱말 단위로 그립니다.
+- 계약 변경
+  ```json
+  { "action": "topic_ideas", "channel": "kr|jp|sc|sk|rescenews", "avoid": [] }
+  → { ok, ideas[{ id, title, keywords, angle, videoId, videoUrl, videoTitle, videoTitleKo, videoSummary,
+                  channelTitle, thumbnail, durationSec, durationText, viewCount, publishedAt, source }],
+      sources{ queries[], poolCount, linkedCount, summaryProvider, error }, provider, providerLabel }
+  { "action": "shorts_titles", ..., "hook": "현재 첫 문장" }
+  → { ok, titles{...}, dopamine{ score, verdict, needsRewrite, reasons[], fixes[], reviewer, rescored }, reviewError }
+  ```
+- 점검 스크립트: `python3 tests/ai_meeting_check.py --ideas kr` · `--titles kr`
+- 자산 버전 `2.4.0`, 서비스워커 캐시 `v66`.
+
 ## 이번 버전(v2.1.0)에서 달라진 점 — 🔁 PASS 뒤에도 제목·초안 계속 다시 뽑기
 
 - 쇼츠 제작실 결과 화면에서 **도파민 `PASS`·`반려`와 상관없이** 다시 뽑기 바가 항상 보입니다.

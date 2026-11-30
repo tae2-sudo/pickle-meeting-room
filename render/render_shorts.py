@@ -34,7 +34,18 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 W, H = 1080, 1920
 TOP_H = 320
 FPS = 30
-
+# ── 자막 규격 (노션 02 - 채널 규칙 요약 · shorts-today/pipeline.py 와 동일) ──
+# 별별해외이슈·ショッと見て·리센뉴스: 하단 UI(하단 ~250px)와 겹치지 않는 안전영역
+#   y=1342~1462 · 1줄 68px / 2줄 54px · 최대 2줄 · 폭 920px · 반투명 검정 박스 rgba(0,0,0,0.68) · 골드 #F4CE09
+SUB_SAFE_TOP, SUB_SAFE_BOT = 1342, 1462
+SUB_SAFE_PX1, SUB_SAFE_PX2 = 68, 54
+SUB_SAFE_MAX_W = 920
+SUB_BOX_ALPHA = 0.68
+GOLD = (244, 206, 9)
+WHITE = (255, 255, 255)
+# 숏까뜨 v4: 하단 400px 띠 · 1줄 y=1592 / 2줄 y=1560·1668 · 74px(≤11자)·68px(≤14자)·60px · 검은 테두리 5px
+SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B = 1592, 1560, 1668
+SUB_MAX_CHARS = 14
 TTS_MODEL = "gemini-2.5-flash-preview-tts"
 CHANNEL_VOICE = {
     "kr": "Puck",
@@ -424,57 +435,170 @@ def split_sk_intro_outro(script: str) -> tuple[str, str]:
     return (sents[0] if sents else ""), ""
 
 
+def _sub_font(font_path: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(font_path, size)
+
+
+def _space_px(px: int) -> int:
+    return max(6, int(px * 0.26))
+
+
+def _text_width(text: str, f: ImageFont.FreeTypeFont, px: int) -> float:
+    """공백 글리프를 찍지 않고 낱말 폭 + 고정 간격으로 폭을 잰다(폰트에 공백 글리프가 없어도 안전)."""
+    words = [w for w in (text or "").split() if w]
+    if not words:
+        return 0.0
+    return sum(f.getlength(w) for w in words) + _space_px(px) * (len(words) - 1)
+
+
+def _wrap_two(text: str, f: ImageFont.FreeTypeFont, max_w: int, px: int) -> list[str]:
+    """폭이 넘을 때만 단어 경계에서 최대 2줄로 — 두 줄 폭이 가장 고른 지점에서 나눈다."""
+    text = (text or "").strip()
+    if not text:
+        return [""]
+    if _text_width(text, f, px) <= max_w:
+        return [text]
+    words = text.split()
+    if len(words) < 2:
+        return [text]
+    best = None
+    for i in range(1, len(words)):
+        a, b = " ".join(words[:i]), " ".join(words[i:])
+        w = max(_text_width(a, f, px), _text_width(b, f, px))
+        if best is None or w < best[0]:
+            best = (w, a, b)
+    return [best[1], best[2]]
+
+
+def _draw_words(
+    d: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    text: str,
+    f: ImageFont.FreeTypeFont,
+    fill,
+    px: int,
+    bold: int = 2,
+    stroke_width: int = 0,
+    stroke_fill=None,
+) -> None:
+    """낱말 단위로 그린다 — 공백 글리프가 없는 폰트에서도 네모(tofu)가 생기지 않는다."""
+    words = [w for w in (text or "").split() if w]
+    if not words:
+        return
+    gap = _space_px(px)
+    widths = [f.getlength(w) for w in words]
+    total = sum(widths) + gap * (len(words) - 1)
+    x = cx - total / 2
+    for w, ww in zip(words, widths):
+        wcx = x + ww / 2
+        offsets = [(0, 0)] if bold <= 0 else [
+            (dx, dy) for dx in range(-bold, bold + 1) for dy in range(-bold, bold + 1)
+            if dx * dx + dy * dy <= bold * bold
+        ]
+        for dx, dy in offsets:
+            d.text((wcx + dx, cy + dy), w, font=f, fill=fill, anchor="mm",
+                   stroke_width=stroke_width, stroke_fill=stroke_fill)
+        x += ww + gap
+
+
+
+
+def _chunk_text(p: str, max_chars: int = SUB_MAX_CHARS) -> list[str]:
+    """한 문장을 화면 자막 길이(8~14자)로 끊는다 — 어절 경계 우선, 띄어쓰기 없으면 글자 단위."""
+    p = (p or "").strip()
+    if not p:
+        return []
+    if len(p) <= max_chars:
+        return [p]
+    words = p.split()
+    if len(words) >= 2:
+        out, cur = [], ""
+        for w in words:
+            cand = (cur + " " + w).strip()
+            if len(cand) <= max_chars:
+                cur = cand
+            else:
+                if cur:
+                    out.append(cur)
+                cur = w
+                while len(cur) > max_chars:
+                    out.append(cur[:max_chars])
+                    cur = cur[max_chars:]
+        if cur:
+            out.append(cur)
+        return out
+    return [p[i:i + max_chars] for i in range(0, len(p), max_chars)]
+
+
 def split_subs(script: str, subs_raw: str) -> list[str]:
+    """화면 자막 — 노션 02 규격(각 8~14자)대로 문장을 끊는다."""
     if subs_raw.strip():
         lines = [ln.strip() for ln in subs_raw.splitlines() if ln.strip()]
         if lines:
-            return lines
+            out = []
+            for ln in lines:
+                out.extend(_chunk_text(ln))
+            return out
     parts = [p.strip() for p in re.split(r"(?<=[.!?。！？])\s+", script.strip()) if p.strip()]
     out = []
     for p in parts:
-        if len(p) <= 28:
-            out.append(p)
-        else:
-            words = p.split()
-            cur = ""
-            for w in words:
-                if len(cur) + len(w) + 1 <= 24:
-                    cur = (cur + " " + w).strip()
-                else:
-                    if cur:
-                        out.append(cur)
-                    cur = w
-            if cur:
-                out.append(cur)
-    return out or [script.strip()]
+        out.extend(_chunk_text(p))
+    return out or _chunk_text(script.strip())
 
 
-def make_subtitle_png(text: str, font_path: str, sub_top: int, sub_bot: int, sub_px: int, out_png: Path) -> None:
+def make_subtitle_png(text: str, font_path: str, out_png: Path, style: str = "safe") -> None:
+    """자막 한 장 — style='safe'(별별해외이슈·ショッと見て·리센뉴스 안전영역) / 'sk'(숏까뜨 v4 하단 띠)."""
+    if style == "sk":
+        make_subtitle_png_sk(text, font_path, out_png)
+        return
+    text = (text or "").strip()
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    f = ImageFont.truetype(font_path, sub_px)
-    lines = []
-    if len(text) > 17 and " " in text:
-        mid = len(text) // 2
-        best = min((i for i, c in enumerate(text) if c == " "), key=lambda i: abs(i - mid), default=-1)
-        if best > 0:
-            lines = [text[:best].strip(), text[best + 1:].strip()]
-    if not lines:
-        lines = [text]
+    # 1줄이면 68px 고정, 920px를 넘으면 54px 2줄
+    f68 = _sub_font(font_path, SUB_SAFE_PX1)
+    if _text_width(text, f68, SUB_SAFE_PX1) <= SUB_SAFE_MAX_W:
+        px, f, lines = SUB_SAFE_PX1, f68, [text]
+    else:
+        px = SUB_SAFE_PX2
+        f = _sub_font(font_path, px)
+        lines = _wrap_two(text, f, SUB_SAFE_MAX_W, px)
+    # 띄어쓰기 없는 긴 문자열은 안전영역 폭에 맞게 글자 크기를 줄인다
+    while px > 34 and max(_text_width(l, f, px) for l in lines) + 60 > W - 24:
+        px -= 2
+        f = _sub_font(font_path, px)
+        if len(lines) > 1:
+            lines = _wrap_two(text, f, SUB_SAFE_MAX_W, px)
+    gap = 8
+    heights = [int(px * 1.24)] * len(lines)
+    block_h = sum(heights) + gap * (len(lines) - 1)
+    box_h = block_h + 30
+    box_w = int(max(_text_width(l, f, px) for l in lines)) + 60
+    y = (SUB_SAFE_TOP + SUB_SAFE_BOT - box_h) // 2
+    d.rounded_rectangle([(W - box_w) // 2, y, (W + box_w) // 2, y + box_h],
+                        radius=20, fill=(0, 0, 0, int(255 * SUB_BOX_ALPHA)))
+    yy = y + 15
+    for line, h in zip(lines, heights):
+        _draw_words(d, W // 2, yy + h // 2, line, f, GOLD + (255,), px, bold=2)
+        yy += h + gap
+    im.save(out_png)
 
-    line_boxes = [d.textbbox((0, 0), ln, font=f) for ln in lines]
-    max_w = max(b[2] - b[0] for b in line_boxes)
-    line_h = max(b[3] - b[1] for b in line_boxes)
-    gap = 14
-    total_h = line_h * len(lines) + gap * (len(lines) - 1)
-    pad_x, pad_y = 32, 20
-    cy = (sub_top + sub_bot) // 2
-    box = [(W - max_w) // 2 - pad_x, cy - total_h // 2 - pad_y, (W + max_w) // 2 + pad_x, cy + total_h // 2 + pad_y]
-    d.rounded_rectangle(box, radius=18, fill=(0, 0, 0, int(255 * 0.72)))
-    y = cy - total_h // 2 + line_h // 2
-    for ln in lines:
-        d.text((W // 2, y), ln, font=f, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255), anchor="mm")
-        y += line_h + gap
+
+def make_subtitle_png_sk(text: str, font_path: str, out_png: Path) -> None:
+    """숏까뜨 v4 자막 — 하단 400px 띠, 1줄 y=1592 / 2줄 1560·1668, 74/68/60px, 검은 테두리 5px."""
+    text = (text or "").strip()
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    lines = _wrap_two(text, _sub_font(font_path, 60), W - 80, 60)
+    if len(lines) > 2:
+        lines = lines[:2]
+    longest = max(len(l) for l in lines)
+    px = 74 if longest <= 11 else (68 if longest <= 14 else 60)
+    f = _sub_font(font_path, px)
+    ys = [SK_SUB_Y2A, SK_SUB_Y2B] if len(lines) > 1 else [SK_SUB_Y1]
+    for line, y in zip(lines, ys):
+        _draw_words(d, W // 2, y + int(px * 0.62), line, f, WHITE + (255,), px,
+                    bold=0, stroke_width=5, stroke_fill=(0, 0, 0, int(255 * 0.85)))
     im.save(out_png)
 
 
@@ -491,7 +615,7 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
 
     media_y, media_h = 320, 1200
     bot_y = 1520
-    sub_top, sub_bot, sub_px = 1560, 1730, 68
+    # 자막 규격은 make_subtitle_png style='sk'(숏까뜨 v4)가 갖고 있다
 
     intro_txt, outro_txt = split_sk_intro_outro(script)
     intro_wav = work / "intro.wav"
@@ -535,7 +659,7 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
     for idx, (txt, w) in enumerate(zip(subs, weights)):
         dt = total_dur * (w / total_w)
         sp = work / f"sub_{idx:02d}.png"
-        make_subtitle_png(txt, sub_font, sub_top, sub_bot, sub_px, sp)
+        make_subtitle_png(txt, sub_font, sp, "sk")
         sub_files.append((sp, t, t + dt))
         t += dt
 
@@ -674,7 +798,7 @@ def main() -> None:
 
     media_y, media_h = 320, 1240
     bot_y = media_y + media_h  # 1560
-    sub_top, sub_bot, sub_px = 1600, 1780, 64
+    # 자막 규격은 make_subtitle_png style='safe'(노션 02 안전영역)가 갖고 있다
 
     tts_wav = work / "tts.wav"
     synthesize_tts(script, voice, channel, tts_wav, trim=True)
@@ -702,7 +826,7 @@ def main() -> None:
         dt = dur * (w / total_w)
         cut_durs.append(dt)
         sp = work / f"sub_{idx:02d}.png"
-        make_subtitle_png(txt, sub_font, sub_top, sub_bot, sub_px, sp)
+        make_subtitle_png(txt, sub_font, sp, "safe")
         sub_files.append((sp, t, t + dt))
         t += dt
 

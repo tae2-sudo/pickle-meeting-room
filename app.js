@@ -2919,6 +2919,28 @@
     return (shortsState.candidates || []).filter(function (c) { return c && c.videoId === id; })[0] || null;
   }
 
+  /* 추천 주제 카드 → 실제 영상 카드(클립 후보 목록과 같은 모양으로 맞춘다) */
+  function ssIdeaClipCard(it) {
+    var id = String((it && it.videoId) || '');
+    var url = (it && it.videoUrl) || ('https://www.youtube.com/watch?v=' + id);
+    return {
+      videoId: id,
+      url: url,
+      watchUrl: url,
+      title: (it && (it.videoTitle || it.title)) || '',
+      titleKo: (it && it.videoTitleKo) || '',
+      summaryKo: (it && (it.videoSummary || it.angle)) || '',
+      channelTitle: (it && it.channelTitle) || '',
+      thumbnail: (it && it.thumbnail) || ('https://i.ytimg.com/vi/' + id + '/mqdefault.jpg'),
+      thumbnailHq: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg',
+      viewCount: Number((it && it.viewCount) || 0),
+      durationSec: (it && it.durationSec) || null,
+      durationText: (it && it.durationText) || '',
+      publishedAt: (it && it.publishedAt) || '',
+      source: 'idea'
+    };
+  }
+
   function ssIdeasHtml() {
     var out = [];
     var ideas = shortsState.ideas || [];
@@ -2927,21 +2949,29 @@
       (ideas.length && shortsState.ideasProvider ? ' · ' + esc(shortsState.ideasProvider) : '') + '</small></h3>' +
       '<button type="button" class="ss-mini strong" data-ss="ideas"' + (shortsState.ideasBusy ? ' disabled' : '') + '>' +
       (shortsState.ideasBusy ? '뽑는 중…' : '🔄 다른 주제 뽑기') + '</button></div>');
-    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고 골랐습니다. 누르면 주제가 입력되고 <b>1단계 클립 찾기</b>까지 바로 이어집니다.</p>');
+    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>실제 유튜브 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 누르면 <b>그 영상 그대로 대본까지</b> 바로 이어집니다.</p>');
     if (shortsState.ideasError) {
       out.push('<p class="ss-note warn">' + esc(shortsState.ideasError) + '</p>');
     }
     if (shortsState.ideasBusy && !ideas.length) {
-      out.push('<p class="ss-note">주제를 뽑는 중… 보통 3~6초</p>');
+      out.push('<p class="ss-note">실제 유튜브 영상을 찾고 그 영상 기준으로 주제를 뽑는 중… 보통 8~20초</p>');
     } else if (!ideas.length && !shortsState.ideasError) {
       out.push('<p class="ss-note">추천 주제를 아직 못 뽑았습니다 — <b>🔄 다른 주제 뽑기</b>를 눌러 주세요.</p>');
     }
     if (ideas.length) {
       out.push('<div class="ss-idea-list">' + ideas.map(function (it, i) {
-        return '<button type="button" class="ss-idea" data-ss="idea:' + i + '"' + (ssBusy() ? ' disabled' : '') + '>' +
+        var linked = !!it.videoId;
+        return '<button type="button" class="ss-idea' + (linked ? ' linked' : '') + '" data-ss="idea:' + i + '"' + (ssBusy() ? ' disabled' : '') + '>' +
+          (linked && it.thumbnail ? '<img class="ss-idea-thumb" src="' + esc(it.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') +
+          '<span class="ss-idea-body">' +
           '<b>' + esc(it.title || '') + '</b>' +
           (it.angle ? '<span>' + esc(it.angle) + '</span>' : '') +
-          (it.keywords ? '<small>🔎 ' + esc(it.keywords) + '</small>' : '') + '</button>';
+          (linked
+            ? '<small>🎞 ' + esc(it.videoTitleKo || it.videoTitle || '') +
+              (it.durationText ? ' · ' + esc(it.durationText) : '') +
+              (it.viewCount ? ' · 조회 ' + ssFmtNum(it.viewCount) : '') + '</small>'
+            : (it.keywords ? '<small>🔎 ' + esc(it.keywords) + '</small>' : '')) +
+          '</span></button>';
       }).join('') + '</div>');
     }
     out.push('</section>');
@@ -2974,6 +3004,7 @@
           '<div class="ss-clip-thumb"><img src="' + esc(c.thumbnail || '') + '" alt="" loading="lazy" referrerpolicy="no-referrer">' +
           (c.durationText ? '<span class="ss-clip-dur">' + esc(c.durationText) + '</span>' : '') +
           (c.source === 'direct' ? '<span class="ss-clip-badge">📌 직접 입력</span>' : '') +
+          (c.source === 'idea' ? '<span class="ss-clip-badge">🎞 추천 영상</span>' : '') +
           (on ? '<span class="ss-clip-pick">✅ 선택됨</span>' : '') + '</div>' +
           '<div class="ss-clip-body">' +
           '<b>' + esc(title) + '</b>' +
@@ -3526,7 +3557,7 @@
     shortsState.ideasError = null;
     renderShortsRoom();
     ssIdeasAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ssIdeasAbort) { try { ssIdeasAbort.abort(); } catch (e) { /* ignore */ } } }, 45000);
+    var timer = setTimeout(function () { if (ssIdeasAbort) { try { ssIdeasAbort.abort(); } catch (e) { /* ignore */ } } }, 75000);
     try {
       var init = {
         method: 'POST',
@@ -3956,6 +3987,7 @@
           channel: shortsState.channel,
           topic: String(r.topic || shortsState.topic || ''),
           script: script.slice(0, 2000),
+          hook: String(p.hook || '').slice(0, 200),
           avoidTitles: ssTitleSeen(),
           current: {
             thumbMain: p.thumbMain || '', thumbSub: p.thumbSub || '',
@@ -3980,6 +4012,21 @@
       });
       if (t.pinnedTitle && t.pinnedTitle.length) pkg.pinnedTitle = t.pinnedTitle;
       r.package = pkg;
+      /* 새 제목·썸네일 기준으로 다시 매긴 도파민 점수를 화면 배지·반려/PASS에 반영한다 */
+      if (data.dopamine) {
+        var dpOld = r.dopamine || {};
+        r.dopamine = {
+          score: data.dopamine.score,
+          verdict: data.dopamine.verdict,
+          needsRewrite: !!data.dopamine.needsRewrite,
+          reasons: data.dopamine.reasons || [],
+          fixes: data.dopamine.fixes || [],
+          firstThreeSeconds: data.dopamine.firstThreeSeconds || '',
+          reviewer: data.dopamine.reviewer || dpOld.reviewer || null,
+          selfScore: dpOld.selfScore,
+          rescored: true
+        };
+      }
       /* 제목류만 갈아끼우고, 그 항목의 수정본은 새 값으로 대체 */
       ['thumbMain', 'thumbSub', 'title', 'titleEn', 'titleJa', 'pinnedTitle'].forEach(function (k) { delete shortsState.edits[k]; });
       shortsState.titlesAt = Date.now();
@@ -3987,7 +4034,10 @@
       ssTitleSet(pkg).forEach(function (x) { if (hist.indexOf(x) < 0) hist.push(x); });
       shortsState.titleHistory = hist.slice(-40);
       ssSave();
-      toast('🔁 새 제목 · ' + (pkg.title || '') + (t.angle ? ' (' + t.angle + ')' : ''));
+      toast('🔁 새 제목 · ' + (pkg.title || '') +
+        (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : ' (재채점 안 됨)') +
+        (t.angle ? ' (' + t.angle + ')' : ''));
+      if (data.reviewError) toast('⚠️ ' + data.reviewError);
     } catch (e) {
       shortsState.error = (e && e.name === 'AbortError')
         ? '제목을 뽑다가 시간이 넘었습니다. 한 번 더 눌러 주세요.'
@@ -4156,6 +4206,20 @@
         var it = (shortsState.ideas || [])[Number(act.slice(5))];
         if (!it) return;
         shortsState.topic = String(it.title || '');
+        if (it.videoId) {
+          /* 추천 단계에서 확보한 실제 영상이 있으니 클립 검색을 건너뛰고 그 영상으로 대본까지 바로 */
+          shortsState.candidates = [ssIdeaClipCard(it)];
+          shortsState.clipsTopic = shortsState.topic;
+          shortsState.clipsAt = Date.now();
+          shortsState.clipsError = null;
+          shortsState.selectedVideoId = it.videoId;
+          shortsState.result = null;
+          shortsState.error = null;
+          ssSave();
+          renderShortsRoom();
+          ssMakeScript(it.videoId);
+          return;
+        }
         ssSaveSoon();
         renderShortsRoom();
         ssFindClips({ topic: shortsState.topic });
