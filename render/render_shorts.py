@@ -217,11 +217,19 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
                 break
             s -= 3
         f = ImageFont.truetype(font_path, s)
-        b = tmp.textbbox((0, 0), text, font=f)
-        tw, th = b[2] - b[0] + 80, b[3] - b[1] + 50
+        words = text.split(" ")
+        gap_w = max(14, int(s * 0.28))
+        word_boxes = [tmp.textbbox((0, 0), w, font=f) for w in words]
+        word_ws = [(b[2] - b[0]) for b in word_boxes]
+        total_w = sum(word_ws) + gap_w * max(0, len(words) - 1)
+        max_h = max((b[3] - b[1]) for b in word_boxes) if word_boxes else s
+        tw, th = total_w + 80, max_h + 60
         canvas = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
         d = ImageDraw.Draw(canvas)
-        d.text((tw // 2, th // 2), text, font=f, fill=color + (255,), anchor="mm")
+        cur_x = 40
+        for w, ww in zip(words, word_ws):
+            d.text((cur_x + ww // 2, th // 2), w, font=f, fill=color + (255,), anchor="mm")
+            cur_x += ww + gap_w
         sheared = canvas.transform(
             (tw + 40, th),
             Image.AFFINE,
