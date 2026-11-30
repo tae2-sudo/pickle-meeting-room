@@ -1,0 +1,112 @@
+name: Render YouTube Shorts
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "채널 (kr | jp | shortkkatte | rescenews)"
+        required: true
+        default: "kr"
+      top_line1:
+        description: "상단 1줄 (흰색)"
+        required: true
+      top_line2:
+        description: "상단 2줄 (골드)"
+        required: false
+        default: ""
+      script:
+        description: "전체 나레이션 대본"
+        required: true
+      subs:
+        description: "줄바꿈 자막 (비워두면 자동 분할)"
+        required: false
+        default: ""
+      source_url:
+        description: "원본 영상 URL (Google Drive 링크 / 직접 MP4 URL / 유튜브 URL)"
+        required: false
+        default: ""
+      bottom_credit:
+        description: "하단 출처 문구"
+        required: false
+        default: ""
+      allow_placeholder:
+        description: "테스트용 기본 배경 허용 (true/false)"
+        required: false
+        default: "false"
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ffmpeg and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install pillow yt-dlp gdown
+
+      - name: Build job.json
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TOP1: ${{ inputs.top_line1 }}
+          INPUT_TOP2: ${{ inputs.top_line2 }}
+          INPUT_SCRIPT: ${{ inputs.script }}
+          INPUT_SUBS: ${{ inputs.subs }}
+          INPUT_SOURCE_URL: ${{ inputs.source_url }}
+          INPUT_CREDIT: ${{ inputs.bottom_credit }}
+          INPUT_ALLOW_PH: ${{ inputs.allow_placeholder }}
+        run: |
+          python3 -c '
+          import json, os
+          job = {
+              "channel": os.environ["INPUT_CHANNEL"],
+              "top_line1": os.environ["INPUT_TOP1"],
+              "top_line2": os.environ["INPUT_TOP2"],
+              "script": os.environ["INPUT_SCRIPT"],
+              "subs": os.environ["INPUT_SUBS"],
+              "source_url": os.environ["INPUT_SOURCE_URL"],
+              "bottom_credit": os.environ["INPUT_CREDIT"],
+              "allow_placeholder": os.environ["INPUT_ALLOW_PH"],
+          }
+          with open("job.json", "w", encoding="utf-8") as f:
+              json.dump(job, f, ensure_ascii=False, indent=2)
+          '
+
+      - name: Render Shorts MP4
+        env:
+          GEMINI_TTS_KEY: ${{ secrets.GEMINI_TTS_KEY }}
+          GEMINI_TTS_KEY_2: ${{ secrets.GEMINI_TTS_KEY_2 }}
+          OUT_DIR: out
+        run: python3 render/render_shorts.py job.json
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-${{ github.run_id }}
+          path: |
+            out/shorts_final.mp4
+            out/thumb.png
+          retention-days: 7
+
+      - name: Publish Release Asset for Direct Download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="render-${{ github.run_id }}"
+          gh release create "$TAG" out/shorts_final.mp4 out/thumb.png \
+            --title "Shorts Render #${{ github.run_id }}" \
+            --notes "자동 렌더링 완료 (${{ inputs.channel }})" \
+            --prerelease
