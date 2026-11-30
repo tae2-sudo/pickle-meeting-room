@@ -2169,7 +2169,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     } catch (_e) { /* 직접 링크 조회 실패는 무시하고 검색 결과로 간다 */ }
   }
 
-  candidates = candidates.slice(0, SS_MAX_CLIPS + directIds.length);
+  candidates = candidates.slice(0, directIds.length ? directIds.length : 1);
 
   // 한국어 한 줄 요약 — 실패해도 후보 목록 자체는 그대로 쓴다
   let summaryProvider: string | null = null;
