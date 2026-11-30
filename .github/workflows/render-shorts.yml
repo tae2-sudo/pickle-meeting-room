@@ -22,11 +22,15 @@ on:
         required: false
         default: ""
       source_url:
-        description: "원본 영상 URL (Google Drive 링크 / 직접 MP4 URL / 유튜브 URL)"
+        description: "원본 영상 (drive:<id> / Google Drive 링크 / MP4 URL)"
         required: false
         default: ""
+      bgm:
+        description: "브금대통령 BGM (auto | lucky7 | modern_times | sunrise | ready_to_eat | none)"
+        required: false
+        default: "auto"
       bottom_credit:
-        description: "하단 출처 문구"
+        description: "하단 원본 출처"
         required: false
         default: ""
       allow_placeholder:
@@ -66,6 +70,7 @@ jobs:
           INPUT_SCRIPT: ${{ inputs.script }}
           INPUT_SUBS: ${{ inputs.subs }}
           INPUT_SOURCE_URL: ${{ inputs.source_url }}
+          INPUT_BGM: ${{ inputs.bgm }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_ALLOW_PH: ${{ inputs.allow_placeholder }}
         run: |
@@ -78,6 +83,7 @@ jobs:
               "script": os.environ["INPUT_SCRIPT"],
               "subs": os.environ["INPUT_SUBS"],
               "source_url": os.environ["INPUT_SOURCE_URL"],
+              "bgm": os.environ["INPUT_BGM"],
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": os.environ["INPUT_ALLOW_PH"],
           }
@@ -89,6 +95,9 @@ jobs:
         env:
           GEMINI_TTS_KEY: ${{ secrets.GEMINI_TTS_KEY }}
           GEMINI_TTS_KEY_2: ${{ secrets.GEMINI_TTS_KEY_2 }}
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           OUT_DIR: out
         run: python3 render/render_shorts.py job.json
 
