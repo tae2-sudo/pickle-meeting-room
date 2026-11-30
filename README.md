@@ -21,6 +21,7 @@
   → { ok, titles{ thumbMain, thumbSub, title, titleEn, titleJa, pinnedTitle[], angle }, provider, providerLabel, elapsedMs, avoidCount }
   { "action": "shorts_studio", ..., "avoidTitles": ["이미 낸 제목"] }   // 제목·첫 문장을 다른 각도로
   ```
+- 점검 스크립트: `python3 tests/ai_meeting_check.py --titles kr` (제목만 다시 뽑기 실호출 · 이전 제목 재사용 여부 확인).
 - 자산 버전 `2.1.0`, 서비스워커 캐시 `v53`.
 
 ## 이번 버전(v1.1.0)에서 달라진 점

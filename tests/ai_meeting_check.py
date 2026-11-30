@@ -190,6 +190,28 @@ def main():
         for it in ideas:
             print('  주제: ' + str(it.get('title'))[:60] + ' / ' + str(it.get('keywords'))[:40])
 
+    # 7) 선택: 🔁 제목만 다시 뽑기 (무료 AI 1회 = 한도 소모) — 이전 제목을 다시 내지 않는지
+    if '--titles' in sys.argv:
+        ch = sys.argv[sys.argv.index('--titles') + 1] if len(sys.argv) > sys.argv.index('--titles') + 1 else 'kr'
+        script = ('일본 편의점 도시락 하나가 육백 엔, 우리 돈으로 오천오백 원입니다. 한국은 이천오백 원입니다. '
+                  '두 배가 넘는데도 일본 직장인들은 점심마다 이걸 사 먹습니다. 이유는 반찬 여덜 칸과 온도 관리에 있습니다. '
+                  '이천 원 더 내고 여덜 가지 반찬을 사는 셈입니다. 그런데 지금 일본에서는 이 도시락 가격이 또 오르고 있습니다.')
+        avoid = ['일본 편의점 도시락, 한국의 두 배', '도시락 하나에 육천 엔']
+        print('\n제목만 다시 뽑기 호출 — 무료 AI 1회를 씁니다:', ch)
+        status, data, _ = call('POST', {'action': 'shorts_titles', 'channel': ch, 'topic': '일본 편의점 도시락 가격이 한국의 두 배인데도 줄이 길다',
+                                       'script': script, 'avoidTitles': avoid,
+                                       'current': {'title': avoid[0], 'thumbMain': '두 배 가격', 'thumbSub': '줄은 더 길다',
+                                                   'pinnedTitle': ['도시락 육천 엔', '한국은 이천오백 원']}})
+        check('shorts_titles 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
+        if isinstance(data, dict) and data.get('ok'):
+            t = data.get('titles') or {}
+            check('새 제목 있음', bool((t.get('title') or '').strip()), t.get('title'))
+            check('상단 고정 제목 2줄', len(t.get('pinnedTitle') or []) == 2, t.get('pinnedTitle'))
+            overlap = [x for x in [t.get('title'), t.get('thumbMain'), t.get('thumbSub')] if x and x in avoid]
+            check('이전 제목 재사용 없음', not overlap, overlap)
+            check('각도 표기(angle)', bool(t.get('angle')), t.get('angle'))
+            print('  제목: %s / 썸네일: %s / 각도: %s' % (t.get('title'), t.get('thumbMain'), t.get('angle')))
+
     failed = [r for r in results if not r[1]]
     print('\n%d개 검사 · 통과 %d · 실패 %d' % (len(results), len(results) - len(failed), len(failed)))
     if missing:
