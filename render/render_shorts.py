@@ -674,7 +674,7 @@ def main() -> None:
 
     media_y, media_h = 320, 1240
     bot_y = media_y + media_h  # 1560
-    sub_top, sub_bot, sub_px = 1342, 1462, 64
+    sub_top, sub_bot, sub_px = 1600, 1780, 64
 
     tts_wav = work / "tts.wav"
     synthesize_tts(script, voice, channel, tts_wav, trim=True)
