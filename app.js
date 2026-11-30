@@ -3177,7 +3177,7 @@
       '<div class="ss-res-title"><b>' + ssLabelHtml(r.channel) + ' 세트</b>' +
       '<small>' + esc(ssClock(shortsState.at)) + ' · ' + esc(r.providerLabel || r.provider || '무료 AI') +
       (r.elapsedMs ? ' · ' + (Math.round(r.elapsedMs / 100) / 10) + '초' : '') + '</small></div>' +
-      '<div class="ss-res-acts">' + ssCopyBtn('all', '📋 수지에게 전달용 전체 복사') +
+      '<div class="ss-res-acts">' + ssCopyBtn('all', '📋 전체 세트 복사') +
         '<button type="button" class="ss-mini primary" data-ss="sendroom"' + (shortsState.sending ? ' disabled' : '') + '>' +
           (shortsState.sending ? '📨 보내는 중…' : '📨 비서 통합 회의실로 바로 보내기') + '</button>' +
       '</div></div>');
@@ -3974,7 +3974,7 @@
     var d = r.dopamine || {};
     var c = r.clips || {};
     var out = [];
-    out.push('@수지');
+    out.push('@모두');
     out.push('🎬 쇼츠 제작실 — ' + (r.channelLabel || ssChannelLabel(r.channel)));
     out.push('주제: ' + (r.topic || shortsState.topic));
     out.push('만든 시각: ' + ssClock(shortsState.at) + ' · ' + (r.providerLabel || r.provider || ''));
@@ -4033,7 +4033,7 @@
       });
     }
     out.push('');
-    out.push('[받는 순서] 클립 링크 복사 → cnvmp3.com/v55 에 붙여넣어 MP4 받기 → 구글 드라이브 업로드함에 올리기 → 수지에게 "드라이브에 올렸어"');
+    out.push('[받는 순서] 클립 링크 복사 → cnvmp3.com/v55 에 붙여넣어 MP4 받기 → 구글 드라이브 업로드함에 올리기 → "드라이브에 올렸어" 알리기');
     return out.join('\n');
   }
 
@@ -4042,7 +4042,7 @@
     var p = ssEditedPackage();
     if (payload === 'all') {
       var all = ssResultText();
-      if (all) aiCopyText(all, '📋 수지에게 전달할 세트를 복사했습니다 (' + all.length.toLocaleString() + '자)');
+      if (all) aiCopyText(all, '📋 전체 세트를 복사했습니다 (' + all.length.toLocaleString() + '자)');
       return;
     }
     if (payload === 'drive') {
