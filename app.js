@@ -3264,14 +3264,14 @@
     out.push('<div class="ss-retrybar ss-renderbar" style="margin-top:8px">' +
       '<div class="ss-retrybar-text" style="flex:1;min-width:220px">' +
         '<b>🎬 원클릭 자동 영상 만들기</b> ' +
-        '<small>(브금대통령 BGM + Gemini 원본 음성 + 출처 자동)</small>' +
+        '<small>(브금대통령 BGM + Gemini 원본 음성 + 멀티컷·하이라이트 자동)</small>' +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
           '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
           '<input id="ssDriveFileInput" type="file" accept="video/*" style="display:none" />' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
             (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
-          '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="위 버튼으로 올리거나 영상 링크 붙여넣기" ' +
+          '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="영상 1개 또는 여러 링크(쉼표 구분)" ' +
             'style="flex:1;min-width:190px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
         '</div>' +
         driveChips +
@@ -3284,7 +3284,7 @@
             '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
           '</select>' +
-          '<input id="ssRenderCredit" type="text" value="' + esc(defCredit) + '" placeholder="하단 출처 (예: 출처: 채널명)" ' +
+          '<input id="ssRenderCredit" type="text" value="' + esc(defCredit) + '" placeholder="설명란 출처 (영상 화면엔 미표기)" ' +
             'style="flex:1;min-width:160px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
           '<button type="button" class="ss-mini strong" data-ss="render"' + (rnd.busy ? ' disabled' : '') + '>' +
             (rnd.busy ? '⏳ 만드는 중…' : '🎬 자동 영상 만들기') + '</button>' +

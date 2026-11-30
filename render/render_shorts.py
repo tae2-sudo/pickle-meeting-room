@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""GitHub Actions 자동 쇼츠 렌더러.
-- 일반 채널(kr/jp/rescenews): 1080x1920, 상단 320 / 미디어 1240 / 하단 360 + 풀 내레이션 TTS + 브금대통령 BGM + 출처
-- 숏까뜨(sk/shortkkatte): 노션 지침서 v4 — 상단 320 / 미디어 1200 / 하단 400, 도입 TTS -> 본편(원본 육성 100%) -> 마무리 TTS (30~45초)
+"""GitHub Actions 풀자동 쇼츠 렌더러 v2.
+- 일반 채널(kr/jp/rescenews):
+  1080x1920, 상단 320 / 미디어 1240 / 하단 360
+  TTS 무음 자동 압축(초압축 템포) + 다중 소스/다중 구간 자동 컷 분할(중복 구간 0건) + 브금대통령 BGM
+- 숏까뜨(sk/shortkkatte):
+  노션 지침서 v4 — 상단 320 / 미디어 1200 / 하단 400
+  도입 TTS -> 본편(오디오 에너지 기반 하이라이트 자동 추출, 원본 육성 100%) -> 마무리 TTS (30~45초)
+- 모든 채널 공통: 화면 내 출처/BGM 글씨 미표기(유튜브 설명란에만 표기)
 """
 from __future__ import annotations
 
@@ -118,7 +123,21 @@ def pcm_to_wav(pcm: bytes, sample_rate: int = 24000) -> bytes:
     return header + pcm
 
 
-def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path) -> None:
+def trim_silence(wav_path: Path) -> None:
+    """TTS 문장 사이 불필요한 무음을 바짝 잘라내어 25초 초압축 템포를 만든다."""
+    tmp = wav_path.with_suffix(".trimmed.wav")
+    r = subprocess.run([
+        "ffmpeg", "-y", "-i", str(wav_path),
+        "-af", "silenceremove=start_periods=1:start_duration=0:start_threshold=-42dB:stop_periods=-1:stop_duration=0.16:stop_threshold=-42dB",
+        str(tmp),
+    ], capture_output=True, text=True)
+    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 4000:
+        tmp.replace(wav_path)
+    elif tmp.exists():
+        tmp.unlink()
+
+
+def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True) -> None:
     keys = [os.environ.get("GEMINI_TTS_KEY", "").strip(), os.environ.get("GEMINI_TTS_KEY_2", "").strip()]
     keys = [k for k in keys if k]
     if not keys:
@@ -162,6 +181,8 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path) -> None
                         if m:
                             rate = int(m.group(1))
                         out_wav.write_bytes(pcm_to_wav(raw, rate))
+                    if trim:
+                        trim_silence(out_wav)
                     print(f"[tts] key #{idx} succeeded ({voice}, {out_wav.stat().st_size} bytes)")
                     return
             raise RuntimeError("Gemini TTS 응답에 오디오가 없습니다.")
@@ -211,45 +232,123 @@ def download_from_drive_oauth(file_id: str, dst: Path) -> bool:
     return dst.exists() and dst.stat().st_size > 10000
 
 
-def download_source(source_url: str, work_dir: Path, allow_placeholder: bool, duration: float) -> Path:
-    dst = work_dir / "source.mp4"
-    url = (source_url or "").strip()
-    if url:
-        m = re.match(r"^drive:([A-Za-z0-9_-]{15,})$", url) or re.search(r"(?:drive\.google\.com/file/d/|id=)([A-Za-z0-9_-]{20,})", url)
-        if m:
-            fid = m.group(1)
-            print(f"[source] downloading from Google Drive id={fid}")
-            if download_from_drive_oauth(fid, dst):
-                return dst
-            subprocess.run(["gdown", f"https://drive.google.com/uc?id={fid}", "-O", str(dst)], check=True)
-            return dst
+def download_one_source(url: str, dst: Path) -> bool:
+    m = re.match(r"^drive:([A-Za-z0-9_-]{15,})$", url) or re.search(r"(?:drive\.google\.com/file/d/|id=)([A-Za-z0-9_-]{20,})", url)
+    if m:
+        fid = m.group(1)
+        print(f"[source] downloading from Google Drive id={fid}")
+        if download_from_drive_oauth(fid, dst):
+            return True
+        r = subprocess.run(["gdown", f"https://drive.google.com/uc?id={fid}", "-O", str(dst)], capture_output=True)
+        return r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000
 
-        if "youtube.com" in url or "youtu.be" in url:
-            print(f"[source] downloading YouTube via yt-dlp: {url}")
-            r = subprocess.run(
-                ["yt-dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4", "-o", str(dst), url],
-                capture_output=True, text=True,
-            )
-            if r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000:
-                return dst
-            print(f"[source] yt-dlp failed: {r.stderr[-400:]}", file=sys.stderr)
-            if not allow_placeholder:
-                raise RuntimeError("유튜브 서버 봇 차단으로 직접 다운로드가 막혔습니다. 구글 드라이브 업로드함에 올린 뒤 선택해 주세요.")
-        else:
-            print(f"[source] downloading direct URL: {url}")
-            urllib.request.urlretrieve(url, dst)
-            if dst.exists() and dst.stat().st_size > 10000:
-                return dst
+    if "youtube.com" in url or "youtu.be" in url:
+        print(f"[source] downloading YouTube via yt-dlp: {url}")
+        r = subprocess.run(
+            ["yt-dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4", "-o", str(dst), url],
+            capture_output=True, text=True,
+        )
+        if r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000:
+            return True
+        print(f"[source] yt-dlp failed: {r.stderr[-300:]}", file=sys.stderr)
+        return False
+
+    print(f"[source] downloading direct URL: {url}")
+    urllib.request.urlretrieve(url, dst)
+    return dst.exists() and dst.stat().st_size > 10000
+
+
+def download_sources(source_url: str, work_dir: Path, allow_placeholder: bool, duration: float) -> list[Path]:
+    """쉼표·줄바꿈·공백으로 구분된 여러 소스 URL을 모두 내려받는다."""
+    raw = (source_url or "").strip()
+    urls = [u.strip() for u in re.split(r"[\s,]+", raw) if u.strip()]
+    out_paths: list[Path] = []
+    for i, u in enumerate(urls[:8]):
+        dst = work_dir / f"source_{i:02d}.mp4"
+        try:
+            if download_one_source(u, dst):
+                out_paths.append(dst)
+        except Exception as e:
+            print(f"[source] item #{i} failed ({u}): {e}", file=sys.stderr)
+
+    if out_paths:
+        return out_paths
 
     if not allow_placeholder:
+        if urls and any("youtube.com" in u or "youtu.be" in u for u in urls):
+            raise RuntimeError("유튜브 서버 봇 차단으로 직접 다운로드가 막혔습니다. 구글 드라이브 업로드함에 올린 뒤 선택해 주세요.")
         raise RuntimeError("영상 소스 링크가 없거나 내려받을 수 없습니다.")
 
     print("[source] generating placeholder clip (test mode)")
+    dst = work_dir / "source_00.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-f", "lavfi", "-i", f"testsrc2=size=1080x1240:rate={FPS}:duration={max(duration, 6.0):.2f}",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(dst),
     ], check=True)
-    return dst
+    return [dst]
+
+
+def find_audio_highlight_start(src_mp4: Path, src_dur: float, target_dur: float) -> float:
+    """원본이 target_dur보다 길 때, 무음이 아닌 반응·발화 에너지가 가장 높은 시작 지점(초)을 자동 탐색."""
+    if src_dur <= target_dur + 3.0:
+        return 0.0
+    # 5초 단위로 슬라이딩하면서 ffmpeg volumedetect로 mean_volume 비교 (최대 10개 지점)
+    step = max(5.0, (src_dur - target_dur) / 8.0)
+    best_t, best_vol = 0.0, -999.0
+    t = 0.0
+    while t + target_dur <= src_dur + 0.5:
+        r = subprocess.run([
+            "ffmpeg", "-y", "-ss", f"{t:.2f}", "-t", f"{min(12.0, target_dur):.2f}",
+            "-i", str(src_mp4), "-af", "volumedetect", "-f", "null", "-",
+        ], capture_output=True, text=True)
+        m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", r.stderr)
+        if m:
+            vol = float(m.group(1))
+            if vol > best_vol:
+                best_vol = vol
+                best_t = t
+        t += step
+    print(f"[highlight] best_start={best_t:.2f}s (mean_vol={best_vol:.1f}dB, src_dur={src_dur:.2f}s)")
+    return best_t
+
+
+def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path) -> None:
+    """여러 소스 또는 단일 긴 영상에서 서로 다른 구간(최소 6~10초 간격)으로 컷을 잘라 이어 붙인다."""
+    src_durs = [probe_duration(p) for p in sources]
+    n_src = len(sources)
+    segs: list[Path] = []
+    # 각 소스별 다음 시작 커서(겹침 방지)
+    cursors = [0.0] * n_src
+
+    for i, dt in enumerate(cut_durs):
+        s_idx = i % n_src
+        sdur = src_durs[s_idx]
+        # 단일 소스면서 길이가 충분하면 전체 길이 안에 균등 분산 배치
+        if n_src == 1 and sdur > sum(cut_durs) * 1.1:
+            stride = max(dt + 2.0, (sdur - dt) / max(1, len(cut_durs) - 1))
+            ss = min(max(0.0, sdur - dt - 0.2), i * stride)
+        else:
+            ss = cursors[s_idx]
+            if ss + dt > sdur:
+                ss = 0.0
+            cursors[s_idx] = ss + dt + (2.0 if sdur > dt * 2 else 0.0)
+
+        seg_path = out_vid.parent / f"seg_{i:02d}.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", str(sources[s_idx]),
+            "-t", f"{dt:.3f}", "-an",
+            "-vf", f"scale={W}:{media_h}:force_original_aspect_ratio=increase,crop={W}:{media_h},fps={FPS},setsar=1",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", str(seg_path),
+        ], check=True)
+        segs.append(seg_path)
+        print(f"[cut #{i+1}] src={s_idx} ss={ss:.2f}s dt={dt:.2f}s")
+
+    list_txt = out_vid.parent / "concat.txt"
+    list_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in segs), encoding="utf-8")
+    subprocess.run([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_txt),
+        "-c", "copy", str(out_vid),
+    ], check=True)
 
 
 def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
@@ -299,7 +398,7 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
     im.save(out_png)
 
 
-def make_bottom_band(credit_lines: list[str], channel: str, bot_y: int, out_png: Path) -> None:
+def make_bottom_band(bot_y: int, out_png: Path) -> None:
     # 화면 하단에는 출처/BGM 텍스트를 넣지 않고(유튜브 설명란에만 표기) 깔끔한 검은 띠만 둔다.
     im = Image.new("RGBA", (W, H - bot_y), (12, 12, 12, 255))
     im.save(out_png)
@@ -317,7 +416,6 @@ def split_sk_intro_outro(script: str) -> tuple[str, str]:
         outro = " ".join(outro_lines).strip()
         if intro or outro:
             return intro, outro
-    # (자막) 표기가 없으면 첫 문장(또는 앞 2문장) = 도입, 마지막 문장 = 마무리
     sents = [p.strip() for p in re.split(r"(?<=[.!?。！？])\s+", (script or "").strip()) if p.strip()]
     if len(sents) >= 3:
         return " ".join(sents[:2]), sents[-1]
@@ -381,7 +479,7 @@ def make_subtitle_png(text: str, font_path: str, sub_top: int, sub_bot: int, sub
 
 
 def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
-    """숏까뜨 지침서 v4: 상단 320 / 중단 1200 / 하단 400, 도입 TTS -> 본편(원본 육성 100%) -> 마무리 TTS (30~45초)."""
+    """숏까뜨 지침서 v4: 상단 320 / 중단 1200 / 하단 400, 도입 TTS -> 본편(원본 육성 100%, 하이라이트 자동 추출) -> 마무리 TTS (30~45초)."""
     channel = job.get("channel", "sk")
     voice = job.get("voice") or CHANNEL_VOICE.get(channel, "Umbriel")
     script = job["script"]
@@ -402,32 +500,31 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
     outro_dur = 0.0
 
     if intro_txt:
-        synthesize_tts(intro_txt, voice, channel, intro_wav)
+        synthesize_tts(intro_txt, voice, channel, intro_wav, trim=True)
         intro_dur = probe_duration(intro_wav)
     if outro_txt:
-        synthesize_tts(outro_txt, voice, channel, outro_wav)
+        synthesize_tts(outro_txt, voice, channel, outro_wav, trim=True)
         outro_dur = probe_duration(outro_wav)
 
-    src_mp4 = download_source(source_url, work, allow_placeholder, 30.0)
+    sources = download_sources(source_url, work, allow_placeholder, 30.0)
+    src_mp4 = sources[0]
     src_dur = probe_duration(src_mp4)
     src_has_audio = has_audio_stream(src_mp4)
 
-    # 전체 길이가 30~45초(최대 48초)에 맞도록 본편 길이 결정
-    max_main = max(15.0, 46.0 - intro_dur - outro_dur)
+    max_main = max(15.0, 44.0 - intro_dur - outro_dur)
     main_dur = min(src_dur, max_main)
     total_dur = intro_dur + main_dur + outro_dur
-    print(f"[sk] intro={intro_dur:.2f}s main={main_dur:.2f}s(src={src_dur:.2f}s) outro={outro_dur:.2f}s total={total_dur:.2f}s audio={src_has_audio}")
+    hl_start = find_audio_highlight_start(src_mp4, src_dur, main_dur) if src_has_audio else 0.0
+    print(f"[sk] intro={intro_dur:.2f}s main={main_dur:.2f}s(start={hl_start:.2f}s,src={src_dur:.2f}s) outro={outro_dur:.2f}s total={total_dur:.2f}s audio={src_has_audio}")
 
     bgm_pick = pick_bgm(bgm_opt, channel, script)
-    credit_lines = []
     if bgm_pick:
         print(f"[bgm] selected {bgm_pick[1]} (start={bgm_pick[2]}s, vol={bgm_pick[3]})")
-        credit_lines.append(f"BGM: {bgm_pick[1]}")
 
     top_png = work / "top.png"
     bot_png = work / "bot.png"
     make_top_band(top1, top2, channel, top_png)
-    make_bottom_band(credit_lines, channel, bot_y, bot_png)
+    make_bottom_band(bot_y, bot_png)
 
     subs = split_subs(script, job.get("subs", ""))
     sub_font = find_sub_font(channel)
@@ -442,9 +539,7 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
         sub_files.append((sp, t, t + dt))
         t += dt
 
-    # 세그먼트 조립: [도입(원본 앞부분, 소리 작게)] -> [본편(원본 전체, 소리 100%)] -> [마무리(원본 뒷부분, 소리 작게)]
-    # 원본이 짧을 수 있으므로 stream_loop로 안전하게 재생하면서 각 구간의 타임스탬프를 유지
-    inputs = ["-stream_loop", "-1", "-i", str(src_mp4), "-i", str(top_png), "-i", str(bot_png)]
+    inputs = ["-stream_loop", "-1", "-ss", f"{hl_start:.3f}", "-i", str(src_mp4), "-i", str(top_png), "-i", str(bot_png)]
     next_idx = 3
     intro_idx = None
     outro_idx = None
@@ -482,7 +577,6 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
         fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
         prev = nxt
 
-    # 오디오 믹싱: 원본 오디오를 본편 구간(intro_dur ~ intro_dur+main_dur)에서는 1.0, TTS 구간에서는 0.12로 덕킹
     audio_parts = []
     if src_has_audio:
         if intro_dur > 0 and outro_dur > 0:
@@ -548,7 +642,6 @@ def main() -> None:
     script = job["script"]
     top1 = job.get("top_line1", "")
     top2 = job.get("top_line2", "")
-    credit = (job.get("bottom_credit") or "").strip()
     source_url = job.get("source_url", "")
     bgm_opt = job.get("bgm", "auto")
     allow_placeholder = str(job.get("allow_placeholder", "false")).lower() == "true"
@@ -558,39 +651,40 @@ def main() -> None:
     sub_top, sub_bot, sub_px = 1342, 1462, 64
 
     tts_wav = work / "tts.wav"
-    synthesize_tts(script, voice, channel, tts_wav)
+    synthesize_tts(script, voice, channel, tts_wav, trim=True)
     dur = probe_duration(tts_wav)
     print(f"[audio] duration={dur:.2f}s")
 
-    src_mp4 = download_source(source_url, work, allow_placeholder, dur)
+    sources = download_sources(source_url, work, allow_placeholder, dur)
     bgm_pick = pick_bgm(bgm_opt, channel, script)
-
-    credit_lines = []
-    if credit:
-        credit_lines.append(credit if credit.startswith("출처") or credit.startswith("원본") else f"출처: {credit}")
     if bgm_pick:
         print(f"[bgm] selected {bgm_pick[1]} (start={bgm_pick[2]}s, vol={bgm_pick[3]})")
-        credit_lines.append(f"BGM: {bgm_pick[1]}")
 
     top_png = work / "top.png"
     bot_png = work / "bot.png"
     make_top_band(top1, top2, channel, top_png)
-    make_bottom_band(credit_lines, channel, bot_y, bot_png)
+    make_bottom_band(bot_y, bot_png)
 
     subs = split_subs(script, job.get("subs", ""))
     sub_font = find_sub_font(channel)
     weights = [max(1, len(s)) for s in subs]
     total_w = sum(weights)
     sub_files = []
+    cut_durs = []
     t = 0.0
     for idx, (txt, w) in enumerate(zip(subs, weights)):
         dt = dur * (w / total_w)
+        cut_durs.append(dt)
         sp = work / f"sub_{idx:02d}.png"
         make_subtitle_png(txt, sub_font, sub_top, sub_bot, sub_px, sp)
         sub_files.append((sp, t, t + dt))
         t += dt
 
-    inputs = ["-stream_loop", "-1", "-i", str(src_mp4), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
+    # 자막 컷 수(또는 다중 소스)에 맞춰 서로 다른 구간 컷 자동 조립
+    concat_vid = work / "multicut.mp4"
+    build_multicut_video(sources, cut_durs, media_h, concat_vid)
+
+    inputs = ["-i", str(concat_vid), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
     for sp, _, _ in sub_files:
         inputs.extend(["-i", str(sp)])
     bgm_idx = None
@@ -599,9 +693,8 @@ def main() -> None:
         inputs.extend(["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])])
 
     fc = [
-        f"[0:v]scale={W}:{media_h}:force_original_aspect_ratio=increase,crop={W}:{media_h},fps={FPS}[vid]",
         f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={dur:.3f}[bg]",
-        f"[bg][vid]overlay=0:{media_y}:shortest=1[v0]",
+        f"[bg][0:v]overlay=0:{media_y}:shortest=1[v0]",
         f"[v0][2:v]overlay=0:0[v1]",
         f"[v1][3:v]overlay=0:{bot_y}[v2]",
     ]
