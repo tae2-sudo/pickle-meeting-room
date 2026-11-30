@@ -2008,33 +2008,33 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   };
 
   try {
-    // 1차: 원본 일반 영상(쇼츠 제외) 우선 검색
+    // 1차: 원본 일반 영상(쇼츠 제외) 넉넉히 수집 후 쇼츠·2차 편집본 걸러냄
     for (const q of queries.slice(0, 2)) {
       try {
-        pushIds(await ssYtSearchIds(`${q} -shorts -#shorts`, lang, token, false, 6));
+        pushIds(await ssYtSearchIds(`${q} -shorts -#shorts`, lang, token, false, 12));
         used.push(q);
       } catch (e) {
         searchError = scrubKeys((e as Error)?.message || "검색 실패");
       }
-      if (ids.length >= SS_MAX_CLIPS) break;
+      if (ids.length >= 20) break;
     }
-    // 2차: 결과가 적으면 일반 검색어로 보충
-    if (ids.length < 4) {
+    // 2차: 결과가 너무 적으면 일반 검색어로 보충
+    if (ids.length < 6) {
       for (const q of queries.slice(0, 1)) {
         try {
-          pushIds(await ssYtSearchIds(q, lang, token, false, 6));
+          pushIds(await ssYtSearchIds(q, lang, token, false, 10));
           if (!used.includes(q)) used.push(q);
         } catch (e) {
           searchError = searchError || scrubKeys((e as Error)?.message || "검색 실패");
         }
-        if (ids.length >= 6) break;
+        if (ids.length >= 16) break;
       }
     }
   } catch (e) {
     searchError = scrubKeys((e as Error)?.message || "검색 실패");
   }
 
-  const wanted = ids.slice(0, SS_MAX_CLIPS);
+  const wanted = ids.slice(0, 20);
   let details: Dict[] = [];
   try {
     details = await ssYtVideosByIds(wanted, token);
@@ -2042,16 +2042,26 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     searchError = searchError || scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
   }
 
-  let candidates: Dict[] = wanted
+  const clipScore = (c: Dict): number => {
+    const title = String(c.title || "");
+    const ch = String(c.channel || "");
+    const dur = Number(c.durationSec || 0);
+    const isShort = /#shorts|\bshorts\b|쇼츠/i.test(title) || (dur > 0 && dur <= 62);
+    if (isShort) return -100;
+    let s = dur >= 90 ? 10 : 5;
+    if (/official|rescene|kbs|mbc|sbs|jtbc|tvn|mnet|studio choom|1thek|kpop|뉴스|news|라디오|radio|behind|비하인드|직캠|풀버전/i.test(`${title} ${ch}`)) s += 20;
+    if (/랭킹|필름|이슈|썰|모음|요약|리뷰/i.test(ch)) s -= 15;
+    return s;
+  };
+
+  let allCards: Dict[] = wanted
     .map((id) => details.find((v: Dict) => String(v?.id) === id))
     .filter((v): v is Dict => !!v)
     .map((v: Dict) => ssClipCard(v, { source: "search" }))
-    .sort((a: Dict, b: Dict) => {
-      const aShort = /#shorts|shorts|쇼츠/i.test(String(a.title || "")) || Number(a.durationSec || 0) <= 61;
-      const bShort = /#shorts|shorts|쇼츠/i.test(String(b.title || "")) || Number(b.durationSec || 0) <= 61;
-      if (aShort !== bShort) return aShort ? 1 : -1;
-      return 0;
-    });
+    .sort((a: Dict, b: Dict) => clipScore(b) - clipScore(a));
+
+  const cleanOriginals = allCards.filter((c) => clipScore(c) > 0);
+  let candidates: Dict[] = (cleanOriginals.length >= 4 ? cleanOriginals : allCards).slice(0, SS_MAX_CLIPS);
 
   // 참고 메모에 직접 넣은 유튜브 링크 → 맨 위 '직접 입력한 영상'
   const directIds: string[] = [];
