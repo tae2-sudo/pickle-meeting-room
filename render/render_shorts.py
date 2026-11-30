@@ -539,16 +539,31 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
         sub_files.append((sp, t, t + dt))
         t += dt
 
-    # 긴 원본 영상에 -stream_loop -1 + -ss 를 동시에 걸면 디코더 패킷 오류가 날 수 있어,
-    # 필요한 구간만 먼저 깔끔한 로컬 클립(hl_clip.mp4)으로 추출한 뒤 합성한다.
+    # 긴 원본 영상이나 일부 손상된 패킷이 있는 MP4에서도 끊기지 않도록 ignore_err + discardcorrupt 적용
     hl_clip = work / "hl_clip.mp4"
-    subprocess.run([
-        "ffmpeg", "-y", "-ss", f"{hl_start:.3f}", "-i", str(src_mp4),
-        "-t", f"{min(src_dur - hl_start, total_dur + 2.0):.3f}",
-        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
-        *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
-        str(hl_clip),
-    ], check=True)
+    extract_ok = False
+    for try_ss in (hl_start, 0.0):
+        r = subprocess.run([
+            "ffmpeg", "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt",
+            "-ss", f"{try_ss:.3f}", "-i", str(src_mp4),
+            "-t", f"{min(src_dur - try_ss, total_dur + 2.0):.3f}",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+            *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
+            str(hl_clip),
+        ], capture_output=True, text=True)
+        if r.returncode == 0 and hl_clip.exists() and hl_clip.stat().st_size > 10000:
+            extract_ok = True
+            break
+        print(f"[sk] extract failed at ss={try_ss:.2f}s, retrying fallback...", file=sys.stderr)
+    if not extract_ok:
+        # 최후 수단: 재인코딩 없이 출력 길이 제한 없이 에러 무시 추출
+        subprocess.run([
+            "ffmpeg", "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt",
+            "-i", str(src_mp4), "-t", f"{min(src_dur, total_dur + 2.0):.3f}",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+            *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
+            str(hl_clip),
+        ], check=True)
 
     inputs = ["-stream_loop", "-1", "-i", str(hl_clip), "-i", str(top_png), "-i", str(bot_png)]
     next_idx = 3
