@@ -539,7 +539,18 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
         sub_files.append((sp, t, t + dt))
         t += dt
 
-    inputs = ["-stream_loop", "-1", "-ss", f"{hl_start:.3f}", "-i", str(src_mp4), "-i", str(top_png), "-i", str(bot_png)]
+    # 긴 원본 영상에 -stream_loop -1 + -ss 를 동시에 걸면 디코더 패킷 오류가 날 수 있어,
+    # 필요한 구간만 먼저 깔끔한 로컬 클립(hl_clip.mp4)으로 추출한 뒤 합성한다.
+    hl_clip = work / "hl_clip.mp4"
+    subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{hl_start:.3f}", "-i", str(src_mp4),
+        "-t", f"{min(src_dur - hl_start, total_dur + 2.0):.3f}",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+        *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
+        str(hl_clip),
+    ], check=True)
+
+    inputs = ["-stream_loop", "-1", "-i", str(hl_clip), "-i", str(top_png), "-i", str(bot_png)]
     next_idx = 3
     intro_idx = None
     outro_idx = None
