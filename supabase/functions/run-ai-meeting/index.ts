@@ -2049,8 +2049,8 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     const isShort = /#shorts|\bshorts\b|쇼츠/i.test(title) || (dur > 0 && dur <= 62);
     if (isShort) return -100;
     let s = dur >= 90 ? 10 : 5;
-    if (/official|rescene|kbs|mbc|sbs|jtbc|tvn|mnet|studio choom|1thek|kpop|뉴스|news|라디오|radio|behind|비하인드|직캠|풀버전/i.test(`${title} ${ch}`)) s += 20;
-    if (/랭킹|필름|이슈|썰|모음|요약|리뷰/i.test(ch)) s -= 15;
+    if (/official|rescene|kbs|mbc|sbs|jtbc|tvn|mnet|studio choom|1thek|kpop|뉴스|news|라디오|radio|behind|비하인드|직캠|풀버전/i.test(`${title} ${ch}`)) s += 8;
+    if (/랭킹|필름|이슈|썰|모음|요약|리뷰/i.test(ch)) s -= 20;
     return s;
   };
 
@@ -2060,7 +2060,8 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     .map((v: Dict) => ssClipCard(v, { source: "search" }))
     .sort((a: Dict, b: Dict) => clipScore(b) - clipScore(a));
 
-  const cleanOriginals = allCards.filter((c) => clipScore(c) > 0);
+  // 남이 자막·워터마크 박은 2차 쇼츠/편집 채널(점수 < 0)만 빼고 일반 원본 영상은 전부 살린다
+  const cleanOriginals = allCards.filter((c) => clipScore(c) >= 0);
   let candidates: Dict[] = (cleanOriginals.length >= 4 ? cleanOriginals : allCards).slice(0, SS_MAX_CLIPS);
 
   // 참고 메모에 직접 넣은 유튜브 링크 → 맨 위 '직접 입력한 영상'
