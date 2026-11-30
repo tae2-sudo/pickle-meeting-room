@@ -5445,12 +5445,12 @@
       var chatRoom = state.rooms.filter(function (r) {
         return r.slug !== YT_SLUG && r.slug !== CAL_SLUG && r.slug !== QUOTA_SLUG;
       })[0];
-      if (chatRoom) { goRoom(chatRoom); setDashboard(false); }
+      if (chatRoom) { setDashboard(false); goRoom(chatRoom); renderAll(); }
       else { renderAll(); toast('회의실을 불러오는 중입니다.'); }
       return;
     }
     var r = pnRoomBySlug(slug);
-    if (r) { goRoom(r); return; }
+    if (r) { goRoom(r); renderAll(); return; }
     /* 방 목록을 아직 못 받았을 수 있다 — 한 번 더 읽고 열린다 */
     pendingSlug = slug;
     renderAll();
