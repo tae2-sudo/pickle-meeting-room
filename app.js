@@ -3958,7 +3958,7 @@
       if (!shortsState.render) shortsState.render = {};
       shortsState.render.sourceUrl = 'drive:' + id;
       if (data.recommendedStartTime) shortsState.render.startTime = String(data.recommendedStartTime);
-      if (!shortsState.render.bottomCredit && data.video && data.video.name) {
+      if (data.video && data.video.name) {
         shortsState.render.bottomCredit = '출처: ' + String(data.video.name).replace(/\.mp4$/i, '');
       }
       var fresh = ssTitleSet((data && data.package) || {});

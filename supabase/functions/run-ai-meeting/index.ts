@@ -3101,7 +3101,7 @@ function advClock(sec: number | null): string {
 
 /** "00:15" / "1:02:15" / "135" → 초 */
 function advSeconds(text: unknown): number | null {
-  const s = String(text == null ? "" : text).trim();
+  const s = String(text == null ? "" : text).trim().replace(/s$/, "");
   if (!s) return null;
   if (/^\d+$/.test(s)) return Number(s);
   const parts = s.split(":").map((x) => Number(x));
