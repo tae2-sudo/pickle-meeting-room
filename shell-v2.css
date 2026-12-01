@@ -938,7 +938,7 @@ body.yt-dark .y-aibtn.primary { background: linear-gradient(110deg, #7557f5, #9b
   /* (2) 하단 탭 6개 — 전부 한 번에 닿게 */
   .pn-bottomnav {
     position: fixed; inset: auto 0 0; z-index: 8;
-    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
     background: rgba(13, 15, 22, .95);
     border-top: 1px solid var(--line);

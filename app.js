@@ -189,7 +189,8 @@
     promptHandler: null,
     loaded: false,
     aiOpen: false,       // 🏛️ AI 팀 회의실 화면
-    shortsOpen: false    // 🎬 쇼츠 제작실 화면
+    shortsOpen: false,   // 🎬 쇼츠 제작실 화면
+    officeOpen: false    // 🏢 AI 오피스 화면
   };
   var connState = 'connecting';
   var pendingSlug = null;   // ?room=<slug> 딥링크 (예: ?room=upload-calendar)
@@ -620,6 +621,14 @@
       document.title = '# 🏛️ AI 팀 회의실';
       $('#roomMeta').textContent = aiRunLabel();
       $('#memberCount').textContent = String(AI_LEADERS.length);
+      return;
+    }
+    if (ui.officeOpen) {
+      $('#roomTitle').textContent = '🏢 AI 오피스';
+      document.title = '# 🏢 AI 오피스';
+      $('#roomMeta').textContent = (window.PickleOffice && window.PickleOffice.summary)
+        ? window.PickleOffice.summary() : '실장 8명 · 업무 관제';
+      $('#memberCount').textContent = '8';
       return;
     }
     if (ui.shortsOpen) {
@@ -2536,6 +2545,7 @@
   function openAiRoom() {
     aiState.open = true;
     ui.aiOpen = true;
+    ui.officeOpen = false;
     closeDrawer();
     renderAll();
     var sc = $('#aiScroll');
@@ -3546,6 +3556,7 @@
   function openShortsRoom() {
     shortsState.open = true;
     ui.shortsOpen = true;
+    ui.officeOpen = false;
     closeDrawer();
     renderAll();
     var sc = $('#ssScroll');
@@ -5155,19 +5166,23 @@
   function applyRoomMode() {
     var ai = !!ui.aiOpen;
     var ss = !ai && !!ui.shortsOpen;
-    var quota = !ai && !ss && isQuotaRoom();
-    var cal = !ai && !ss && isCalendarRoom();
-    var yt = !ai && !ss && isYoutubeRoom();
-    var channel = quota || cal || yt || ai || ss;
+    var office = !ai && !ss && !!ui.officeOpen;
+    var quota = !ai && !ss && !office && isQuotaRoom();
+    var cal = !ai && !ss && !office && isCalendarRoom();
+    var yt = !ai && !ss && !office && isYoutubeRoom();
+    var channel = quota || cal || yt || ai || ss || office;
     document.body.classList.toggle('quota-mode', quota);
     document.body.classList.toggle('calendar-mode', cal);
     document.body.classList.toggle('yt-mode', yt);
     document.body.classList.toggle('ai-mode', ai || ss);
     document.body.classList.toggle('ss-mode', ss);
+    document.body.classList.toggle('office-mode', office);
     var av = $('#aiMeetingView');
     if (av) av.hidden = !ai;
     var sv = $('#shortsView');
     if (sv) sv.hidden = !ss;
+    var ov = $('#officeView');
+    if (ov) ov.hidden = !office;
     var qv = $('#quotaView');
     if (qv) qv.hidden = !quota;
     var cv = $('#calendarView');
@@ -5228,6 +5243,7 @@
   function goRoom(r) {
     var wasAi = !!ui.aiOpen;
     var wasShorts = !!ui.shortsOpen;
+    if (ui.officeOpen) ui.officeOpen = false;
     if (wasShorts) { ui.shortsOpen = false; shortsState.open = false; }
     if (wasAi) { ui.aiOpen = false; aiState.open = false; }
     if (r.id !== state.activeRoomId) {
@@ -5292,6 +5308,16 @@
         '<small>' + esc(ssBadge) + '</small>';
       ssBtn.addEventListener('click', function () { openShortsRoom(); });
       chEl.appendChild(ssBtn);
+      /* 🏢 AI 오피스 — 오피스 판 + 업무 관제 (DB 방이 필요 없는 화면) */
+      var ofBtn = document.createElement('button');
+      ofBtn.type = 'button';
+      ofBtn.className = 'room-item channel' + (ui.officeOpen ? ' active' : '');
+      var ofBadge = (window.PickleOffice && window.PickleOffice.summary)
+        ? window.PickleOffice.summary() : '8명 · 업무 관제';
+      ofBtn.innerHTML = '<span class="hash">#</span><span class="rname">🏢 AI 오피스</span>' +
+        '<small>' + esc(ofBadge) + '</small>';
+      ofBtn.addEventListener('click', function () { openOffice(); });
+      chEl.appendChild(ofBtn);
       state.rooms.filter(function (r) { return r.slug === QUOTA_SLUG || r.slug === CAL_SLUG || r.slug === YT_SLUG; }).forEach(function (r) {
         var b = document.createElement('button');
         b.type = 'button';
@@ -5472,6 +5498,7 @@
     pnSync();
     if (ui.aiOpen) { renderAiRoom(); return; }
     if (ui.shortsOpen) { renderShortsRoom(); return; }
+    if (ui.officeOpen) { renderOfficeRoom(); return; }
     if (isQuotaRoom()) { renderQuota(); return; }
     if (isCalendarRoom()) {
       if (!calState.started) {
@@ -6432,6 +6459,8 @@
 
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState !== 'visible') return;
+      /* 🏢 AI 오피스: 돌아오면 지금 값으로 한 번 다시 그린다(재조회는 새로고침 버튼으로) */
+      if (ui.officeOpen) { renderOfficeRoom(); return; }
       /* 기본(수동) 모드: 화면으로 돌아와도 자동으로 다시 읽거나 다시 그리지 않는다.
          갱신 시각 문구만 새로 계산해 스크롤이 튀지 않게 한다. */
       if (!state.settings.autoLive) { renderSummary(); renderTop(); return; }
@@ -6474,6 +6503,7 @@
        화면 렌더·API 호출은 한 줄도 바꾸지 않고, 이동 입구만 새로 만든 것.
      ─────────────────────────────────────────────────────────────── */
   var PN_NAV = [
+    { id: 'office', icon: '🏢', label: 'AI 오피스', short: '오피스' },
     { id: 'ai', icon: '🏛️', label: 'AI 팀 회의실', short: 'AI 회의실' },
     { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
     { id: 'yt', icon: '📺', label: '유튜브 대시보드', short: '대시보드' },
@@ -6488,6 +6518,7 @@
 
   /* 지금 보고 있는 화면 → 셸의 활성 탭 */
   function pnActiveId() {
+    if (ui.officeOpen) return 'office';
     if (ui.aiOpen) return 'ai';
     if (ui.shortsOpen) return 'shorts';
     var room = currentRoom();
@@ -6529,12 +6560,17 @@
   }
 
   function pnCloseStudios() {
+    if (ui.officeOpen) ui.officeOpen = false;
     if (ui.aiOpen) { aiState.open = false; ui.aiOpen = false; }
     if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
   }
 
   /* 탭 이동 — 방 자료가 아직 없으면 pendingSlug 로 이어 받는다 */
   function pnGo(id) {
+    if (id === 'office') {
+      openOffice();
+      return;
+    }
     if (id === 'ai') {
       if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
       openAiRoom();
@@ -6567,6 +6603,82 @@
       var t = pnRoomBySlug(slug);
       if (t) { pendingSlug = null; goRoom(t); }
       else { renderAll(); toast('이 채널방을 찾지 못했습니다. 새로고침해 주세요.'); }
+    });
+  }
+
+  /* ──────────────────────────────────────────────────────────────
+     🏢 AI 오피스 — office.js 가 그리는 화면 (v2.6.0)
+     · 판·캐릭터·업무 관제 패널은 office.js(window.PickleOffice) 담당
+     · 여기서는 화면 전환과 실제 데이터(업로드 캘린더·유튜브·쇼츠·AI 회의) 전달만
+     ────────────────────────────────────────────────────────────── */
+  function openOffice() {
+    pnCloseStudios();
+    ui.officeOpen = true;
+    if (ui.dashboardOpen) ui.dashboardOpen = false;
+    closeDrawer();
+    renderAll();
+    /* 처음 열면 실제 데이터가 바로 채워지도록 한 번 읽어 둔다(이미 있으면 그대로) */
+    if (!calState.inFlight && !calState.started) calFetch(false).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
+    if (!ytState.inFlight && !ytState.started) ytFetch(false).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
+  }
+  function closeOffice() {
+    if (!ui.officeOpen) return;
+    ui.officeOpen = false;
+  }
+
+  function officeModel() {
+    var fr = null;
+    try { fr = aiFinalRound(); } catch (e) { fr = null; }
+    return {
+      cal: calState.items,
+      calAt: calState.fetchedAt,
+      calLoading: calState.loading,
+      calError: calState.error,
+      yt: ytState.data,
+      ytAt: ytState.fetchedAt,
+      ytLoading: ytState.loading,
+      ytError: ytState.error,
+      shorts: {
+        result: shortsState.result,
+        render: shortsState.render,
+        topic: shortsState.topic,
+        ideas: shortsState.ideas,
+        running: shortsState.running || shortsState.clipsBusy,
+        at: shortsState.at
+      },
+      ai: { final: !!fr, topic: aiState.topic, running: aiState.running, at: aiState.finishedAt || 0 },
+      version: APP_VERSION
+    };
+  }
+
+  function renderOfficeRoom() {
+    var host = $('#officeView');
+    if (!host || !window.PickleOffice) return;
+    window.PickleOffice.render(host, officeModel());
+    renderTop();   /* 상단 요약(오늘 완료·진행·결재)도 같은 값으로 */
+  }
+
+  function bindOffice() {
+    /* 관제 패널에서 쇼츠 제작실·대시보드·캘린더로 바로 이동 */
+    document.addEventListener('office:go', function (e) {
+      var d = (e && e.detail) || {};
+      var target = d.target;
+      if (!target) return;
+      if (target === 'shorts') {
+        if (d.topic) shortsState.topic = d.topic;
+        pnGo('shorts');
+        if (d.topic) setTimeout(function () { if (shortsState.open) ssFindClips({ topic: d.topic }); }, 400);
+        return;
+      }
+      if (target === 'yt' || target === 'cal' || target === 'ai' || target === 'chat') { pnGo(target); return; }
+    });
+    /* 새로고침 — 실제 API 를 한 번 더 읽고 관제 패널을 갱신 */
+    document.addEventListener('office:refresh', function () {
+      var jobs = [];
+      try { jobs.push(ytFetch(true)); } catch (e) { /* ignore */ }
+      try { jobs.push(calFetch(true)); } catch (e) { /* ignore */ }
+      Promise.all(jobs).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
+      if (!jobs.length) toast('새로고침할 데이터가 아직 없습니다.');
     });
   }
 
@@ -6620,6 +6732,7 @@
     if (viewParam === 'dashboard') ui.dashboardOpen = true;
     if (viewParam === 'ai') { aiState.open = true; ui.aiOpen = true; }
     if (viewParam === 'shorts') { shortsState.open = true; ui.shortsOpen = true; }
+    if (viewParam === 'office') { ui.officeOpen = true; ui.dashboardOpen = false; }
     pendingSlug = roomParam;
 
     /* 첫 화면은 무조건 📺 유튜브-대시보드 — 단, ?room=·?invite=·?view= 로 분명히 지정한 때는 그대로 따른다.
@@ -6636,6 +6749,7 @@
     ssLoad();
     bind();
     bindShell();
+    bindOffice();
     setConn('connecting');
     renderAll();
     setDashboard(ui.dashboardOpen);
@@ -6656,12 +6770,12 @@
     }
 
     connectRealtime();   // 상태에 따라 자동 구독/수동 모드를 정한다
+    /* 📅 업로드-캘린더·📺 유튜브 통계는 회의실 목록과 상관없이 병렬로 먼저 읽는다.
+       (방 목록 읽기가 느려도 AI 오피스 관제·캘린더·대시보드가 먼저 채워지게) */
+    calFetch(false).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
+    ytFetch(false).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
     loadRemote().then(function () {
       if (!ui.dashboardOpen) settleAtBottom();
-      // 📅 업로드-캘린더 일정은 방에 들어가기 전에 미리 받아 둔다(드로어 배지·첫 화면이 바로 채워지게)
-      calFetch(false);
-      // 📺 유튜브-대시보드 통계도 같이 미리 받아 둔다(피클 토큰 0)
-      ytFetch(false);
     });
 
     setInterval(function () {
