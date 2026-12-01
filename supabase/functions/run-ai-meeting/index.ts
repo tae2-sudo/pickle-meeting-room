@@ -2410,7 +2410,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     if (!found.length) continue;
     queries.push(q);
     for (const id of found) if (id && !ids.includes(id)) ids.push(id);
-    if (ids.length >= 16) break;
+    if (ids.length >= 18) break;
   }
   // 쇼츠 보강 — 같은 씨앗에 #shorts 를 붙여 원본 직캠·현장 쇼츠를 따로 모는다(공개 검색 = 할당량 0).
   // 이 보강이 없으면 추천 풀이 롱폼만 차서 '쇼츠도 함께'가 화면에 드러나지 않는다.
@@ -2422,7 +2422,6 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
         for (const id of found) if (id && !ids.includes(id)) ids.push(id);
       }
     } catch (_e) { /* 쇼츠 보강 실패는 무시 — 롱폼 풀만으로 진행 */ }
-    if (ids.length >= 24) break;
   }
   if (!ids.length) {
     return { ok: false, queries, videos: [], error: "유튜브 공개 검색에서 영상을 찾지 못했습니다." };
@@ -2433,7 +2432,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
   let tokenError: string | null = null;
   try {
     const token = await ssYoutubeToken();
-    details = await ssYtVideosByIds(ids.slice(0, 24), token);
+    details = await ssYtVideosByIds(ids.slice(0, 40), token);
   } catch (e) {
     tokenError = scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
   }
