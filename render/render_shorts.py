@@ -2,6 +2,7 @@
 """GitHub Actions 풀자동 쇼츠 렌더러 v2.
 - 일반 채널(kr/jp/rescenews):
   1080x1920, 상단 320 / 미디어 1240 / 하단 360
+  하단 자막은 '중앙 영상 아래 검은 띠'(1560~1920) 안 중앙(중심 y=1730) — 초기 업로드 영상과 동일
   TTS 무음 자동 압축(초압축 템포) + 다중 소스/다중 구간 자동 컷 분할(중복 구간 0건) + 브금대통령 BGM
 - 숏까뜨(sk/shortkkatte):
   노션 지침서 v4 — 상단 320 / 미디어 1200 / 하단 400
@@ -34,10 +35,20 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 W, H = 1080, 1920
 TOP_H = 320
 FPS = 30
+# ── 3단 배치 (2026-12-01 초기 업로드 영상 실측 기준 · 1080x1920) ──
+#   상단 제목 0~320 / 중앙 영상 320~1560(최대 높이 1240) / 하단 검은 띠 1560~1920
+#   자막은 언제나 '중앙 영상 아래 하단 검은 띠' 안 중앙(중심 y=1730)에만 찍는다.
+#   실측: 초기 1편(iVlb1h4KsQA) 영상 끝 1566·자막 글자 1673~1787,
+#         PC방 편(f1naXDKOtfA) 영상 끝 1566·자막 1684~1785 → 두 편 모두 중심 1730 부근.
+MEDIA_Y = 320                       # 중앙 영상 시작 y
+SUB_BAND_TOP = 1560                 # 하단 검은 띠 시작 y (= 중앙 영상이 넘을 수 없는 선)
+SUB_BAND_H = H - SUB_BAND_TOP       # 360
+MEDIA_MAX_H = SUB_BAND_TOP - MEDIA_Y  # 1240 — 세로로 긴 원본도 이 높이로 제한(검은 띠 확보)
 # ── 자막 규격 (노션 02 - 채널 규칙 요약 · shorts-today/pipeline.py 와 동일) ──
-# 별별해외이슈·ショッと見て·리센뉴스: 하단 UI(하단 ~250px)와 겹치지 않는 안전영역
-#   y=1342~1462 · 1줄 68px / 2줄 54px · 최대 2줄 · 폭 920px · 반투명 검정 박스 rgba(0,0,0,0.68) · 골드 #F4CE09
-SUB_SAFE_TOP, SUB_SAFE_BOT = 1342, 1462
+# 별별해외이슈·ショッと見て·리센뉴스: 하단 검은 띠(1560~1920) 안, 중심 y=1730
+#   1줄 68px / 2줄 54px · 최대 2줄 · 폭 920px · 반투명 검정 박스 rgba(0,0,0,0.68) · 골드 #F4CE09
+SUB_CENTER = 1730
+SUB_SAFE_TOP, SUB_SAFE_BOT = SUB_CENTER - 60, SUB_CENTER + 60  # 1670~1790
 SUB_SAFE_PX1, SUB_SAFE_PX2 = 68, 54
 SUB_SAFE_MAX_W = 920
 SUB_BOX_ALPHA = 0.68
@@ -757,7 +768,9 @@ def make_subtitle_png(text: str, font_path: str, out_png: Path, style: str = "sa
     block_h = sum(heights) + gap * (len(lines) - 1)
     box_h = block_h + 30
     box_w = int(max(_text_width(l, f, px) for l in lines)) + 60
+    # 하단 검은 띠 안 중앙 — 띠 밖(중앙 영상 쪽)으로는 절대 올라가지 않게 클램프한다
     y = (SUB_SAFE_TOP + SUB_SAFE_BOT - box_h) // 2
+    y = max(SUB_BAND_TOP + 10, min(y, H - 12 - box_h))
     d.rounded_rectangle([(W - box_w) // 2, y, (W + box_w) // 2, y + box_h],
                         radius=20, fill=(0, 0, 0, int(255 * SUB_BOX_ALPHA)))
     yy = y + 15
@@ -986,9 +999,12 @@ def main() -> None:
     allow_placeholder = str(job.get("allow_placeholder", "false")).lower() == "true"
     start_at = parse_start_time(job.get("start_time") or os.environ.get("START_TIME", ""))
 
-    media_y, media_h = 320, 1240
-    bot_y = media_y + media_h  # 1560
-    # 자막 규격은 make_subtitle_png style='safe'(노션 02 안전영역)가 갖고 있다
+    # 3단 배치: 중앙 영상은 항상 하단 검은 띠(SUB_BAND_TOP=1560) 위에서 끝난다
+    media_y = MEDIA_Y
+    media_h = min(MEDIA_MAX_H, SUB_BAND_TOP - media_y)  # 1240
+    bot_y = media_y + media_h  # 1560 — 검은 띠 시작
+    print(f"[layout] top=0~{TOP_H} video={media_y}~{bot_y}(h={media_h}) sub_band={bot_y}~{H} sub_center={SUB_CENTER}")
+    # 자막 규격은 make_subtitle_png style='safe'(하단 검은 띠 중앙)가 갖고 있다
 
     tts_wav = work / "tts.wav"
     synthesize_tts(script, voice, channel, tts_wav, trim=True)
