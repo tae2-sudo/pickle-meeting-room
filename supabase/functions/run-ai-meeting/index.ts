@@ -2079,6 +2079,53 @@ async function ssYtPublicSearchIds(query: string, lang: string, max: number): Pr
             };
           }
         }
+        /* 쇼츠 선반은 videoRenderer 가 아니라 reelItemRenderer / shortsLockupViewModel 로 온다.
+           이걸 안 읽으면 검색 결과에 쇼츠가 있어도 통째로 놓쳐 추천 풀이 롱폼만 찬다. */
+        const reel = (obj.reelItemRenderer || null) as Dict | null;
+        if (reel && typeof reel === "object") {
+          const vid = String(reel.videoId || "");
+          if (vid && !out.includes(vid)) {
+            out.push(vid);
+            const head = String((reel.headline as Dict)?.simpleText || "");
+            const viewTxt = String((reel.viewCountText as Dict)?.simpleText || "").replace(/[^0-9]/g, "");
+            ssPublicMetaCache[vid] = {
+              id: vid,
+              snippet: {
+                title: head,
+                channelTitle: "",
+                description: "",
+                publishedAt: "",
+                thumbnails: { medium: { url: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` } },
+              },
+              contentDetails: { duration: "PT45S" },
+              statistics: { viewCount: viewTxt || "0" },
+              _publicDurationSec: 45,
+            };
+          }
+        }
+        const lockup = (obj.shortsLockupViewModel || null) as Dict | null;
+        if (lockup && typeof lockup === "object") {
+          const vid = String(lockup.videoId || "");
+          const ov = (lockup.overlayMetadata || {}) as Dict;
+          const head = String((ov.primaryText as Dict)?.content || "");
+          const viewTxt = String((ov.secondaryText as Dict)?.content || "").replace(/[^0-9]/g, "");
+          if (vid && !out.includes(vid)) {
+            out.push(vid);
+            ssPublicMetaCache[vid] = {
+              id: vid,
+              snippet: {
+                title: head,
+                channelTitle: "",
+                description: "",
+                publishedAt: "",
+                thumbnails: { medium: { url: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` } },
+              },
+              contentDetails: { duration: "PT45S" },
+              statistics: { viewCount: viewTxt || "0" },
+              _publicDurationSec: 45,
+            };
+          }
+        }
         for (const k of Object.keys(obj)) walk(obj[k]);
       };
       walk(root);
