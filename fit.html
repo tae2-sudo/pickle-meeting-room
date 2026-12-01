@@ -25,8 +25,8 @@
 </div>
 <script>
   var v = new URLSearchParams(location.search).get('view') || 'intake';
-  document.getElementById('a').src = './?view=' + v + '&fit=1';
-  document.getElementById('b').src = './?view=' + v + '&fit=1';
+  document.getElementById('a').src = './?view=' + v + '&fit=1&t=' + Date.now();
+  document.getElementById('b').src = './?view=' + v + '&fit=1&t=' + Date.now();
   document.querySelectorAll('.cap')[0].textContent = v + ' · 접힘 375 × 812';
   document.querySelectorAll('.cap')[1].textContent = v + ' · 펼침 840 × 812';
 </script>
