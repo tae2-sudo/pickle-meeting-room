@@ -24,7 +24,7 @@
 - **배포·설정 (PR 병합 뒤 한 번)**
   1. `supabase functions deploy run-ai-meeting` — 새 액션 2개가 함수에 들어가야 버튼이 동작합니다.
   2. Secrets 확인 — Supabase: `GH_WORKFLOW_PAT`(이미 사용 중) · `GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN`(이미 사용 중). GitHub Actions: `GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN`(이미 사용 중).
-  3. (선택) GitHub Actions Secret `YT_COOKIES` — 유튜브가 러너 IP 를 막을 때 로그인 쿠키(Netscape `cookies.txt` 내용)를 넣으면 통과율이 올라갑니다. 넣지 않아도 동작합니다.
+  3. **GitHub Actions Secret `YT_COOKIES` — 자동 다운로드에 사실상 필요합니다.** 2026-12-01 실주행(러너)에서 쿠키 없이 yt-dlp 4가지 클라이언트 조합이 모두 `Sign in to confirm you're not a bot` 으로 막히는 것을 확인했습니다(실행 46553109850). 유튜브에 로그인한 브라우저의 쿠키를 Netscape 형식 `cookies.txt` 로 내보내(브라우저 확장 `Get cookies.txt LOCALLY` 등) 그 내용을 Secret 값에 넣으면 이 차단을 통과합니다. 쿠키가 만료되면(보통 수개월) 다시 넣어야 합니다. 넣지 않으면 버튼은 실패하고 화면에 직접 받기(cnvmp3·9convert) 안내가 나옵니다.
   4. 드라이브 리프레시 토큰에 **쓰기 권한**(`drive` 또는 `drive.file`)이 있어야 업로드됩니다. 앱의 `📤 폰에서 영상 바로 올리기`가 이미 쓰고 있으므로 같은 토큰으로 동작해야 합니다(첫 실행에서 확인).
 - 점검: `.github/workflows/fetch-youtube-source.yml` 을 `workflow_dispatch` 로 1회 실행해 러너에서 유튜브 차단이 뚫리는지 확인합니다(`gh workflow run fetch-youtube-source.yml -f youtube_url=<주소>`).
 - 자산 버전 `2.7.0`, 서비스워커 캐시 `v69`.

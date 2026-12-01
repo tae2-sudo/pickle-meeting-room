@@ -3919,7 +3919,8 @@
     var head = '<section class="ss-card ss-ytsrc">' +
       '<div class="ss-card-head"><h3>⬇️ 유튜브 주소 → 드라이브로 바로 저장</h3>' +
         '<small>' + (y.file ? '✅ 저장됨' : '원본 MP4 · 원클릭') + '</small></div>' +
-      '<p class="ss-note">유튜브 주소만 넣으면 GitHub 서버가 <b>원본 MP4(최대 1080p)</b>를 받아 구글 드라이브 <b>쇼츠 업로드함</b>에 넣습니다. 완료되면 아래 자동 영상 만들기의 원본으로 바로 잡힙니다.</p>' +
+      '<p class="ss-note">유튜브 주소만 넣으면 GitHub 서버가 <b>원본 MP4(최대 1080p)</b>를 받아 구글 드라이브 <b>쇼츠 업로드함</b>에 넣습니다. 완료되면 아래 자동 영상 만들기의 원본으로 바로 잡힙니다.' +
+        '<br /><small>처음 한 번은 저장소 Secret <b>YT_COOKIES</b>(유튜브 로그인 쿠키)가 있어야 자동으로 받아집니다. 없으면 직접 받기 링크가 나옵니다.</small></p>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
         '<input id="ssYtUrl" type="url" value="' + esc(y.url || '') + '" placeholder="https://youtu.be/..." ' +
           'aria-label="유튜브 원본 주소" style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
