@@ -4749,6 +4749,8 @@
         /* 이미 그 모드이고 그 모드 목록이 화면에 있으면 아무것도 하지 않는다.
            (모드는 그대로인데 목록이 옛 모드 것이면 다시 뽑는다 — 예전엔 여기서 그냥 return 했다) */
         if (nextMode === shortsState.skMode && shortsState.ideasKey === ssIdeasKey('sk', nextMode) && shortsState.ideas.length) return;
+        /* 그 모드로 이미 뽑는 중이면 또 부르지 않는다(무료 AI 호출 낭비 방지) */
+        if (nextMode === shortsState.skMode && shortsState.ideasReq === ssIdeasKey('sk', nextMode)) return;
         shortsState.skMode = nextMode;
         shortsState.candidates = [];
         shortsState.selectedVideoId = '';
