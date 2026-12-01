@@ -1946,10 +1946,17 @@ function ssClipClean(c: Dict): { score: number; keep: boolean; why: string } {
 function ssLangFit(spec: ShortsChannelSpec, c: Dict): number {
   if (spec.key !== "kr") return 0;
   const title = String(c?.title || "");
+  const ch = String(c?.channelTitle || "");
   const hangul = (title.match(/[\uAC00-\uD7A3]/g) || []).length;
   const latin = (title.match(/[A-Za-z]/g) || []).length;
-  const koreanLikely = hangul > 0 && hangul >= latin;
-  return ssIsShortCard(c) ? (koreanLikely ? -12 : 8) : (koreanLikely ? -4 : 4);
+  const titleKo = hangul > 0 && hangul >= latin;
+  const chKo = (ch.match(/[\uAC00-\uD7A3]/g) || []).length >= 2;
+  if (ssIsShortCard(c)) {
+    // 한국어 제목 + 한국어 채널명 숏츠 = 재업로더가 제목·자막을 박은 경우가 대부분(썸네일 확인) → 제외
+    if (titleKo && chKo) return -1000;
+    return titleKo ? -8 : 8;
+  }
+  return titleKo && chKo ? -4 : 4;
 }
 
 /** 롱폼·쇼츠를 1:1로 번갈아 섞는다(한쪽이 떨어지면 남은 쪽으로 채운다) */
@@ -2328,7 +2335,9 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   const clipScore = (c: Dict): number => {
     const clean = ssClipClean(c);
     if (!clean.keep) return -1000;
-    return clean.score + ssLangFit(spec, c) + (ssIsShortCard(c) ? shortBias : -shortBias);
+    const fit = ssLangFit(spec, c);
+    if (fit <= -1000) return -1000;
+    return clean.score + fit + (ssIsShortCard(c) ? shortBias : -shortBias);
   };
 
   let allCards: Dict[] = wanted
@@ -2518,7 +2527,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     })
     .filter((x): x is Dict => !!x && !!x.videoId);
   // 워터마크·스톡·방송사 로고·2차 자막·모음/합본/30분 초과는 빼고, 깨끗한 원본 쇼츠는 살린다
-  const cards: Dict[] = allCards.filter((c) => ssClipClean(c).keep);
+  const cards: Dict[] = allCards.filter((c) => ssClipClean(c).keep && ssLangFit(spec, c) > -1000);
   const allIds = new Set(cards.map((c) => c.videoId));
   const fallback = allCards
     .filter((c) => !allIds.has(c.videoId))
@@ -2533,7 +2542,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     return s;
   };
   const ranked = (cards.length >= 6 ? cards : cards.concat(fallback))
-    .filter((c) => ssClipClean(c).keep)
+    .filter((c) => ssClipClean(c).keep && ssLangFit(spec, c) > -1000)
     .sort((a, b) => score(b) - score(a));
   // 롱폼과 원본 쇼츠를 번갈아 깔아, 추천 5개가 롱폼에만 쏠리지 않게 한다
   const pool = ssMixForms(
