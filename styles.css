@@ -2480,6 +2480,19 @@ body.ss-mode .ssroom { display: flex; }
   font-size: 9.5px; font-weight: 800; border-radius: 5px; padding: 1px 4px;
 }
 .ss-clip-badge { position: absolute; left: 4px; top: 4px; background: rgba(240, 163, 10, .92); color: #221a06; font-size: 9px; font-weight: 900; border-radius: 5px; padding: 1px 4px; }
+/* 🌐 플랫폼 배지 — 카드마다 어느 플랫폼 영상인지 바로 보이게 */
+.ss-pf-badge { display: inline-flex; align-items: center; gap: 2px; position: absolute; right: 4px; top: 4px; background: rgba(12, 16, 24, .82); color: #fff; font-size: 9px; font-weight: 900; letter-spacing: .2px; border-radius: 5px; padding: 1px 5px; border: 1px solid rgba(255, 255, 255, .22); }
+.ss-idea-body .ss-pf-badge { position: static; margin-bottom: 3px; }
+.ss-pf-badge.pf-youtube { background: rgba(220, 30, 30, .9); }
+.ss-pf-badge.pf-instagram { background: linear-gradient(96deg, #f9ce34, #ee2a7b 55%, #6228d7); }
+.ss-pf-badge.pf-tiktok { background: #111; color: #25f4ee; border-color: #fe2c55; }
+.ss-pf-badge.pf-x { background: #000; color: #fff; }
+.ss-pf-badge.pf-facebook { background: #1877f2; }
+.ss-pf-badge.pf-reddit { background: #ff4500; }
+.ss-pf-badge.pf-naver { background: #03c75a; color: #fff; }
+.ss-clip-noimg { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 16 / 9; font-size: 26px; background: #12161f; }
+.ss-clip-acts { display: flex; flex-wrap: wrap; gap: 5px; }
+
 .ss-clip-pick { position: absolute; left: 4px; bottom: 4px; background: rgba(16, 122, 87, .94); color: #eafff5; font-size: 9px; font-weight: 900; border-radius: 5px; padding: 1px 4px; }
 .ss-clip-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .ss-clip-body b { font-size: 12.8px; font-weight: 800; color: #f1f4fa; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

@@ -8,7 +8,22 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
-## 이번 버전(v2.6.4)에서 달라진 점 — 🧠 올린 영상 직접 분석(화면+소리) 대본 · 도파민 자동 재작성
+## 이번 버전(v2.6.5)에서 달라진 점 — 🌐 전 플랫폼(인스타·X·틱톡·페북·레딧·네이버) 영상 검색
+
+- **유튜브만 찾지 않습니다.** `topic_ideas`(추천 주제 5개)와 `clip_search`(클립 후보)가 **유튜브 + 인스타그램 릴스 + X + 틱톡 + 페이스북 + 레딧 + 네이버(tv.naver.com)** 원본 영상을 함께 찾아 섞어서 냅니다.
+  - 검색 경로: 유튜브는 지금처럼 공개 검색(할당량 0) · 나머지 플랫폼은 Serper(구글 결과 JSON) `videos` + `resolve`. Edge Secrets `SERPER_API_KEY` 하나로 동작하고, 키가 없으면 유튜브만으로 조용히 폴백합니다.
+  - 응답 카드마다 `platform`·`platformLabel`·`platformFlag`·`downloader{name,url,name2,url2}` 가 붙습니다.
+  - 추천 5개는 후보에 유튜브 아닌 플랫폼이 3개 이상이면 **최소 2개를 그쪽에서** 고르도록 강제(부족하면 다른 모델로 한 번 더).
+- **워터마크 절대 금지 강화** — 방송사·언론사(SBS/MBC/KBS/JTBC/YTN/BBC/CNN/Reuters…), 스톡(Getty/Shutterstock/AdobeStock/Alamy…), 캡컷·재편집, `credit:`·`via @`·`repost`·`ctto`·`not mine`·`출처:` 같은 2차 재업로드 표시가 하나라도 걸리면 **후보에서 아예 제외**합니다(원게시자 원본 우선).
+- **카드에서 바로 받기** — 플랫폼 배지(YouTube·Instagram·X·TikTok·Facebook·Reddit·Naver) + 플랫폼별 무료 다운로더 버튼: 유튜브 `cnvmp3`/`9convert`, 틱톡 `snaptik`, 인스타 `snapinsta`, 페북 `snapsave`, 레딧 `redditsave`, X·네이버 `cobalt.tools`. 받은 MP4는 `📤 폰에서 영상 올리기` → `🧠 영상 직접 분석`으로 이어집니다.
+- 계약 추가
+  ```json
+  clip_search → { ok, source, candidates[{ platform, platformLabel, url, downloader{...}, ... }], platformClips[], platformCounts{} }
+  topic_ideas → { ok, ideas[{ platform, platformLabel, videoUrl, downloader{...}, ... }], sources.platforms{ counts, pool[], serper } }
+  ```
+- 자산 버전 `2.6.5`, 서비스워커 캐시 `v75`.
+
+## 지난 버전(v2.6.4)에서 달라진 점 — 🧠 올린 영상 직접 분석(화면+소리) 대본 · 도파민 자동 재작성
 
 - **🧠 올린 영상 보고 대본 짜기** — 구글 드라이브 `쇼츠 업로드함`에 올린 영상(또는 `📤 폰에서 영상 바로 올리기`로 올린 영상)을 서버가 그대로 Gemini 에 넘겨 **화면(장면·행동·표정·자막)과 소리(내레이션·대사)를 직접 보고** 대본 세트를 만듭니다.
   - 상단 `🎥 올린 영상으로 바로 대본 짜기`, 자동 영상 만들기 줄의 `🧠 이 영상 보고 대본 짜기` 두 곳에서 실행합니다.

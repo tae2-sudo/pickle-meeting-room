@@ -187,11 +187,17 @@ def main():
         check('topic_ideas 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
         ideas = (data or {}).get('ideas') or []
         check('추천 주제 4~5개', 4 <= len(ideas) <= 5, len(ideas))
-        linked = [x for x in ideas if x.get('videoId')]
-        check('실제 영상(videoId) 연결 4개 이상', len(linked) >= 4, len(linked))
+        linked = [x for x in ideas if (x.get('videoUrl') or x.get('videoId'))]
+        check('실제 영상 연결 4개 이상', len(linked) >= 4, len(linked))
         for x in linked:
-            check('연결 영상 URL 정상: ' + str(x.get('videoId')),
-                  str(x.get('videoUrl', '')).find(str(x.get('videoId'))) > 0, x.get('videoUrl'))
+            if x.get('videoId'):
+                check('연결 영상 URL 정상: ' + str(x.get('videoId')),
+                      str(x.get('videoUrl', '')).find(str(x.get('videoId'))) > 0, x.get('videoUrl'))
+            else:
+                check('플랫폼 영상 URL 정상: ' + str(x.get('platform')),
+                      str(x.get('videoUrl', '')).startswith('http'), x.get('videoUrl'))
+        pfk = set(x.get('platform') for x in linked)
+        check('플랫폼이 섞임(2종 이상)', len(pfk) >= 2, sorted(pfk))
         for it in ideas:
             print('  주제: ' + str(it.get('title'))[:60] + ' / ' + str(it.get('keywords'))[:40])
             if it.get('videoId'):
@@ -207,8 +213,8 @@ def main():
         check('topic_ideas 응답', status == 200 and isinstance(data, dict) and data.get('ok'), status)
         ideas = (data or {}).get('ideas') or []
         check('추천 주제 4~5개', 4 <= len(ideas) <= 5, len(ideas))
-        linked = [x for x in ideas if x.get('videoId')]
-        check('실제 영상(videoId) 연결 4개 이상', len(linked) >= 4, len(linked))
+        linked = [x for x in ideas if (x.get('videoUrl') or x.get('videoId'))]
+        check('실제 영상 연결 4개 이상', len(linked) >= 4, len(linked))
         for it in ideas:
             print('  주제: ' + str(it.get('title'))[:60])
             if it.get('videoId'):

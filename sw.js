@@ -44,18 +44,19 @@
    v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0)
    v71: 🧹 쇼츠 제작실 — 불필요한 드라이브 열기·안내 카드/버튼 제거 · 회의실로 보내기 멘션 @모두 → @전체 (v2.6.1)
    v72: 🎬 쇼츠 제작실 — 완성 영상 미리보기 플레이어 · 📅 예약 / ⚡ 지금 바로 공개 선택 + 빠른 시각 버튼 · 추천에 원본 쇼츠 포함(워터마크·방송사·2차 편집 차단 강화) (v2.6.2)
-   v74: 🧠 올린 영상(드라이브/폰 업로드)을 Gemini가 직접 보고(화면+소리) 대본·추천 시작 시간 · 도파민 자동 재작성(최대 3회) · 업로드→자동 분석 연결 (v2.6.4) */
-const CACHE = 'pickle-meeting-room-v74';
+   v74: 🧠 올린 영상(드라이브/폰 업로드)을 Gemini가 직접 보고(화면+소리) 대본·추천 시작 시간 · 도파민 자동 재작성(최대 3회) · 업로드→자동 분석 연결 (v2.6.4)
+   v75: 🌐 전 플랫폼 영상 검색 — 유튜브+인스타·X·틱톡·페북·레딧·네이버 원본을 함께 찾아 추천(플랫폼 배지·플랫폼별 무료 다운로더 버튼) · 워터마크/방송사/스톡/2차 재업로드 차단 강화 (v2.6.5) */
+const CACHE = 'pickle-meeting-room-v75';
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=2.3.1',
   './shell-v2.css?v=2.6.0',
   './office.css?v=2.6.0',
-  './config.js?v=2.6.4',
+  './config.js?v=2.6.5',
   './vendor/supabase.js',
   './office.js?v=2.6.0',
-  './app.js?v=2.6.4',
+  './app.js?v=2.6.5',
   './manifest.webmanifest?v=2.6.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',

@@ -2575,6 +2575,33 @@
   var SS_DRIVE = 'https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08';
   var SS_CONVERTER = 'https://cnvmp3.com/v55';
   var SS_CONVERTER2 = 'https://9convert.org/youtube-to-mp4/';
+  /* 🌐 플랫폼별 무료 다운로드 도우미 — 카드에서 바로 열어 MP4를 받고 📤 폰에서 올리기로 넘긴다 */
+  var SS_PF_DL = {
+    youtube: { label: 'YouTube', flag: '▶️', a: 'cnvmp3', aUrl: SS_CONVERTER, b: '9convert', bUrl: SS_CONVERTER2 },
+    instagram: { label: 'Instagram', flag: '📸', a: 'snapinsta', aUrl: 'https://snapinsta.app/', b: 'cobalt', bUrl: 'https://cobalt.tools/' },
+    tiktok: { label: 'TikTok', flag: '🎵', a: 'snaptik', aUrl: 'https://snaptik.app/', b: 'cobalt', bUrl: 'https://cobalt.tools/' },
+    x: { label: 'X', flag: '𝕏', a: 'cobalt', aUrl: 'https://cobalt.tools/', b: 'ssstwitter', bUrl: 'https://ssstwitter.com/' },
+    facebook: { label: 'Facebook', flag: '📘', a: 'snapsave', aUrl: 'https://snapsave.app/', b: 'cobalt', bUrl: 'https://cobalt.tools/' },
+    reddit: { label: 'Reddit', flag: '🟠', a: 'redditsave', aUrl: 'https://redditsave.com/', b: 'cobalt', bUrl: 'https://cobalt.tools/' },
+    naver: { label: 'Naver', flag: '🟢', a: 'cobalt', aUrl: 'https://cobalt.tools/', b: 'savefrom', bUrl: 'https://ko.savefrom.net/' }
+  };
+  function ssPfKey(c) { return String((c && (c.platform || c.platformKey)) || 'youtube'); }
+  function ssPfMeta(c) { return SS_PF_DL[ssPfKey(c)] || SS_PF_DL.youtube; }
+  function ssPfIsYt(c) { return ssPfKey(c) === 'youtube'; }
+  function ssPfBadge(c) {
+    var m = ssPfMeta(c);
+    return '<span class="ss-pf-badge pf-' + esc(ssPfKey(c)) + '">' + esc(m.flag + ' ' + m.label) + '</span>';
+  }
+  function ssPfDlHtml(c) {
+    var m = ssPfMeta(c);
+    var d = (c && c.downloader) || {};
+    var aName = d.name || m.a;
+    var aUrl = d.url || m.aUrl;
+    var bName = d.name2 || m.b;
+    var bUrl = d.url2 || m.bUrl;
+    return '<a class="ss-mini" href="' + esc(aUrl) + '" target="_blank" rel="noopener">⬇ ' + esc(aName) + '</a>' +
+      '<a class="ss-mini" href="' + esc(bUrl) + '" target="_blank" rel="noopener">⬇ ' + esc(bName) + '</a>';
+  }
   /* 🧠 영상 직접 분석은 업로드·구간 시청·도파민 재작성까지 있어 길게 기다린다 */
   var SS_ANALYZE_TIMEOUT_MS = 200_000;
   var SS_TIMEOUT_MS = 120_000;  var SS_CLIP_TIMEOUT_MS = 75_000;
@@ -2931,29 +2958,54 @@
     if (days < 365) return Math.floor(days / 30) + '개월 전';
     return Math.floor(days / 365) + '년 전';
   }
+  /* 다른 플랫폼(인스타·틱톡·X·페북·레딧·네이버) 영상 — 다운로더를 열고 📤 올리기로 안내 */
+  function ssOpenDownload(c) {
+    var d = (c && c.downloader) || {};
+    var m = ssPfMeta(c);
+    var url = d.url || m.aUrl;
+    try { window.open(url, '_blank', 'noopener'); } catch (e) { /* 팝업 막히면 아래에서 다시 안내 */ }
+    toast('⬇ ' + ((d.name || m.a) + '에서 MP4로 받은 뒤 ') + '📤 폰에서 영상 올리기 를 눌러 주세요.');
+    var up = document.querySelector('[data-ss="upload"], [data-ss="analyze"], #ssScroll');
+    if (up && up.scrollIntoView) { try { up.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e2) { /* 무시 */ } }
+  }
+
+  function ssPickCard(key) {
+    var c = ssClipById(key);
+    if (!c) { toast('그 영상 정보를 찾지 못했습니다. 다시 찾기를 눌러 주세요.'); return; }
+    shortsState.selectedVideoId = String(c.videoId || c.url || key);
+    shortsState.result = null;
+    ssSave();
+    renderShortsRoom();
+    if (!ssPfIsYt(c)) { ssOpenDownload(c); return; }
+    ssMakeScript(c.videoId);
+  }
   function ssClipById(id) {
     if (!id) return null;
-    return (shortsState.candidates || []).filter(function (c) { return c && c.videoId === id; })[0] || null;
+    return (shortsState.candidates || []).filter(function (c) { return c && (c.videoId === id || c.url === id || c.watchUrl === id); })[0] || null;
   }
 
   /* 추천 주제 카드 → 실제 영상 카드(클립 후보 목록과 같은 모양으로 맞춘다) */
   function ssIdeaClipCard(it) {
     var id = String((it && it.videoId) || '');
-    var url = (it && it.videoUrl) || ('https://www.youtube.com/watch?v=' + id);
+    var url = (it && (it.videoUrl || it.url)) || ('https://www.youtube.com/watch?v=' + id);
     return {
       videoId: id,
+      platform: (it && it.platform) || 'youtube',
+      platformLabel: (it && it.platformLabel) || 'YouTube',
+      platformFlag: (it && it.platformFlag) || '▶️',
       url: url,
       watchUrl: url,
       title: (it && (it.videoTitle || it.title)) || '',
       titleKo: (it && it.videoTitleKo) || '',
       summaryKo: (it && (it.videoSummary || it.angle)) || '',
       channelTitle: (it && it.channelTitle) || '',
-      thumbnail: (it && it.thumbnail) || ('https://i.ytimg.com/vi/' + id + '/mqdefault.jpg'),
-      thumbnailHq: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg',
+      thumbnail: (it && it.thumbnail) || (id ? 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg' : ''),
+      thumbnailHq: (it && it.thumbnail) || (id ? 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' : ''),
       viewCount: Number((it && it.viewCount) || 0),
       durationSec: (it && it.durationSec) || null,
       durationText: (it && it.durationText) || '',
       publishedAt: (it && it.publishedAt) || '',
+      downloader: (it && it.downloader) || null,
       source: 'idea'
     };
   }
@@ -2966,21 +3018,22 @@
       (ideas.length && shortsState.ideasProvider ? ' · ' + esc(shortsState.ideasProvider) : '') + '</small></h3>' +
       '<button type="button" class="ss-mini strong" data-ss="ideas"' + (shortsState.ideasBusy ? ' disabled' : '') + '>' +
       (shortsState.ideasBusy ? '뽑는 중…' : '🔄 다른 주제 뽑기') + '</button></div>');
-    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>실제 유튜브 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 누르면 <b>그 영상 그대로 대본까지</b> 바로 이어집니다. 원본을 받아 📤로 올리면 <b>🧠 영상 직접 분석</b>까지 자동으로 이어집니다.</p>');
+    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>유튜브·인스타·X·틱톡·페북·레딧·네이버에서 실제 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 유튜브 카드는 누르면 <b>그 영상 그대로 대본까지</b> 이어지고, 다른 플랫폼 카드는 <b>무료 다운로더로 받아 📤 올리면 🧠 영상 직접 분석</b>으로 이어집니다.</p>');
     if (shortsState.ideasError) {
       out.push('<p class="ss-note warn">' + esc(shortsState.ideasError) + '</p>');
     }
     if (shortsState.ideasBusy && !ideas.length) {
-      out.push('<p class="ss-note">실제 유튜브 영상을 찾고 그 영상 기준으로 주제를 뽑는 중… 보통 8~20초</p>');
+      out.push('<p class="ss-note">유튜브+전 플랫폼에서 실제 영상을 찾고 그 영상 기준으로 주제를 뽑는 중… 보통 10~25초</p>');
     } else if (!ideas.length && !shortsState.ideasError) {
       out.push('<p class="ss-note">추천 주제를 아직 못 뽑았습니다 — <b>🔄 다른 주제 뽑기</b>를 눌러 주세요.</p>');
     }
     if (ideas.length) {
       out.push('<div class="ss-idea-list">' + ideas.map(function (it, i) {
-        var linked = !!it.videoId;
+        var linked = !!(it.videoId || it.videoUrl);
         return '<button type="button" class="ss-idea' + (linked ? ' linked' : '') + '" data-ss="idea:' + i + '"' + (ssBusy() ? ' disabled' : '') + '>' +
           (linked && it.thumbnail ? '<img class="ss-idea-thumb" src="' + esc(it.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') +
           '<span class="ss-idea-body">' +
+          (linked ? ssPfBadge(it) : '') +
           '<b>' + esc(it.title || '') + '</b>' +
           (it.angle ? '<span>' + esc(it.angle) + '</span>' : '') +
           (linked
@@ -3036,20 +3089,26 @@
         '<button type="button" class="ss-mini" data-ss="findclips"' + (ssBusy() && !shortsState.clipsBusy ? ' disabled' : '') + '>🔍 다시 찾기</button>') +
       '</div>');
     if (shortsState.clipsBusy) {
-      out.push('<p class="ss-note">유튜브에서 실제 클립을 찾고 있어요… 보통 3~8초</p>');
+      out.push('<p class="ss-note">유튜브 + 인스타·X·틱톡·페북·레딧·네이버에서 실제 클립을 찾고 있어요… 보통 5~12초</p>');
     }
     if (shortsState.clipsError) {
       out.push('<p class="ss-note warn">' + esc(shortsState.clipsError) + '</p>');
     }
     if (list.length) {
-      out.push('<p class="ss-note">마음에 드는 영상을 고르면 <b>그 영상의 제목·설명·자막을 읽고</b> 대본을 썰어요. 하나로 대본을 썰어도 아래 후보는 그대로 남습니다.</p>');
+      out.push('<p class="ss-note">유튜브 카드는 고르면 <b>그 영상의 제목·설명·자막을 읽고</b> 대본을 썰어요. 인스타·틱톡 같은 다른 플랫폼 카드는 <b>무료 다운로더로 MP4를 받아 📤 폰에서 올리면</b> AI가 그 영상을 직접 보고 대본을 씀니다.</p>');
       out.push('<div class="ss-clip-grid">' + list.map(function (c) {
-        var on = !!shortsState.selectedVideoId && shortsState.selectedVideoId === c.videoId;
+        var key = String(c.videoId || c.url || c.watchUrl || '');
+        var on = !!key && (shortsState.selectedVideoId === key || (!!c.videoId && shortsState.selectedVideoId === c.videoId));
         var title = c.titleKo || c.title || '';
         var sub = c.summaryKo || c.description || '';
-        return '<article class="ss-clip-card' + (on ? ' selected' : '') + '" data-ss="pick:' + esc(c.videoId) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">' +
-          '<div class="ss-clip-thumb"><img src="' + esc(c.thumbnail || '') + '" alt="" loading="lazy" referrerpolicy="no-referrer">' +
+        var isYt = ssPfIsYt(c);
+        return '<article class="ss-clip-card' + (on ? ' selected' : '') + '" data-ss="pick:' + esc(key) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          '<div class="ss-clip-thumb">' +
+          (c.thumbnail
+            ? '<img src="' + esc(c.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">'
+            : '<span class="ss-clip-noimg" aria-hidden="true">' + esc(ssPfMeta(c).flag) + '</span>') +
           (c.durationText ? '<span class="ss-clip-dur">' + esc(c.durationText) + '</span>' : '') +
+          ssPfBadge(c) +
           (c.source === 'direct' ? '<span class="ss-clip-badge">📌 직접 입력</span>' : '') +
           (c.source === 'idea' ? '<span class="ss-clip-badge">🎞 추천 영상</span>' : '') +
           (on ? '<span class="ss-clip-pick">✅ 선택됨</span>' : '') + '</div>' +
@@ -3060,14 +3119,23 @@
           '<small class="ss-clip-meta">' + esc(c.channelTitle || '') +
           (c.viewCount ? ' · 조회 ' + ssFmtNum(c.viewCount) : '') +
           (c.durationText ? ' · ' + esc(c.durationText) : '') +
-          (c.publishedAt ? ' · ' + esc(ssAgo(c.publishedAt)) : '') + '</small>' +
-          '<div class="ss-clip-acts">' +
-          '<a class="ss-mini" href="' + esc(c.watchUrl || c.url || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본</a>' +
-          '<button type="button" class="ss-mini strong" data-ss="pick:' + esc(c.videoId) + '"' + (shortsState.running ? ' disabled' : '') + '>' +
-          (on ? '🔁 이 영상으로 다시 짜기' : '✅ 이 영상으로 대본 짜기') + '</button>' +
-          '</div></div></article>';
+          (c.publishedAt ? ' · ' + esc(ssAgo(c.publishedAt)) : '') + '</small><br>' +
+          (isYt
+            ? '<div class="ss-clip-acts">' +
+              '<a class="ss-mini" href="' + esc(c.watchUrl || c.url || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본</a>' +
+              ssPfDlHtml(c) +
+              '<button type="button" class="ss-mini strong" data-ss="pick:' + esc(key) + '"' + (shortsState.running ? ' disabled' : '') + '>' +
+              (on ? '🔁 이 영상으로 다시 짜기' : '✅ 이 영상으로 대본 짜기') + '</button>' +
+              '</div>'
+            : '<div class="ss-clip-acts">' +
+              '<a class="ss-mini" href="' + esc(c.watchUrl || c.url || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본</a>' +
+              ssPfDlHtml(c) +
+              '<button type="button" class="ss-mini strong" data-ss="pick:' + esc(key) + '"' + (ssBusy() ? ' disabled' : '') + '>' +
+              '⬇ 받고 📤 올려서 대본' + '</button>' +
+              '</div>') +
+          '</div></article>';
       }).join('') + '</div>');
-      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 필요하면 cnvmp3 (안 되면 9convert)로 MP4 저장 → 📤 폰에서 영상 올리기. 올리면 AI가 <b>그 영상을 직접 보고(화면+소리)</b> 대본까지 이어서 씀니다.</p>');
+      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 카드의 <b>⬇ 다운로더</b>(유튜브 cnvmp3·9convert / 틱톡 snaptik / 인스타 snapinsta / 페북 snapsave / 레딧 redditsave / X·네이버 cobalt)로 MP4 저장 → <b>📤 폰에서 영상 올리기</b>. 올리면 AI가 <b>그 영상을 직접 보고(화면+소리)</b> 대본까지 이어서 씀니다.</p>');
     }
     out.push('</section>');
     return out.join('');
@@ -4613,7 +4681,7 @@
         if (!it) return;
         shortsState.topic = String(it.title || '');
         if (it.videoId) {
-          /* 추천 단계에서 확보한 실제 영상이 있으니 클립 검색을 건너뛰고 그 영상으로 대본까지 바로 */
+          /* 추천 단계에서 확보한 실제 유튜브 영상 — 클립 검색을 건너뛰고 그 영상으로 대본까지 바로 */
           shortsState.candidates = [ssIdeaClipCard(it)];
           shortsState.clipsTopic = shortsState.topic;
           shortsState.clipsAt = Date.now();
@@ -4626,6 +4694,21 @@
           ssMakeScript(it.videoId);
           return;
         }
+        if (it.videoUrl) {
+          /* 인스타·틱톡·X·페북·레딧·네이버 — 그 영상 카드를 보여 주고 다운로더를 열어 준다 */
+          var card = ssIdeaClipCard(it);
+          shortsState.candidates = [card];
+          shortsState.clipsTopic = shortsState.topic;
+          shortsState.clipsAt = Date.now();
+          shortsState.clipsError = null;
+          shortsState.selectedVideoId = '';
+          shortsState.result = null;
+          shortsState.error = null;
+          ssSave();
+          renderShortsRoom();
+          ssOpenDownload(card);
+          return;
+        }
         ssSaveSoon();
         renderShortsRoom();
         ssFindClips({ topic: shortsState.topic });
@@ -4633,7 +4716,7 @@
       }
       if (act.indexOf('pick:') === 0) {
         if (ssBusy()) return;
-        ssMakeScript(act.slice(5));
+        ssPickCard(act.slice(5));
         return;
       }
       if (act.indexOf('ch:') === 0) {

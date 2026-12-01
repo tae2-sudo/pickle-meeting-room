@@ -1876,8 +1876,12 @@ function ssClipCard(v: Dict, extra: Dict = {}): Dict {
   const isShort = secs != null && secs <= 62;
   return {
     videoId: id,
+    platform: "youtube",
+    platformLabel: "YouTube",
+    platformFlag: "▶️",
     url: isShort ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`,
     watchUrl: `https://www.youtube.com/watch?v=${id}`,
+    downloader: { name: "cnvmp3", url: "https://cnvmp3.com/v55", name2: "9convert", url2: "https://9convert.org/youtube-to-mp4/" },
     title: ssText(sn.title, 160),
     channelTitle: ssText(sn.channelTitle, 70),
     thumbnail: String(sn?.thumbnails?.mqdefault?.url || `https://i.ytimg.com/vi/${id}/mqdefault.jpg`),
@@ -1972,6 +1976,305 @@ function ssMixForms(longs: Dict[], shorts: Dict[], max: number): Dict[] {
     if (out.length < max && j < shorts.length) out.push(shorts[j++]);
   }
   return out;
+}
+
+/* ── 🌐 전 플랫폼 영상 검색 (유튜브 + 인스타·X·틱톡·페북·레딧·네이버) ──────────
+   사용자 지시(2026-12-01): "왜 유튜브만 영상 찾아. 틱톡·페북·네이버·인스타·X 다 찾기로 했는데" · "워터마크는 절대 안 돼".
+   유튜브는 공개 검색(0포인트)으로 그대로 두고, 나머지 플랫폼은 Serper(구글 결과 JSON)의 **videos** 결과를 쓴다.
+   · 구글 결과 링크가 google.com/goto?url=… 로 감싸 오면 /resolve 로 실제 URL 로 풀어 준다(무료).
+   · 플랫폼별 영상 URL 형태(릴스·/video/·/status/·/comments/·tv.naver.com)와 맞지 않는 결과(프로필·목록·해시태그)는 버린다.
+   · 워터마크·방송사·스톡·2차 재업로드 표시가 있으면 아예 뺀다(원게시자 원본 우선).
+   · Serper 키가 없으면 조용히 유튜브만으로 동작한다(배포 중 장애 방지). */
+const SERPER_API_KEY = (Deno.env.get("SERPER_API_KEY") || "").trim();
+const PF_TTL_MS = 5 * 60_000;
+
+const PF_META: Dict = {
+  youtube: { label: "YouTube", flag: "▶️", host: "youtube.com", dl1: "cnvmp3", dl1Url: "https://cnvmp3.com/v55", dl2: "9convert", dl2Url: "https://9convert.org/youtube-to-mp4/" },
+  instagram: { label: "Instagram", flag: "📸", host: "instagram.com", dl1: "snapinsta", dl1Url: "https://snapinsta.app/", dl2: "cobalt", dl2Url: "https://cobalt.tools/" },
+  tiktok: { label: "TikTok", flag: "🎵", host: "tiktok.com", dl1: "snaptik", dl1Url: "https://snaptik.app/", dl2: "cobalt", dl2Url: "https://cobalt.tools/" },
+  x: { label: "X", flag: "𝕏", host: "x.com", dl1: "cobalt", dl1Url: "https://cobalt.tools/", dl2: "ssstwitter", dl2Url: "https://ssstwitter.com/" },
+  facebook: { label: "Facebook", flag: "📘", host: "facebook.com", dl1: "snapsave", dl1Url: "https://snapsave.app/", dl2: "cobalt", dl2Url: "https://cobalt.tools/" },
+  reddit: { label: "Reddit", flag: "🟠", host: "reddit.com", dl1: "redditsave", dl1Url: "https://redditsave.com/", dl2: "cobalt", dl2Url: "https://cobalt.tools/" },
+  naver: { label: "Naver", flag: "🟢", host: "tv.naver.com", dl1: "cobalt", dl1Url: "https://cobalt.tools/", dl2: "savefrom", dl2Url: "https://ko.savefrom.net/" },
+};
+
+/** 검색할 때 쓰는 사이트 필터 — 네이버는 tv.naver.com 클립만 본다 */
+const PF_SEARCH_HOSTS: [string, string][] = [
+  ["tiktok", "tiktok.com"],
+  ["instagram", "instagram.com"],
+  ["reddit", "reddit.com"],
+  ["x", "x.com"],
+  ["facebook", "facebook.com"],
+  ["naver", "tv.naver.com"],
+];
+
+/** 워터마크·재업로드·방송사·스톡 표시 — 하나라도 걸리면 그 영상은 쓰지 않는다 */
+const PF_BAD_RE = /워터마크|watermark|re-?upload|repost|ctto|credit\s*(?:to|:)|via\s*@|not\s*mine|dm\s*(?:us\s*)?for\s*(?:credit|removal)|no\s*copyright|무단\s*(?:전재|배포|사용)|퍼가|재업|재편집|캡컷|capcut|shutterstock|getty\s*images?|istock|adobe\s*stock|alamy|dreamstime|123rf|depositphotos|pond5|envato|stock\s*(?:footage|video)|viralhog|storyful|caters|newsflare|jukin|출처\s*[:：]|source\s*[:：]/i;
+const PF_BROADCAST_AUTHOR_RE = /^(?:sbs|mbc|kbs|jtbc|ytn|mbn|ocn|tvn|jtbc\w*|채널a|channela|연합뉴스|연합tv|뉴시스|뉴스1|bbc|cnn|reuters|apnews|afp|nhk|fnn|jnn)/i;
+const PF_OTHER_PLATFORM_RE = /tiktok|틱톡|instagram|인스타|reels?|facebook|페북|reddit|레딧|shorts/gi;
+
+function pfPlatformOf(url: string): string | null {
+  const u = String(url || "").trim();
+  if (!u) return null;
+  let host = "";
+  let path = "";
+  try {
+    const p = new URL(u);
+    host = p.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+    path = p.pathname + p.search;
+  } catch (_e) {
+    return null;
+  }
+  if (host === "youtu.be") return /^\/[A-Za-z0-9_-]{6,}/.test(path) ? "youtube" : null;
+  if (host.endsWith("youtube.com")) {
+    if (/^\/(watch|shorts|live)\b/.test(path) || /^\/embed\//.test(path)) return "youtube";
+    return null;
+  }
+  if (host.endsWith("instagram.com")) return /^\/(reel|reels|p|tv)\//.test(path) ? "instagram" : null;
+  if (host.endsWith("tiktok.com")) return /\/video\/\d{8,}/.test(path) || /^\/t\/[A-Za-z0-9]+/.test(path) ? "tiktok" : null;
+  if (host.endsWith("facebook.com") || host === "fb.watch" || host.endsWith("fb.com")) {
+    return /\/reel\//.test(path) || /\/videos?\//.test(path) || /^\/watch\b/.test(path) || host === "fb.watch" ? "facebook" : null;
+  }
+  if (host.endsWith("x.com") || host.endsWith("twitter.com")) return /\/status(?:es)?\/\d{5,}/.test(path) ? "x" : null;
+  if (host.endsWith("reddit.com") || host.endsWith("redd.it")) {
+    return /\/comments\/[a-z0-9]{4,}/i.test(path) || host.endsWith("v.redd.it") || host.endsWith("redd.it") ? "reddit" : null;
+  }
+  if (host.endsWith("naver.com")) return /\/v\/\d+/.test(path) || /\/clip\//.test(path) ? "naver" : null;
+  return null;
+}
+
+/** 추적 파라미터를 떼고 플랫폼 표준 주소로 맞춘다 */
+function pfCanonical(url: string): string {
+  const raw = String(url || "").trim();
+  if (!raw) return "";
+  try {
+    const p = new URL(raw);
+    const host = p.hostname.toLowerCase();
+    if (host.endsWith("x.com") || host.endsWith("twitter.com")) {
+      const m = p.pathname.match(/^\/([^/]+)\/status(?:es)?\/(\d+)/);
+      if (m) return `https://x.com/${m[1]}/status/${m[2]}`;
+    }
+    if (host.endsWith("tiktok.com")) {
+      const m = p.pathname.match(/^\/(@[^/]+)\/video\/(\d+)/);
+      if (m) return `https://www.tiktok.com/${m[1]}/video/${m[2]}`;
+    }
+    if (host.endsWith("instagram.com")) {
+      const m = p.pathname.match(/^\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/);
+      if (m) return `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/`;
+    }
+    if (host.endsWith("facebook.com")) {
+      const m = p.pathname.match(/^\/reel\/(\d+)/);
+      if (m) return `https://www.facebook.com/reel/${m[1]}/`;
+    }
+    if (host.endsWith("reddit.com")) {
+      // 레딧 댓글 주소는 쿼리(?tl=ko 등)를 다 떼고 원문 주소로
+      if (/\/comments\//i.test(p.pathname)) return `https://www.reddit.com${p.pathname.replace(/\/$/, "")}/`;
+      for (const k of ["utm_source", "utm_medium", "utm_name", "utm_content", "share_id", "rdt"]) p.searchParams.delete(k);
+    }
+    if (host.endsWith("naver.com")) {
+      const m = p.pathname.match(/^\/v\/(\d+)/);
+      if (m) return `https://tv.naver.com/v/${m[1]}`;
+    }
+    p.hash = "";
+    return p.toString();
+  } catch (_e) {
+    return "";
+  }
+}
+
+/** URL 에서 게시자 핸들(원게시자 판별·표시용) */
+function pfAuthorOf(url: string): string {
+  try {
+    const p = new URL(url);
+    const host = p.hostname.toLowerCase();
+    const seg = p.pathname.split("/").filter(Boolean);
+    if (host.endsWith("tiktok.com") && seg[0]?.startsWith("@")) return seg[0];
+    if (host.endsWith("instagram.com")) {
+      const code = seg[0] || "";
+      if (/^(reel|reels|p|tv)$/.test(code)) return "";
+      return code ? "@" + code : "";
+    }
+    if ((host.endsWith("x.com") || host.endsWith("twitter.com")) && seg[0]) return "@" + seg[0];
+    if (host.endsWith("reddit.com") && seg[0] === "r" && seg[1]) return "r/" + seg[1];
+    if (host.endsWith("facebook.com") && seg[0]) return seg[0];
+    if (host.endsWith("naver.com")) return "tv.naver.com";
+  } catch (_e) { /* 무시 */ }
+  return "";
+}
+
+/** 검색어와 제목이 실제로 같은 이야기인지 — 엉뚱한 글(레딧 잡담·관계없는 클립)을 걸러 낸다.
+   토큰이 많은 검색어는 2개 이상, 짧은 검색어는 1개 이상 맞아야 통과. */
+function pfRelevant(c: Dict, query: string): boolean {
+  const q = String(query || "").toLowerCase();
+  const tokens = q.split(/[\s,#|/:]+/).map((t) => t.trim()).filter((t) => t.length >= 2 && !/^(shorts|short|reel|reels|video|영상|쇼츠|틱톡|릴스)$/.test(t));
+  if (!tokens.length) return true;
+  const hay = `${c?.title || ""} ${c?.description || ""}`.toLowerCase();
+  const hit = tokens.filter((t) => hay.includes(t)).length;
+  const need = tokens.length >= 3 ? 2 : 1;
+  return hit >= need;
+}
+
+/** 플랫폼 카드의 청정도 — 워터마크·방송사·스톡·2차 재업로드면 null */
+function pfCleanCard(c: Dict): Dict | null {
+  const title = String(c?.title || "");
+  const author = String(c?.channelTitle || "");
+  const hay = `${title} ${author} ${c?.description || ""}`;
+  if (PF_BAD_RE.test(hay)) return null;
+  if (PF_BROADCAST_AUTHOR_RE.test(author.replace(/^[@\/]/, ""))) return null;
+  if (/stock\s*footage|뉴스\s*영상|방송\s*캡처|news\s*clip/i.test(title)) return null;
+
+  let s = 20;
+  const why: string[] = ["원본"];
+  const secs = Number(c?.durationSec || 0);
+  if (secs >= 8 && secs <= 90) { s += 6; why.push("숏폼 길이"); }
+  else if (secs > 600) { s -= 8; why.push("장시간"); }
+  if (author) { s += 3; why.push("게시자 확인"); }
+  // 다른 플랫폼 이름이 제목에 박혀 있으면 타 플랫폼에서 퍼온 2차 재업로드일 가능성 → 감점
+  if ((title.match(PF_OTHER_PLATFORM_RE) || []).length >= 1) { s -= 6; why.push("타플랫폼 표기"); }
+  if (/모음|합본|레전드|총정리|compilation|best\s*of|top\s*\d/i.test(title)) s -= 10;
+  return { score: s, why: why.join("·") };
+}
+
+const pfCache: Dict = {};
+
+async function pfSerper(path: string, payload: Dict, timeoutMs = 12_000): Promise<Dict> {
+  if (!SERPER_API_KEY) return { ok: false, error: "SERPER_API_KEY 없음" };
+  try {
+    const res = await fetch(`https://google.serper.dev/${path}`, {
+      method: "POST",
+      headers: { "X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body: any = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status, error: String(body?.message || `HTTP ${res.status}`).slice(0, 160) };
+    return { ok: true, data: body };
+  } catch (e) {
+    return { ok: false, error: scrubKeys((e as Error)?.message || "Serper 호출 실패") };
+  }
+}
+
+/** 구글 결과가 google.com/goto?url=… 로 감싸 오면 실제 주소로 풀어 준다(Serper /resolve, 무료) */
+async function pfUnwrap(data: Dict): Promise<Dict> {
+  const list = arr(data?.videos || data?.organic);
+  const wrapped = list.some((x: Dict) => String(x?.link || "").includes("google.com/goto"));
+  if (!wrapped) return data;
+  const r = await pfSerper("resolve", data, 12_000);
+  return r.ok && r.data ? r.data : data;
+}
+
+/** 한 플랫폼에서 영상 후보 찾기 */
+async function pfSearchOne(pfKey: string, query: string, lang: string, num = 10): Promise<Dict[]> {
+  const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 90);
+  if (!q) return [];
+  const host = (PF_SEARCH_HOSTS.find((x) => x[0] === pfKey) || [])[1] || "";
+  if (!host) return [];
+  const cacheKey = `pf|${pfKey}|${q}`;
+  const hit = pfCache[cacheKey];
+  if (hit && Date.now() - hit.at < PF_TTL_MS) return hit.items;
+  const full = `site:${host} ${q}`;
+  const r = await pfSerper("videos", {
+    q: full,
+    gl: lang === "ja" ? "jp" : lang === "en" ? "us" : "kr",
+    hl: lang === "ja" ? "ja" : lang === "en" ? "en" : "ko",
+    num,
+  });
+  if (!r.ok) return [];
+  const data = await pfUnwrap(r.data);
+  const items: Dict[] = [];
+  for (const x of arr(data?.videos || data?.organic)) {
+    const url = pfCanonical(String((x as Dict)?.link || ""));
+    const p = pfPlatformOf(url);
+    if (!url || p !== pfKey) continue;
+    const meta = PF_META[p] || PF_META.youtube;
+    const durTxt = String((x as Dict)?.duration || "");
+    const secs = parseDurationText(durTxt);
+    const card: Dict = {
+      platform: p,
+      platformLabel: meta.label,
+      platformFlag: meta.flag,
+      videoId: "",
+      pfId: url,
+      url,
+      watchUrl: url,
+      title: ssText((x as Dict)?.title || (x as Dict)?.snippet, 160),
+      titleKo: "",
+      summaryKo: "",
+      channelTitle: pfAuthorOf(url),
+      thumbnail: String((x as Dict)?.imageUrl || ""),
+      thumbnailHq: String((x as Dict)?.imageUrl || ""),
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      durationSec: secs || null,
+      durationText: durTxt || ssDurText(secs),
+      isShort: secs > 0 && secs <= 62,
+      publishedAt: String((x as Dict)?.date || ""),
+      description: ssText((x as Dict)?.snippet || "", 320),
+      tags: [],
+      source: "platform",
+      downloader: { name: meta.dl1, url: meta.dl1Url, name2: meta.dl2, url2: meta.dl2Url },
+    };
+    const clean = pfCleanCard(card);
+    if (!clean) continue;
+    // 글·이미지 글(영상 아님)과 주제가 다른 결과는 버린다
+    if (pfKey === "reddit" && !(secs > 0)) continue;
+    if (!pfRelevant(card, q)) continue;
+    card.cleanWhy = clean.why;
+    card.cleanScore = clean.score;
+    if (!items.some((it) => it.url === card.url)) items.push(card);
+    if (items.length >= num) break;
+  }
+  items.sort((a, b) => Number(b.cleanScore || 0) - Number(a.cleanScore || 0));
+  pfCache[cacheKey] = { at: Date.now(), items };
+  if (Object.keys(pfCache).length > 80) {
+    for (const k of Object.keys(pfCache).slice(0, 20)) delete pfCache[k];
+  }
+  return items;
+}
+
+/** 여러 플랫폼을 병렬로 찾아 플랫폼이 골고루 섞이게 돌려준다 */
+async function pfSearchMany(queries: string[], lang: string, perPlatform = 6): Promise<Dict> {
+  if (!SERPER_API_KEY) return { ok: false, items: [], counts: {}, error: "SERPER_API_KEY 없음" };
+  const qs = queries.map((q) => String(q || "").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 2);
+  if (!qs.length) return { ok: false, items: [], counts: {}, error: "검색어 없음" };
+  const jobs: Promise<Dict[]>[] = [];
+  const tags: string[] = [];
+  for (const [pfKey] of PF_SEARCH_HOSTS) {
+    for (const q of qs) {
+      tags.push(`${pfKey}:${q}`);
+      jobs.push(pfSearchOne(pfKey, q, lang, perPlatform).catch(() => []));
+    }
+  }
+  const settled = await Promise.allSettled(jobs);
+  const byPlatform: Dict = {};
+  const counts: Dict = {};
+  settled.forEach((res, i) => {
+    if (res.status !== "fulfilled") return;
+    const pfKey = tags[i].split(":")[0];
+    for (const it of res.value) {
+      const arrKey = pfKey;
+      byPlatform[arrKey] = byPlatform[arrKey] || [];
+      if (!byPlatform[arrKey].some((x: Dict) => x.url === it.url)) byPlatform[arrKey].push(it);
+    }
+  });
+  // 플랫폼 라운드로빈 — 한 플랫폼이 목록을 독차지하지 않게
+  const out: Dict[] = [];
+  const order = Object.keys(byPlatform).sort((a, b) => (byPlatform[b].length || 0) - (byPlatform[a].length || 0));
+  let guard = 0;
+  while (out.length < 14 && guard < 60) {
+    let added = false;
+    for (const p of order) {
+      const list = byPlatform[p] || [];
+      const next = list.find((x: Dict) => !out.some((o) => o.url === x.url));
+      if (next) { out.push(next); added = true; }
+      if (out.length >= 14) break;
+    }
+    if (!added) break;
+    guard++;
+  }
+  for (const p of Object.keys(byPlatform)) counts[p] = byPlatform[p].length;
+  return { ok: out.length > 0, items: out, counts, platforms: Object.keys(byPlatform) };
 }
 
 /** 채널 성격에 맞는 실제 검색어 2~3개 (첫 번째가 대표) */
@@ -2370,17 +2673,35 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   }
 
   candidates = candidates.slice(0, directIds.length ? directIds.length : 1);
+  const ytCandidates = candidates.slice();
 
-  // 한국어 한 줄 요약 — 실패해도 후보 목록 자체는 그대로 쓴다
+  /* 🌐 전 플랫폼 클립 후보 — 유튜브 "최적 1개" 아래에 인스타·틱톡·X·페북·레딧·네이버 원본을 덧붙인다.
+     (대본 자동 제작에 쓰는 후보 1순위는 그대로 유튜브 최적본 → 기존 동작을 깨지 않는다) */
+  let pfClips: Dict[] = [];
+  let pfInfo: Dict = { ok: false, items: [], counts: {} };
+  try {
+    pfInfo = await pfSearchMany(queries.length ? queries.slice(0, 2) : [topic], lang, 5);
+    pfClips = arr(pfInfo.items).slice(0, 5);
+  } catch (_e) { pfClips = []; }
+  if (pfClips.length) {
+    const seen = new Set(candidates.map((c) => String(c.url || "")));
+    for (const c of pfClips) {
+      if (!c?.url || seen.has(String(c.url))) continue;
+      seen.add(String(c.url));
+      candidates.push({ ...c, source: "platform", badge: `${c.platformFlag || ""} ${c.platformLabel || ""}`.trim() });
+    }
+  }
+
+  // 한국어 한 줄 요약 — 실패해도 후보 목록 자체는 그대로 쓴다(유튜브 카드만 요약)
   let summaryProvider: string | null = null;
-  if (candidates.length) {
-    const sum = await ssSummarizeClips(spec, candidates);
+  if (ytCandidates.length) {
+    const sum = await ssSummarizeClips(spec, ytCandidates);
     if (sum.ok) {
       summaryProvider = sum.label || sum.provider || null;
       const byId: Dict = {};
       for (const it of arr(sum.items)) byId[String(it?.id || "")] = it;
       candidates = candidates.map((c) => {
-        const it = byId[c.videoId];
+        const it = c.videoId ? byId[c.videoId] : null;
         return it
           ? { ...c, titleKo: ssText(it.titleKo, 120), summaryKo: ssText(it.summary, 120) }
           : c;
@@ -2395,15 +2716,18 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     channelLabel: `${spec.flag} ${spec.name}`,
     topic,
     queries: used.length ? used : queries.slice(0, 1),
-    source: "YouTube Data API",
+    source: pfClips.length ? "YouTube + 전 플랫폼(인스타·틱톡·X·페북·레딧·네이버)" : "YouTube Data API",
     candidates,
     count: candidates.length,
     directCount: directIds.length,
+    platformClips: pfClips.map((c) => ({ platform: c.platform, url: c.url, title: String(c.title || "").slice(0, 80) })),
+    platformCounts: pfInfo.counts || {},
+    serper: !!SERPER_API_KEY,
     summaryProvider,
     queryProvider,
     note: candidates.length
       ? null
-      : "이 주제로는 워터마크·방송사 로고·2차 편집이 없는 원본 영상을 찾지 못했습니다. 주제를 조금 넓히거나 참고 메모에 유튜브 링크를 넣어 주세요.",
+      : "이 주제로는 워터마크·방송사 로고·2차 편집이 없는 원본 영상을 찾지 못했습니다. 주제를 조금 넓히거나 참고 메모에 원본 링크를 넣어 주세요.",
     error: searchError && !candidates.length ? searchError : null,
     elapsedMs: Date.now() - t0,
   };
@@ -2464,11 +2788,15 @@ const SS_IDEA_SEEDS: Dict = {
   rescenews: ["RESCENE 리센느", "리센느 컴백 무대"],
 };
 
-/** 추천 주제의 근거가 될 실제 유튜브 영상 풀(제목·설명·조회·날짜) — 검색은 0포인트 공개 경로 우선 */
-async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
-  const lang = spec.ytLang || "ko";
+/** 채널·모드에 맞는 씨앗 검색어 (유튜브 풀과 전 플랫폼 풀이 같이 쓴다) */
+function ssIdeaSeeds(spec: ShortsChannelSpec): string[] {
   const seedKey = spec.key === "sk" && spec.skMode === "general" ? "sk_general" : spec.key;
   const seeds: string[] = arr(SS_IDEA_SEEDS[seedKey]).length ? SS_IDEA_SEEDS[seedKey] : SS_IDEA_SEEDS.kr;
+  return seeds.map((s: unknown) => String(s || "")).filter(Boolean);
+}
+async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
+  const lang = spec.ytLang || "ko";
+  const seeds: string[] = ssIdeaSeeds(spec);
   const ids: string[] = [];
   const queries: string[] = [];
   for (const q of seeds.slice(0, 4)) {
@@ -2579,8 +2907,15 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
   const avoidSet = new Set(avoid.map((x) => String(x || "").trim()).filter(Boolean));
   const published: string[] = arr(pub.topics).slice(-45).map((x: unknown) => String(x || ""));
   const digest = ssGuideDigest(await ssLoadGuides(force), spec);
-  const poolInfo = await ssIdeaSourcePool(spec);
-  const videos: Dict[] = arr(poolInfo.videos).slice(0, 12);
+  /* 유튜브(공개 검색) + 전 플랫폼(인스타·X·틱톡·페북·레딧·네이버)을 같이 찾는다.
+     플랫폼 검색이 실패해도 유튜브만으로 그대로 진행한다. */
+  const [poolInfo, pfPool] = await Promise.all([
+    ssIdeaSourcePool(spec),
+    pfSearchMany(ssIdeaSeeds(spec).slice(0, 2), spec.ytLang || "ko", 5).catch(() => ({ ok: false, items: [], counts: {} })),
+  ]);
+  const videos: Dict[] = arr(poolInfo.videos).slice(0, 10);
+  const pfVideos: Dict[] = arr((pfPool as Dict)?.items).slice(0, 8);
+  for (const v of videos) { v.platform = "youtube"; v.platformLabel = "YouTube"; v.platformFlag = "▶️"; }
 
   // 제목·설명만 보고 한국어 한 줄 요약을 붙여, AI가 '영상에 없는 내용'을 지어낼 틈을 줄인다
   let summaryProvider: string | null = null;
@@ -2601,13 +2936,14 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
   }
 
   const system = [
-    "너는 유튜브 쇼츠 채널의 소재 발굴 담당이다.",
+    "너는 쇼츠 채널의 소재 발굴 담당이다. 소재는 유튜브뿐 아니라 인스타그램 릴스·틱톡·X·페이스북·레딧·네이버 영상에서도 고른다.",
     "- 아래 '실제 영상 후보' 목록에 있는 영상만 소재로 쓴다. 목록에 없는 영상·사건을 상상해서 만들지 않는다.",
-    "- 각 소재마다 반드시 그 근거가 되는 videoId 하나를 고르고, 제목·각도·키워드는 그 영상의 제목·설명·요약에 실제로 있는 내용만으로 쓴다.",
-    "- 5개 소재의 videoId 는 모두 달라야 한다. 같은 영상을 두 번 쓰지 않는다.",
-    "- 워터마크·방송사 로고·남의 자막이 없는 '깨끗한 일반 현장 영상'을 최우선으로 고른다. 롱폼과 원본 쇼츠(60초 이하 직캠·현장) 모두 가능하다.",
-    "- 스톡 영상, 지상파·종편·외신 뉴스, 남이 자막·나레이션·로고를 박아 재업로드한 영상(레전드·모음·총정리·리액션·틱톡·릴스)은 소재로 쓰지 않는다. 의심되면 그 후보를 버린다.",
-    "- 롱폼과 쇼츠를 고르게 섞는다 — 5개 중 2~3개는 쇼츠 후보에서 고른다(쇼츠 후보가 없거나 모두 수상하면 롱폼만 내도 된다).",
+    "- 각 소재마다 근거 영상 하나를 고르고, 그 영상의 '근거' 값을 videoId 칸에 그대로 적는다(유튜브는 11자 ID, 다른 플랫폼은 URL).",
+    "- 5개 소재의 근거 값은 모두 달라야 한다. 같은 영상을 두 번 쓰지 않는다.",
+    "- 워터마크·방송사 로고·남의 자막이 없는 '깨끗한 원게시자 원본'을 최우선으로 고른다.",
+    "- 스톡 영상, 지상파·종편·외신 뉴스, 남이 자막·나레이션·로고를 박아 재업로드한 영상은 소재로 쓰지 않는다. 의심되면 그 후보를 버린다.",
+    "- 후보에 유튜브가 아닌 플랫폼 영상이 3개 이상 있으면, 5개 중 최소 2개는 그 플랫폼 영상에서 고른다(플랫폼이 골고루 섞이게).",
+    "- 롱폼과 짧은 영상을 고르게 섞는다.",
     "- 이미 올린 소재와 같은 소재는 절대 내지 않는다(같은 사건의 다른 각도도 금지).",
     "- 확인할 수 없는 사건·수치·루머는 쓰지 않는다.",
     "- 출력은 JSON 하나뿐이다. 인사·설명·코드블록을 붙이지 않는다.",
@@ -2615,16 +2951,21 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
   const ideaStyle = spec.key === "sk" && spec.skMode === "general"
     ? SS_IDEA_STYLE.sk_general
     : (SS_IDEA_STYLE[spec.key] || SS_IDEA_STYLE.kr);
-  const videoBlock = videos.length
-    ? videos.map((v, i) => [
-      `${i + 1}. videoId: ${v.videoId}`,
-      `   제목: ${String(v.title || "").slice(0, 140)}`,
-      v.titleKo ? `   한국어 제목: ${v.titleKo}` : "",
-      v.summaryKo ? `   요약: ${v.summaryKo}` : "",
-      `   채널: ${String(v.channelTitle || "").slice(0, 60)} · 조회 ${Number(v.viewCount || 0).toLocaleString("en-US")} · 길이 ${v.durationText || "?"} · 올린 날 ${String(v.publishedAt || "").slice(0, 10)}`,
-      `   형식: ${ssIsShortCard(v) ? "쇼츠(원본 직캠·현장)" : "롱폼"} · 청정도: ${ssClipClean(v).why}`,
-      v.description ? `   설명: ${String(v.description).slice(0, 240).replace(/\s+/g, " ")}` : "",
-    ].filter(Boolean).join("\n")).join("\n")
+  const allCands: Dict[] = videos.concat(pfVideos);
+  const videoBlock = allCands.length
+    ? allCands.map((v, i) => {
+      const isYt = (v.platform || "youtube") === "youtube";
+      return [
+        `${i + 1}. 플랫폼: ${v.platformLabel || "YouTube"} (${v.platform || "youtube"})`,
+        `   근거: ${isYt ? v.videoId : (v.url || v.watchUrl)}`,
+        `   제목: ${String(v.title || "").slice(0, 140)}`,
+        v.titleKo ? `   한국어 제목: ${v.titleKo}` : "",
+        v.summaryKo ? `   요약: ${v.summaryKo}` : "",
+        `   게시자: ${String(v.channelTitle || "(미상)").slice(0, 60)} · 길이 ${v.durationText || "?"}${isYt ? ` · 조회 ${Number(v.viewCount || 0).toLocaleString("en-US")}` : ""}${v.publishedAt ? ` · 올린 날 ${String(v.publishedAt).slice(0, 10)}` : ""}`,
+        `   형식: ${ssIsShortCard(v) ? "짧은 영상(원본·현장)" : "롱폼"} · 청정도: ${v.cleanWhy || ssClipClean(v).why}`,
+        v.description ? `   설명: ${String(v.description).slice(0, 240).replace(/\s+/g, " ")}` : "",
+      ].filter(Boolean).join("\n");
+    }).join("\n")
     : "(후보 없음)";
   const user = [
     `# 채널\n${spec.flag} ${spec.name} — ${spec.sub}\n길이: ${spec.target}`,
@@ -2634,8 +2975,8 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     avoidSet.size ? `# 방금 화면에 보여 준 후보 (다시 내지 말 것)\n${[...avoidSet].map((x) => `- ${x.slice(0, 90)}`).join("\n")}` : "",
     `# 실제 영상 후보 (여기 있는 영상만 소재로 쓴다)\n${videoBlock}`,
     "# 요청",
-    "서로 완전히 다른 소재 5개(롱폼 + 원본 쇼츠 섞어서). 각 소재마다:",
-    "- videoId: 위 후보 중 이 소재의 근거 영상 ID 그대로(11자)",
+    "서로 완전히 다른 소재 5개(플랫폼·길이 섞어서). 각 소재마다:",
+    "- videoId: 위 후보의 '근거' 값 그대로(유튜브는 11자 ID, 다른 플랫폼은 URL)",
     "- title: 그 영상의 실제 내용을 가리키는 제목형 한 줄(한국어, 18~30자, 숫자나 대비가 보이게)",
     "- keywords: 그 영상을 다시 찾을 검색어 1줄(한국어, 필요하면 영어/일본어 병기)",
     "- angle: 왜 터지는지 1줄(시청자가 멈추는 이유) — 영상에 보이는 장면·사실만",
@@ -2644,24 +2985,31 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     '{"ideas":[{"videoId":"","title":"","keywords":"","angle":""}]}',
   ].filter(Boolean).join("\n");
 
-  const byVideoId: Dict = {};
-  for (const v of videos) byVideoId[v.videoId] = v;
+  const byKey: Dict = {};
+  for (const v of allCands) {
+    if ((v.platform || "youtube") === "youtube" && v.videoId) byKey[String(v.videoId)] = v;
+    if (v.url) byKey[String(v.url)] = v;
+  }
   const usedIds = new Set<string>();
   const attach = (raw: Dict, i: number): Dict => {
-    const wantId = String(raw?.videoId || "").trim();
-    let src = byVideoId[wantId] || null;
+    const want = String(raw?.videoId || "").trim();
+    let src = byKey[want] || byKey[pfCanonical(want)] || null;
     if (!src) {
-      // 모델이 ID를 틀렸거나 비웠으면 남은 후보 중 조회수·최신 순으로 하나 붙여 실제 영상 없이 내보내지 않는다
-      src = videos.find((v) => !usedIds.has(v.videoId)) || videos[i] || null;
+      // 모델이 값을 틀렸거나 비웠으면 남은 후보 중 아직 안 쓴 것을 붙여 실제 영상 없이 내보내지 않는다
+      src = allCands.find((v) => !usedIds.has(String(v.url || v.videoId))) || allCands[i] || null;
     }
-    if (src) usedIds.add(src.videoId);
+    if (src) usedIds.add(String(src.url || src.videoId));
+    const isYt = ((src?.platform || "youtube") === "youtube");
     return {
       id: `idea-${i + 1}`,
       title: ssText(raw?.title, 80),
       keywords: ssText(raw?.keywords, 90),
       angle: ssText(raw?.angle, 120),
-      videoId: src ? src.videoId : "",
-      videoUrl: src ? src.watchUrl || src.url : "",
+      platform: src ? (src.platform || "youtube") : "",
+      platformLabel: src ? (src.platformLabel || "YouTube") : "",
+      platformFlag: src ? (src.platformFlag || "▶️") : "",
+      videoId: src && isYt ? src.videoId : "",
+      videoUrl: src ? (src.watchUrl || src.url) : "",
       videoTitle: src ? src.title : "",
       videoTitleKo: src ? src.titleKo || "" : "",
       videoSummary: src ? src.summaryKo || "" : "",
@@ -2669,13 +3017,18 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       thumbnail: src ? src.thumbnail : "",
       durationSec: src ? src.durationSec : null,
       durationText: src ? src.durationText || "" : "",
+      downloader: src ? (src.downloader || null) : null,
       isShort: src ? ssIsShortCard(src) : false,
-      viewCount: src ? src.viewCount : 0,
+      viewCount: src ? Number(src.viewCount || 0) : 0,
       publishedAt: src ? src.publishedAt : "",
-      source: src ? "youtube" : "ai",
+      cleanWhy: src ? (src.cleanWhy || null) : null,
+      source: src ? ((src.platform || "youtube") === "youtube" ? "youtube" : "platform") : "ai",
     };
   };
 
+  /* 후보에 유튜브 아닌 플랫폼이 넉넉히 있으면 5개 중 최소 2개를 그쪽에서 고르게 한다 */
+  const pfCount = pfVideos.length;
+  const needMix = pfCount >= 3;
   for (const w of SS_WRITERS.slice(0, 3)) {
     const attempts: SSAttempt[] = [];
     usedIds.clear();
@@ -2687,9 +3040,14 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       .slice(0, 5);
     if (!ideas.length) continue;
     // 같은 영상을 여러 소재에 돌려 쓰면 카드가 겹친다 — 중복이면 다음 모델로 한 번 더 시도한다
-    const uniq = new Set(ideas.map((it) => it.videoId).filter(Boolean));
+    const uniq = new Set(ideas.map((it) => String(it.videoUrl || it.videoId)).filter(Boolean));
     if (ideas.length >= 3 && uniq.size < ideas.length) {
       attempts.push({ provider: got.provider, label: got.label, model: got.model, stage: "write", ok: false, ms: got.ms, error: "후보 영상 중복", errorCode: "duplicate" });
+      continue;
+    }
+    // 플랫폼이 유튜브에만 쏠리면 한 번 더 시도(다른 모델로)
+    if (needMix && ideas.filter((it) => it.platform && it.platform !== "youtube").length < 2) {
+      attempts.push({ provider: got.provider, label: got.label, model: got.model, stage: "write", ok: false, ms: got.ms, error: "플랫폼 쏠림(유튜브만)", errorCode: "platform_mix" });
       continue;
     }
     return {
@@ -2702,7 +3060,7 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       providerLabel: got.label,
       sources: {
         queries: poolInfo.queries,
-        poolCount: videos.length,
+        poolCount: videos.length + pfVideos.length,
         poolForms: poolInfo.forms || null,
         pool: videos.slice(0, 12).map((v) => ({
           videoId: v.videoId,
@@ -2710,9 +3068,27 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
           channel: v.channelTitle,
           durationText: v.durationText,
           isShort: ssIsShortCard(v),
+          platform: "youtube",
           why: ssClipClean(v).why,
         })),
-        linkedCount: ideas.filter((it) => it.videoId).length,
+        platforms: {
+          counts: (pfPool as Dict)?.counts || {},
+          pool: pfVideos.map((v) => ({
+            platform: v.platform,
+            url: v.url,
+            title: String(v.title || "").slice(0, 70),
+            channel: v.channelTitle,
+            durationText: v.durationText,
+            why: v.cleanWhy || null,
+          })),
+          serper: !!SERPER_API_KEY,
+        },
+        linkedCount: ideas.filter((it) => it.videoUrl || it.videoId).length,
+        platformMix: ideas.reduce((acc: Dict, it) => {
+          const k = it.platform || "ai";
+          acc[k] = (acc[k] || 0) + 1;
+          return acc;
+        }, {}),
         summaryProvider,
         error: poolInfo.error || null,
       },
@@ -4131,7 +4507,7 @@ Deno.serve(async (req: Request) => {
         reviewer: SS_REVIEWERS.map((w) => ({ provider: w.provider, label: w.label })),
         publishedPage: SS_PUBLISHED_PAGE,
         maxClips: SS_MAX_CLIPS,
-        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보(롱폼 + 원본 쇼츠 · 워터마크/방송사/2차 편집 제외) · { action: 'topic_ideas', channel, avoid } → 실제 유튜브 영상(videoId)에 연결된 추천 주제 5개(롱폼+쇼츠 섞어서) · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, hook, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로 + 새 제목 기준 도파민 재채점(dopamine) · { action: 'youtube_publish', channel, runId|mp4Url, title, publishMode: 'scheduled'|'now', publishAt } → 예약(비공개+publishAt) 또는 지금 바로 공개(public).",
+        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 클립 후보(유튜브 최적 1개 + 인스타·틱톡·X·페북·레딧·네이버 원본 · 워터마크/방송사/스톡/2차 재업로드 제외 · 카드마다 platform·downloader) · { action: 'topic_ideas', channel, avoid } → 실제 영상(platform·url)에 연결된 추천 주제 5개(유튜브+전 플랫폼 섞어서) · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, hook, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로 + 새 제목 기준 도파민 재채점(dopamine) · { action: 'youtube_publish', channel, runId|mp4Url, title, publishMode: 'scheduled'|'now', publishAt } → 예약(비공개+publishAt) 또는 지금 바로 공개(public).",
       },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });
