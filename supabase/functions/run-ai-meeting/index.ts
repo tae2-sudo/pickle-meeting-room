@@ -3246,8 +3246,10 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     if (size > YT_MAX_UPLOAD_BYTES) throw new Error(`완성 영상이 너무 큽니다(${Math.round(size / 1048576)}MB).`);
   }
 
-  // 예약(publishAt) 이 있으면 비공개 + 공개 시각, publishMode='now' 면 바로 공개, 둘 다 아니면 비공개 업로드.
-  const privacyStatus = publishAtRaw ? "private" : (["public", "unlisted", "private"].includes(privacyRaw) ? privacyRaw : "private");
+  // 예약(publishAt) 이 있으면 비공개 + 공개 시각, publishMode='now' 면 바로 공개(public), 둘 다 아니면 비공개 업로드.
+  const privacyStatus = publishNow
+    ? "public"
+    : (publishAtRaw ? "private" : (["public", "unlisted", "private"].includes(privacyRaw) ? privacyRaw : "private"));
 
   const init = await ytTeamCall("init-upload", {
     channel: teamChannel,
