@@ -935,11 +935,11 @@ body.yt-dark .y-aibtn.primary { background: linear-gradient(110deg, #7557f5, #9b
   .q-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ai-grid { grid-template-columns: minmax(0, 1fr); }
 
-  /* (2) 하단 탭 6개 — 전부 한 번에 닿게 */
+  /* (2) 하단 탭 9개 — 전부 한 줄에 닿게 (🔥 대박 공식 분석 추가, v2.8.0) */
   .pn-bottomnav {
     position: fixed; inset: auto 0 0; z-index: 8;
-    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));
+    padding: 6px 3px calc(6px + env(safe-area-inset-bottom));
     background: rgba(13, 15, 22, .95);
     border-top: 1px solid var(--line);
     backdrop-filter: blur(18px);
@@ -949,10 +949,10 @@ body.yt-dark .y-aibtn.primary { background: linear-gradient(110deg, #7557f5, #9b
     border: 0; background: transparent; color: var(--muted-2);
     min-height: 50px; border-radius: 11px;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; font-size: 9.5px; font-weight: 650; letter-spacing: -.02em;
-    padding: 0 1px; white-space: nowrap; overflow: hidden;
+    gap: 1px; font-size: 8.6px; font-weight: 700; letter-spacing: -.03em;
+    padding: 0; white-space: nowrap; overflow: hidden;
   }
-  .pn-bottomnav button .icon { font-size: 17px; line-height: 1.1; }
+  .pn-bottomnav button .icon { font-size: 16px; line-height: 1.1; }
   .pn-bottomnav button.active { color: #e9e3ff; background: rgba(124, 92, 255, .18); }
   .pn-bottomnav button.active .icon { filter: drop-shadow(0 0 6px rgba(124, 92, 255, .6)); }
 }

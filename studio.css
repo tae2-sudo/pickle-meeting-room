@@ -290,3 +290,144 @@ body.guide-mode .topbar { background: transparent; }
   .s-ghead h4 { font-size: 13px; }
   .s-send { padding: 0 7px; font-size: 10.5px; }
 }
+
+/* ══════════════════════════════════════════════════════════════
+   🔥 대박 공식 분석 & 소재 추천 (v2.8.0)
+   스튜디오 Top3 → 대박 공식 3 → 다음 소재 3 / 폴드7 접힘 1단 · 펼침 3단
+   ══════════════════════════════════════════════════════════════ */
+body.formula-mode { background: #0b0d12; }
+body.formula-mode .app { max-width: 1120px; background: var(--bg, #0b0d12); color: var(--text, #f8fafc); }
+body.formula-mode .topbar { background: transparent; }
+
+/* ── 채널 필터 ───────────────────────────────────────────────── */
+.f-chips {
+  display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -2px 6px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.f-chips::-webkit-scrollbar { display: none; }
+.f-chips button {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+  height: 36px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
+  color: rgba(248, 250, 252, .86); font-size: 12.5px; font-weight: 800; white-space: nowrap;
+}
+.f-chips button[aria-pressed="true"] {
+  background: linear-gradient(135deg, #f59e0b, #ef4444); border-color: transparent; color: #fff;
+  box-shadow: 0 6px 18px rgba(239, 68, 68, .28);
+}
+.f-cache { margin: 0 2px 12px; font-size: 11px; font-weight: 600; line-height: 1.5; color: rgba(248, 250, 252, .42); word-break: keep-all; }
+
+/* ── 채널 블록 ──────────────────────────────────────────────── */
+.f-body { display: flex; flex-direction: column; gap: 16px; }
+.f-ch {
+  padding: 14px 13px 15px; border-radius: 20px;
+  background: var(--surface, rgba(255, 255, 255, .045));
+  border: 1px solid rgba(255, 255, 255, .09);
+}
+.f-chhead { display: flex; align-items: center; gap: 9px; }
+.f-cflag {
+  flex: 0 0 auto; display: grid; place-items: center; width: 38px; height: 38px;
+  border-radius: 12px; font-size: 19px; background: rgba(96, 165, 250, .16);
+}
+.f-cflag.jp { background: rgba(244, 114, 182, .16); }
+.f-cflag.sk { background: rgba(167, 139, 250, .18); }
+.f-cflag.resc { background: rgba(34, 197, 94, .16); }
+.f-chname { min-width: 0; flex: 1 1 auto; }
+.f-chname b { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
+.f-chname small { display: block; margin-top: 2px; font-size: 11px; font-weight: 600; line-height: 1.4; color: rgba(248, 250, 252, .5); word-break: keep-all; }
+.f-ai {
+  flex: 0 0 auto; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800;
+  background: rgba(124, 92, 255, .18); color: #c4b5fd; border: 1px solid rgba(124, 92, 255, .35);
+}
+.f-ai.warn { background: rgba(240, 165, 58, .16); color: #fcd34d; border-color: rgba(240, 165, 58, .32); }
+.f-err { margin: 8px 2px 0; font-size: 11.5px; font-weight: 600; line-height: 1.5; color: #fca5a5; }
+
+.f-h {
+  display: flex; align-items: center; gap: 6px; margin: 15px 2px 8px;
+  font-size: 13.5px; font-weight: 800; letter-spacing: -.2px; color: var(--text, #f8fafc);
+}
+
+/* ── 🏆 Top 3 성적표 ─────────────────────────────────────────── */
+.f-tops { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@media (min-width: 760px) { .f-tops { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } }
+.f-v {
+  display: flex; flex-direction: column; gap: 9px; min-width: 0;
+  padding: 10px; border-radius: 16px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .08);
+}
+.f-vtop { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.f-rank {
+  flex: 0 0 auto; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 8px;
+  font-size: 11.5px; font-weight: 900; background: rgba(255, 255, 255, .1); color: #fff;
+}
+.f-rank.r1 { background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #3b2a06; }
+.f-rank.r2 { background: linear-gradient(135deg, #e2e8f0, #94a3b8); color: #1f2937; }
+.f-rank.r3 { background: linear-gradient(135deg, #d97706, #b45309); color: #fff; }
+.f-thumb {
+  flex: 0 0 auto; width: 52px; height: 52px; border-radius: 10px; object-fit: cover;
+  background: #11131a; border: 1px solid rgba(255, 255, 255, .08);
+}
+.f-vtitle { min-width: 0; flex: 1 1 auto; }
+.f-vtitle a {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 12.5px; font-weight: 800; line-height: 1.42; letter-spacing: -.2px;
+  color: var(--text, #f8fafc); text-decoration: none; overflow-wrap: anywhere;
+}
+.f-vmeta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 10.5px; font-weight: 700; color: rgba(248, 250, 252, .45); }
+.f-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.f-m {
+  display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  padding: 7px 8px; border-radius: 10px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .06);
+}
+.f-m b { font-size: 13px; font-weight: 900; letter-spacing: -.2px; color: #f8fafc; }
+.f-m span { font-size: 10px; font-weight: 700; color: rgba(248, 250, 252, .5); }
+.f-m em { font-style: normal; margin-top: 2px; font-size: 9.5px; font-weight: 600; color: rgba(248, 250, 252, .42); }
+.f-m.m-views b { color: #93c5fd; }
+.f-m.m-subs b { color: #86efac; }
+.f-m.m-keep b { color: #fcd34d; }
+.f-m.m-eng b { color: #c4b5fd; }
+.f-pending { margin: 0; font-size: 10px; font-weight: 600; line-height: 1.45; color: rgba(252, 211, 77, .82); }
+
+/* ── 🔥 대박 공식 3가지 ──────────────────────────────────────── */
+.f-forms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@media (min-width: 760px) { .f-forms { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.f-f {
+  display: flex; gap: 9px; min-width: 0; padding: 11px 12px; border-radius: 14px;
+  background: linear-gradient(180deg, rgba(239, 68, 68, .1), rgba(255, 255, 255, .03));
+  border: 1px solid rgba(239, 68, 68, .22);
+}
+.f-fnum {
+  flex: 0 0 auto; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px;
+  background: rgba(239, 68, 68, .2); color: #fca5a5; font-size: 11.5px; font-weight: 900;
+}
+.f-fbody { min-width: 0; }
+.f-fbody b { display: block; font-size: 12.5px; font-weight: 800; line-height: 1.4; letter-spacing: -.2px; }
+.f-fbody p { margin: 4px 0 0; font-size: 11.5px; font-weight: 600; line-height: 1.5; color: rgba(248, 250, 252, .7); word-break: keep-all; }
+.f-fbody em { display: block; margin-top: 5px; font-style: normal; font-size: 11px; font-weight: 600; line-height: 1.45; color: #fcd34d; word-break: keep-all; }
+
+/* ── 💡 추천 소재 3가지 ──────────────────────────────────────── */
+.f-recs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@media (min-width: 760px) { .f-recs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.f-r {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  padding: 12px; border-radius: 14px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .09);
+}
+.f-rhead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.f-rno { padding: 2px 6px; border-radius: 6px; background: rgba(34, 197, 94, .16); color: #86efac; font-size: 10px; font-weight: 900; }
+.f-rf { font-size: 10px; font-weight: 700; color: rgba(248, 250, 252, .45); }
+.f-rt { font-size: 13px; font-weight: 800; line-height: 1.45; letter-spacing: -.2px; overflow-wrap: anywhere; }
+.f-hook { margin: 0; font-size: 11.5px; font-weight: 600; line-height: 1.5; color: #fde68a; overflow-wrap: anywhere; word-break: keep-all; }
+.f-hook span {
+  display: inline-block; margin-right: 5px; padding: 1px 5px; border-radius: 5px;
+  background: rgba(252, 211, 77, .16); font-size: 9.5px; font-weight: 900; color: #fcd34d;
+}
+.f-why { margin: 0; font-size: 11px; font-weight: 600; line-height: 1.5; color: rgba(248, 250, 252, .6); overflow-wrap: anywhere; word-break: keep-all; }
+.f-send {
+  margin-top: auto; min-height: 34px; border-radius: 10px;
+  border: 1px solid rgba(34, 197, 94, .38); background: rgba(34, 197, 94, .16); color: #86efac;
+  font-size: 12px; font-weight: 800;
+}
+.f-send:active { background: rgba(34, 197, 94, .28); }
+

@@ -8,7 +8,42 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
-## 이번 버전(v2.7.0)에서 달라진 점 — 🏛️ AI 팀 회의실 제거 · 📥 제작 접수 & 레이더 · 📈 쇼츠 비교 · 📋 4채널 지침서
+## 이번 버전(v2.8.0)에서 달라진 점 — 🔥 대박 공식 분석 & 소재 추천
+
+사용자 지시(2026-12-02). 각 채널 스튜디오(참여율·유지율·평균 시청·구독자 유입·조회수)를 직접 읽어
+**조회수 Top 3 → 대박 공식 3 → 다음 소재 3**을 한 화면에서 보여 주는 사이드바 전용 페이지를 넣었습니다.
+
+### 1. `🔥 대박 공식 분석 & 소재 추천` (`?view=formula`)
+- Edge Function **`get-studio-formula`** (신규) 가 4채널(별별해외이슈·ショッと見て·숏까뜨·리센뉴스)의
+  **YouTube Analytics API v2** 를 채널 주인 토큰으로 직접 호출합니다.
+  - 조회수(`views`) · 구독자 유입(`subscribersGained`) · 평균 시청(`averageViewDuration`) ·
+    시청 유지율(`averageViewPercentage`) · 좋아요/댓글/공유 → **참여율 = (좋아요+댓글+공유)/조회수** · 영상 길이(Data API).
+  - 최근 1~2일 영상은 스튜디오 집계 전이라 **`집계 중`** 으로 표시하고, 그 영상은 공개 조회수로만 순위를 냅니다.
+  - 채널 하나가 실패해도 나머지 채널은 그대로 표시(부분 실패 격리).
+- 무료 Gemini(`gemini-2.5-flash` → `gemini-3.5-flash-lite` → `gemini-2.0-flash`, 키 4개 순차)가 **Top 3 실제 수치만** 근거로
+  「🔥 대박 공식 3가지」(이름·수치 근거·적용 행동)와 「💡 추천 소재 3가지」(제목·첫 1~2초 훅·이유)를 JSON 으로 만듭니다.
+  AI 가 모두 실패해도 수치에서 계산한 규칙 기반 공식으로 화면이 비지 않습니다. `ショッと見て` 는 제목·훅을 일본어로 씁니다.
+- **3시간 캐시**(`?refresh=1` 수동 갱신, 10초 연타 보호) · 피클 토큰 0 · 추가 결제 0.
+- `＋ 접수함으로` → `?view=intake` 접수함에 제목·훅·공식·근거를 채우고, 참고 URL 에는 그 공식이 나온 Top 영상 링크를 넣습니다.
+- 폴드7 접힘(375px) 1단 / 펼침(840px) 3단. 하단 탭 9개가 한 줄에 들어가도록 폭·글자 크기를 조정했습니다.
+
+### 2. `get-youtube-dashboard` 리센뉴스 분석 수정
+- 리센뉴스 토큰 Secret 이름이 `YT_REFRESH_TOKEN_RESCENEWS` 인데 함수는 `YT_REFRESH_TOKEN_RS` 를 찾아
+  **7일 조회수가 계속 '공개 통계만'으로 비어 있던 버그**를 고쳤습니다(이제 4채널 모두 분석 표시).
+
+### 3. 점검
+- `python3 tests/studio_formula_check.py [--refresh]` — 4채널 Top3·공식 3·추천 3·CORS 를 한 번에 확인.
+
+### 배포
+```bash
+supabase functions deploy get-studio-formula --use-api
+supabase functions deploy get-youtube-dashboard --use-api
+python3 tests/studio_formula_check.py
+```
+
+---
+
+## 이전 버전(v2.7.0)에서 달라진 점 — 🏛️ AI 팀 회의실 제거 · 📥 제작 접수 & 레이더 · 📈 쇼츠 비교 · 📋 4채널 지침서
 
 사용자 확정(2026-12-02). `# 🏛️ AI 팀 회의실` 을 앱에서 완전히 걷어내고 그 자리에 제작 실무 화면을 넣었습니다.
 

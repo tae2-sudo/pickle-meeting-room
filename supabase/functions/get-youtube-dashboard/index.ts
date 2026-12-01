@@ -211,12 +211,14 @@ const CHANNELS: Dict[] = [
     url: "https://www.youtube.com/@숏까뜨",
   },
   {
-    // 🎤 리센뉴스 — 리센느·K팝 연예 뉴스 채널. 전용 토큰(YT_REFRESH_TOKEN_RS)이 생기면 분석까지 채워진다
+    // 🎤 리센뉴스 — 리센느·K팝 연예 뉴스 채널. 전용 토큰(YT_REFRESH_TOKEN_RESCENEWS)으로
+    // 스튜디오 분석(7일 조회수)까지 읽는다. Secret 실제 이름이 RESCENEWS 라서
+    // 예전 YT_REFRESH_TOKEN_RS 로는 항상 '공개 통계만'으로 떨어졌다(2026-12-02 수정).
     key: "rs",
     label: "리센뉴스",
     flag: "🎤",
     channelId: "UC9J24L1HvgClSOSLo_oyLIA",
-    env: "YT_REFRESH_TOKEN_RS",
+    env: "YT_REFRESH_TOKEN_RESCENEWS",
     publicEnv: "YT_REFRESH_TOKEN_KR",   // 공개 데이터(구독·영상·댓글)를 읽을 때 빌려 쓰는 토큰
     url: "https://www.youtube.com/@리센뉴스",
   },

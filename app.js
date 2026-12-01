@@ -189,6 +189,7 @@
     promptHandler: null,
     loaded: false,
     intakeOpen: false,   // 📥 제작 접수 & 레이더 화면
+    formulaOpen: false,  // 🔥 대박 공식 분석 & 소재 추천 화면
     guideOpen: false,    // 📋 4채널 지침서 화면
     shortsOpen: false,   // 🎬 쇼츠 제작실 화면
     officeOpen: false    // 🏢 AI 오피스 화면
@@ -618,6 +619,16 @@
     var c = counts();
     $('#roomTitle').textContent = room ? room.name : '회의실';
     document.title = room ? '# ' + room.name : '# 비서-통합-회의실';
+    if (ui.formulaOpen) {
+      $('#roomTitle').textContent = '🔥 대박 공식 분석';
+      document.title = '# 🔥 대박 공식 분석';
+      var fl = (formulaState.data && formulaState.data.channels) || [];
+      $('#roomMeta').textContent = formulaState.data
+        ? (fl.length + '채널 · Top3 스튜디오 지표 · ' + (formulaState.loading ? '새로 읽는 중' : relTime(formulaState.fetchedAt)) + ' 기준')
+        : (formulaState.loading ? '유튜브 스튜디오에서 읽는 중…' : (formulaState.error ? '읽기 실패' : '대박 공식'));
+      $('#memberCount').textContent = String(fl.length || 4);
+      return;
+    }
     if (ui.intakeOpen) {
       $('#roomTitle').textContent = '📥 제작 접수 & 레이더';
       document.title = '# 📥 제작 접수 & 레이더';
@@ -4686,6 +4697,8 @@
   function openTool(which) {
     ui.intakeOpen = which === 'intake';
     ui.guideOpen = which === 'guide';
+    ui.formulaOpen = which === 'formula';
+    if (ui.formulaOpen && ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
     ui.search = '';
     var si = $('#searchInput');
     if (si) si.value = '';
@@ -4697,6 +4710,10 @@
     }
     if (which === 'guide') {
       if (!guideState.started && !guideState.loading) guideFetch(false);
+    }
+    if (which === 'formula') {
+      if (!formulaState.started && !formulaState.loading) formulaFetch(false);
+      else scrollToolTop('#formulaScroll');
     }
   }
   function scrollToolTop(sel) {
@@ -5185,6 +5202,304 @@
     };
   }
 
+  /* ──────────────────────────────────────────────────────────────
+     🔥 대박 공식 분석 & 소재 추천
+     · Edge Function get-studio-formula 가 4채널의 YouTube Analytics(스튜디오) 지표를
+       채널 주인 토큰으로 직접 읽어 Top3 + 대박 공식 3 + 추천 소재 3 으로 돌려준다.
+       (피클 토큰 0 · 무료 Gemini · 서버 3시간 캐시)
+     · 추천 소재의 「＋ 접수함으로」는 # 비서-통합-회의실 접수함 양식에 제목·훅·근거를
+       그대로 채우고, 참고 URL 에는 그 공식이 나온 Top 영상 링크를 넣는다.
+     ─────────────────────────────────────────────────────────────── */
+  var FORMULA_CH = {
+    kr: { flag: '🇰🇷', label: '별별해외이슈', intake: 'kr', cls: 'kr' },
+    jp: { flag: '🇯🇵', label: 'ショッと見て', intake: 'jp', cls: 'jp' },
+    sk: { flag: '🎬', label: '숏까뜨', intake: 'sk', cls: 'sk' },
+    rs: { flag: '🎤', label: '리센뉴스', intake: 'resc', cls: 'resc' }
+  };
+  var formulaState = {
+    data: null, fetchedAt: 0, loading: false, started: false, inFlight: false, error: null, filter: 'all'
+  };
+
+  function formulaUrl() {
+    return CFG.formulaFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/get-studio-formula');
+  }
+
+  function formulaFetch(force) {
+    if (formulaState.inFlight) return;
+    formulaState.inFlight = true;
+    formulaState.loading = true;
+    var btn = $('#formulaRefresh');
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    renderTop();
+    var sync = $('#formulaSynced');
+    if (sync && !formulaState.data) sync.textContent = '4채널 유튜브 스튜디오 지표를 읽고 대박 공식을 뽑는 중…';
+    fetch(formulaUrl() + (force ? '?refresh=1' : ''), { headers: functionHeaders(), cache: 'no-store' })
+      .then(function (res) {
+        return res.json().then(function (j) { return { ok: res.ok, body: j }; })
+          .catch(function () { return { ok: false, body: null }; });
+      })
+      .then(function (r) {
+        var j = r.body || {};
+        if (!r.ok || j.ok === false) {
+          throw new Error(j.message || j.error || ('대박 공식 분석 응답 오류 (HTTP ' + (r.status || '?') + ')'));
+        }
+        formulaState.data = j;
+        formulaState.fetchedAt = Date.parse(j.fetchedAt) || Date.now();
+        formulaState.error = null;
+        formulaState.started = true;
+      })
+      .catch(function (err) {
+        formulaState.error = (err && err.message) || '대박 공식을 읽지 못했습니다.';
+        formulaState.started = true;
+      })
+      .then(function () {
+        formulaState.inFlight = false;
+        formulaState.loading = false;
+        if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+        renderFormula();
+        renderTop();
+        renderDrawer();
+      });
+  }
+
+  function fChannels() {
+    var list = (formulaState.data && formulaState.data.channels) || [];
+    if (formulaState.filter === 'all') return list;
+    return list.filter(function (c) { return c.key === formulaState.filter; });
+  }
+  function fChannel(key) {
+    var list = (formulaState.data && formulaState.data.channels) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
+    return null;
+  }
+
+  function fSec(sec) {
+    if (sec == null || isNaN(Number(sec))) return '집계 중';
+    var s = Math.round(Number(sec));
+    return s >= 60 ? (Math.floor(s / 60) + '분 ' + (s % 60) + '초') : (s + '초');
+  }
+  function fCount(v) {
+    if (v == null || isNaN(Number(v))) return '—';
+    return Number(v).toLocaleString('ko-KR');
+  }
+  function fDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return (d.getMonth() + 1) + '/' + d.getDate();
+  }
+  function fPctText(v) {
+    if (v == null || isNaN(Number(v))) return null;
+    return (Math.round(Number(v) * 10) / 10) + '%';
+  }
+
+  function fTopHTML(ch) {
+    if (!ch.top || !ch.top.length) {
+      return '<div class="s-empty"><b>공개 영상이 아직 없습니다</b>이 채널에 영상이 올라오면 조회수 Top 3 가 여기에 나옵니다.</div>';
+    }
+    return ch.top.map(function (v) {
+      var keep = fPctText(v.averageViewPercentage);
+      var eng = fPctText(v.engagementPct);
+      var subs = v.subscribersGained == null ? null : ('+' + fCount(v.subscribersGained) + '명');
+      var metrics =
+        '<div class="f-m m-views"><b>' + fCount(v.views) + '</b><span>조회수</span></div>' +
+        '<div class="f-m m-subs"><b>' + (subs || '집계 중') + '</b><span>구독자 유입</span></div>' +
+        '<div class="f-m m-keep"><b>' + (keep || '집계 중') + '</b><span>시청 유지율</span>' +
+          (v.averageViewDuration != null ? '<em>평균 시청 ' + fSec(v.averageViewDuration) + '</em>' : '') + '</div>' +
+        '<div class="f-m m-eng"><b>' + (eng || '—') + '</b><span>참여율</span>' +
+          ((v.likes != null || v.comments != null) ? '<em>좋아요 ' + fCount(v.likes) + ' · 댓글 ' + fCount(v.comments) + '</em>' : '') + '</div>';
+      return '<article class="f-v">' +
+        '<div class="f-vtop">' +
+          '<span class="f-rank r' + v.rank + '">' + v.rank + '</span>' +
+          '<img class="f-thumb" src="' + esc(v.thumbnail || '') + '" alt="" loading="lazy" referrerpolicy="no-referrer" />' +
+          '<div class="f-vtitle">' +
+            '<a href="' + esc(v.url || '#') + '" target="_blank" rel="noopener noreferrer">' + esc(ytCleanTitle(v.title) || '제목 없음') + '</a>' +
+            '<span class="f-vmeta">' +
+              (v.durationSeconds != null ? '<span>' + fSec(v.durationSeconds) + (v.isShort ? ' · 쇼츠' : '') + '</span>' : '') +
+              (v.publishedAt ? '<span>' + fDate(v.publishedAt) + '</span>' : '') +
+            '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="f-metrics">' + metrics + '</div>' +
+        (v.dataNote ? '<p class="f-pending">◷ ' + esc(v.dataNote) + '</p>' : '') +
+      '</article>';
+    }).join('');
+  }
+
+  function fFormulasHTML(ch) {
+    if (!ch.formulas || !ch.formulas.length) {
+      return '<div class="s-empty"><b>공식을 만들지 못했습니다</b>' + esc((ch.ai && ch.ai.error) || '잠시 뒤 새로고침해 주세요.') + '</div>';
+    }
+    return ch.formulas.map(function (f, i) {
+      return '<article class="f-f">' +
+        '<span class="f-fnum">' + (i + 1) + '</span>' +
+        '<div class="f-fbody">' +
+          '<b>' + esc(f.name || ('공식 ' + (i + 1))) + '</b>' +
+          (f.evidence ? '<p>' + esc(f.evidence) + '</p>' : '') +
+          (f.detail ? '<em>' + esc(f.detail) + '</em>' : '') +
+        '</div>' +
+      '</article>';
+    }).join('');
+  }
+
+  function fRecsHTML(ch) {
+    if (!ch.recommendations || !ch.recommendations.length) return '';
+    return ch.recommendations.map(function (r, i) {
+      var fname = r.formulaName || ((ch.formulas && ch.formulas[(r.formula || i + 1) - 1] && ch.formulas[(r.formula || i + 1) - 1].name) || '');
+      return '<article class="f-r">' +
+        '<div class="f-rhead">' +
+          '<span class="f-rno">추천 ' + (i + 1) + '</span>' +
+          (fname ? '<span class="f-rf">공식 ' + (r.formula || i + 1) + ' · ' + esc(fname) + '</span>' : '') +
+        '</div>' +
+        '<b class="f-rt">' + esc(r.title || '') + '</b>' +
+        (r.hook ? '<p class="f-hook"><span>첫 1~2초</span>' + esc(r.hook) + '</p>' : '') +
+        (r.reason ? '<p class="f-why">' + esc(r.reason) + '</p>' : '') +
+        '<button class="f-send" type="button" data-frec="' + esc(ch.key) + ':' + i + '" title="이 소재를 제작 접수함에 채웁니다">＋ 접수함으로</button>' +
+      '</article>';
+    }).join('');
+  }
+
+  function fChannelHTML(ch) {
+    var meta = FORMULA_CH[ch.key] || { flag: ch.flag || '📺', label: ch.label || ch.key, cls: '' };
+    var st = ch.stats || {};
+    var an = ch.analytics || {};
+    var sub = [];
+    if (st.subscribers != null) sub.push('구독 ' + fCount(st.subscribers) + '명');
+    if (st.videos != null) sub.push('영상 ' + fCount(st.videos) + '편');
+    if (an.ok && an.endDate) sub.push('스튜디오 ' + an.endDate.slice(5).replace('-', '/') + ' 기준');
+    var aiBadge = ch.ai && ch.ai.ok
+      ? '<span class="f-ai ok">🤖 AI 분석</span>'
+      : '<span class="f-ai warn" title="' + esc((ch.ai && ch.ai.error) || '') + '">규칙 기반</span>';
+    var errNote = ch.error
+      ? '<p class="f-err">' + esc(ch.error) + '</p>'
+      : ((!an.ok && an.error) ? '<p class="f-err">스튜디오 지표를 읽지 못했습니다 — ' + esc(an.error) + '</p>' : '');
+    return '<section class="f-ch" data-ch="' + esc(ch.key) + '">' +
+      '<div class="f-chhead">' +
+        '<span class="f-cflag ' + esc(meta.cls || '') + '" aria-hidden="true">' + esc(meta.flag) + '</span>' +
+        '<div class="f-chname"><b>' + esc(ch.label || meta.label) + '</b><small>' + esc(sub.join(' · ')) + '</small></div>' +
+        aiBadge +
+      '</div>' +
+      errNote +
+      '<h3 class="f-h"><span aria-hidden="true">🏆</span> 조회수 Top 3 스튜디오 성적표</h3>' +
+      '<div class="f-tops">' + fTopHTML(ch) + '</div>' +
+      '<h3 class="f-h"><span aria-hidden="true">🔥</span> 대박 공식 3가지</h3>' +
+      '<div class="f-forms">' + fFormulasHTML(ch) + '</div>' +
+      '<h3 class="f-h"><span aria-hidden="true">💡</span> 이 공식으로 추천하는 다음 소재 3가지</h3>' +
+      '<div class="f-recs">' + fRecsHTML(ch) + '</div>' +
+    '</section>';
+  }
+
+  function renderFormula() {
+    var host = $('#formulaBody');
+    if (!host) return;
+    var sync = $('#formulaSynced');
+    var cacheEl = $('#formulaCache');
+
+    if (formulaState.loading && !formulaState.data) {
+      host.innerHTML = '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>' +
+        '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>';
+      if (sync) sync.textContent = '4채널 유튜브 스튜디오 지표를 읽고 대박 공식을 뽑는 중… (처음 10초 안팎)';
+      if (cacheEl) cacheEl.textContent = '';
+      return;
+    }
+    if (formulaState.error && !formulaState.data) {
+      host.innerHTML = '<div class="s-empty"><b>대박 공식을 읽지 못했습니다</b>' + esc(formulaState.error) +
+        '<br>잠시 뒤 「새로고침」을 눌러 주세요.</div>';
+      if (sync) sync.textContent = '읽기 실패 · 피클 토큰 0';
+      return;
+    }
+    if (!formulaState.data) {
+      host.innerHTML = '<div class="s-empty"><b>아직 불러온 공식이 없습니다</b>「새로고침」을 눌러 4채널 스튜디오 수치를 읽어 오세요.</div>';
+      return;
+    }
+
+    var data = formulaState.data;
+    var list = fChannels();
+    host.innerHTML = list.map(fChannelHTML).join('');
+
+    var range = data.range || {};
+    var aiOk = list.filter(function (c) { return c.ai && c.ai.ok; }).length;
+    if (sync) {
+      sync.textContent = list.length + '채널 · 스튜디오 ' + (range.endDate || '—') + '까지 · AI 분석 ' + aiOk + '/' + list.length +
+        ' · ' + (formulaState.loading ? '새로 읽는 중' : relTime(formulaState.fetchedAt)) + ' 기준 · 피클 토큰 0';
+    }
+    if (cacheEl) {
+      var bits = [];
+      if (range.endDate) bits.push('유튜브 스튜디오 ' + range.endDate + '까지 집계');
+      if (range.note) bits.push(range.note);
+      bits.push('3시간 캐시 · 「새로고침」은 직접 갱신');
+      cacheEl.textContent = bits.join(' · ');
+    }
+  }
+
+  /* 추천 소재 → 📥 제작 접수함 채우기 */
+  function formulaToIntake(key, idx) {
+    var ch = fChannel(key);
+    if (!ch) { toast('채널 정보를 찾지 못했습니다. 새로고침해 주세요.'); return; }
+    var rec = (ch.recommendations || [])[Number(idx)];
+    if (!rec) { toast('추천 소재를 찾지 못했습니다.'); return; }
+    var meta = FORMULA_CH[key] || { intake: key };
+    var ref = (ch.top || [])[Math.min(Number(idx), (ch.top || []).length - 1)] || (ch.top || [])[0] || null;
+
+    ui.formulaOpen = false;
+    ui.guideOpen = false;
+    ui.intakeOpen = true;
+    applyRoomMode();
+    renderTop();
+    renderDrawer();
+    pnSync();
+
+    var chInput = $('input[name="intakeChannel"][value="' + meta.intake + '"]');
+    if (chInput) chInput.checked = true;
+    var urlEl = $('#intakeUrl');
+    if (urlEl) urlEl.value = ref ? (ref.url || '') : '';
+    var noteEl = $('#intakeNote');
+    if (noteEl) {
+      var fname = rec.formulaName || ((ch.formulas && ch.formulas[(rec.formula || 1) - 1] && ch.formulas[(rec.formula || 1) - 1].name) || '');
+      noteEl.value = '[🔥 대박 공식 추천] ' + (rec.title || '') +
+        '\n훅: ' + (rec.hook || '—') +
+        '\n공식: ' + (fname || ('공식 ' + (rec.formula || 1))) + ' — ' + (rec.reason || '') +
+        (ref ? '\n참고: 조회수 ' + fCount(ref.views) + ' · ' + ytCleanTitle(ref.title) : '');
+    }
+    var panel = $('#intakePanel');
+    if (panel && panel.scrollIntoView) {
+      try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { panel.scrollIntoView(); }
+    }
+    intakeSetStatus('🔥 대박 공식 추천을 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.', 'ok');
+    var focusEl = $('#intakeNote');
+    if (focusEl && focusEl.focus) { try { focusEl.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    toast('🔥 추천 소재를 접수함에 채웠습니다.');
+  }
+
+  function bindFormula() {
+    var rf = $('#formulaRefresh');
+    if (rf) rf.addEventListener('click', function () { formulaFetch(true); });
+    var chips = $('#formulaFilter');
+    if (chips) {
+      chips.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-f]');
+        if (!b) return;
+        var f = b.getAttribute('data-f');
+        if (!f) return;
+        formulaState.filter = f;
+        Array.prototype.forEach.call(chips.querySelectorAll('[data-f]'), function (x) {
+          x.setAttribute('aria-pressed', x.getAttribute('data-f') === f ? 'true' : 'false');
+        });
+        renderFormula();
+      });
+    }
+    var body = $('#formulaBody');
+    if (body) {
+      body.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-frec]');
+        if (!b) return;
+        var raw = b.getAttribute('data-frec') || '';
+        var parts = raw.split(':');
+        formulaToIntake(parts[0], parts[1]);
+      });
+    }
+  }
+
   /* ── 공통 바인딩 ─────────────────────────────────────────── */
   function bindStudio() {
     var rf = $('#radarRefresh');
@@ -5240,13 +5555,14 @@
   /* 채널방과 회의실의 화면·컴포저를 서로 섮이지 않게 전환한다 */
   function applyRoomMode() {
     var intake = !!ui.intakeOpen;
-    var guide = !intake && !!ui.guideOpen;
-    var ss = !intake && !guide && !!ui.shortsOpen;
-    var office = !intake && !guide && !ss && !!ui.officeOpen;
-    var quota = !intake && !guide && !ss && !office && isQuotaRoom();
-    var cal = !intake && !guide && !ss && !office && isCalendarRoom();
-    var yt = !intake && !guide && !ss && !office && isYoutubeRoom();
-    var channel = quota || cal || yt || intake || guide || ss || office;
+    var formula = !intake && !!ui.formulaOpen;
+    var guide = !intake && !formula && !!ui.guideOpen;
+    var ss = !intake && !formula && !guide && !!ui.shortsOpen;
+    var office = !intake && !formula && !guide && !ss && !!ui.officeOpen;
+    var quota = !intake && !formula && !guide && !ss && !office && isQuotaRoom();
+    var cal = !intake && !formula && !guide && !ss && !office && isCalendarRoom();
+    var yt = !intake && !formula && !guide && !ss && !office && isYoutubeRoom();
+    var channel = quota || cal || yt || intake || formula || guide || ss || office;
     document.body.classList.toggle('quota-mode', quota);
     document.body.classList.toggle('calendar-mode', cal);
     document.body.classList.toggle('yt-mode', yt);
@@ -5254,9 +5570,12 @@
     document.body.classList.toggle('ss-mode', ss);
     document.body.classList.toggle('office-mode', office);
     document.body.classList.toggle('intake-mode', intake);
+    document.body.classList.toggle('formula-mode', formula);
     document.body.classList.toggle('guide-mode', guide);
     var iv = $('#intakeView');
     if (iv) iv.hidden = !intake;
+    var fv = $('#formulaView');
+    if (fv) fv.hidden = !formula;
     var gv = $('#guideView');
     if (gv) gv.hidden = !guide;
     var sv = $('#shortsView');
@@ -5298,6 +5617,9 @@
     if (intake && !radarState.loading && !radarState.started) {
       radarFetch(false);
     }
+    if (formula && !formulaState.loading && !formulaState.inFlight && !formulaState.started) {
+      formulaFetch(false);
+    }
     if (guide && !guideState.loading && !guideState.started) {
       guideFetch(false);
     }
@@ -5327,10 +5649,11 @@
   }
 
   function goRoom(r) {
-    var wasTool = !!(ui.intakeOpen || ui.guideOpen);
+    var wasTool = !!(ui.intakeOpen || ui.guideOpen || ui.formulaOpen);
     var wasShorts = !!ui.shortsOpen;
     if (ui.officeOpen) ui.officeOpen = false;
     ui.intakeOpen = false;
+    ui.formulaOpen = false;
     ui.guideOpen = false;
     if (wasShorts) { ui.shortsOpen = false; shortsState.open = false; }
     if (r.id !== state.activeRoomId) {
@@ -5381,6 +5704,21 @@
         '<small>' + esc(inBadge) + '</small>';
       inBtn.addEventListener('click', function () { openTool('intake'); });
       chEl.appendChild(inBtn);
+
+      /* 🔥 대박 공식 분석 & 소재 추천 — 스튜디오 Top3 + 공식 3 + 다음 소재 3 */
+      var fmBtn = document.createElement('button');
+      fmBtn.type = 'button';
+      fmBtn.className = 'room-item channel formula' + (ui.formulaOpen ? ' active' : '');
+      var fmBadge = formulaState.loading && !formulaState.data
+        ? '분석 중'
+        : (formulaState.error && !formulaState.data ? '읽기 실패'
+          : (formulaState.data
+            ? ((formulaState.data.channels || []).length + '채널 공식')
+            : 'Top3 · 공식 3'));
+      fmBtn.innerHTML = '<span class="hash">#</span><span class="rname">🔥 대박 공식 분석</span>' +
+        '<small>' + esc(fmBadge) + '</small>';
+      fmBtn.addEventListener('click', function () { openTool('formula'); });
+      chEl.appendChild(fmBtn);
 
       var gdBtn = document.createElement('button');
       gdBtn.type = 'button';
@@ -5467,6 +5805,24 @@
         row.innerHTML = '<span class="dot" data-state="ok"></span>' +
           '<span class="da-name">' + esc(RADAR_CH[it.channel].flag) + ' ' + esc(it.title).slice(0, 46) + '</span>' +
           '<span class="da-pct">' + esc(it.sourceName) + '</span>';
+        listEl.appendChild(row);
+      });
+      return;
+    }
+    if (ui.formulaOpen) {
+      if (lbl) lbl.textContent = '대박 공식';
+      var fch = fChannels();
+      $('#drawerMemberCount').textContent = fch.length;
+      if (!fch.length) {
+        listEl.innerHTML = '<p class="set-hint">' + (formulaState.loading ? '스튜디오 지표를 읽는 중…' : '「새로고침」을 눌러 4채널 공식을 읽어 오세요.') + '</p>';
+      }
+      fch.forEach(function (ch) {
+        var row = document.createElement('div');
+        row.className = 'da-row';
+        var top = (ch.top || [])[0];
+        row.innerHTML = '<span class="dot" data-state="' + (ch.ai && ch.ai.ok ? 'ok' : 'unknown') + '"></span>' +
+          '<span class="da-name">' + esc(FORMULA_CH[ch.key] ? FORMULA_CH[ch.key].flag : (ch.flag || '📺')) + ' ' + esc(ch.label || '') + '</span>' +
+          '<span class="da-pct">' + esc(top ? ('조회 ' + fCount(top.views)) : '—') + '</span>';
         listEl.appendChild(row);
       });
       return;
@@ -5612,6 +5968,7 @@
     applyRoomMode();
     pnSync();
     if (ui.intakeOpen) { renderRadar(); return; }
+    if (ui.formulaOpen) { renderFormula(); return; }
     if (ui.guideOpen) { renderGuide(); return; }
     if (ui.shortsOpen) { renderShortsRoom(); return; }
     if (ui.officeOpen) { renderOfficeRoom(); return; }
@@ -6305,6 +6662,7 @@
 
   /* ── events ──────────────────────────────────────────────── */
   function bind() {
+    bindFormula();
     $('#menuBtn').addEventListener('click', openDrawer);
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerScrim').addEventListener('click', closeDrawer);
@@ -6621,6 +6979,7 @@
   var PN_NAV = [
     { id: 'office', icon: '🏢', label: 'AI 오피스', short: '오피스' },
     { id: 'intake', icon: '📥', label: '제작 접수 & 레이더', short: '제작 접수' },
+    { id: 'formula', icon: '🔥', label: '대박 공식 분석', short: '대박공식' },
     { id: 'guide', icon: '📋', label: '4채널 지침서', short: '지침서' },
     { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
     { id: 'yt', icon: '📺', label: '유튜브 대시보드', short: '대시보드' },
@@ -6637,6 +6996,7 @@
   function pnActiveId() {
     if (ui.officeOpen) return 'office';
     if (ui.intakeOpen) return 'intake';
+    if (ui.formulaOpen) return 'formula';
     if (ui.guideOpen) return 'guide';
     if (ui.shortsOpen) return 'shorts';
     var room = currentRoom();
@@ -6680,6 +7040,7 @@
   function pnCloseStudios() {
     if (ui.officeOpen) ui.officeOpen = false;
     ui.intakeOpen = false;
+    ui.formulaOpen = false;
     ui.guideOpen = false;
     if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
   }
@@ -6690,13 +7051,14 @@
       openOffice();
       return;
     }
-    if (id === 'intake' || id === 'guide') {
+    if (id === 'intake' || id === 'guide' || id === 'formula') {
       if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
       openTool(id);
       return;
     }
     if (id === 'shorts') {
       ui.intakeOpen = false;
+      ui.formulaOpen = false;
       ui.guideOpen = false;
       openShortsRoom();
       return;
@@ -6849,6 +7211,7 @@
 
     if (viewParam === 'dashboard') ui.dashboardOpen = true;
     if (viewParam === 'intake' || viewParam === 'radar') ui.intakeOpen = true;
+    if (viewParam === 'formula') { ui.formulaOpen = true; ui.dashboardOpen = false; }
     if (viewParam === 'guide') ui.guideOpen = true;
     if (viewParam === 'shorts') { shortsState.open = true; ui.shortsOpen = true; }
     if (viewParam === 'office') { ui.officeOpen = true; ui.dashboardOpen = false; }

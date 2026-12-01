@@ -1,7 +1,7 @@
 {
   "name": "Pickle AI 참모실",
   "short_name": "Pickle 참모실",
-  "description": "제작 접수 레이더 · 쇼츠 제작실 · 유튜브 대시보드 · 업로드 캘린더 · 4채널 지침서를 한 화면에서",
+  "description": "대박 공식 분석 · 제작 접수 레이더 · 쇼츠 제작실 · 유튜브 대시보드 · 업로드 캘린더 · 4채널 지침서를 한 화면에서",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./",
@@ -17,6 +17,7 @@
     { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
+    { "name": "대박 공식 분석", "short_name": "대박 공식", "url": "./?view=formula" },
     { "name": "쇼츠 제작실", "short_name": "쇼츠", "url": "./?view=shorts" },
     { "name": "제작 접수 & 레이더", "short_name": "제작 접수", "url": "./?view=intake" },
     { "name": "4채널 지침서", "short_name": "지침서", "url": "./?view=guide" }
