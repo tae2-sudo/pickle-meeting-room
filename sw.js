@@ -41,8 +41,9 @@
    v66: 🔥 추천 주제를 실제 유튜브 영상에서 뽑아 videoId까지 연결 · 🔁 제목만 다시 뽑기에 도파민 재채점 · 자막 규격을 노션 02/파이프라인과 동일하게(안전영역 y=1342~1462 · 숏까뜨 v4) (v2.4.0)
    v69: 🏢 AI 오피스 배경을 JPEG(215KB)로 — 첫 로딩에 판이 비어 보이지 않게 (v2.6.0)
    v68: 🏢 AI 오피스 — 2D 오피스 판·8명 캐릭터 산책/회의·실데이터 업무 관제 (v2.6.0)
-   v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0) */
-const CACHE = 'pickle-meeting-room-v70';
+   v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0)
+   v71: 🧹 쇼츠 제작실 — 불필요한 드라이브 열기·안내 카드/버튼 제거 · 회의실로 보내기 멘션 @모두 → @전체 (v2.6.1) */
+const CACHE = 'pickle-meeting-room-v71';
 const ASSETS = [
   './',
   './index.html',
@@ -52,7 +53,7 @@ const ASSETS = [
   './config.js?v=2.6.0',
   './vendor/supabase.js',
   './office.js?v=2.6.0',
-  './app.js?v=2.6.0',
+  './app.js?v=2.6.1',
   './manifest.webmanifest?v=2.6.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',

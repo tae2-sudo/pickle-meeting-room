@@ -3471,15 +3471,6 @@
         }).join('') + '</div></section>');
     }
 
-    /* 8. 드라이브 업로드 → 수지에게 */
-    out.push('<section class="ss-card ss-drive">' +
-      '<div class="ss-card-head"><h3>📁 클립은 드라이브로</h3></div>' +
-      '<p class="ss-note">용량이 큰 원본 클립은 채팅 첨부가 어렵습니다. 내려받은 파일을 드라이브 <b>쇼츠 업로드함</b>에 올린 뒤 수지에게 한마디만 하면 됩니다.</p>' +
-      '<div class="ss-actions">' +
-      '<a class="ai-btn primary" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener">📁 구글 드라이브 업로드함 열기</a>' +
-      '<button type="button" class="ai-btn" data-ss="copy:drive">📋 “드라이브에 올렸어” 복사</button>' +
-      '</div></section>');
-
     out.push('<p class="ss-foot">무료 AI(글쓰기 ' + esc(r.providerLabel || r.provider || '—') + ' · 검수 ' +
       esc((dopa.reviewer && dopa.reviewer.label) || '—') + ') · 피클 토큰 0 · 결과는 이 기기에만 저장됩니다</p>');
     out.push('</section>');
@@ -3506,7 +3497,6 @@
       ((shortsState.render && shortsState.render.mp4Url)
         ? '<a class="ai-btn ghost" href="' + esc(shortsState.render.mp4Url) + '" target="_blank" rel="noopener">⬇️ 완성 영상</a>'
         : '') +
-      '<a class="ai-btn ghost" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener" title="구글 드라이브 업로드함">📁 드라이브</a>' +
       '<button type="button" class="ai-btn ghost" data-ss="close">돌아가기</button>' +
       '</div></div>');
 
@@ -4267,7 +4257,7 @@
     var d = r.dopamine || {};
     var c = r.clips || {};
     var out = [];
-    out.push('@모두');
+    out.push('@전체');
     out.push('🎬 쇼츠 제작실 — ' + (r.channelLabel || ssChannelLabel(r.channel)));
     out.push('주제: ' + (r.topic || shortsState.topic));
     out.push('만든 시각: ' + ssClock(shortsState.at) + ' · ' + (r.providerLabel || r.provider || ''));
@@ -4332,7 +4322,7 @@
       });
     }
     out.push('');
-    out.push('[받는 순서] 클립 링크 복사 → cnvmp3.com/v55 에 붙여넣어 MP4 받기 → 구글 드라이브 업로드함에 올리기 → "드라이브에 올렸어" 알리기');
+    out.push('[받는 순서] 클립 링크 복사 → cnvmp3.com/v55 에 붙여넣어 MP4 받기');
     return out.join('\n');
   }
 
@@ -4342,11 +4332,6 @@
     if (payload === 'all') {
       var all = ssResultText();
       if (all) aiCopyText(all, '📋 전체 세트를 복사했습니다 (' + all.length.toLocaleString() + '자)');
-      return;
-    }
-    if (payload === 'drive') {
-      aiCopyText('드라이브에 올렸어 — 🎬 쇼츠 제작실에서 만든 대본(' + (shortsState.topic || '') + ')이랑 같이 봐줘.',
-        '📋 “드라이브에 올렸어” 문구를 복사했습니다');
       return;
     }
     if (payload.indexOf('url:') === 0) {
