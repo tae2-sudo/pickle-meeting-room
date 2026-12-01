@@ -2440,24 +2440,18 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
   const byId: Dict = {};
   for (const v of details) byId[String(v?.id || "")] = v;
 
-  const cards: Dict[] = ids
+  const allCards: Dict[] = ids
     .map((id) => {
       const v = byId[id] || ssPublicMetaCache[id];
       return v ? ssClipCard(v, { sourceId: id }) : null;
     })
-    .filter((x): x is Dict => !!x && !!x.videoId)
-    .filter((c) => {
-      // 워터마크·스톡·방송사 로고·2차 자막·모음/합본/30분 초과는 뺀다.
-      // 쇼츠(60초 이하)도 '깨끗한 원본 직캠·현장'이면 후보로 살린다(예전엔 전부 버려 롱폼만 나왔다).
-      return ssClipClean(c).keep;
-    });
+    .filter((x): x is Dict => !!x && !!x.videoId);
+  // 워터마크·스톡·방송사 로고·2차 자막·모음/합본/30분 초과는 빼고, 깨끗한 원본 쇼츠는 살린다
+  const cards: Dict[] = allCards.filter((c) => ssClipClean(c).keep);
   const allIds = new Set(cards.map((c) => c.videoId));
-  const fallback = ids
-    .filter((id) => !allIds.has(id))
-    .map((id) => byId[id] || ssPublicMetaCache[id])
-    .filter((v): v is Dict => !!v)
-    .map((v) => ssClipCard(v))
-    .filter((c) => c.videoId && ssClipClean(c).keep);
+  const fallback = allCards
+    .filter((c) => !allIds.has(c.videoId))
+    .filter((c) => ssClipClean(c).keep);
 
   const score = (c: Dict): number => {
     const clean = ssClipClean(c);
@@ -2485,6 +2479,12 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
       short: pool.filter((c) => ssIsShortCard(c)).length,
       dropped: ids.length - pool.length,
     },
+    droppedWhy: allCards.filter((c) => !ssClipClean(c).keep).slice(0, 8).map((c) => ({
+      title: String(c.title || "").slice(0, 60),
+      channel: String(c.channelTitle || "").slice(0, 30),
+      isShort: ssIsShortCard(c),
+      why: ssClipClean(c).why,
+    })),
     error: pool.length ? null : (tokenError || "쓸 만한 원본 영상을 찾지 못했습니다."),
   };
 }
