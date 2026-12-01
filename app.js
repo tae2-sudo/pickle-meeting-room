@@ -2640,6 +2640,9 @@
     ideasError: null,
     ideasProvider: '',
     ideasTried: 0,
+    /* 이 목록이 어느 채널·모드 결과인지 (모드 바꾼 뒤 옛 결과가 섞이지 않게) */
+    ideasKey: '',
+    ideasReq: '',
     /* 3) 결과 바로 수정 — 항목별 고친 값(복사·회의실 보내기에 그대로 반영) */
     edits: {},
     editOpen: {},
@@ -2650,6 +2653,8 @@
     render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '', startTime: '' },
     /* 5-2) 🧠 올린 영상(드라이브)을 AI가 직접 보고 대본 짜기 */
     analyze: { busy: false, fileId: '', fileName: '', error: '', startedAt: 0 },
+    /* 지금 대본용으로 고른 영상 파일 이름 (게이트 카드에 표시) */
+    videoName: '',
     /* 6) 🚀 유튜브 예약 업로드 + 노션 등록 */
     publish: { open: false, busy: false, confirming: false, error: '', result: null, dry: null },
     titlesAt: 0,
@@ -2658,6 +2663,7 @@
   var ssAbort = null;
   var ssClipAbort = null;
   var ssIdeasAbort = null;
+  var ssIdeasSeq = 0;      /* 추천 주제 요청 번호 — 모드·채널을 바꾸면 옛 응답은 버린다 */
   var ssTitleAbort = null;
   var ssTickTimer = null;
 
@@ -2697,6 +2703,8 @@
       shortsState.ideas = Array.isArray(d.ideas) ? d.ideas : [];
       shortsState.ideasAt = Number(d.ideasAt) || 0;
       shortsState.ideasProvider = String(d.ideasProvider || '');
+      shortsState.ideasKey = String(d.ideasKey || '');
+      shortsState.videoName = String(d.videoName || '');
       shortsState.edits = (d.edits && typeof d.edits === 'object') ? d.edits : {};
       shortsState.editOpen = (d.editOpen && typeof d.editOpen === 'object') ? d.editOpen : {};
       shortsState.titleHistory = Array.isArray(d.titleHistory) ? d.titleHistory.filter(function (x) { return typeof x === 'string' && x; }) : [];
@@ -2745,6 +2753,8 @@
         ideas: shortsState.ideas,
         ideasAt: shortsState.ideasAt,
         ideasProvider: shortsState.ideasProvider,
+        ideasKey: shortsState.ideasKey,
+        videoName: shortsState.videoName,
         edits: shortsState.edits,
         editOpen: shortsState.editOpen,
         titleHistory: shortsState.titleHistory,
@@ -2964,8 +2974,8 @@
     var m = ssPfMeta(c);
     var url = d.url || m.aUrl;
     try { window.open(url, '_blank', 'noopener'); } catch (e) { /* 팝업 막히면 아래에서 다시 안내 */ }
-    toast('⬇ ' + ((d.name || m.a) + '에서 MP4로 받은 뒤 ') + '📤 폰에서 영상 올리기 를 눌러 주세요.');
-    var up = document.querySelector('[data-ss="upload"], [data-ss="analyze"], #ssScroll');
+    toast('⬇ ' + ((d.name || m.a) + '에서 MP4로 받은 뒤 ') + '📤 폰에서 영상 올리기 를 눌러 주세요 — 파일을 올려야 대본을 짭니다.');
+    var up = document.getElementById('ssVideoGate') || document.getElementById('ssScroll');
     if (up && up.scrollIntoView) { try { up.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e2) { /* 무시 */ } }
   }
 
@@ -2976,8 +2986,22 @@
     shortsState.result = null;
     ssSave();
     renderShortsRoom();
-    if (!ssPfIsYt(c)) { ssOpenDownload(c); return; }
-    ssMakeScript(c.videoId);
+    /* 예전엔 여기서 바로 대본을 썼다(영상 파일 없이) — 이제는 영상 올리기 게이트로 보낸다 */
+    if (!ssPfIsYt(c)) ssOpenDownload(c);
+    ssOpenVideoGate();
+  }
+
+  /* 영상 업로드·선택 화면으로 데려간다 — 대본은 영상 파일이 있어야만 쓴다 */
+  function ssOpenVideoGate(c) {
+    if (c && (c.titleKo || c.title)) shortsState.pickTitle = String(c.titleKo || c.title);
+    var dl = shortsState.driveList || {};
+    if (!dl.open || !(dl.files && dl.files.length)) ssLoadDriveList();
+    else renderShortsRoom();
+    setTimeout(function () {
+      var gate = document.getElementById('ssVideoGate');
+      if (gate && gate.scrollIntoView) { try { gate.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ } }
+    }, 60);
+    toast('📤 영상 파일을 먼저 올려 주세요 — 올리면 AI가 그 영상을 직접 보고 대본을 씁니다');
   }
   function ssClipById(id) {
     if (!id) return null;
@@ -3015,12 +3039,18 @@
     var ideas = shortsState.ideas || [];
     out.push('<section class="ss-card ss-ideas" aria-live="polite">');
     out.push('<div class="ss-card-head"><h3>🔥 오늘의 추천 주제 <small>' + ssLabelHtml(shortsState.channel) +
+      (shortsState.channel === 'sk' ? ' · ' + ssModeLabel() : '') +
       (ideas.length && shortsState.ideasProvider ? ' · ' + esc(shortsState.ideasProvider) : '') + '</small></h3>' +
       '<button type="button" class="ss-mini strong" data-ss="ideas"' + (shortsState.ideasBusy ? ' disabled' : '') + '>' +
       (shortsState.ideasBusy ? '뽑는 중…' : '🔄 다른 주제 뽑기') + '</button></div>');
-    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>유튜브·인스타·X·틱톡·페북·레딧·네이버에서 실제 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 유튜브 카드는 누르면 <b>그 영상 그대로 대본까지</b> 이어지고, 다른 플랫폼 카드는 <b>무료 다운로더로 받아 📤 올리면 🧠 영상 직접 분석</b>으로 이어집니다.</p>');
+    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>유튜브·인스타·X·틱톡·페북·레딧·네이버에서 실제 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 카드를 고르면 <b>📤 영상 올리기</b>로 이어지고, <b>영상 파일을 올린 뒤에만</b> AI가 그 영상을 직접 보고 대본을 씁니다(파일 없이는 대본을 짜지 않습니다).</p>');
     if (shortsState.ideasError) {
       out.push('<p class="ss-note warn">' + esc(shortsState.ideasError) + '</p>');
+    }
+    /* 모드를 바꿨는데 예전 모드 목록이 남아 있으면 섞이지 않게 표시하고 다시 뽑게 한다 */
+    if (ideas.length && shortsState.ideasKey && shortsState.ideasKey !== ssIdeasKey()) {
+      out.push('<p class="ss-note warn">⚠️ 아래 목록은 <b>' + esc(ssIdeasKeyLabel(shortsState.ideasKey)) +
+        '</b> 기준입니다. 지금 모드는 <b>' + esc(ssModeLabel()) + '</b> — <b>🔄 다른 주제 뽑기</b>를 눌러 다시 뽑아 주세요.</p>');
     }
     if (shortsState.ideasBusy && !ideas.length) {
       out.push('<p class="ss-note">유튜브+전 플랫폼에서 실제 영상을 찾고 그 영상 기준으로 주제를 뽑는 중… 보통 10~25초</p>');
@@ -3048,33 +3078,48 @@
     return out.join('');
   }
 
-  /* 드라이브 영상 고르기 — 결과가 없어도 상단에서 바로 고를 수 있게 따로 그린다 */
-  function ssDrivePickerHtml() {
+  /* 📤 대본 게이트 — 영상 파일이 없으면 대본을 짜지 않는다.
+     결과가 없을 때는 항상 이 카드를 띄워 '폰에서 올리기 / 드라이브 최신 영상 고르기'로
+     안내하고, 파일이 골라진 뒤에만 🧠 영상 직접 분석(대본) 버튼이 열린다. */
+  function ssVideoGateHtml() {
+    if (shortsState.result) return '';
     var dl = shortsState.driveList || {};
-    if (!dl.open || shortsState.result) return '';
     var an = shortsState.analyze || {};
-    var cur = (shortsState.render && shortsState.render.sourceUrl) || '';
+    var rnd = shortsState.render || {};
+    var vid = ssUploadedVideoId();
     var body = '';
     if (dl.busy) body = '<p class="ss-note">⏳ 구글 드라이브 쇼츠 업로드함 불러오는 중…</p>';
-    else if (dl.error) body = '<p class="ss-note warn">❌ ' + esc(dl.error) + '</p>';
     else if (dl.files && dl.files.length) {
-      body = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + dl.files.map(function (f) {
-        var mb = f.size ? (' (' + (Number(f.size) / 1048576).toFixed(1) + 'MB)') : '';
-        var active = (cur === 'drive:' + f.id);
-        return '<button type="button" class="ss-mini' + (active ? ' strong' : '') + '" data-ss="drive_pick" data-id="' + esc(f.id) + '" data-name="' + esc(f.name || '') + '">' +
-          (active ? '✅ ' : '🎬 ') + esc((f.name || '영상').slice(0, 34)) + esc(mb) + '</button>';
-      }).join('') + '</div>';
-    } else {
+      body = '<p class="ss-note"><b>쇼츠 업로드함</b> 최신 영상 — 누르면 그 영상으로 대본을 씁니다.</p>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + dl.files.slice(0, 10).map(function (f) {
+          var mb = f.size ? (' (' + (Number(f.size) / 1048576).toFixed(1) + 'MB)') : '';
+          var active = (vid === f.id);
+          return '<button type="button" class="ss-mini' + (active ? ' strong' : '') + '" data-ss="drive_pick" data-id="' + esc(f.id) + '" data-name="' + esc(f.name || '') + '">' +
+            (active ? '✅ ' : '🎬 ') + esc((f.name || '영상').slice(0, 34)) + esc(mb) + '</button>';
+        }).join('') + '</div>';
+    } else if (dl.error) {
+      body = '<p class="ss-note warn">❌ ' + esc(dl.error) + ' — 📁 드라이브 최신 영상 고르기로 다시 불러와 주세요.</p>';
+    } else if (dl.open) {
       body = '<p class="ss-note">쇼츠 업로드함에 올라간 영상 파일이 아직 없어요. 📤 폰에서 영상 올리기로 먼저 올려 주세요.</p>';
     }
-    return '<section class="ss-card">' +
-      '<div class="ss-card-head"><h3>🧠 올린 영상으로 대본 짜기</h3>' +
-        '<button type="button" class="ss-mini primary" data-ss="analyze_video"' + (an.busy ? ' disabled' : '') + '>' +
+    return '<section class="ss-card ss-gate" id="ssVideoGate">' +
+      '<div class="ss-card-head"><h3>📤 대본은 영상 파일을 올려야 짜요</h3>' +
+        '<button type="button" class="ss-mini primary" data-ss="analyze_video"' + (an.busy || !vid ? ' disabled' : '') + '>' +
           (an.busy ? '🧠 영상 보는 중…' : '🧠 이 영상 보고 대본 짜기') + '</button></div>' +
-      '<p class="ss-note">드라이브 <b>쇼츠 업로드함</b>의 영상을 고르면, AI가 그 영상을 <b>직접 보고(화면+소리)</b> 대본·제목·자막·추천 시작 시간을 만듭니다.</p>' +
+      '<p class="ss-note">제목·설명만으로는 대본을 짜지 않습니다. <b>영상 파일을 올리면 AI가 화면·소리를 직접 보고</b> 도파민 검수까지 통과한 대본·제목·자막·추천 시작 시간을 만듭니다.</p>' +
+      '<div class="ai-actions" style="margin:8px 0">' +
+        '<button type="button" class="ai-btn primary" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
+          (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 올리기') + '</button>' +
+        '<button type="button" class="ai-btn ghost" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
+          (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
+      '</div>' +
+      (vid
+        ? '<p class="ss-ok">✅ 고른 영상 파일: <b>' + esc(shortsState.videoName || '드라이브 영상') + '</b> — 🧠 이 영상 보고 대본 짜기를 누르면 바로 대본을 씁니다.</p>'
+        : '<p class="ss-note">아직 고른 영상 파일이 없습니다 — 위 버튼으로 올리거나 골라 주세요.</p>') +
       body +
-      (an.busy ? '<p class="ss-note">🧠 AI가 영상 화면과 소리를 직접 보는 중… 보통 40~90초.</p>' : '') +
+      (an.busy ? '<p class="ss-note">🧠 AI가 영상 화면과 소리를 직접 보는 중… 보통 40~90초. 끝나면 시작 시간까지 자동으로 넣습니다.</p>' : '') +
       (an.error ? '<p class="ss-note warn">❌ ' + esc(an.error) + '</p>' : '') +
+      (rnd.error ? '<p class="ss-note warn">❌ ' + esc(rnd.error) + '</p>' : '') +
       '</section>';
   }
 
@@ -3095,7 +3140,7 @@
       out.push('<p class="ss-note warn">' + esc(shortsState.clipsError) + '</p>');
     }
     if (list.length) {
-      out.push('<p class="ss-note">유튜브 카드는 고르면 <b>그 영상의 제목·설명·자막을 읽고</b> 대본을 썰어요. 인스타·틱톡 같은 다른 플랫폼 카드는 <b>무료 다운로더로 MP4를 받아 📤 폰에서 올리면</b> AI가 그 영상을 직접 보고 대본을 씀니다.</p>');
+      out.push('<p class="ss-note">카드를 고르면 <b>영상 올리기</b>로 이어집니다. <b>MP4를 받아 📤 폰에서 올리면</b> AI가 그 영상을 직접 보고(화면+소리) 대본을 씁니다 — 파일 없이 제목만으로는 대본을 짜지 않습니다.</p>');
       out.push('<div class="ss-clip-grid">' + list.map(function (c) {
         var key = String(c.videoId || c.url || c.watchUrl || '');
         var on = !!key && (shortsState.selectedVideoId === key || (!!c.videoId && shortsState.selectedVideoId === c.videoId));
@@ -3124,8 +3169,8 @@
             ? '<div class="ss-clip-acts">' +
               '<a class="ss-mini" href="' + esc(c.watchUrl || c.url || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본</a>' +
               ssPfDlHtml(c) +
-              '<button type="button" class="ss-mini strong" data-ss="pick:' + esc(key) + '"' + (shortsState.running ? ' disabled' : '') + '>' +
-              (on ? '🔁 이 영상으로 다시 짜기' : '✅ 이 영상으로 대본 짜기') + '</button>' +
+              '<button type="button" class="ss-mini strong" data-ss="pick:' + esc(key) + '"' + (ssBusy() ? ' disabled' : '') + '>' +
+              (on ? '📤 영상 올려서 대본 짜기' : '📤 이 영상 올려서 대본') + '</button>' +
               '</div>'
             : '<div class="ss-clip-acts">' +
               '<a class="ss-mini" href="' + esc(c.watchUrl || c.url || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본</a>' +
@@ -3328,10 +3373,10 @@
     var r = shortsState.result;
     if (!r) {
       return '<div class="ai-empty ss-empty">' +
-        '<p><b>① 실제 클립 후보를 먼저 찾고 → ② 고른 영상 내용으로 대본을 썰어요.</b></p>' +
+        '<p><b>① 클립 후보를 고르고 → ② 그 영상을 올리면 AI가 직접 보고 대본을 씁니다.</b></p>' +
         '<ul>' +
         '<li><b>1단계</b> 🔍 주제를 넣으면 실제 유튜브 클립 후보 6~8개를 찾습니다</li>' +
-        '<li><b>2단계</b> 후보 중 하나를 고르면 그 영상의 제목·설명·자막을 읽고 대본·제목·썸네일·고정 댓글을 썰어요</li>' +
+        '<li><b>2단계</b> 후보를 고르면 📤 영상 올리기로 이어집니다 — <b>영상 파일을 올려야만</b> AI가 화면·소리를 직접 보고 대본·제목·썸네일·고정 댓글을 씁니다</li>' +
         '<li><b>🇰🇷 별별해외이슈</b> 25초 도파민 · <b>🇯🇵 ショッと見て</b> 18~30초 · <b>🎬 숏까뜨</b> 30~45초 · <b>🎤 리센뉴스</b> 리센느·K팝 뉴스</li>' +
         '</ul>' +
         '<p class="ss-empty-foot">채널 규칙은 노션 <b>02 - 채널 규칙 요약</b>·<b>숏까뜨 지침서</b>를 서버가 직접 읽어 씁니다(10분 캐시).</p>' +
@@ -3610,7 +3655,7 @@
         ? '2단계 · 대본 썰는 중… ' + ssChannelLabel(shortsState.channel) + ' · 보통 10~25초'
         : (shortsState.clipsBusy
           ? '1단계 · 실제 클립 찾는 중… ' + ssChannelLabel(shortsState.channel)
-          : '① 실제 클립 후보 찾기 → ② 고른 영상 내용으로 대본 썰기')) + '</p>' +
+          : '① 클립 후보 고르기 → ② 영상 올리면 AI가 직접 보고 대본 쓰기')) + '</p>' +
       '</div>' +
       '<div class="ai-head-actions">' +
       '<button type="button" class="ai-btn primary" data-ss="analyze_video"' + ((shortsState.analyze && shortsState.analyze.busy) ? ' disabled' : '') + ' title="드라이브에 올렸거나 폰에서 올린 영상을 AI가 직접 보고(화면+소리) 대본을 씨다">' +
@@ -3626,7 +3671,7 @@
 
     out.push(ssChannelsHtml());
     out.push(ssIdeasHtml());
-    out.push(ssDrivePickerHtml());
+    out.push(ssVideoGateHtml());
 
     out.push('<section class="ai-card ss-form">' +
       '<label class="ai-field"><span>주제 / 소재</span>' +
@@ -3647,8 +3692,7 @@
         : (shortsState.running
           ? '<button type="button" class="ai-btn danger" data-ss="stop">■ 그만 썰기</button>'
           : '<button type="button" class="ai-btn primary" data-ss="findclips">🔍 1단계: 실제 클립 후보 찾기</button>')) +
-      '<button type="button" class="ai-btn ghost" data-ss="script"' + (ssBusy() ? ' disabled' : '') + ' title="클립 없이 주제·메모만으로 대본을 썰기">✍️ 클립 없이 대본만</button>' +
-      '<span class="ai-time-hint">1단계 유튜브 실검색 6~8개 · 2단계 고른 영상 내용 기반 · 도파민 검수까지</span>' +
+      '<span class="ai-time-hint">1단계 유튜브 실검색 6~8개 · 2단계 영상 파일을 올려야 대본 · 도파민 검수까지</span>' +
       '</div></section>');
 
     if (shortsState.error) out.push('<p class="ai-error">⚠️ ' + esc(shortsState.error) + '</p>');
@@ -3706,45 +3750,79 @@
     return (url && url.indexOf('http') === 0) ? url : '';
   }
 
-  /* ── 🔥 추천 주제 5개 (다른 주제 뽑기) ─────────────────────── */
+  /* ── 🔥 추천 주제 5개 (다른 주제 뽑기) ───────────────────────
+     숏까뜨 모드(💜 리센느 집중 / 🔥 연예·이슈 종합)나 채널을 바꾸면 진행 중이던
+     요청을 끊고 **바뀐 모드로 다시 뽑는다**. 늦게 도착한 옛 모드 응답은 요청 번호가
+     달라 버린다 — 화면에 켜진 모드와 목록이 어긋나지 않게. */
+  function ssIdeasKey(channel, skMode) {
+    var ch = channel || shortsState.channel;
+    return ch + (ch === 'sk' ? ':' + (skMode || shortsState.skMode || 'rescene') : '');
+  }
+  function ssModeLabel(mode) {
+    var m = mode || shortsState.skMode;
+    return m === 'general' ? '🔥 연예·이슈 종합' : '💜 리센느 집중';
+  }
+  function ssIdeasKeyLabel(key) {
+    var p = String(key || '').split(':');
+    if (!p[0]) return '';
+    return ssChannelLabel(p[0]) + (p[0] === 'sk' ? ' · ' + ssModeLabel(p[1]) : '');
+  }
+  function ssAbortIdeas() {
+    if (ssIdeasAbort) { try { ssIdeasAbort.abort(); } catch (e) { /* ignore */ } }
+    ssIdeasAbort = null;
+  }
+
   async function ssLoadIdeas(refresh) {
-    if (shortsState.ideasBusy) return;
     var url = ssFnUrl();
     if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
-    var avoid = (shortsState.ideas || []).map(function (x) { return x.title || ''; }).filter(Boolean);
+    var reqChannel = shortsState.channel;
+    var reqSkMode = shortsState.skMode;
+    var reqKey = ssIdeasKey(reqChannel, reqSkMode);
+    var reqSeq = ++ssIdeasSeq;
+    ssAbortIdeas();                       /* 같은 모드 재요청·모드 변경 모두 최신 요청만 남긴다 */
+    var avoid = (shortsState.ideasKey === reqKey ? (shortsState.ideas || []) : [])
+      .map(function (x) { return x.title || ''; }).filter(Boolean);
     shortsState.ideasBusy = true;
     shortsState.ideasError = null;
+    shortsState.ideasReq = reqKey;
     renderShortsRoom();
-    ssIdeasAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ssIdeasAbort) { try { ssIdeasAbort.abort(); } catch (e) { /* ignore */ } } }, 75000);
+    var ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    ssIdeasAbort = ac;
+    var timer = setTimeout(function () { if (ac) { try { ac.abort(); } catch (e) { /* ignore */ } } }, 75000);
     try {
       var init = {
         method: 'POST',
         headers: ssHeaders(),
-        body: JSON.stringify({ action: 'topic_ideas', channel: shortsState.channel, skMode: shortsState.skMode, avoid: avoid, refresh: refresh === true }),
+        body: JSON.stringify({ action: 'topic_ideas', channel: reqChannel, skMode: reqSkMode, avoid: avoid, refresh: refresh === true }),
         cache: 'no-store'
       };
-      if (ssIdeasAbort) init.signal = ssIdeasAbort.signal;
+      if (ac) init.signal = ac.signal;
       var res = await fetch(url, init);
       var data = null;
       try { data = await res.json(); } catch (e) { data = null; }
+      if (reqSeq !== ssIdeasSeq) return;      /* 더 새 요청(모드·채널 변경)이 있으면 이 결과는 버린다 */
       if (!res.ok || !data || data.ok === false) {
         throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
       }
       shortsState.ideas = Array.isArray(data.ideas) ? data.ideas : [];
+      shortsState.ideasKey = reqKey;
       shortsState.ideasAt = Date.now();
       shortsState.ideasProvider = data.providerLabel || '';
       shortsState.ideasError = shortsState.ideas.length ? null : '추천 주제가 비어 있어요. 한 번 더 눌러 주세요.';
       ssSaveSoon();
     } catch (e) {
+      if (reqSeq !== ssIdeasSeq) return;
       shortsState.ideasError = (e && e.name === 'AbortError')
         ? '추천 주제를 뽑다가 시간이 넘었습니다. 한 번 더 눌러 주세요.'
         : '추천 주제를 못 뽑았습니다 — ' + ((e && e.message) || '알 수 없는 오류');
     } finally {
-      shortsState.ideasBusy = false;
       clearTimeout(timer);
-      ssIdeasAbort = null;
-      renderShortsRoom();
+      if (reqSeq === ssIdeasSeq) {
+        shortsState.ideasBusy = false;
+        shortsState.ideasReq = '';
+        if (ssIdeasAbort === ac) ssIdeasAbort = null;
+        renderShortsRoom();
+      }
     }
   }
 
@@ -3815,107 +3893,21 @@
     }
   }
 
-  /* ── 2단계: 고른 실제 영상 내용으로 대본 썰기 ────────────────── */
+  /* ── 2단계: 대본은 '올린 영상'을 AI가 직접 보고 쓴다 ──────────────
+     영상 파일(드라이브 영상)이 없으면 대본을 짜지 않는다. 예전에는 이 자리에서
+     제목·설명만으로 shorts_studio 를 불러 대본을 썼는데, 그 경로를 없애고
+     analyze_drive_video(화면+소리 직접 분석)로만 보낸다. */
   async function ssMakeScript(videoId, opts) {
     opts = opts || {};
-    if (shortsState.running) return;
-    var topic = String(shortsState.topic || '').trim();
-    var selId = String(videoId || '').trim();
-    if (!topic && !selId) {
-      toast('주제/소재를 먼저 넣어 주세요.');
-      var t = $('#ssTopic');
-      if (t) t.focus();
+    if (shortsState.running || (shortsState.analyze && shortsState.analyze.busy)) return;
+    /* 영상 파일 없이는 대본을 짜지 않는다 — 예전 videoId(유튜브 ID)만으로는 절대 안 쓴다 */
+    var fileId = ssUploadedVideoId();
+    if (!fileId) {
+      toast('영상 파일을 먼저 올려 주세요 — 파일 없이는 대본을 짜지 않습니다.');
+      ssOpenVideoGate();
       return;
     }
-    var url = ssFnUrl();
-    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
-
-    var notes = String(shortsState.notes || '').trim();
-    if (opts.retry && shortsState.result && shortsState.result.dopamine) {
-      var dp = shortsState.result.dopamine;
-      var fixes = (dp.fixes || []).join(' / ');
-      var reasons = (dp.reasons || []).join(' / ');
-      var prevHook = (shortsState.result.package && shortsState.result.package.hook) || '';
-      var head = dp.needsRewrite
-        ? '[이전 초안 반려 사유 — 반드시 더 세게 다시 쓴다]\n사유: ' + reasons + '\n고칠 것: ' + fixes
-        : '[이전 세트는 PASS — 같은 대본을 반복하지 말고 완전히 다른 각도·다른 도입으로 다시 쓴다]\n유지할 것: 확인된 사실·핵심 수치\n바꿀 것: 첫 문장·구성·반전 지점을 새로\n참고(전 회차 검수 의견): ' + (reasons || '-');
-      notes = (notes ? notes + '\n\n' : '') + head + '\n이전 초안 첫 문장: ' + prevHook;
-      if (notes.length > 2000) notes = notes.slice(0, 2000);
-    }
-
-    if (selId) shortsState.selectedVideoId = selId;
-    shortsState.running = true;
-    shortsState.error = null;
-    shortsState.startedAt = Date.now();
-    if (ssVoice.listening) ssVoiceStop(true);
-    renderShortsRoom();
-
-    ssAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ssAbort) { try { ssAbort.abort(); } catch (e) { /* ignore */ } } }, SS_TIMEOUT_MS);
-    clearInterval(ssTickTimer);
-    ssTickTimer = setInterval(function () {
-      if (!shortsState.running) { clearInterval(ssTickTimer); return; }
-      var el = document.querySelector('.ss-head .ai-sub');
-      if (el) {
-        var sec = Math.round((Date.now() - shortsState.startedAt) / 1000);
-        el.textContent = '2단계 · 대본 썰는 중… ' + ssChannelLabel(shortsState.channel) + ' · ' + sec + '초';
-      }
-    }, 1000);
-
-    try {
-      var init = {
-        method: 'POST',
-        headers: ssHeaders(),
-        body: JSON.stringify({
-          action: 'shorts_studio',
-          channel: shortsState.channel,
-          skMode: shortsState.skMode,
-          topic: topic,
-          notes: notes,
-          selectedVideoId: selId || '',
-          avoidTitles: ssTitleSeen(),
-          refresh: opts.refresh === true
-        }),
-        cache: 'no-store'
-      };
-      if (ssAbort) init.signal = ssAbort.signal;
-      var res = await fetch(url, init);
-      var data = null;
-      try { data = await res.json(); } catch (e) { data = null; }
-      if (!res.ok || !data || data.ok === false) {
-        var msg = (data && (data.message || data.error)) || ('HTTP ' + res.status);
-        if (data && data.attempts && data.attempts.length) {
-          var last = data.attempts.filter(function (a) { return !a.ok; }).slice(-1)[0];
-          if (last && last.error) msg += ' (' + last.provider + ': ' + last.error + ')';
-        }
-        throw new Error(String(msg));
-      }
-      shortsState.result = data;
-      shortsState.at = Date.now();
-      shortsState.error = null;
-      shortsState.edits = {};       /* 새 세트는 원본 그대로 — 이전 수정값은 버린다 */
-      shortsState.editOpen = {};
-      /* 방금 나온 제목도 다음 요청에서 제외되도록 이력에 쌓는다 */
-      var fresh = ssTitleSet((data && data.package) || {});
-      var hist = (shortsState.titleHistory || []).slice();
-      fresh.forEach(function (t) { if (hist.indexOf(t) < 0) hist.push(t); });
-      shortsState.titleHistory = hist.slice(-40);
-      ssSave();
-      toast('✅ ' + ssChannelLabel(data.channel) + ' 세트 완성' +
-        (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : ''));
-    } catch (e) {
-      if (e && e.name === 'AbortError') {
-        shortsState.error = '시간이 너무 오래 걸려 멈췄습니다(120초). 잠시 뒤 다시 시도해 주세요.';
-      } else {
-        shortsState.error = '썰지 못했습니다 — ' + ((e && e.message) || '알 수 없는 오류');
-      }
-    } finally {
-      shortsState.running = false;
-      clearTimeout(timer);
-      clearInterval(ssTickTimer);
-      ssAbort = null;
-      renderShortsRoom();
-    }
+    return ssAnalyzeVideo(fileId, shortsState.videoName || '', opts);
   }
 
   /* ── 📁 Google Drive 쇼츠 업로드함 최신 영상 목록 ───────────────── */
@@ -3946,8 +3938,21 @@
     if (!id) return;
     if (!shortsState.render) shortsState.render = {};
     shortsState.render.sourceUrl = 'drive:' + id;
-    toast('📁 선택됨: ' + (name || id));
+    shortsState.videoName = String(name || '');
+    ssSave();
+    toast('📁 선택됨: ' + (name || id) + ' — AI가 이 영상을 직접 봅니다');
     renderShortsRoom();
+    /* 대본이 아직 없으면 = 게이트에서 고른 것 → 바로 영상 직접 분석(대본)으로 이어간다 */
+    if (!shortsState.result) ssAnalyzeVideo(id, name || '');
+  }
+
+  /* 지금 대본용으로 고른 영상 파일(드라이브 id) — 이게 없으면 대본을 짜지 않는다 */
+  function ssUploadedVideoId() {
+    var id = ssDriveIdFromUi();
+    if (id) return id;
+    var raw = String((shortsState.render && shortsState.render.sourceUrl) || '');
+    var m = raw.match(/drive:([A-Za-z0-9_-]{10,})/) || raw.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+    return m ? m[1] : '';
   }
 
   /* ── 🧠 올린 영상(드라이브)을 AI가 직접 보고 대본 짜기 ────────────
@@ -3967,8 +3972,8 @@
     if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
     var id = String(fileId || '').trim() || ssDriveIdFromUi();
     if (!id) {
-      toast('먼저 📤 영상을 올리거나 📁 드라이브 최신 영상 고르기로 영상을 골라 주세요.');
-      ssLoadDriveList();
+      toast('먼저 📤 영상을 올리거나 📁 드라이브 최신 영상 고르기로 영상을 골라 주세요 — 파일 없이는 대본을 짜지 않습니다.');
+      ssOpenVideoGate();
       return;
     }
     var topic = String(shortsState.topic || '').trim();
@@ -3976,6 +3981,7 @@
       busy: true, fileId: id, fileName: String(fileName || ''),
       error: '', startedAt: Date.now()
     };
+    if (fileName) shortsState.videoName = String(fileName);
     shortsState.error = null;
     if (!shortsState.render) shortsState.render = {};
     shortsState.render.sourceUrl = 'drive:' + id;
@@ -4106,14 +4112,13 @@
         ssLoadDriveList();
         /* 추천 주제·대본 흐름 연결 — 방금 올린 그 영상을 바로 AI가 보게 한다 */
         var hintTopic = String(shortsState.topic || '').trim();
+        shortsState.videoName = String(uploaded.name || file.name || '');
+        ssSave();
+        /* 파일을 올렸으니 바로 AI가 그 영상을 직접 보고 대본을 쓴다(주제 없어도 됨) */
         setTimeout(function () {
           if (shortsState.analyze && shortsState.analyze.busy) return;
-          if (hintTopic) {
-            toast('🧠 방금 올린 영상을 AI가 직접 봅니다 — ' + hintTopic.slice(0, 24));
-            ssAnalyzeVideo(uploaded.id, uploaded.name || file.name);
-          } else {
-            renderShortsRoom();
-          }
+          toast('🧠 방금 올린 영상을 AI가 직접 봅니다' + (hintTopic ? ' — ' + hintTopic.slice(0, 24) : ''));
+          ssAnalyzeVideo(uploaded.id, uploaded.name || file.name);
         }, 300);
       } else {
         renderShortsRoom();
@@ -4691,7 +4696,8 @@
           shortsState.error = null;
           ssSave();
           renderShortsRoom();
-          ssMakeScript(it.videoId);
+          /* 예전엔 여기서 대본을 바로 썼다(파일 없이) — 이제 영상 올리기 게이트로 보낸다 */
+          ssOpenVideoGate(ssIdeaClipCard(it));
           return;
         }
         if (it.videoUrl) {
@@ -4728,6 +4734,7 @@
         shortsState.selectedVideoId = '';
         shortsState.result = null;
         shortsState.ideas = [];
+        shortsState.ideasKey = '';
         shortsState.ideasAt = 0;
         shortsState.clipsError = null;
         shortsState.error = null;
@@ -4739,12 +4746,15 @@
       if (act.indexOf('skmode:') === 0) {
         if (ssBusy()) return;
         var nextMode = act.slice(7) === 'general' ? 'general' : 'rescene';
-        if (nextMode === shortsState.skMode) return;
+        /* 이미 그 모드이고 그 모드 목록이 화면에 있으면 아무것도 하지 않는다.
+           (모드는 그대로인데 목록이 옛 모드 것이면 다시 뽑는다 — 예전엔 여기서 그냥 return 했다) */
+        if (nextMode === shortsState.skMode && shortsState.ideasKey === ssIdeasKey('sk', nextMode) && shortsState.ideas.length) return;
         shortsState.skMode = nextMode;
         shortsState.candidates = [];
         shortsState.selectedVideoId = '';
         shortsState.result = null;
         shortsState.ideas = [];
+        shortsState.ideasKey = '';
         shortsState.ideasAt = 0;
         shortsState.clipsError = null;
         shortsState.error = null;
