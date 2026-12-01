@@ -41,6 +41,14 @@ on:
         description: "테스트용 기본 배경 허용 (true/false)"
         required: false
         default: "false"
+      fx:
+        description: "화려한 효과 (fancy: 자막 모션·컷 전환·배지·아웃트로·SFX·오토덕킹 / normal: 기존 단순 렌더)"
+        required: false
+        default: "fancy"
+        type: choice
+        options:
+          - fancy
+          - normal
 
 permissions:
   contents: write
@@ -81,6 +89,7 @@ jobs:
           INPUT_START_TIME: ${{ inputs.start_time }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_ALLOW_PH: ${{ inputs.allow_placeholder }}
+          INPUT_FX: ${{ inputs.fx }}
         run: |
           python3 -c '
           import json, os
@@ -95,6 +104,7 @@ jobs:
               "start_time": os.environ.get("INPUT_START_TIME", ""),
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": os.environ["INPUT_ALLOW_PH"],
+              "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
           }
           with open("job.json", "w", encoding="utf-8") as f:
               json.dump(job, f, ensure_ascii=False, indent=2)
