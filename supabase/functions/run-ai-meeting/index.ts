@@ -1941,6 +1941,17 @@ function ssClipClean(c: Dict): { score: number; keep: boolean; why: string } {
   return { score: s, keep: true, why };
 }
 
+/** 채널 성격에 맞는 '원본'인지 — kr(해외 반응)은 한국어 제목·채널의 재가공 숏츠를 낮추고 외국어 원본을 살짝 올린다.
+   (제목에 한국어 제목·자막을 박아 재업로드한 숏츠가 깨끗한 원본보다 먼저 올라오던 문제) */
+function ssLangFit(spec: ShortsChannelSpec, c: Dict): number {
+  if (spec.key !== "kr") return 0;
+  const title = String(c?.title || "");
+  const hangul = (title.match(/[\uAC00-\uD7A3]/g) || []).length;
+  const latin = (title.match(/[A-Za-z]/g) || []).length;
+  const koreanLikely = hangul > 0 && hangul >= latin;
+  return ssIsShortCard(c) ? (koreanLikely ? -12 : 8) : (koreanLikely ? -4 : 4);
+}
+
 /** 롱폼·쇼츠를 1:1로 번갈아 섞는다(한쪽이 떨어지면 남은 쪽으로 채운다) */
 function ssMixForms(longs: Dict[], shorts: Dict[], max: number): Dict[] {
   const out: Dict[] = [];
@@ -2317,7 +2328,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   const clipScore = (c: Dict): number => {
     const clean = ssClipClean(c);
     if (!clean.keep) return -1000;
-    return clean.score + (ssIsShortCard(c) ? shortBias : -shortBias);
+    return clean.score + ssLangFit(spec, c) + (ssIsShortCard(c) ? shortBias : -shortBias);
   };
 
   let allCards: Dict[] = wanted
@@ -2433,7 +2444,7 @@ const SS_IDEA_STYLE: Dict = {
 
 /* 채널별 '실제 영상' 씨앗 검색어 — 추천 주제를 상상으로 짓지 않고, 이 검색으로 실제 존재하는 원본을 먼저 찾는다 */
 const SS_IDEA_SEEDS: Dict = {
-  kr: ["외국인 한국 반응", "한국 vs 해외 비교", "외국인 한국 여행 리액션", "해외에서 난리난 한국"],
+  kr: ["외국인 한국 반응", "foreigners korea reaction", "한국 vs 해외 비교", "korea travel vlog", "외국인 한국 여행 리액션", "living in korea"],
   jp: ["韓国 驚き 反応", "日本の常識 韓国 違い", "韓国旅行 リアル"],
   sk: ["RESCENE 직캠", "리센느 무대", "리센느 예능"],
   sk_general: ["연예 이슈 화제", "아이돌 직캠 무대"],
@@ -2517,7 +2528,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     const clean = ssClipClean(c);
     if (!clean.keep) return -1_000;
     const days = c.publishedAt ? (Date.now() - new Date(c.publishedAt).getTime()) / 86_400_000 : 9_999;
-    let s = clean.score + Math.log10(Math.max(1, Number(c.viewCount || 0))) * 4;
+    let s = clean.score + ssLangFit(spec, c) + Math.log10(Math.max(1, Number(c.viewCount || 0))) * 4;
     s += days <= 30 ? 6 : days <= 90 ? 3 : days <= 365 ? 1 : 0;
     return s;
   };
