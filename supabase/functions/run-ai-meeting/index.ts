@@ -2470,6 +2470,20 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
       }
     } catch (_e) { /* 쇼츠 보강 실패는 무시 — 롱폼 풀만으로 진행 */ }
   }
+  // 공개 검색이 막히거나 결과가 적으면(유튜브가 서버 IP를 잠깐 막는 경우) 공식 API 검색으로 한 번 보충한다
+  let tokenForSearch = "";
+  if (ids.length < 10) {
+    try {
+      tokenForSearch = await ssYoutubeToken();
+      for (const q of seeds.slice(0, 2)) {
+        try {
+          const more = await ssYtSearchIds(q, lang, tokenForSearch, false, 10);
+          for (const id of more) if (id && !ids.includes(id)) ids.push(id);
+        } catch (_e) { /* 보충 실패는 무시 */ }
+        if (ids.length >= 14) break;
+      }
+    } catch (_e) { /* 토큰 발급 실패 — 공개 검색 결과만으로 진행 */ }
+  }
   if (!ids.length) {
     return { ok: false, queries, videos: [], error: "유튜브 공개 검색에서 영상을 찾지 못했습니다." };
   }
@@ -2478,7 +2492,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
   let details: Dict[] = [];
   let tokenError: string | null = null;
   try {
-    const token = await ssYoutubeToken();
+    const token = tokenForSearch || await ssYoutubeToken();
     details = await ssYtVideosByIds(ids.slice(0, 40), token);
   } catch (e) {
     tokenError = scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
@@ -2566,6 +2580,7 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     "너는 유튜브 쇼츠 채널의 소재 발굴 담당이다.",
     "- 아래 '실제 영상 후보' 목록에 있는 영상만 소재로 쓴다. 목록에 없는 영상·사건을 상상해서 만들지 않는다.",
     "- 각 소재마다 반드시 그 근거가 되는 videoId 하나를 고르고, 제목·각도·키워드는 그 영상의 제목·설명·요약에 실제로 있는 내용만으로 쓴다.",
+    "- 5개 소재의 videoId 는 모두 달라야 한다. 같은 영상을 두 번 쓰지 않는다.",
     "- 워터마크·방송사 로고·남의 자막이 없는 '깨끗한 일반 현장 영상'을 최우선으로 고른다. 롱폼과 원본 쇼츠(60초 이하 직캠·현장) 모두 가능하다.",
     "- 스톡 영상, 지상파·종편·외신 뉴스, 남이 자막·나레이션·로고를 박아 재업로드한 영상(레전드·모음·총정리·리액션·틱톡·릴스)은 소재로 쓰지 않는다. 의심되면 그 후보를 버린다.",
     "- 롱폼과 쇼츠를 고르게 섞는다 — 5개 중 2~3개는 쇼츠 후보에서 고른다(쇼츠 후보가 없거나 모두 수상하면 롱폼만 내도 된다).",
@@ -2639,6 +2654,7 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
 
   for (const w of SS_WRITERS.slice(0, 3)) {
     const attempts: SSAttempt[] = [];
+    usedIds.clear();
     const got = await ssCallStructured(w, system, user, 1_500, 18_000, "write", attempts);
     if (!got.json) continue;
     const ideas = arr(got.json.ideas)
@@ -2646,6 +2662,12 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       .filter((it) => it.title)
       .slice(0, 5);
     if (!ideas.length) continue;
+    // 같은 영상을 여러 소재에 돌려 쓰면 카드가 겹친다 — 중복이면 다음 모델로 한 번 더 시도한다
+    const uniq = new Set(ideas.map((it) => it.videoId).filter(Boolean));
+    if (ideas.length >= 3 && uniq.size < ideas.length) {
+      attempts.push({ provider: got.provider, label: got.label, model: got.model, stage: "write", ok: false, ms: got.ms, error: "후보 영상 중복", errorCode: "duplicate" });
+      continue;
+    }
     return {
       ok: true,
       action: "topic_ideas",
