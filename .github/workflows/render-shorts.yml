@@ -26,9 +26,13 @@ on:
         required: false
         default: ""
       bgm:
-        description: "브금대통령 BGM (auto | lucky7 | modern_times | sunrise | ready_to_eat | none)"
+        description: "BGM (auto | 분위기: tension·comic·emotional·trendy·calm | 곡: lucky7·modern_times·sunrise·ready_to_eat·tension_suspense·suspense_tense·comedy_cartoon·comedy_quirky·emotional_piano·emotional_epic·trendy_upbeat_pop·trendy_fashion_house·calm_white_clouds·calm_soft_piano | none)"
         required: false
         default: "auto"
+      start_time:
+        description: "시작 시간 (예: 02:15 / 1:02:15 / 135초 — 비우면 자동으로 하이라이트)"
+        required: false
+        default: ""
       bottom_credit:
         description: "하단 원본 출처"
         required: false
@@ -60,7 +64,10 @@ jobs:
           python-version: "3.11"
 
       - name: Install Python dependencies
-        run: pip install pillow yt-dlp gdown
+        run: |
+          pip install pillow gdown
+          # 유튜브 쪽 변경을 따라가려면 yt-dlp 최신이 가장 중요하다
+          pip install -U yt-dlp
 
       - name: Build job.json
         env:
@@ -71,6 +78,7 @@ jobs:
           INPUT_SUBS: ${{ inputs.subs }}
           INPUT_SOURCE_URL: ${{ inputs.source_url }}
           INPUT_BGM: ${{ inputs.bgm }}
+          INPUT_START_TIME: ${{ inputs.start_time }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_ALLOW_PH: ${{ inputs.allow_placeholder }}
         run: |
@@ -84,6 +92,7 @@ jobs:
               "subs": os.environ["INPUT_SUBS"],
               "source_url": os.environ["INPUT_SOURCE_URL"],
               "bgm": os.environ["INPUT_BGM"],
+              "start_time": os.environ.get("INPUT_START_TIME", ""),
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": os.environ["INPUT_ALLOW_PH"],
           }
