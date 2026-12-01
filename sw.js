@@ -42,7 +42,7 @@
    v69: 🏢 AI 오피스 배경을 JPEG(215KB)로 — 첫 로딩에 판이 비어 보이지 않게 (v2.6.0)
    v68: 🏢 AI 오피스 — 2D 오피스 판·8명 캐릭터 산책/회의·실데이터 업무 관제 (v2.6.0)
    v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0) */
-const CACHE = 'pickle-meeting-room-v69';
+const CACHE = 'pickle-meeting-room-v70';
 const ASSETS = [
   './',
   './index.html',

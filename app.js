@@ -3339,6 +3339,9 @@
               '<option value="modern_times"' + (defBgm === 'modern_times' ? ' selected' : '') + '>🎵 Modern Times (리듬·정보)</option>' +
               '<option value="sunrise"' + (defBgm === 'sunrise' ? ' selected' : '') + '>🎵 Sunrise (감동·피아노)</option>' +
               '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +
+              '<option value="the_last_message"' + (defBgm === 'the_last_message' ? ' selected' : '') + '>🎻 The Last Message (웅장·영화)</option>' +
+              '<option value="beautiful_chaos"' + (defBgm === 'beautiful_chaos' ? ' selected' : '') + '>😂 Beautiful Chaos (코믹·예능)</option>' +
+              '<option value="singularity"' + (defBgm === 'singularity' ? ' selected' : '') + '>🛸 Singularity (미스터리·다큐)</option>' +
             '</optgroup>' +
             '<optgroup label="무료 음원 (Pixabay)">' +
               '<option value="tension_suspense"' + (defBgm === 'tension_suspense' ? ' selected' : '') + '>🎻 Tension Suspense</option>' +

@@ -60,11 +60,14 @@ CHANNEL_VOICE = {
 #   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
 BGM_TRACKS = {
-    # 브금대통령 (기존)
+    # 브금대통령 (기존 + 2026-12-01 추가)
     "lucky7": ("13-lucky7.mp3", "브금대통령 - Lucky 7", 4.0, 0.14),
     "modern_times": ("14-modern-times.mp3", "브금대통령 - Modern Times", 4.0, 0.14),
     "sunrise": ("16-sunrise.mp3", "브금대통령 - Sunrise", 8.0, 0.14),
     "ready_to_eat": ("17-ready-to-eat.mp3", "브금대통령 - Ready To Eat", 4.0, 0.14),
+    "the_last_message": ("18-the-last-message.mp3", "브금대통령 - The Last Message", 4.0, 0.13),
+    "beautiful_chaos": ("19-beautiful-chaos.mp3", "브금대통령 - Beautiful Chaos", 2.0, 0.13),
+    "singularity": ("20-singularity.mp3", "브금대통령 - Singularity", 4.0, 0.13),
     # 긴장
     "tension_suspense": ("21-tension-suspense.mp3", "Pixabay - Tension Suspense", 0.0, 0.13),
     "suspense_tense": ("22-suspense-tense.mp3", "Pixabay - Suspenseful Tense", 0.0, 0.13),
@@ -84,13 +87,13 @@ BGM_TRACKS = {
 
 # 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.
 BGM_MOODS = {
-    "tension": ["tension_suspense", "suspense_tense", "lucky7"],
-    "comic": ["comedy_cartoon", "comedy_quirky"],
-    "emotional": ["emotional_piano", "emotional_epic", "sunrise"],
+    "tension": ["tension_suspense", "suspense_tense", "singularity", "lucky7"],
+    "comic": ["beautiful_chaos", "comedy_cartoon", "comedy_quirky"],
+    "emotional": ["emotional_piano", "emotional_epic", "the_last_message", "sunrise"],
     "trendy": ["trendy_upbeat_pop", "trendy_fashion_house", "lucky7"],
     "calm": ["calm_white_clouds", "calm_soft_piano", "modern_times"],
     "food": ["ready_to_eat", "trendy_upbeat_pop"],
-    "news": ["lucky7", "tension_suspense", "modern_times"],
+    "news": ["singularity", "lucky7", "tension_suspense", "modern_times"],
     "default": ["modern_times", "trendy_upbeat_pop", "calm_soft_piano"],
 }
 
