@@ -5017,7 +5017,7 @@
     return '<article class="s-gcard" data-ch="' + esc(c.key) + '">' +
       '<div class="s-ghead">' +
         '<span class="s-gflag" aria-hidden="true">' + esc(c.flag || '📺') + '</span>' +
-        '<div><h4>' + esc(c.label) + '<span>' + esc(c.badge || '') + '</span></h4>' +
+        '<div><h4>' + esc(c.label) + (c.badge && c.badge !== c.label ? '<span>' + esc(c.badge) + '</span>' : '') + '</h4>' +
         '<p>' + esc(c.subtitle || '') + upd + '</p></div>' +
       '</div>' +
       '<div class="s-pills">' + pills + '</div>' +
