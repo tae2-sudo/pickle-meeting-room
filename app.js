@@ -2995,6 +2995,36 @@
     return out.join('');
   }
 
+  /* 드라이브 영상 고르기 — 결과가 없어도 상단에서 바로 고를 수 있게 따로 그린다 */
+  function ssDrivePickerHtml() {
+    var dl = shortsState.driveList || {};
+    if (!dl.open || shortsState.result) return '';
+    var an = shortsState.analyze || {};
+    var cur = (shortsState.render && shortsState.render.sourceUrl) || '';
+    var body = '';
+    if (dl.busy) body = '<p class="ss-note">⏳ 구글 드라이브 쇼츠 업로드함 불러오는 중…</p>';
+    else if (dl.error) body = '<p class="ss-note warn">❌ ' + esc(dl.error) + '</p>';
+    else if (dl.files && dl.files.length) {
+      body = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + dl.files.map(function (f) {
+        var mb = f.size ? (' (' + (Number(f.size) / 1048576).toFixed(1) + 'MB)') : '';
+        var active = (cur === 'drive:' + f.id);
+        return '<button type="button" class="ss-mini' + (active ? ' strong' : '') + '" data-ss="drive_pick" data-id="' + esc(f.id) + '" data-name="' + esc(f.name || '') + '">' +
+          (active ? '✅ ' : '🎬 ') + esc((f.name || '영상').slice(0, 34)) + esc(mb) + '</button>';
+      }).join('') + '</div>';
+    } else {
+      body = '<p class="ss-note">쇼츠 업로드함에 올라간 영상 파일이 아직 없어요. 📤 폰에서 영상 올리기로 먼저 올려 주세요.</p>';
+    }
+    return '<section class="ss-card">' +
+      '<div class="ss-card-head"><h3>🧠 올린 영상으로 대본 짜기</h3>' +
+        '<button type="button" class="ss-mini primary" data-ss="analyze_video"' + (an.busy ? ' disabled' : '') + '>' +
+          (an.busy ? '🧠 영상 보는 중…' : '🧠 이 영상 보고 대본 짜기') + '</button></div>' +
+      '<p class="ss-note">드라이브 <b>쇼츠 업로드함</b>의 영상을 고르면, AI가 그 영상을 <b>직접 보고(화면+소리)</b> 대본·제목·자막·추천 시작 시간을 만듭니다.</p>' +
+      body +
+      (an.busy ? '<p class="ss-note">🧠 AI가 영상 화면과 소리를 직접 보는 중… 보통 40~90초.</p>' : '') +
+      (an.error ? '<p class="ss-note warn">❌ ' + esc(an.error) + '</p>' : '') +
+      '</section>';
+  }
+
   function ssCandidatesHtml() {
     var list = shortsState.candidates || [];
     if (!list.length && !shortsState.clipsBusy && !shortsState.clipsError) return '';
@@ -3528,6 +3558,7 @@
 
     out.push(ssChannelsHtml());
     out.push(ssIdeasHtml());
+    out.push(ssDrivePickerHtml());
 
     out.push('<section class="ai-card ss-form">' +
       '<label class="ai-field"><span>주제 / 소재</span>' +
@@ -3921,6 +3952,7 @@
       shortsState.edits = {};
       shortsState.editOpen = {};
       shortsState.selectedVideoId = '';
+      if (shortsState.driveList) shortsState.driveList.open = false;
       if (data.topic && !String(shortsState.topic || '').trim()) shortsState.topic = String(data.topic);
       /* 추천 시작 시간과 영상 연결을 자동 주입 — 사용자는 바로 🎬 자동 영상 만들기만 누르면 된다 */
       if (!shortsState.render) shortsState.render = {};
