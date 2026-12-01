@@ -161,18 +161,27 @@ def pick_bgm(bgm_opt: str, channel: str, script: str) -> tuple[Path, str, float,
 
 
 def find_sub_font(channel: str) -> str:
+    """하단 자막 전용 폰트 — 상단 타이틀(GmarketSansBold)과 결은 맞추되 다른 체.
+
+    한국어: Pretendard-ExtraBold (모던·중후한 무료 오픈 폰트, 상단과 같은 폰트로 보이지 않게 구분)
+    일본어: ZenKakuGothicNew-Black (기존 두꺼운 일본어 폰트 유지)
+    폰트에 공백 글리프가 없어도 자막은 모두 낱말 단위 렌더(_draw_words)라 □(tofu)가 생기지 않는다.
+    """
     if channel == "jp":
         jp = FONT_DIR / "ZenKakuGothicNew-Black.ttf"
         if jp.exists():
             return str(jp)
-    candidates = [
+    for name in ("Pretendard-ExtraBold.otf", "Pretendard-Bold.otf", "NanumSquareRoundEB.ttf",
+                 "GmarketSansBold.otf"):
+        p = FONT_DIR / name
+        if p.exists():
+            return str(p)
+    for p in (
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
-        str(FONT_DIR / "GmarketSansBold.otf"),
-    ]
-    for p in candidates:
+    ):
         if os.path.exists(p):
             return p
     return str(FONT_DIR / "GmarketSansBold.otf")

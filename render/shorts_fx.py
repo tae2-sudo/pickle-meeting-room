@@ -845,10 +845,10 @@ def render_badge_overlay(spans: list[tuple[str, float, float]], font_path: str,
     return _encode_frames(frames(), (W, band_h), fps, out_path)
 
 
-# ── 마지막 1.5초 구독·좋아요·댓글 아웃트로 ─────────────────────────
+# ── 마지막 1.5초 구독 유도 아웃트로(왼쪽 아래 프로필·구독 버튼 지목) ────
 OUTRO_TEXT = {
-    "jp": ("チャンネル登録・高評価・コメント", "次の動画もお楽しみに"),
-    "default": ("구독 · 좋아요 · 댓글", "다음 편도 놓치지 마세요"),
+    "jp": ("チャンネル登録はこちら", "次の動画もお楽しみに"),
+    "default": ("구독하고 다음 소식 받기", "다음 편도 놓치지 마세요"),
 }
 
 
@@ -858,42 +858,74 @@ def _heart(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, fill) -> None
     d.polygon([(cx - r * 1.02, cy - r * 0.2), (cx + r * 1.02, cy - r * 0.2), (cx, cy + r * 1.05)], fill=fill)
 
 
+def _arrow_down_sprite(h: int = 62, pad: int = 16) -> Image.Image:
+    """아래(↓)를 가리키는 금색 화살표 — 검은 외곽선 + 부드러운 그림자로 어떤 배경에서도 선명."""
+    w = int(round(h * 1.34))
+    sp = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
+    cx = sp.width / 2.0
+    top = float(pad)
+    tip = top + h
+    half = w / 2.0
+    stem = w * 0.36
+    shoulder = top + h * 0.50
+    pts = [
+        (cx - stem / 2, top), (cx + stem / 2, top),
+        (cx + stem / 2, shoulder), (cx + half, shoulder),
+        (cx, tip), (cx - half, shoulder), (cx - stem / 2, shoulder),
+    ]
+    glow = Image.new("RGBA", sp.size, (0, 0, 0, 0))
+    ImageDraw.Draw(glow).polygon(pts, fill=(0, 0, 0, 180))
+    sp.alpha_composite(glow.filter(ImageFilter.GaussianBlur(pad * 0.72)))
+    d = ImageDraw.Draw(sp)
+    d.polygon(pts, fill=GOLD + (255,))
+    d.line(pts + [pts[0]], fill=(14, 14, 20, 240), width=max(3, int(round(h * 0.075))), joint="curve")
+    return sp
+
+
 def render_outro_overlay(total_dur: float, font_path: str, channel: str, out_path: Path,
-                         y0: int = 1300, band_h: int = 260, fps: int = 30) -> Path:
-    """영상 끝 1.5초 동안 하단(자막 위)에서 미니 구독 유도 배지가 스르륵 올라온다."""
+                         y0: int = 1300, band_h: int = 260, fps: int = 30,
+                         card_x: int = 36, arrow_x: int = 300) -> Path:
+    """영상 끝 1.5초 구독 유도 아웃트로.
+
+    쇼츠 모바일 UI의 왼쪽 아래 [프로필][@채널명][구독] 자리 바로 위에 배지를 붙이고,
+    배지 가운데~오른쪽(실제 '구독' 버튼 자리)에서 아래로 통통 튀는 화살표가 내려간다.
+    하단 자막 띠(1560~1920)는 침범하지 않는다.
+    """
     txt, sub = OUTRO_TEXT.get((channel or "kr").lower(), OUTRO_TEXT["default"])
     f1 = _font(font_path, 36)
     f2 = _font(font_path, 18)
     tw = max(text_width(txt, f1, 36), text_width(sub, f2, 18))
-    bw = int(tw + 150)
-    bh = 108
-    img = Image.new("RGBA", (bw + 40, bh + 40), (0, 0, 0, 0))
+    bw = int(tw + 132)
+    bh = 106
+    PAD = 26
+    img = Image.new("RGBA", (bw + PAD * 2, bh + PAD * 2), (0, 0, 0, 0))
     sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle([26, 32, 26 + bw, 32 + bh], radius=26, fill=(0, 0, 0, 175))
+    ImageDraw.Draw(sh).rounded_rectangle([PAD, PAD + 6, PAD + bw, PAD + 6 + bh], radius=26, fill=(0, 0, 0, 180))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(14)))
     mask = Image.new("L", img.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle([26, 26, 26 + bw, 26 + bh], radius=26, fill=255)
-    fill = _gradient_v(img.size, (30, 26, 40), (12, 12, 18), 235, 215)
+    ImageDraw.Draw(mask).rounded_rectangle([PAD, PAD, PAD + bw, PAD + bh], radius=26, fill=255)
+    fill = _gradient_v(img.size, (30, 26, 40), (12, 12, 18), 240, 220)
     img.alpha_composite(Image.composite(fill, Image.new("RGBA", img.size, (0, 0, 0, 0)), mask))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([26, 26, 26 + bw, 26 + bh], radius=26, outline=(255, 255, 255, 88), width=2)
-    d.line([(26 + 30, 28), (26 + bw - 30, 28)], fill=(244, 206, 9, 130), width=2)
-    _heart(d, 26 + 58, 26 + bh / 2 - 8, 15, (255, 104, 165, 245))
+    d.rounded_rectangle([PAD, PAD, PAD + bw, PAD + bh], radius=26, outline=(255, 255, 255, 96), width=2)
+    d.line([(PAD + 28, PAD + 2), (PAD + bw - 28, PAD + 2)], fill=(244, 206, 9, 150), width=3)
+    _heart(d, PAD + 56, PAD + bh / 2 - 6, 15, (255, 104, 165, 245))
     # 텍스트 (낱말 단위 — 폰트 공백 글리프 회피)
-    x = 26 + 92
-    y = 26 + 46
-    parts = [p for p in txt.replace("·", "· ").split() if p]
-    for p in parts:
-        d.text((x, y), p, font=f1, fill=(255, 255, 255, 245), anchor="lm")
+    x = PAD + 92
+    for p in [p for p in txt.split() if p]:
+        d.text((x, PAD + 45), p, font=f1, fill=(255, 255, 255, 245), anchor="lm")
         x += f1.getlength(p) + _space_px(36)
-    x2 = 26 + 92
+    x2 = PAD + 92
     for p in [p for p in sub.split() if p]:
-        d.text((x2, 26 + 82), p, font=f2, fill=(225, 230, 255, 175), anchor="lm")
+        d.text((x2, PAD + 79), p, font=f2, fill=(225, 230, 255, 180), anchor="lm")
         x2 += f2.getlength(p) + _space_px(18)
 
     t0 = max(0.0, total_dur - 1.5)
     n = int(round(max(0.2, total_dur) * fps)) + 1
-    base_y = band_h - 16 - img.height
+    card_bottom = band_h - 122          # 배지 카드 하단 (밴드 좌표, 전역 1438)
+    card_bottom_in_img = PAD + bh       # 이미지 안에서 카드가 끝나는 y
+    arrow = _arrow_down_sprite(62)
+    arrow_pos = (int(round(arrow_x - arrow.width / 2)), card_bottom + 10)
 
     def frames():
         for i in range(n):
@@ -902,7 +934,8 @@ def render_outro_overlay(total_dur: float, font_path: str, channel: str, out_pat
             if t >= t0 - 0.03:
                 p = min(1.0, max(0.0, (t - t0) / 0.55))
                 alpha = min(1.0, max(0.0, (t - t0) / 0.32))
-                dy = int(64 * (1 - _ease_out_cubic(p)))
+                dy = int(26 * (1 - _ease_out_cubic(p)))       # 살짝 떠오르며 등장
+                slide = int(-24 * (1 - _ease_out_cubic(p)))   # 왼쪽에서 미끄러져 들어옴
                 # 마지막 순간 아주 살짝 숨쉬는 펄스
                 pulse = 1.0 + 0.006 * math.sin(max(0.0, t - t0) * 6.0)
                 w = max(2, int(img.width * pulse))
@@ -910,7 +943,19 @@ def render_outro_overlay(total_dur: float, font_path: str, channel: str, out_pat
                 im2 = img.resize((w, h), Image.BILINEAR)
                 if alpha < 0.999:
                     im2.putalpha(im2.getchannel("A").point(lambda v: int(v * alpha)))
-                frame.alpha_composite(im2, ((W - w) // 2, base_y + dy + (img.height - h) // 2))
+                px = card_x + slide - int(PAD * w / img.width)
+                py = card_bottom + dy - int(card_bottom_in_img * h / img.height)
+                frame.alpha_composite(im2, (px, py))
+                # 배지 아래 화살표 — 반 박자 늦게 나타나 위아래로 통통 튄다
+                dt = t - (t0 + 0.12)
+                if dt > 0:
+                    a2 = min(1.0, dt / 0.22)
+                    hop = int(round(9 * math.sin(dt * 7.5)))
+                    ar = arrow
+                    if a2 < 0.999:
+                        ar = arrow.copy()
+                        ar.putalpha(ar.getchannel("A").point(lambda v: int(v * a2)))
+                    frame.alpha_composite(ar, (arrow_pos[0], arrow_pos[1] + hop))
             yield frame
 
     return _encode_frames(frames(), (W, band_h), fps, out_path)
