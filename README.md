@@ -8,6 +8,24 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## 이번 버전(v2.6.3)에서 달라진 점 — 🧠 올린 영상 직접 분석(화면+소리) 대본 · 도파민 자동 재작성
+
+- **🧠 올린 영상 보고 대본 짜기** — 구글 드라이브 `쇼츠 업로드함`에 올린 영상(또는 `📤 폰에서 영상 바로 올리기`로 올린 영상)을 서버가 그대로 Gemini 에 넘겨 **화면(장면·행동·표정·자막)과 소리(내레이션·대사)를 직접 보고** 대본 세트를 만듭니다.
+  - 상단 `🎥 올린 영상으로 바로 대본 짜기`, 자동 영상 만들기 줄의 `🧠 이 영상 보고 대본 짜기` 두 곳에서 실행합니다.
+  - 결과에 **`✅ 업로드한 영상(화면+소리)을 직접 보고 대본을 썼습니다`** 배지가 뜨고, 예전 "자막을 못 읽었습니다" 경고는 이 경우 사라집니다.
+  - 소스 칸에 `drive:<fileId>`, 시작 시간 칸에 **AI가 고른 하이라이트(`recommendedStartTime`)** 가 자동으로 들어가 바로 `🎬 자동 영상 만들기`로 이어집니다(바꿔도 됨).
+  - `📤` 업로드가 끝나면 **방금 올린 그 영상으로 자동 분석이 이어집니다**(추천 주제를 골라 둔 경우 그 주제를 힌트로 사용).
+- **긴 영상은 2단계로 본다** — ① 0.5fps 로 전체를 훑어 하이라이트 시작 시각만 뽑고 ② 그 60초 구간만 2fps 로 정밀 시청합니다(속도·토큰 절감). 150MB 넘는 영상은 안내 문구와 함께 멈춥니다.
+- **🔥 도파민 자동 재작성 루프** — 검수 7점 미만이면 더 센 후킹·반전으로 **최대 3회까지 자동 재작성·재채점**하고, 그래도 7점을 못 넘기면 가장 높은 점수의 대본을 `시도 N회`와 함께 돌려줍니다.
+- 계약 추가
+  ```json
+  { "action": "analyze_drive_video", "channel": "kr|jp|sk|rescenews", "driveFileId": "...", "topicHint": "...", "excludeTitles": [] }
+  → { ok, videoSeen: true, recommendedStartTime: "00:15", video{ fileId, name, sizeMB, durationSec, model, windowStart, windowEnd, scenes[], spoken, onScreenText },
+      package{...}, script{...}, dopamine{ score, tries, autoRetried, ... }, selectedClip{...}, ... }
+  ```
+- Files API 는 키(프로젝트) 단위라 업로드에 성공한 키로 끝까지 갑니다. 기본 `GEMINI_API_KEY` 가 402(선불 크레딧 소진)면 `GEMINI_BACKUP_API_KEY` → `GEMINI_FREE_3_API_KEY` → `GEMINI_FREE_4_API_KEY` 로 자동 폴백합니다.
+- 자산 버전 `2.6.3`, 서비스워커 캐시 `v73`.
+
 ## 이번 버전(v2.6.0)에서 달라진 점 — 🏢 AI 오피스 (2D 오피스 판 · 캐릭터 산책/회의 · 실데이터 업무 관제)
 
 - **🏢 AI 오피스 화면** (`?view=office`, 왼쪽 사이드바 · 하단 탭 · 드로어에 메뉴 추가)

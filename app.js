@@ -2575,8 +2575,9 @@
   var SS_DRIVE = 'https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08';
   var SS_CONVERTER = 'https://cnvmp3.com/v55';
   var SS_CONVERTER2 = 'https://9convert.org/youtube-to-mp4/';
-  var SS_TIMEOUT_MS = 120_000;
-  var SS_CLIP_TIMEOUT_MS = 75_000;
+  /* 🧠 영상 직접 분석은 업로드·구간 시청·도파민 재작성까지 있어 길게 기다린다 */
+  var SS_ANALYZE_TIMEOUT_MS = 200_000;
+  var SS_TIMEOUT_MS = 120_000;  var SS_CLIP_TIMEOUT_MS = 75_000;
   var SS_CHANNELS = [
     { key: 'kr', flag: '🇰🇷', name: '별별해외이슈', hint: '한국어 · 25초 도파민', short: 'KR' },
     { key: 'jp', flag: '🇯🇵', name: 'ショッと見て', hint: '일본어 · 18~30초', short: 'JP' },
@@ -2620,6 +2621,8 @@
     retitleBusy: false,
     /* 5) 🎬 GitHub Actions 자동 영상 만들기 */
     render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '', startTime: '' },
+    /* 5-2) 🧠 올린 영상(드라이브)을 AI가 직접 보고 대본 짜기 */
+    analyze: { busy: false, fileId: '', fileName: '', error: '', startedAt: 0 },
     /* 6) 🚀 유튜브 예약 업로드 + 노션 등록 */
     publish: { open: false, busy: false, confirming: false, error: '', result: null, dry: null },
     titlesAt: 0,
@@ -2632,7 +2635,7 @@
   var ssTickTimer = null;
 
   function ssBusy() {
-    return !!(shortsState.running || shortsState.clipsBusy || shortsState.retitleBusy);
+    return !!(shortsState.running || shortsState.clipsBusy || shortsState.retitleBusy || (shortsState.analyze && shortsState.analyze.busy));
   }
 
   function ssChannel(key) {
@@ -2963,7 +2966,7 @@
       (ideas.length && shortsState.ideasProvider ? ' · ' + esc(shortsState.ideasProvider) : '') + '</small></h3>' +
       '<button type="button" class="ss-mini strong" data-ss="ideas"' + (shortsState.ideasBusy ? ' disabled' : '') + '>' +
       (shortsState.ideasBusy ? '뽑는 중…' : '🔄 다른 주제 뽑기') + '</button></div>');
-    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>실제 유튜브 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 누르면 <b>그 영상 그대로 대본까지</b> 바로 이어집니다.</p>');
+    out.push('<p class="ss-note">이미 올린 쇼츠는 빼고, <b>실제 유튜브 영상을 먼저 찾아</b> 그 영상 내용으로 골랐습니다. 누르면 <b>그 영상 그대로 대본까지</b> 바로 이어집니다. 원본을 받아 📤로 올리면 <b>🧠 영상 직접 분석</b>까지 자동으로 이어집니다.</p>');
     if (shortsState.ideasError) {
       out.push('<p class="ss-note warn">' + esc(shortsState.ideasError) + '</p>');
     }
@@ -3034,7 +3037,7 @@
           (on ? '🔁 이 영상으로 다시 짜기' : '✅ 이 영상으로 대본 짜기') + '</button>' +
           '</div></div></article>';
       }).join('') + '</div>');
-      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 필요하면 cnvmp3 (안 되면 9convert)로 MP4 저장 → 📤 폰에서 영상 올리기.</p>');
+      out.push('<p class="ss-note">영상 받는 순서 — <b>▶ 원본</b> 열기 → 필요하면 cnvmp3 (안 되면 9convert)로 MP4 저장 → 📤 폰에서 영상 올리기. 올리면 AI가 <b>그 영상을 직접 보고(화면+소리)</b> 대본까지 이어서 씀니다.</p>');
     }
     out.push('</section>');
     return out.join('');
@@ -3048,11 +3051,13 @@
       '<div class="ss-card-head"><h3>🎯 대본을 쓴 실제 영상</h3>' +
       '<button type="button" class="ss-mini" data-ss="copy:url:' + esc(sel.url || sel.watchUrl || '') + '">🔗 링크 복사</button></div>' +
       '<div class="ss-sel-row">' +
-      '<img class="ss-sel-thumb" src="' + esc(sel.thumbnailHq || sel.thumbnail || '') + '" alt="" loading="lazy" referrerpolicy="no-referrer">' +
+      ((sel.thumbnailHq || sel.thumbnail)
+        ? '<img class="ss-sel-thumb" src="' + esc(sel.thumbnailHq || sel.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">'
+        : '<span class="ss-sel-thumb" aria-hidden="true" style="display:flex;align-items:center;justify-content:center;font-size:26px">🎞</span>') +
       '<div class="ss-sel-body"><b>' + esc(sel.title || '') + '</b>' +
       '<small>' + esc(sel.channelTitle || '') + (sel.viewCount ? ' · 조회 ' + ssFmtNum(sel.viewCount) : '') +
       (sel.durationText ? ' · ' + esc(sel.durationText) : '') + '</small>' +
-      '<small>' + (caps.ok ? '✅ 자막 읽음(' + esc(caps.lang || '') + ' · ' + ssFmtNum(caps.chars || 0) + '자)' : '📄 제목·설명만으로 씀') + '</small>' +
+      '<small>' + (shortsState.result && shortsState.result.videoSeen ? '✅ 영상 직접 시청(화면+소리)' : (caps.ok ? '✅ 자막 읽음(' + esc(caps.lang || '') + ' · ' + ssFmtNum(caps.chars || 0) + '자)' : '📄 제목·설명만으로 씀')) + '</small>' +
       '<div class="ss-sel-acts"><a class="ss-mini" href="' + esc(sel.url || sel.watchUrl || '') + '" target="_blank" rel="noopener" data-ss="open">▶ 원본 보기</a>' +
       '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a>' +
       '<a class="ss-mini" href="' + esc(SS_CONVERTER2) + '" target="_blank" rel="noopener">⬇ 9convert</a></div>' +
@@ -3264,8 +3269,16 @@
         : '<span class="ss-badge" data-state="warn">📚 노션 지침서 못 읽음 — 기본 규칙으로 만듦</span>') +
       '</div>');
 
-    if (r.sourceVideo && (!r.captions || !r.captions.ok)) {
-      out.push('<p class="ss-alert">⚠️ <b>영상 자막을 못 읽어 제목·설명만 보고 대본을 짰어요!</b> 실제 영상 내용이랑 다를 수 있으니 꼭 확인하시거나, 참고 메모에 핵심 내용을 적고 다시 뽑아 주세요.</p>');
+    if (r.sourceVideo && (!r.captions || !r.captions.ok) && !r.videoSeen) {
+      out.push('<p class="ss-alert">⚠️ <b>영상 자막을 못 읽어 제목·설명만 보고 대본을 짰어요!</b> 실제 영상 내용이랑 다를 수 있으니 꼭 확인하시거나, 📤 영상을 올려 🧠 영상 보고 대본 짜기로 다시 뽑아 주세요.</p>');
+    }
+    if (r.videoSeen) {
+      var vv = r.video || {};
+      out.push('<p class="ss-ok">✅ <b>업로드한 영상(화면+소리)을 직접 보고 대본을 썼습니다</b>' +
+        (vv.durationText ? ' <small>· ' + esc(vv.durationText) + ' 영상 · 본 구간 ' + esc(vv.windowStart || '0:00') + '~' + esc(vv.windowEnd || '') + '</small>' : '') +
+        (r.recommendedStartTime ? '<br><small>🎬 추천 시작 시간 <b>' + esc(r.recommendedStartTime) + '</b> — 아래 🎬 자동 영상 만들기 시작 시간칸에 자동으로 넣었습니다(바꿔도 됩니다).</small>' : '') +
+        ((dopa && dopa.autoRetried) ? '<br><small>🔥 도파민 ' + (dopa.score || 0) + '/10 까지 더 세게 다시 써 봤습니다(총 ' + (dopa.tries || 1) + '회 시도).</small>' : '') +
+        '</p>');
     }
     if (dopa.needsRewrite) {
       out.push('<p class="ss-alert">⚠️ <b>도파민 ' + (dopa.score || 0) + '/10 — 검수 반려</b>. ' +
@@ -3286,6 +3299,7 @@
 
     /* 🎬 원클릭 GitHub 자동 영상 만들기 */
     var rnd = shortsState.render || {};
+    var an = shortsState.analyze || {};
     var dl = shortsState.driveList || { busy: false, open: false, files: [], error: '' };
     var defSrc = rnd.sourceUrl || ((r.sourceVideo && r.sourceVideo.url) ? r.sourceVideo.url : '');
     var defCredit = (rnd.bottomCredit !== undefined)
@@ -3320,10 +3334,15 @@
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
             (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
+          '<button type="button" class="ss-mini primary" data-ss="analyze_video"' + (an.busy ? ' disabled' : '') +
+            ' title="고른 드라이브 영상을 AI가 직접 보고(화면+소리) 대본을 씨다 — 영상에 맞는 시작 시간까지 추천">' +
+            (an.busy ? '🧠 영상 보는 중… ' + Math.max(0, Math.round((Date.now() - (an.startedAt || Date.now())) / 1000)) + '초' : '🧠 이 영상 보고 대본 짜기') + '</button>' +
           '<input id="ssRenderSrc" type="text" value="' + esc(defSrc) + '" placeholder="영상 1개 또는 여러 링크(쉼표 구분)" ' +
             'style="flex:1;min-width:190px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
         '</div>' +
         driveChips +
+        (an.busy ? '<div style="margin-top:6px;font-size:12px">🧠 AI가 영상 화면과 소리를 직접 보는 중… 보통 40~90초. 끝나면 시작 시간까지 자동으로 넣어 드려요.</div>' : '') +
+        (an.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(an.error) + '</div>' : '') +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
           '<select id="ssRenderBgm" aria-label="BGM 선택" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
             '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 BGM 자동 선곡 (대본 분위기)</option>' +
@@ -3496,6 +3515,8 @@
           : '① 실제 클립 후보 찾기 → ② 고른 영상 내용으로 대본 썰기')) + '</p>' +
       '</div>' +
       '<div class="ai-head-actions">' +
+      '<button type="button" class="ai-btn primary" data-ss="analyze_video"' + ((shortsState.analyze && shortsState.analyze.busy) ? ' disabled' : '') + ' title="드라이브에 올렸거나 폰에서 올린 영상을 AI가 직접 보고(화면+소리) 대본을 씨다">' +
+        ((shortsState.analyze && shortsState.analyze.busy) ? '🧠 영상 보는 중…' : '🎥 올린 영상으로 바로 대본 짜기') + '</button>' +
       '<button type="button" class="ai-btn ghost" data-ss="drive_upload"' + ((shortsState.render && shortsState.render.uploading) ? ' disabled' : '') + '>' +
         ((shortsState.render && shortsState.render.uploading) ? '⏳ 올리는 중…' : '📤 폰에서 영상 올리기') + '</button>' +
       '<input id="ssDriveFileInput" type="file" accept="video/*" style="display:none" />' +
@@ -3830,6 +3851,107 @@
     renderShortsRoom();
   }
 
+  /* ── 🧠 올린 영상(드라이브)을 AI가 직접 보고 대본 짜기 ────────────
+     화면에 지금 고른 영상(drive:<id>)을 서버로 넘기면, 서버가 그 영상을 Gemini 에게
+     그대로 보여 주고(화면+소리) 대본·제목·자막·도파민·추천 시작 시간을 받아 온다. */
+  function ssDriveIdFromUi() {
+    var el = document.getElementById('ssRenderSrc');
+    var raw = el ? String(el.value || '') : String((shortsState.render && shortsState.render.sourceUrl) || '');
+    var m = raw.match(/drive:([A-Za-z0-9_-]{10,})/) || raw.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+    return m ? m[1] : '';
+  }
+
+  async function ssAnalyzeVideo(fileId, fileName, opts) {
+    opts = opts || {};
+    if (shortsState.analyze && shortsState.analyze.busy) return;
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    var id = String(fileId || '').trim() || ssDriveIdFromUi();
+    if (!id) {
+      toast('먼저 📤 영상을 올리거나 📁 드라이브 최신 영상 고르기로 영상을 골라 주세요.');
+      ssLoadDriveList();
+      return;
+    }
+    var topic = String(shortsState.topic || '').trim();
+    shortsState.analyze = {
+      busy: true, fileId: id, fileName: String(fileName || ''),
+      error: '', startedAt: Date.now()
+    };
+    shortsState.error = null;
+    if (!shortsState.render) shortsState.render = {};
+    shortsState.render.sourceUrl = 'drive:' + id;
+    if (ssVoice.listening) ssVoiceStop(true);
+    renderShortsRoom();
+
+    ssAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ssAbort) { try { ssAbort.abort(); } catch (e) { /* ignore */ } } }, SS_ANALYZE_TIMEOUT_MS);
+    clearInterval(ssTickTimer);
+    ssTickTimer = setInterval(function () {
+      if (!shortsState.analyze || !shortsState.analyze.busy) { clearInterval(ssTickTimer); return; }
+      var el = document.querySelector('.ss-head .ai-sub');
+      if (el) {
+        var sec = Math.round((Date.now() - shortsState.analyze.startedAt) / 1000);
+        el.textContent = '🧠 올린 영상을 직접 보고 대본 쓰는 중… ' + sec + '초 (보통 40~90초)';
+      }
+    }, 1000);
+
+    try {
+      var init = {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({
+          action: 'analyze_drive_video',
+          channel: shortsState.channel,
+          skMode: shortsState.skMode,
+          driveFileId: id,
+          topicHint: topic,
+          excludeTitles: ssTitleSeen()
+        }),
+        cache: 'no-store'
+      };
+      if (ssAbort) init.signal = ssAbort.signal;
+      var res = await fetch(url, init);
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.message || data.error)) || ('HTTP ' + res.status));
+      }
+      shortsState.result = data;
+      shortsState.at = Date.now();
+      shortsState.edits = {};
+      shortsState.editOpen = {};
+      shortsState.selectedVideoId = '';
+      if (data.topic && !String(shortsState.topic || '').trim()) shortsState.topic = String(data.topic);
+      /* 추천 시작 시간과 영상 연결을 자동 주입 — 사용자는 바로 🎬 자동 영상 만들기만 누르면 된다 */
+      if (!shortsState.render) shortsState.render = {};
+      shortsState.render.sourceUrl = 'drive:' + id;
+      if (data.recommendedStartTime) shortsState.render.startTime = String(data.recommendedStartTime);
+      if (!shortsState.render.bottomCredit && data.video && data.video.name) {
+        shortsState.render.bottomCredit = '출처: ' + String(data.video.name).replace(/\.mp4$/i, '');
+      }
+      var fresh = ssTitleSet((data && data.package) || {});
+      var hist = (shortsState.titleHistory || []).slice();
+      fresh.forEach(function (t) { if (hist.indexOf(t) < 0) hist.push(t); });
+      shortsState.titleHistory = hist.slice(-40);
+      ssSave();
+      toast('✅ 영상 직접 보고 대본 완성' +
+        (data.dopamine ? ' · 도파민 ' + data.dopamine.score + '/10 ' + (data.dopamine.needsRewrite ? '반려' : 'PASS') : '') +
+        (data.recommendedStartTime ? ' · 시작 ' + data.recommendedStartTime : ''));
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        shortsState.analyze.error = '영상 분석이 오래 걸려 멈췄습니다(200초). 잠시 뒤 다시 눌러 주세요.';
+      } else {
+        shortsState.analyze.error = '영상 보고 대본 짜기 실패 — ' + ((e && e.message) || '알 수 없는 오류');
+      }
+    } finally {
+      shortsState.analyze.busy = false;
+      clearTimeout(timer);
+      clearInterval(ssTickTimer);
+      ssAbort = null;
+      renderShortsRoom();
+    }
+  }
+
   function ssTriggerDriveUpload() {
     var inp = document.getElementById('ssDriveFileInput');
     if (!inp) return;
@@ -3882,6 +4004,17 @@
         shortsState.render.sourceUrl = 'drive:' + uploaded.id;
         toast('📤 드라이브 업로드 & 자동 선택 완료: ' + (uploaded.name || file.name));
         ssLoadDriveList();
+        /* 추천 주제·대본 흐름 연결 — 방금 올린 그 영상을 바로 AI가 보게 한다 */
+        var hintTopic = String(shortsState.topic || '').trim();
+        setTimeout(function () {
+          if (shortsState.analyze && shortsState.analyze.busy) return;
+          if (hintTopic) {
+            toast('🧠 방금 올린 영상을 AI가 직접 봅니다 — ' + hintTopic.slice(0, 24));
+            ssAnalyzeVideo(uploaded.id, uploaded.name || file.name);
+          } else {
+            renderShortsRoom();
+          }
+        }, 300);
       } else {
         renderShortsRoom();
       }
@@ -4413,6 +4546,7 @@
       if (act === 'drive_upload') { ssTriggerDriveUpload(); return; }
       if (act === 'drive_list') { ssLoadDriveList(); return; }
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
+      if (act === 'analyze_video') { ssAnalyzeVideo(btn.getAttribute('data-id') || '', btn.getAttribute('data-name') || ''); return; }
       if (act === 'render') { ssStartRender(); return; }
       if (act === 'publish_open') { var pst = ssPublishState(); pst.open = !pst.open; pst.confirming = false; pst.error = ''; renderShortsRoom(); return; }
       if (act === 'pub_mode') { var psm = btn.getAttribute('data-mode') === 'now' ? 'now' : 'schedule'; ssPublishSet('mode', psm); ssPublishState().confirming = false; renderShortsRoom(); return; }

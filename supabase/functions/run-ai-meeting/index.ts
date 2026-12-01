@@ -9,6 +9,10 @@
 //    (Promise.allSettled · 실패 사유는 결과 배열에 그대로 담는다).
 //  · API 키는 이 함수의 Edge Function Secrets 에만 있고, 코드·응답·브라우저 어디에도 쓰지 않는다.
 //      GEMINI_API_KEY · GROQ_API_KEY · COHERE_API_KEY · UPSTAGE_API_KEY · REQUESTY_API_KEY
+//      GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN (🧠 영상 직접 분석 · 드라이브 목록/업로드)
+//  · analyze_drive_video: 드라이브 영상을 Gemini Files API 로 넘겨 화면·소리를 직접 보고 대본을 쓴다.
+//    Files API 는 키(프로젝트) 단위라 업로드에 성공한 키로 끝까지 가고, 기본 키가 402(크레딧 소진)면
+//    GEMINI_BACKUP_API_KEY → GEMINI_FREE_3_API_KEY → GEMINI_FREE_4_API_KEY 순서로 자동 폴백한다.
 //  · 보안: 허용한 Origin(https://tae2-sudo.github.io · 로컬 개발)에만 CORS 를 열고,
 //    Secrets 에 APP_ACCESS_KEY 가 있으면 x-app-key 헤더가 맞아야 응답한다(아래 '보안' 절).
 // ──────────────────────────────────────────────────────────────
@@ -3033,6 +3037,679 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
 }
 
 
+/* ───────────────────────── 🧠 올린 영상 직접 분석 (Gemini) ─────────────────────────
+   사용자가 구글 드라이브 '쇼츠 업로드함'에 올린 영상을 서버가 내려받아 Gemini Files API 로
+   그대로 넘기고, 화면(장면·행동·표정·자막)과 소리(내레이션·대사)를 **직접 보고** 대본을 쓴다.
+   · Files API 파일은 키(프로젝트) 단위 → 업로드에 성공한 키로 폴링·생성까지 끝낸다.
+     기본 GEMINI_API_KEY 가 402(선불 크레딧 소진)를 내면 백업 키로 자동으로 넘어간다.
+   · 긴 영상을 통째로 넣으면 느리고 토큰이 터진다 → 2단계로 나눈다.
+     ① 0.5fps 로 훑어 하이라이트 시작 시각만 뽑고 ② 그 60초 구간만 2fps 로 정밀 시청.
+   · 도파민 7점 미만이면 대본을 더 세게 다시 써서 **최대 3회까지 자동 재시도**한다. */
+const ADV_UPLOAD_BASE = "https://generativelanguage.googleapis.com/upload/v1beta";
+const ADV_MAX_BYTES = 150 * 1024 * 1024;   // 이보다 크면 안내만 하고 멈춘다(엣지함수 메모리·시간 보호)
+const ADV_MAX_POLL_MS = 45_000;            // 업로드 뒤 ACTIVE 대기 상한
+const ADV_SCAN_TIMEOUT_MS = 60_000;        // 1단계(하이라이트 훑기)
+const ADV_WATCH_TIMEOUT_MS = 100_000;      // 2단계(구간 정밀 시청 + 대본)
+const ADV_REWRITE_TIMEOUT_MS = 18_000;     // 재작성 1회
+const ADV_MAX_TRIES = 3;                   // 도파민 재작성 포함 전체 시도 횟수
+const ADV_GEMINI_SECRETS = ["GEMINI_API_KEY", "GEMINI_BACKUP_API_KEY", "GEMINI_FREE_3_API_KEY", "GEMINI_FREE_4_API_KEY"];
+
+function advIdOf(v: unknown): string {
+  const s = String(v == null ? "" : v).trim();
+  if (!s) return "";
+  if (/^[A-Za-z0-9_-]{20,}$/.test(s)) return s;
+  const m = s.match(/\/d\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : "";
+}
+
+function advKeys(): string[] {
+  const out: string[] = [];
+  for (const name of ADV_GEMINI_SECRETS) {
+    const k = (Deno.env.get(name) || "").trim();
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+async function advDriveToken(): Promise<{ token: string; error: string | null }> {
+  const cid = (Deno.env.get("GOOGLE_DRIVE_CLIENT_ID") || "").trim();
+  const csec = (Deno.env.get("GOOGLE_DRIVE_CLIENT_SECRET") || "").trim();
+  const ref = (Deno.env.get("GOOGLE_DRIVE_REFRESH_TOKEN") || "").trim();
+  if (!cid || !csec || !ref) return { token: "", error: "드라이브 인증 정보가 아직 설정되지 않았습니다." };
+  try {
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: cid, client_secret: csec, refresh_token: ref, grant_type: "refresh_token" }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const tok = await res.json();
+    if (!res.ok || !tok.access_token) return { token: "", error: "구글 드라이브 토큰 갱신 실패" };
+    return { token: String(tok.access_token), error: null };
+  } catch (e) {
+    return { token: "", error: scrubKeys((e as Error)?.message || "드라이브 토큰 오류") };
+  }
+}
+
+function advClock(sec: number | null): string {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h ? `${h}:${ssPad2(m)}:${ssPad2(r)}` : `${m}:${ssPad2(r)}`;
+}
+
+/** "00:15" / "1:02:15" / "135" → 초 */
+function advSeconds(text: unknown): number | null {
+  const s = String(text == null ? "" : text).trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return Number(s);
+  const parts = s.split(":").map((x) => Number(x));
+  if (parts.some((n) => !Number.isFinite(n))) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+/** 드라이브 파일 → Gemini Files API 업로드(스트리밍) → 파일 이름·URI 반환 */
+async function advGeminiUpload(
+  driveFileId: string,
+  size: number,
+  mimeType: string,
+  displayName: string,
+): Promise<{ ok: boolean; key?: string; name?: string; uri?: string; mimeType?: string; error?: string; code?: string }> {
+  const keys = advKeys();
+  if (!keys.length) {
+    return { ok: false, code: "missing_key", error: "서버에 GEMINI_API_KEY 가 설정되어 있지 않습니다." };
+  }
+  let lastError = "";
+  for (const key of keys) {
+    /* 1) 업로드 세션 — 키가 크레딧 소진(402)·권한(403)·한도(429)면 다음 키로 */
+    let session: Response;
+    try {
+      session = await fetch(`${ADV_UPLOAD_BASE}/files?key=${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: {
+          "X-Goog-Upload-Protocol": "resumable",
+          "X-Goog-Upload-Command": "start",
+          "X-Goog-Upload-Header-Content-Length": String(size),
+          "X-Goog-Upload-Header-Content-Type": mimeType,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ file: { display_name: displayName.slice(0, 80) } }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      lastError = scrubKeys((e as Error)?.message || "업로드 세션 오류");
+      continue;
+    }
+    if (!session.ok) {
+      const body = await session.text();
+      lastError = `업로드 세션 실패 (${session.status}): ${body.slice(0, 180)}`;
+      if ([402, 403, 429, 500, 503].includes(session.status)) continue;
+      return { ok: false, code: "upload_session_failed", error: lastError };
+    }
+    const uploadUrl = session.headers.get("x-goog-upload-url") || session.headers.get("X-Goog-Upload-URL");
+    if (!uploadUrl) {
+      lastError = "업로드 세션 주소를 받지 못했습니다.";
+      continue;
+    }
+
+    /* 2) 드라이브 영상을 스트림으로 그대로 흘려 넣는다(메모리에 통째로 올리지 않음) */
+    const dt = await advDriveToken();
+    if (!dt.token) return { ok: false, code: "drive_token_failed", error: dt.error || "드라이브 토큰 오류" };
+    let media: Response;
+    try {
+      media = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media&supportsAllDrives=true`,
+        { headers: { Authorization: `Bearer ${dt.token}` }, signal: AbortSignal.timeout(150_000) },
+      );
+    } catch (e) {
+      return { ok: false, code: "drive_read_failed", error: scrubKeys((e as Error)?.message || "드라이브 영상 읽기 실패") };
+    }
+    if (!media.ok || !media.body) {
+      return { ok: false, code: "drive_read_failed", error: `드라이브에서 영상을 읽지 못했습니다 (${media.status}).` };
+    }
+    let up: Response | null = null;
+    try {
+      /* 청크로 나눠 올린다 — 파일을 통째로 메모리에 잡으면 엣지 워커 메모리 한도를 넘는다 */
+      const reader = media.body.getReader();
+      const CHUNK = 8 * 1024 * 1024; // Files API 는 8MB 배수 청크만 받는다(마지막 청크 예외)
+      let buf = new Uint8Array(CHUNK);
+      let filled = 0;
+      let offset = 0;
+      let failed = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let src = value as Uint8Array;
+        let pos = 0;
+        while (pos < src.length) {
+          const take = Math.min(CHUNK - filled, src.length - pos);
+          buf.set(src.subarray(pos, pos + take), filled);
+          filled += take;
+          pos += take;
+          if (filled === CHUNK) {
+            const chunk = buf;
+            const isLast = offset + filled >= size;
+            up = await fetch(uploadUrl, {
+              method: "POST",
+              headers: {
+                "X-Goog-Upload-Offset": String(offset),
+                "X-Goog-Upload-Command": isLast ? "upload, finalize" : "upload",
+                "Content-Length": String(chunk.length),
+                "Content-Type": mimeType,
+              },
+              body: chunk as unknown as BodyInit,
+              signal: AbortSignal.timeout(120_000),
+            });
+            if (!up.ok) { failed = true; break; }
+            offset += filled;
+            buf = new Uint8Array(CHUNK);
+            filled = 0;
+          }
+        }
+        if (failed) break;
+      }
+      if (!failed) {
+        const isLastNow = offset + filled >= size;
+        up = await fetch(uploadUrl, {
+          method: "POST",
+          headers: {
+            "X-Goog-Upload-Offset": String(offset),
+            "X-Goog-Upload-Command": isLastNow ? "upload, finalize" : "upload",
+            "Content-Length": String(filled),
+            "Content-Type": mimeType,
+          },
+          body: (filled ? buf.subarray(0, filled) : new Uint8Array(0)) as unknown as BodyInit,
+          signal: AbortSignal.timeout(120_000),
+        });
+      }
+    } catch (e) {
+      lastError = scrubKeys((e as Error)?.message || "영상 업로드 실패");
+      continue;
+    }
+    if (!up) {
+      lastError = "영상 업로드 응답이 없습니다.";
+      continue;
+    }
+    const upText = await up.text();
+    if (!up.ok) {
+      lastError = `영상 업로드 실패 (${up.status}): ${upText.slice(0, 180)}`;
+      if ([402, 403, 429, 500, 503].includes(up.status)) continue;
+      return { ok: false, code: "upload_failed", error: lastError };
+    }
+    let j: Dict = {};
+    try {
+      j = JSON.parse(upText);
+    } catch (_e) {
+      j = {};
+    }
+    const name = String(j?.file?.name || "");
+    const uri = String(j?.file?.uri || "");
+    if (!name || !uri) {
+      lastError = "업로드 응답에 파일 주소가 없습니다.";
+      continue;
+    }
+    return { ok: true, key, name, uri, mimeType: String(j?.file?.mimeType || mimeType) };
+  }
+  return { ok: false, code: "upload_failed", error: lastError || "Gemini 로 영상을 올리지 못했습니다." };
+}
+
+/** 업로드한 파일이 ACTIVE 가 될 때까지 짧게 폴링한다 */
+async function advWaitActive(name: string, key: string): Promise<Dict | null> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ADV_MAX_POLL_MS) {
+    try {
+      const res = await fetch(`${GEMINI_BASE}/${name}?key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(15_000) });
+      const j = await res.json();
+      const state = String(j?.state || "");
+      if (state === "ACTIVE") return j;
+      if (state === "FAILED") return null;
+    } catch (_e) { /* 잠깐 실패는 다시 본다 */ }
+    await sleepMs(2_000);
+  }
+  return null;
+}
+
+/** 영상 + 프롬프트 1회 호출 */
+async function advVision(
+  key: string,
+  model: string,
+  fileUri: string,
+  mimeType: string,
+  prompt: string,
+  maxTokens: number,
+  timeoutMs: number,
+  videoMetadata?: Dict,
+  thinkingBudget?: number,
+): Promise<{ ok: boolean; json: Dict | null; text: string; status: number; error?: string }> {
+  const part: Dict = { fileData: { mimeType, fileUri } };
+  if (videoMetadata) part.videoMetadata = videoMetadata;
+  const payload: Dict = {
+    contents: [{ role: "user", parts: [part, { text: prompt }] }],
+    generationConfig: { temperature: 0.5, maxOutputTokens: maxTokens, responseMimeType: "application/json" },
+  };
+  if (thinkingBudget != null) payload.generationConfig.thinkingConfig = { thinkingBudget };
+  let res: Response | null = null;
+  try {
+    res = await fetch(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    return { ok: false, json: null, text: "", status: 0, error: scrubKeys((e as Error)?.message || "영상 분석 요청 실패") };
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    return { ok: false, json: null, text: "", status: res.status, error: `HTTP ${res.status}: ${text.slice(0, 200)}` };
+  }
+  let j: Dict = {};
+  try {
+    j = JSON.parse(text);
+  } catch (_e) {
+    return { ok: false, json: null, text: "", status: res.status, error: "응답을 읽지 못했습니다." };
+  }
+  const cand = arr(j?.candidates)[0] as Dict | undefined;
+  const body = arr((cand?.content as Dict)?.parts).map((p) => String((p as Dict)?.text || "")).join("");
+  const json = ssExtractJson(body);
+  return { ok: !!json, json, text: body, status: res.status, error: json ? undefined : (String(cand?.finishReason || "") || "JSON 없음") };
+}
+
+async function advDeleteFile(name: string, key: string): Promise<void> {
+  try {
+    await fetch(`${GEMINI_BASE}/${name}?key=${encodeURIComponent(key)}`, { method: "DELETE", signal: AbortSignal.timeout(10_000) });
+  } catch (_e) { /* 지우지 못해도 48시간 뒤 만료된다 */ }
+}
+
+/** 1단계 — 영상 전체를 낮은 fps 로 훑어 '쇼츠로 쓸 가장 강한 구간'의 시작 시각만 뽑는다 */
+function advScanPrompt(durationSec: number): string {
+  return [
+    "이 영상 전체를 직접 보고 판단해라(화면 + 소리). 유튜브 쇼츠로 잘라 쓸 때 가장 강한 60초 구간을 고른다.",
+    `영상 길이: ${advClock(durationSec)}`,
+    "기준: 실제로 벌어지는 일이 가장 눈에 띄는 장면(사고·반전·웃긴 반응·숫자가 화면에 박히는 순간)이 있고, 그 장면에서 말이 끊기지 않는 구간.",
+    "출력은 JSON 하나만: {\"highlight\":\"MM:SS\",\"reason\":\"왜 이 구간인지 한 줄\",\"summary\":\"영상 전체 내용 한 줄(사실만)\"}",
+    "highlight 는 반드시 그 장면이 시작되는 시각(영상 전체 기준)이다.",
+  ].join("\n");
+}
+
+/** 2단계 — 고른 구간을 정밀 시청(2fps)하고 채널 규칙에 맞는 대본 세트를 쓴다 */
+function advWatchPrompt(spec: ShortsChannelSpec, digest: string, win: { start: number; end: number }, topicHint: string, scan: Dict | null, avoid: string[]): string {
+  const out = [
+    "# 너의 일",
+    `첨부한 영상 구간(${advClock(win.start)} ~ ${advClock(win.end)}, 영상 전체 기준 시각)을 화면과 소리로 **직접 보고**, 아래 채널 규칙에 맞는 유튜브 쇼츠 한 편 세트를 만든다.`,
+    "",
+    "# 채널",
+    `${spec.flag} ${spec.name} — ${spec.sub}`,
+    `대본 언어: ${spec.lang} / 길이: ${spec.target}`,
+    "",
+    "# 채널 규칙 (반드시 지킬 것)",
+    spec.rules,
+  ];
+  if (digest) out.push("", "# 노션 최신 지침서 발췌 (위 규칙과 어긋나면 이쪽을 따른다)", digest);
+  if (topicHint) out.push("", "# 사용자가 고른 소재(참고)", topicHint);
+  if (scan && (scan.summary || scan.reason)) {
+    out.push("", "# 앞 단계에서 이 영상을 훑은 메모", `${String(scan.summary || "")} ${scan.reason ? `· ${String(scan.reason)}` : ""}`.trim());
+  }
+  if (avoid.length) {
+    out.push("", "# 이미 낸 제목 — 같은 각도 금지", avoid.map((t) => `- ${t}`).join("\n"));
+  }
+  out.push(
+    "",
+    "# 절대 규칙 — 영상에 있는 것만 쓴다",
+    "- 대본·자막·제목·썸네일의 사건·인물·수치·대사는 이 구간에서 실제로 본 장면과 들린 말에서만 가져온다. 영상에 없는 사건·수치를 지어내지 않는다.",
+    "- 들리지 않은 대사를 인용하지 않는다. 화면에 보이는 자막은 그대로 옮겨도 된다.",
+    "- 숫자가 화면·음성에 실제로 나온 것만 쓴다(한글 독음 원칙은 채널 규칙을 따른다).",
+    "- recommendedStartTime 은 이 대본이 시작될 가장 좋은 지점을 **영상 전체 기준 MM:SS** 로 적는다(방금 본 장면이 시작되는 시각).",
+    "",
+    "# 출력 형식 — 아래 JSON 하나만",
+    "{",
+    '  "scenes": [{"t":"00:12","what":"화면에서 실제로 보인 것(인물·행동·표정·자막)"}],',
+    '  "spoken": "이 구간에서 실제로 들린 내레이션·대사(요약·인용)",',
+    '  "onScreenText": "화면에 박힌 자막·자막 그래픽",',
+    '  "recommendedStartTime": "00:12",',
+    '  "highlightReason": "이 지점을 시작으로 고른 이유 한 줄",',
+    '  "thumbMain": "썸네일 메인 문구 (2~5단어, 결과·숫자·인물만)",',
+    '  "thumbSub": "썸네일 보조 문구 1줄 (없으면 빈 문자열)",',
+    `  "title": "${spec.key === "jp" ? "일본어" : "한국어"} 제목",`,
+    '  "titleEn": "영어 제목",',
+    '  "titleJa": "일본어 제목",',
+    '  "pinnedTitle": ["상단 고정 제목 1줄", "2줄"],',
+    '  "hook": "0초에 나갈 첫 문장 그대로",',
+    '  "script": "내레이션 대본 전체(문장마다 \\n). TTS가 그대로 읽을 표기",',
+    '  "subs": ["script 각 문장을 8~14자로 끊은 화면 자막 8~10개"],',
+    '  "pinnedComment": "업로드 직후 고정할 댓글 전문",',
+    '  "description": "유튜브 설명란 전문",',
+    '  "hashtags": ["#shorts", "태그"],',
+    '  "clipKeywords": {"primary": "검색어", "ko": "한국어", "en": "영어", "ja": "일본어"},',
+    '  "facts": ["대본에 쓴 사실과 영상 속 근거 (최대 5개)"],',
+    '  "dopamine": {"score": 7, "reasons": ["점수 근거 2~3줄"], "fixes": ["더 세게 만들 1~3가지"]},',
+    '  "risk": "이대로 올리면 터질 수 있는 것 1줄 (없으면 빈 문자열)"',
+    "}",
+    `- script 는 공백 포함 ${spec.minChars}~${spec.maxChars}자 안으로 맞춘다(${spec.target}).`,
+    "- script 는 한 줄에 12~20자 짧은 문장으로 끊는다(TTS가 읽기 좋게).",
+    "- subs 는 위 script 각 문장을 8~14자로 끊어 만든 **화면 자막**이다. 영상 출처 표기(Cr:·@계정)·해시태그·영문 고지를 자막으로 쓰지 않는다.",
+    spec.key === "sk"
+      ? "- 숏까뜨는 실제 육성 구간을 script 안에 '(자막) 이름: (표정·반응)' 처럼 적는다."
+      : "- 인사·배경 설명으로 시작하지 않는다. 0초에 가장 매운 장면부터 던진다.",
+  );
+  return out.join("\n");
+}
+
+const ADV_REWRITE_SYSTEM = `너는 유튜브 쇼츠 채널의 콘텐츠 디렉터다.
+이미 실제 영상을 보고 뽑아 둔 사실 메모가 있고, 그 메모만으로 대본 세트를 더 세게 다시 쓴다.
+- 메모에 없는 사건·수치·대사를 새로 만들지 않는다.
+- 검수에서 지적된 '고칠 것'을 첫 문장과 12~15초 반전에 먼저 반영한다.
+- 출력은 지정한 JSON 하나뿐이다.`;
+
+function advRewritePrompt(spec: ShortsChannelSpec, facts: string, pack: Dict, fixes: string[], avoid: string[]): string {
+  return [
+    "# 채널",
+    `${spec.flag} ${spec.name} — ${spec.sub}`,
+    `대본 언어: ${spec.lang} / 길이: ${spec.target} (공백 포함 ${spec.minChars}~${spec.maxChars}자)`,
+    "",
+    "# 채널 규칙",
+    spec.rules,
+    "",
+    "# 실제 영상에서 확인된 사실 메모 (유일한 근거)",
+    facts,
+    "",
+    "# 방금 쓴 대본 (이걸 더 세게 다시 쓴다)",
+    `첫 문장: ${pack.hook || ""}`,
+    `대본:\n${pack.script}`,
+    `썸네일: ${pack.thumbMain || ""} ${pack.thumbSub || ""}`,
+    `제목: ${pack.title || ""}`,
+    "",
+    "# 검수에서 지적된 것 (반드시 고친다)",
+    fixes.length ? fixes.map((f) => `- ${f}`).join("\n") : "- 첫 문장이 약하다. 0초에 가장 센 사실·숫자·장면으로 바꾼다.",
+    avoid.length ? `\n# 이미 낸 제목(다시 쓰지 말 것)\n${avoid.map((t) => `- ${t}`).join("\n")}` : "",
+    "",
+    "# 출력 형식 — 아래 JSON 하나만",
+    "{",
+    '  "thumbMain": "썸네일 메인 문구 2~5단어",',
+    '  "thumbSub": "썸네일 보조 문구 (없으면 빈 문자열)",',
+    '  "title": "제목",',
+    '  "titleEn": "영어 제목",',
+    '  "titleJa": "일본어 제목",',
+    '  "pinnedTitle": ["상단 고정 제목 1줄", "2줄"],',
+    '  "hook": "0초 첫 문장",',
+    '  "script": "대본 전체(문장마다 \\n)",',
+    '  "subs": ["화면 자막 8~10개"],',
+    '  "pinnedComment": "고정 댓글",',
+    '  "description": "설명란",',
+    '  "hashtags": ["#shorts"],',
+    '  "facts": ["근거"],',
+    '  "dopamine": {"score": 8, "reasons": ["근거"], "fixes": ["더 세게"]},',
+    '  "risk": "리스크 1줄"',
+    "}",
+  ].filter(Boolean).join("\n");
+}
+
+async function advRewritePack(
+  spec: ShortsChannelSpec,
+  facts: string,
+  pack: Dict,
+  fixes: string[],
+  avoid: string[],
+  attempts: SSAttempt[],
+): Promise<{ pack: Dict | null; provider: string | null; label: string | null }> {
+  const user = advRewritePrompt(spec, facts, pack, fixes, avoid);
+  for (const w of SS_WRITERS) {
+    const got = await ssCallStructured(w, ADV_REWRITE_SYSTEM, user, 2_400, ADV_REWRITE_TIMEOUT_MS, "write", attempts);
+    if (!got.json) continue;
+    const merged: Dict = { ...pack, ...got.json };
+    const clean = ssCleanPack(merged, spec);
+    if (clean) return { pack: clean, provider: got.provider, label: got.label };
+  }
+  return { pack: null, provider: null, label: null };
+}
+
+/** 파일 1건을 실제로 보고 대본 세트를 만든다 — 도파민 7점 미만이면 최대 3회까지 다시 쓴다 */
+async function runAnalyzeDriveVideo(
+  spec: ShortsChannelSpec,
+  driveFileId: string,
+  topicHint: string,
+  avoidTitles: string[],
+): Promise<Dict> {
+  const t0 = Date.now();
+  const attempts: SSAttempt[] = [];
+  const base: Dict = {
+    action: "analyze_drive_video",
+    channel: spec.key,
+    channelLabel: `${spec.flag} ${spec.name}`,
+    channelName: spec.name,
+    channelFlag: spec.flag,
+    target: spec.target,
+    topic: topicHint || "업로드한 영상",
+  };
+  const fail = (message: string, extra: Dict = {}) => ({
+    ok: false,
+    ...base,
+    elapsedMs: Date.now() - t0,
+    attempts,
+    message,
+    ...extra,
+  });
+
+  /* 1) 드라이브 파일 정보 */
+  const dt = await advDriveToken();
+  if (!dt.token) return fail(dt.error || "드라이브 인증에 실패했습니다.");
+  let meta: Dict = {};
+  try {
+    const r = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?fields=id,name,size,mimeType,webViewLink,videoMediaMetadata&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${dt.token}` }, signal: AbortSignal.timeout(15_000) },
+    );
+    meta = await r.json();
+    if (!r.ok) return fail(`드라이브에서 파일을 찾지 못했습니다 (${r.status}). 목록에서 다시 골라 주세요.`);
+  } catch (e) {
+    return fail(`드라이브 파일 정보를 읽지 못했습니다 — ${scrubKeys((e as Error)?.message || "네트워크 오류")}`);
+  }
+  if (!String(meta?.mimeType || "").startsWith("video/")) {
+    return fail("영상 파일이 아닙니다. mp4 영상을 골라 주세요.");
+  }
+  const size = Number(meta?.size || 0);
+  const sizeMB = Math.round((size / 1048576) * 10) / 10;
+  if (size > ADV_MAX_BYTES) {
+    return fail(
+      `영상이 너무 큽니다 (${sizeMB}MB). 이 기능은 한 번에 ${Math.round(ADV_MAX_BYTES / 1048576)}MB까지만 직접 볼 수 있습니다. ` +
+      "화질을 낮춰(720p) 받거나, 필요한 구간만 잘라 올리면 영상 보고 대본을 쓸 수 있습니다. " +
+      "그대로 진행하려면 🎬 자동 영상 만들기에서 시작 시간을 직접 넣어 주세요.",
+      { error: "video_too_large", sizeMB },
+    );
+  }
+
+  /* 2) 노션 지침서(채널 규칙) */
+  const guides = await ssLoadGuides(false);
+  const digest = guides.ok ? ssGuideDigest(guides, spec) : "";
+
+  /* 3) Gemini 로 영상 업로드 */
+  const up = await advGeminiUpload(driveFileId, size, String(meta.mimeType || "video/mp4"), String(meta?.name || "shorts_source.mp4"));
+  if (!up.ok || !up.name || !up.uri || !up.key) {
+    return fail(`영상을 Gemini 로 올리지 못했습니다 — ${up.error || "알 수 없는 오류"}`, { error: up.code || "upload_failed" });
+  }
+  const gKey = up.key;
+  const file = await advWaitActive(up.name, gKey);
+  if (!file) {
+    await advDeleteFile(up.name, gKey);
+    return fail("Gemini 가 영상을 준비하지 못했습니다(시간 초과). 잠시 뒤 다시 눌러 주세요.", { error: "not_active" });
+  }
+  const durationSec = Math.round(Number(file?.videoMetadata?.videoDuration ? advSeconds(file.videoMetadata.videoDuration) : 0) ||
+    (Number(meta?.videoMediaMetadata?.durationMillis || 0) / 1000) || 0);
+  const videoMime = String(up.mimeType || meta.mimeType || "video/mp4");
+
+  try {
+    const models = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
+    let model = models[0];
+
+    /* 4) 1단계 — 하이라이트 시각 (긴 영상만) — 503(혼잡)이 잦아 한 번 더, 그것도 안 되면 lite 로 */
+    let scan: Dict | null = null;
+    if (durationSec > 80) {
+      const scanPrompt = advScanPrompt(durationSec);
+      for (const m of [model, model, models[1]]) {
+        const r = await advVision(gKey, m, up.uri, videoMime, scanPrompt, 600, ADV_SCAN_TIMEOUT_MS, { fps: 0.5 }, 0);
+        if (r.ok && r.json) { scan = r.json; break; }
+        attempts.push({ provider: "gemini", label: "Gemini", model: m, stage: "review", ok: false, ms: 0, error: r.error || "훑기 실패", errorCode: "scan" });
+        if ([429, 500, 503].includes(r.status)) await sleepMs(1_200);
+      }
+    }
+
+    /* 5) 2단계 — 그 구간만 정밀 시청 */
+    const hintSec = Math.max(0, Math.min(durationSec || 0, advSeconds(scan?.highlight) ?? 0));
+    let winStart = durationSec && durationSec <= 80 ? 0 : Math.max(0, hintSec - 4);
+    let winEnd = durationSec ? Math.min(durationSec, winStart + 62) : 0;
+    if (durationSec && winEnd - winStart < 20) {
+      winStart = Math.max(0, durationSec - 62);
+      winEnd = durationSec;
+    }
+    const vmeta: Dict = durationSec
+      ? (winStart > 0 || winEnd < durationSec
+        ? { startOffset: `${winStart}s`, endOffset: `${winEnd}s`, fps: 2 }
+        : { fps: 2 })
+      : { fps: 2 };
+    const prompt = advWatchPrompt(spec, digest, { start: winStart, end: winEnd || (durationSec || 62) }, topicHint, scan, avoidTitles);
+    let got = await advVision(gKey, model, up.uri, videoMime, prompt, 3_000, ADV_WATCH_TIMEOUT_MS, vmeta);
+    if (!got.ok && [500, 503, 429].includes(got.status)) {
+      await sleepMs(1_500);
+      got = await advVision(gKey, model, up.uri, videoMime, prompt, 3_000, ADV_WATCH_TIMEOUT_MS, vmeta);
+    }
+    if (!got.ok && models[1]) {
+      model = models[1];
+      got = await advVision(gKey, model, up.uri, videoMime, prompt, 3_000, ADV_WATCH_TIMEOUT_MS, vmeta);
+    }
+    if (!got.ok) {
+      attempts.push({ provider: "gemini", label: "Gemini", model, stage: "write", ok: false, ms: Date.now() - t0, error: got.error || "영상 분석 실패", errorCode: "vision" });
+      return fail(`영상을 보고 대본을 쓰지 못했습니다 — ${got.error || "Gemini 응답 없음"}`, { error: "vision_failed", video: { fileId: driveFileId, name: meta?.name, sizeMB, durationSec } });
+    }
+    attempts.push({ provider: "gemini", label: "Gemini", model, stage: "write", ok: true, ms: Date.now() - t0 });
+
+    /* 6) 실제로 본 장면을 사실 메모로 고정 — 재작성은 이 메모만 근거로 한다 */
+    const raw = got.json as Dict;
+    const factsBlock = [
+      `화면 장면: ${arr(raw?.scenes).map((s) => `${String((s as Dict)?.t || "")} ${String((s as Dict)?.what || "")}`).join(" / ").slice(0, 1_400)}`,
+      `들린 소리: ${ssText(raw?.spoken, 800)}`,
+      `화면 자막: ${ssText(raw?.onScreenText, 400)}`,
+      `하이라이트: ${ssText(raw?.recommendedStartTime || scan?.highlight, 12)} (${ssText(raw?.highlightReason, 160)})`,
+    ].join("\n");
+
+    let pack = ssCleanPack(raw, spec);
+    if (!pack) {
+      return fail("영상은 봤지만 대본 형식이 비어 돌아왔습니다. 한 번 더 눌러 주세요.", { error: "empty_pack" });
+    }
+    const startGuess = advSeconds(raw?.recommendedStartTime) ?? advSeconds(scan?.highlight) ?? winStart;
+
+    /* 7) 도파민 검수 + 자동 재작성 (최대 3회) */
+    let tries = 0;
+    let best = pack;
+    let bestScore = -1;
+    let lastReview: Dict | null = null;
+    let lastReviewer: { provider: string; label: string; model: string } | null = null;
+    let writerLabel: string | null = "Gemini";
+    while (tries < ADV_MAX_TRIES) {
+      tries++;
+      const { review, reviewer } = await ssDopaReview(spec, pack, "gemini", attempts);
+      const score = review ? review.score : Number(pack?.dopamine?.score || 0);
+      if (review) { lastReview = review; lastReviewer = reviewer; }
+      if (score > bestScore) { bestScore = score; best = pack; }
+      if (score >= 7) break;
+      if (tries >= ADV_MAX_TRIES) break;
+      /* 엣지함수 전체 시간 상한 보호 — 이미 오래 걸렸으면 재작성은 건너뛰고 지금 대본을 준다 */
+      if (Date.now() - t0 > 110_000) break;
+      const fixes = review ? review.fixes : arr(pack?.dopamine?.fixes);
+      const rw = await advRewritePack(spec, factsBlock, pack, fixes, avoidTitles, attempts);
+      if (!rw.pack) break;
+      pack = rw.pack;
+      writerLabel = rw.label || writerLabel;
+    }
+    pack = best;
+
+    const charCount = [...String(pack.script || "")].length;
+    const charsPerSec = spec.key === "jp" ? 7.5 : 5.4;
+    const estSeconds = Math.round((charCount / charsPerSec) * 10) / 10;
+    const lengthOk = charCount >= spec.minChars && charCount <= spec.maxChars;
+    const finalScore = Math.max(0, Math.min(10, lastReview ? lastReview.score : Number(pack?.dopamine?.score || 0)));
+    const pass = finalScore >= 7;
+    const recommended = advClock(Math.max(0, Math.min(durationSec || startGuess, startGuess)));
+    const kw = (pack.clipKeywords as Dict) || {};
+
+    return {
+      ok: true,
+      ...base,
+      videoSeen: true,
+      sourceNote: `업로드한 영상(화면+소리)을 직접 보고 썼습니다. 본 구간 ${advClock(winStart)}~${advClock(winEnd || durationSec)}`,
+      video: {
+        fileId: driveFileId,
+        name: String(meta?.name || ""),
+        link: String(meta?.webViewLink || `https://drive.google.com/file/d/${driveFileId}/view`),
+        sizeMB,
+        durationSec,
+        durationText: advClock(durationSec),
+        model,
+        scan: scan ? { highlight: ssText(scan.highlight, 12), summary: ssText(scan.summary, 200), reason: ssText(scan.reason, 200) } : null,
+        windowStart: advClock(winStart),
+        windowEnd: advClock(winEnd || durationSec),
+        scenes: arr(raw?.scenes).slice(0, 12).map((s) => ({ t: ssText((s as Dict)?.t, 12), what: ssText((s as Dict)?.what, 200) })),
+        spoken: ssText(raw?.spoken, 800),
+        onScreenText: ssText(raw?.onScreenText, 400),
+      },
+      recommendedStartTime: recommended,
+      package: pack,
+      script: {
+        text: pack.script,
+        charCount,
+        estSeconds,
+        lengthOk,
+        range: `${spec.minChars}~${spec.maxChars}자`,
+        note: spec.lengthNote,
+      },
+      dopamine: {
+        score: finalScore,
+        verdict: pass ? "PASS" : "FAIL",
+        needsRewrite: !pass,
+        reasons: lastReview ? lastReview.reasons : arr(pack?.dopamine?.reasons),
+        fixes: lastReview ? lastReview.fixes : arr(pack?.dopamine?.fixes),
+        reviewer: lastReviewer ? { provider: lastReviewer.provider, label: lastReviewer.label, model: lastReviewer.model } : null,
+        selfScore: Number(pack?.dopamine?.score || 0),
+        firstThreeSeconds: lastReview ? lastReview.firstThreeSeconds : "",
+        tries,
+        maxTries: ADV_MAX_TRIES,
+        autoRetried: tries > 1,
+      },
+      review: lastReview,
+      provider: "gemini",
+      providerLabel: writerLabel || "Gemini",
+      model,
+      selectedClip: {
+        videoId: driveFileId,
+        url: String(meta?.webViewLink || `https://drive.google.com/file/d/${driveFileId}/view`),
+        watchUrl: String(meta?.webViewLink || `https://drive.google.com/file/d/${driveFileId}/view`),
+        title: String(meta?.name || ""),
+        channelTitle: "📤 드라이브에서 올린 영상",
+        durationText: advClock(durationSec),
+        thumbnailHq: "",
+        captions: { ok: true, lang: "영상 직접 시청", chars: 0, error: null },
+      },
+      notion: { ok: guides.ok, cached: guides.cached, fetchedAt: guides.fetchedAt, pages: guides.pages, digestChars: digest.length, error: guides.error },
+      clips: {
+        keywords: kw,
+        primary: kw.primary || kw.ko || topicHint || "",
+        searchLang: spec.key === "jp" ? "ja" : "ko",
+        searchLinks: [],
+        videos: [],
+        driveFolder: "https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08",
+        source: "Google Drive 업로드 영상",
+        converter: SS_CNVMP3,
+      },
+      elapsedMs: Date.now() - t0,
+      attempts,
+    };
+  } finally {
+    await advDeleteFile(up.name, gKey);
+  }
+}
+
 /* ────────────────────────────── 🚀 유튜브 예약 업로드 + 노션 기록 ──────────────────────────────
    쇼츠 제작실에서 만든 완성본(GitHub Release MP4 · 드라이브 영상)을
    ① youtube-team-api 로 예약 업로드(비공개 + publishAt) ② 고정 댓글 등록 ③ 노션 업로드 캘린더 표에 행 추가.
@@ -3762,6 +4439,30 @@ Deno.serve(async (req: Request) => {
     const hook = String(body.hook || "").trim().slice(0, 200);
     const result = await ssRetitle(spec, topic || "선택한 영상", script, avoid, current, hook);
     return jsonResponse(req, result, result.ok ? 200 : 502);
+  }
+
+  // 🧠 올린 영상(드라이브)을 Gemini 가 직접 보고 대본을 쓴다 — 화면·소리 기반
+  if (body.action === "analyze_drive_video") {
+    const spec = ssSpecOf(body.channel, body.skMode);
+    const driveFileId = advIdOf(body.driveFileId || body.driveUrl || body.fileId);
+    if (!driveFileId) {
+      return jsonResponse(req, { ok: false, error: "file_required", message: "드라이브 영상을 먼저 고르거나 올려 주세요." }, 400);
+    }
+    const topicHint = String(body.topicHint || body.topic || "").trim().slice(0, SS_MAX_TOPIC);
+    const avoid = arr(body.excludeTitles || body.avoidTitles)
+      .map((x: unknown) => String(x || "").trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(-25);
+    try {
+      const result = await runAnalyzeDriveVideo(spec, driveFileId, topicHint, avoid);
+      return jsonResponse(req, result, result.ok ? 200 : 502);
+    } catch (e) {
+      return jsonResponse(
+        req,
+        { ok: false, error: "analyze_drive_video_failed", message: scrubKeys((e as Error)?.message || "영상 분석 중 오류") },
+        502,
+      );
+    }
   }
 
   // 🎬 쇼츠 제작실 — 선택한 실제 영상의 내용으로 한 편 세트를 만드는 가지

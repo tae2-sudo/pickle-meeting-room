@@ -2296,6 +2296,14 @@ body.ai-mode .stage { padding-bottom: 0; }
   background: rgba(244, 63, 94, .1); border: 1px solid rgba(248, 113, 113, .35); color: #fecdd3;
 }
 .ss-alert b { color: #fff; }
+/* ✅ 업로드한 영상을 직접 보고 대본을 쓴 경우 */
+.ss-ok {
+  margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 12px; line-height: 1.6;
+  background: rgba(16, 185, 129, .12); border: 1px solid rgba(52, 211, 153, .38); color: #a7f3d0;
+}
+.ss-ok b { color: #d1fae5; }
+.ss-ok small { color: #86efac; }
+
 .ss-fixes { margin: -2px 0 0; padding-left: 18px; font-size: 11.7px; line-height: 1.6; color: #c7ccd8; }
 
 /* 🔁 PASS·반려 관계없이 항상 보이는 다시 뽑기 바 */
