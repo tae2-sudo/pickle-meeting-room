@@ -2122,6 +2122,8 @@ function pfCleanCard(c: Dict): Dict | null {
   if (PF_BAD_RE.test(hay)) return null;
   if (PF_BROADCAST_AUTHOR_RE.test(author.replace(/^[@\/]/, ""))) return null;
   if (/stock\s*footage|뉴스\s*영상|방송\s*캡처|news\s*clip/i.test(title)) return null;
+  // 랭킹·모음·합본은 남의 영상을 짜깁기한 2차 재업로드 — 유튜브 필터와 같은 기준으로 아예 뺀다
+  if (/랭킹|모음|합본|총정리|몰아보기|레전드|compilation|best\s*of|top\s*\d+|TOP\s*\d+/i.test(title)) return null;
 
   let s = 20;
   const why: string[] = ["원본"];
