@@ -8,7 +8,59 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
-## 이번 버전(v2.6.5)에서 달라진 점 — 🌐 전 플랫폼(인스타·X·틱톡·페북·레딧·네이버) 영상 검색
+## 이번 버전(v2.7.0)에서 달라진 점 — 🏛️ AI 팀 회의실 제거 · 📥 제작 접수 & 레이더 · 📈 쇼츠 비교 · 📋 4채널 지침서
+
+사용자 확정(2026-12-02). `# 🏛️ AI 팀 회의실` 을 앱에서 완전히 걷어내고 그 자리에 제작 실무 화면을 넣었습니다.
+
+### 1. `# 🏛️ AI 팀 회의실` 완전 제거
+- 화면(`aiMeetingView`)·회의 로직(5팀장·라운드·최종안 복사·localStorage 저장)·드로어 항목·셸 하단 탭·`?view=ai`
+  ·유튜브 대시보드의 `🏛️ AI 회의실로 넘기기`·`office.js` 활동 카드·`manifest` 단축키·`tests/ai_meeting_check.py` 까지 제거.
+- `run-ai-meeting` 함수는 **`analyze_youtube`(AI 채널 분석) · `comment_reply_draft`(댓글 답글 초안) 전용으로만** 남습니다.
+
+### 2. `# 📥 제작 접수 & 레이더` (`?view=intake`)
+- **`⚡ 실시간 바이럴 레이더`** — Edge Function `get-viral-radar` 가 구글 뉴스 RSS(공개 뉴스)를 4채널 검색어로 읽어
+  최근 96시간 기사를 모으고, Gemini 무료 키로 한국어 1~2줄 요약과 자극도 점수를 붙입니다.
+  채널이 한 곳에 몰리지 않게 번갈아 섞고(채널별 최대 6건), 리센뉴스는 `리센느/RESCENE` 이 실제로 들어간 기사만 남깁니다. 5분 캐시.
+- **`＋ 접수함으로`** — 카드의 소재·링크·채널이 아래 접수함에 그대로 채워집니다.
+- **`📥 원터치 제작 접수함`** — 참고 URL(필수)·메모 + 채널 4개 + 담당 비서(`@보리` `@마지` `@수지` `@Muse`)를 골라
+  **`접수 등록`** → `# 비서-통합-회의실` Supabase `messages` 에 표준 포맷으로 즉시 게시(초대 링크로 들어온 비서도 바로 봄).
+  ```
+  📥 **제작 접수** · 별별해외이슈 KR · 담당 @보리
+  • 소재: (메모 첫 줄 또는 URL)
+  • 링크: https://…
+  • 메모: …
+  • 접수: 12/2 03:40 KST · 📥 제작 접수함
+  ```
+
+### 3. `[📺 유튜브-대시보드]` 안 `📈 터진 쇼츠 vs 안 터진 쇼츠`
+- 이미 받아온 `get-youtube-dashboard` 수치만으로 **채널별 조회수 상위 5편 vs 하위 5편**을 좌우 2단 비교
+  (제목·길이·업로드 날짜·조회수 + 조회수 막대). 예약·비공개는 제외, 유튜브 API 재호출 0(한도 0).
+- `전체`는 채널별 한 쌍, 채널 탭은 그 채널만. 상·하위 평균 차이가 1.5배 이상이면 인사이트 한 줄.
+
+### 4. `# 📋 4채널 지침서` (`?view=guide`)
+- Edge Function `get-channel-guide` 가 10분 캐시로 노션 원문을 읽어 카드 4장으로 정리.
+  - 별별해외이슈 KR · ショッと見て JP → `02 - 채널 규칙 요약 (마스터 지침서)`
+  - 숏까뜨 → `🎬 리센느(숏까뜨) 쇼츠 제작 지침서`
+  - 리센뉴스 → `🎬 리센느(숏까뜨) VER2 — 이슈 속보·모션그래픽 제작 지침서`
+- 카드마다 ⏱길이 · 🎙목소리 · 💬자막 · 🕒예약 · 🖥화면 pill + `▧ 노션 원문 ↗`.
+- Gemini 가 뽑은 값을 쓰되 채널 ID·구독자 수 같은 비규격 값은 걸러 내고, 실패하면 정규식 폴백.
+
+### 5. `youtube-team-api` v1.1.0 (로컬에만 있던 변경 반영)
+- 리센뉴스(`rescenews`, `@리쎈뉴스`, `UC9J24L1HvgClSOSLo_oyLIA`) 채널 추가 — 4채널 지원.
+- `spectrum`: `YT_REFRESH_TOKEN_RESCENEWS` 시크릿 사용, `diag` 에 `secretRescenews` 표시.
+
+### 6. 화면
+- 두 새 방은 폴드7 접힘(≈375px) 1단 / 펼침(≈840px) 2단. 라이트 기본, 기기 다크 설정이면 어두운 톤.
+- 자산 `2.7.0`, 서비스워커 캐시 `v78`, 새 스타일시트 `studio.css`.
+
+### 배포
+```bash
+supabase functions deploy get-viral-radar --no-verify-jwt
+supabase functions deploy get-channel-guide --no-verify-jwt
+python3 tests/radar_guide_check.py
+```
+
+## 이전 버전(v2.6.5)에서 달라진 점 — 🌐 전 플랫폼(인스타·X·틱톡·페북·레딧·네이버) 영상 검색
 
 - **유튜브만 찾지 않습니다.** `topic_ideas`(추천 주제 5개)와 `clip_search`(클립 후보)가 **유튜브 + 인스타그램 릴스 + X + 틱톡 + 페이스북 + 레딧 + 네이버(tv.naver.com)** 원본 영상을 함께 찾아 섞어서 냅니다.
   - 검색 경로: 유튜브는 지금처럼 공개 검색(할당량 0) · 나머지 플랫폼은 Serper(구글 결과 JSON) `videos` + `resolve`. Edge Secrets `SERPER_API_KEY` 하나로 동작하고, 키가 없으면 유튜브만으로 조용히 폴백합니다.

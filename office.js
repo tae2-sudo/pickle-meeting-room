@@ -1,10 +1,10 @@
 /* ══════════════════════════════════════════════════════════════
    🏢 AI 오피스 — office-bg.png 판 위에 8명 캐릭터를 배치하고,
-   실제 데이터(업로드 캘린더 · 유튜브 대시보드 · 쇼츠 제작실 · AI 회의실)를
+   실제 데이터(업로드 캘린더 · 유튜브 대시보드 · 쇼츠 제작실 · 제작 접수 레이더)를
    오른쪽 「업무 관제」 패널에 그린다. (v2.6.0)
 
    · app.js 가 window.PickleOffice.render(#officeView, model) 로 부른다.
-   · 화면 이동은 document 에 'office:go' 이벤트로 알린다(쇼츠·대시보드·캘린더·회의실).
+   · 화면 이동은 document 에 'office:go' 이벤트로 알린다(쇼츠·대시보드·캘린더·제작 접수).
    · 새로고침은 'office:refresh' 이벤트 → app.js 가 실제 API 를 다시 읽는다.
    · 캐릭터 좌표·방 이름표는 모두 판(16:9) 기준 % 좌표다.
    ══════════════════════════════════════════════════════════════ */
@@ -255,13 +255,6 @@
         ts: shorts.at, em: '🎬',
         html: '<b>쇼츠 제작실</b> · ' + esc(clip(shorts.topic || '새 세트', 26)) + ' 세트 완성',
         small: rel(shorts.at) + ' · ' + (dpLabel(sres) || '제작 기록')
-      });
-    }
-    if (raw.ai && raw.ai.final) {
-      acts.push({
-        ts: raw.ai.at || 0, em: '🏛️',
-        html: '<b>AI 팀 회의실</b> · 최종안 도착',
-        small: clip(raw.ai.topic || '5팀장 회의', 30)
       });
     }
     acts = acts.filter(function (a) { return a.ts > 0; })

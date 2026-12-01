@@ -16,8 +16,15 @@ window.PICKLE_ROOM_CONFIG = {
   /* 📺 유튜브-대시보드 방이 세 채널(별별해외이슈·쇼츠 좀 봐(ショッと見て)·숏까뜨)의 YouTube Data·Analytics 통계를 읽어오는 Edge Function.
      OAuth 클라이언트 시크릿과 채널별 리프레시 토큰은 이 함수의 Secrets 에만 있습니다. */
   youtubeFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-youtube-dashboard',
-  /* 🏛️ AI 팀 회의실 — 5팀장(기획·대본·팩트·썸네일/제목·리스크)을 라운드 단위로 병렬 호출하는 Edge Function.
+  /* 🤖 무료 AI 호출 함수 — 유튜브 'AI 채널 분석'(analyze_youtube)과 댓글 답글 초안(comment_reply_draft).
+     AI 팀 회의실(5팀장 병렬 회의)은 v2.7.0 에서 화면과 함께 제거했고, 이 함수는 위 두 기능에만 쓰입니다.
      AI 제공자 키(GEMINI/GROQ/COHERE/UPSTAGE/REQUESTY)는 이 함수의 Secrets 에만 있습니다. */
   aiMeetingFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/run-ai-meeting',
-  appVersion: '2.6.7'
+  /* 📥 제작 접수 & 레이더 — 공개 뉴스를 4채널에 맞춰 골라 주는 Edge Function(피클 토큰 0).
+     Gemini 무료 키가 있으면 요약·점수를 다듬고, 없으면 RSS 요약을 그대로 씁니다. */
+  radarFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-viral-radar',
+  /* 📋 4채널 지침서 — 노션 최신 제작 규격을 카드 4장으로 정리하는 Edge Function.
+     노션 키(NOTION_API_KEY)는 이 함수의 Secrets 에만 있습니다. */
+  guideFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-channel-guide',
+  appVersion: '2.7.0'
 };

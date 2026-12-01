@@ -48,18 +48,20 @@
    v76: 🎬 자동 렌더링 3단 배치 정정 — 하단 자막을 중앙 영상 아래 검은 띠(1560~1920·중심 1730)로 내리고, 세로 원본도 중앙 영상 최대 높이 1240으로 제한 (v2.6.6)
    v77: 🚫 쇼츠 제작실 — 영상 파일 없이는 대본을 짜지 않음(추천·클립 카드는 영상 올리기 게이트로) · 숏까뜨 💜 리센느 집중/🔥 연예·이슈 종합 모드 전환 시 옛 응답이 섞이던 문제 수정 (v2.6.7)
    v75: 🌐 전 플랫폼 영상 검색 — 유튜브+인스타·X·틱톡·페북·레딧·네이버 원본을 함께 찾아 추천(플랫폼 배지·플랫폼별 무료 다운로더 버튼) · 워터마크/방송사/스톡/2차 재업로드 차단 강화 (v2.6.5) */
-const CACHE = 'pickle-meeting-room-v77';
+/* v78: 🏛️ AI 팀 회의실 제거 · 📥 제작 접수 & 레이더 · 📋 4채널 지침서 · 📈 터진/안 터진 쇼츠 비교 (v2.7.0) */
+const CACHE = 'pickle-meeting-room-v78';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2.3.1',
-  './shell-v2.css?v=2.6.0',
+  './styles.css?v=2.7.0',
+  './shell-v2.css?v=2.7.0',
   './office.css?v=2.6.0',
-  './config.js?v=2.6.7',
+  './studio.css?v=2.7.0',
+  './config.js?v=2.7.0',
   './vendor/supabase.js',
-  './office.js?v=2.6.0',
-  './app.js?v=2.6.7',
-  './manifest.webmanifest?v=2.6.0',
+  './office.js?v=2.7.0',
+  './app.js?v=2.7.0',
+  './manifest.webmanifest?v=2.7.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',

@@ -2,8 +2,9 @@
 //  Supabase Edge Function · youtube-team-api
 //  # 비서-통합-회의실 팀 AI(보리·마지·수지·Muse …) 공용 유튜브 업로드·자막 API
 //
-//  · 채널 세 개를 한 엔드포인트로 다룬다.
+//  · 채널 네 개를 한 엔드포인트로 다룬다.
 //      channel: "kr" (별별해외이슈) · "jp" (ショッと見て) · "shortkkatte" (숏까뜨, "sk" 도 허용)
+//               · "rescenews" (리센뉴스 @리쎈뉴스)
 //  · 액션
 //      ping                인증·채널 확인 (부작용 없음)
 //      channel-info        채널 정보·구독자·영상 수 (읽기, 1 unit)
@@ -26,7 +27,7 @@
 //  · OAuth 클라이언트/리프레시 토큰은 이 함수의 Edge Function Secrets 에만 있다.
 //      YT_CLIENT_ID / YT_CLIENT_SECRET (kr·jp)
 //      YT_CLIENT_ID_SK / YT_CLIENT_SECRET_SK (숏까뜨 — 별도 데스크톱 클라이언트)
-//      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE
+//      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE / YT_REFRESH_TOKEN_RESCENEWS
 //      (숏까뜨는 옛 이름 YT_REFRESH_TOKEN_SK 도 함께 본다)
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 // ──────────────────────────────────────────────────────────────
@@ -34,7 +35,8 @@
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.0.0";
+const API_VERSION = "1.1.0";
+const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const SERVICE_KEY = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
@@ -151,6 +153,17 @@ const CHANNELS: ChannelMeta[] = [
     defaultLanguage: "ko",
     defaultCategoryId: "24",
     aliases: ["shortkkatte", "sk", "숏까뜨", "shortkkatte_channel"],
+  },
+  {
+    key: "rescenews",
+    label: "리센뉴스",
+    channelId: "UC9J24L1HvgClSOSLo_oyLIA",
+    handle: "@리쎈뉴스",
+    tokenEnvs: ["YT_REFRESH_TOKEN_RESCENEWS"],
+    // 토큰은 전역 웹 OAuth 클라이언트(YT_CLIENT_ID)로 발급됐다.
+    defaultLanguage: "ko",
+    defaultCategoryId: "24",
+    aliases: ["rescenews", "rescenew", "리센뉴스", "리쎈뉴스", "rescene_news"],
   },
 ];
 
@@ -833,6 +846,7 @@ const API_DOC = {
   actions: [
     { action: "ping", body: { action: "ping", channel: "kr" } },
     { action: "channel-info", body: { action: "channel-info", channel: "shortkkatte" } },
+    { action: "channel-info", body: { action: "channel-info", channel: "rescenews" } },
     { action: "video-status", body: { action: "video-status", channel: "kr", videoId: "..." } },
     {
       action: "init-upload",
@@ -894,6 +908,7 @@ Deno.serve(async (req: Request) => {
         teamKeySet: !!TEAM_API_KEY,
         secretSk: (Deno.env.get("YT_REFRESH_TOKEN_SHORTKKATTE") || "").length > 0,
         secretSkOld: (Deno.env.get("YT_REFRESH_TOKEN_SK") || "").length > 0,
+        secretRescenews: (Deno.env.get("YT_REFRESH_TOKEN_RESCENEWS") || "").length > 0,
       },
     });
   }
@@ -919,42 +934,42 @@ Deno.serve(async (req: Request) => {
       case "diag":
         return json(req, { ok: true });
       case "channel-info": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionChannelInfo(req, channel));
       }
       case "video-status": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionVideoStatus(req, channel, body));
       }
       case "init-upload":
       case "upload-init":
       case "create-upload": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionInitUpload(req, channel, body));
       }
       case "upload-caption":
       case "caption": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionUploadCaption(req, channel, body));
       }
       case "list-captions": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionListCaptions(req, channel, body));
       }
       case "update-localizations": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionUpdateLocalizations(req, channel, body));
       }
       case "add-playlist": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionAddPlaylist(req, channel, body));
       }
       case "comment": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionComment(req, channel, body));
       }
       case "video-delete": {
-        if (!channel) return fail(req, 400, "unknown_channel", 'channel 은 "kr" | "jp" | "shortkkatte" 중 하나입니다.');
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionVideoDelete(req, channel, body));
       }
       default:

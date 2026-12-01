@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5" />
   <meta name="theme-color" content="#0b0d12" />
-  <meta name="description" content="비서 회의실 · AI 팀 회의실 · 쇼츠 제작실 · 유튜브 대시보드 · 업로드 캘린더 · AI-API-사용량" />
+  <meta name="description" content="비서 회의실 · 제작 접수 레이더 · 쇼츠 제작실 · 유튜브 대시보드 · 업로드 캘린더 · AI-API-사용량" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -13,9 +13,10 @@
   <link rel="manifest" href="manifest.webmanifest?v=2.6.0" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.3.4" />
-  <link rel="stylesheet" href="shell-v2.css?v=2.6.0" />
+  <link rel="stylesheet" href="styles.css?v=2.7.0" />
+  <link rel="stylesheet" href="shell-v2.css?v=2.7.0" />
   <link rel="stylesheet" href="office.css?v=2.6.0" />
+  <link rel="stylesheet" href="studio.css?v=2.7.0" />
 </head>
 <body>
   <div class="app" id="app">
@@ -232,9 +233,6 @@
             <button class="y-aibtn primary" type="button" data-ytai="analyze" data-scope="all" title="지금 불러온 실제 수치로 채널 분석 리포트를 만듭니다 (무료 AI · 피클 토큰 0)">
               <span aria-hidden="true">🤖</span> AI 채널 분석
             </button>
-            <button class="y-aibtn" type="button" data-ytai="meeting" data-scope="all" title="이 수치를 AI 팀 회의실의 주제·참고 자료로 넘깁니다">
-              <span aria-hidden="true">🏛️</span> AI 회의실로 넘기기
-            </button>
           </div>
 
           <section class="y-ai" id="ytAiPanel" hidden aria-label="AI 채널 분석 결과" aria-live="polite">
@@ -285,6 +283,17 @@
             </div>
           </div>
 
+          <!-- ── 📈 터진 쇼츠 vs 안 터진 쇼츠 비교 (이미 받아온 대시보드 수치로 계산) ── -->
+          <section class="y-panel s-cmp-wrap" aria-label="터진 쇼츠와 안 터진 쇼츠 비교">
+            <div class="y-sec-head">
+              <h3 class="y-sec-title"><span aria-hidden="true">📈</span> 터진 쇼츠 vs 안 터진 쇼츠</h3>
+              <span class="y-sec-meta" id="ytCompareSub"></span>
+            </div>
+            <div class="s-cmp-tabs" id="ytCompareTabs" role="group" aria-label="비교할 채널"></div>
+            <div class="s-cmp-grid" id="ytCompare"></div>
+            <p class="y-note" id="ytCompareNote" hidden></p>
+          </section>
+
           <p class="y-foot">YouTube <b>Data API</b>·<b>Analytics API</b>를 Edge Function이 직접 읽습니다 · 피클 토큰 0 · OAuth 리프레시 토큰은 서버(Secrets)에만 있습니다.</p>
         </div>
       </section>
@@ -294,9 +303,109 @@
         <div class="ss-scroll" id="ssScroll"></div>
       </section>
 
-      <!-- ── 🏛️ AI 팀 회의실 (5팀장 병렬 회의 · API 키는 Edge Function Secrets) ── -->
-      <section class="airoom" id="aiMeetingView" hidden aria-label="AI 팀 회의실">
-        <div class="ai-scroll" id="aiScroll"></div>
+      <!-- ── 📥 제작 접수 & 레이더 (실시간 바이럴 레이더 + 원터치 접수함) ── -->
+      <section class="studio" id="intakeView" hidden aria-label="제작 접수 &amp; 레이더">
+        <div class="s-scroll" id="intakeScroll">
+          <div class="s-head">
+            <div class="s-head-text">
+              <h2 class="s-title"><span aria-hidden="true">📥</span> 제작 접수 &amp; 레이더</h2>
+              <p class="s-sub" id="radarSynced">실시간 바이럴 레이더를 불러오는 중…</p>
+            </div>
+            <button class="s-refresh" id="radarRefresh" type="button" title="지금 다시 읽기 (피클 토큰 0)">
+              <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+
+          <section class="s-sec" aria-label="실시간 바이럴 레이더">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon green" aria-hidden="true">⚡</span>
+                  <h3>실시간 바이럴 레이더</h3>
+                  <span class="s-live"><b></b>LIVE</span>
+                  <span class="s-count" id="radarCount"></span>
+                </div>
+                <p class="s-sec-sub">지금 뜨는 공개 뉴스를 4채널에 맞춰 모았습니다. 「접수함으로」를 누르면 아래 접수함에 그대로 채워집니다.</p>
+              </div>
+            </div>
+            <div class="s-radar-grid" id="radarGrid" aria-live="polite">
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            </div>
+          </section>
+
+          <section class="s-intake" id="intakePanel" aria-label="원터치 제작 접수함">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon amber" aria-hidden="true">↓</span>
+                  <h3>📥 원터치 제작 접수함</h3>
+                </div>
+                <p class="s-sec-sub">접수하면 # 비서-통합-회의실에 담당 비서에게 바로 게시됩니다.</p>
+              </div>
+            </div>
+            <form id="intakeForm" novalidate>
+              <div class="s-form-grid">
+                <label class="s-field full">
+                  <span>참고 URL <i>필수</i></span>
+                  <div class="s-input-wrap">
+                    <span class="lead" aria-hidden="true">↗</span>
+                    <input id="intakeUrl" type="text" inputmode="url" autocomplete="off" placeholder="https:// 콘텐츠·뉴스 링크를 붙여넣으세요" />
+                    <button class="s-paste" id="intakePaste" type="button">붙여넣기</button>
+                  </div>
+                </label>
+                <label class="s-field full">
+                  <span>참고 메모 <small>선택</small></span>
+                  <textarea id="intakeNote" rows="3" placeholder="다루고 싶은 포인트·훅·주의사항을 적어주세요."></textarea>
+                </label>
+                <fieldset class="s-field" style="border:0;padding:0;margin:0">
+                  <legend>제작 채널 <i>필수</i></legend>
+                  <div class="s-chips" id="intakeChannels">
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="kr" checked /><span>🇰🇷 별별해외이슈 KR</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="jp" /><span>🇯🇵 ショッと見て JP</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="sk" /><span>🎬 숏까뜨</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="resc" /><span>▣ 리센뉴스</span></label>
+                  </div>
+                </fieldset>
+                <fieldset class="s-field" style="border:0;padding:0;margin:0">
+                  <legend>담당 비서 <i>필수</i></legend>
+                  <div class="s-chips" id="intakeAssistants">
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="보리" checked /><span><b class="s-mini bory">보</b> @보리</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="마지" /><span><b class="s-mini maji">마</b> @마지</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="수지" /><span><b class="s-mini suji">수</b> @수지</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="Muse" /><span><b class="s-mini muse">M</b> @Muse</span></label>
+                  </div>
+                </fieldset>
+                <div class="s-field full">
+                  <button class="s-submit" id="intakeSubmit" type="submit"><span aria-hidden="true">＋</span> 접수 등록 <span aria-hidden="true">→</span></button>
+                  <p class="s-status" id="intakeStatus" aria-live="polite"></p>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <!-- ── 📋 4채널 지침서 (노션 최신 규격을 카드 4장으로) ── -->
+      <section class="studio" id="guideView" hidden aria-label="4채널 지침서">
+        <div class="s-scroll" id="guideScroll">
+          <div class="s-head">
+            <div class="s-head-text">
+              <h2 class="s-title"><span aria-hidden="true">📋</span> 4채널 지침서</h2>
+              <p class="s-sub" id="guideSynced">노션 최신 규격을 불러오는 중…</p>
+            </div>
+            <button class="s-refresh" id="guideRefresh" type="button" title="노션에서 지금 다시 읽기">
+              <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+          <div class="s-guide-grid" id="guideGrid" aria-live="polite">
+            <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+          </div>
+          <p class="s-gfoot" id="guideFoot">규격은 노션 원문에서 자동으로 읽습니다. 값을 바꾸려면 각 카드의 노션 원문을 고치세요.</p>
+        </div>
       </section>
 
       <!-- ── 🏢 AI 오피스 (2D 오피스 판 + 8명 캐릭터 + 실제 데이터 업무 관제) ── -->
@@ -591,7 +700,7 @@
             <button class="btn ghost" id="refreshBtn2">서버에서 새로고침</button>
           </div>
         </section>
-        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">2.5.0</span> · Supabase 실시간</p>
+        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">2.7.0</span> · Supabase 실시간</p>
       </div>
     </div>
   </div>
@@ -722,9 +831,9 @@
       });
     })();
   </script>
-  <script src="config.js?v=2.6.7"></script>
+  <script src="config.js?v=2.7.0"></script>
   <script src="vendor/supabase.js"></script>
-  <script src="office.js?v=2.6.0"></script>
-  <script src="app.js?v=2.6.7"></script>
+  <script src="office.js?v=2.7.0"></script>
+  <script src="app.js?v=2.7.0"></script>
 </body>
 </html>
