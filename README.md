@@ -8,6 +8,27 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## 이번 버전(v2.7.0)에서 달라진 점 — ⬇️ 유튜브 주소만 넣으면 원본이 드라이브로 바로
+
+- 쇼츠 제작실에 **`⬇️ 유튜브 주소 → 드라이브로 바로 저장`** 칸이 생겼습니다. 유튜브 주소(`youtu.be/<id>` · `/watch?v=` · `/shorts/` · `/live/`)만 넣고 버튼을 누르면, **GitHub Actions 러너가 원본 MP4(기본 1080p 이하)를 내려받아 구글 드라이브 `쇼츠 업로드함`에 올립니다.** 완료되면 화면에 파일명·용량·드라이브 링크가 뜨고, 그 영상이 `🎬 자동 영상 만들기`의 원본으로 자동 선택됩니다.
+- **왜 서버가 아니라 GitHub Actions 인가**: Supabase Edge Function 과 개발 환경 IP 는 유튜브가 `Sign in to confirm you're not a bot` 으로 막습니다(yt-dlp web·android_vr·ios·tv 전부). 그래서 Edge Function 은 **실행 요청·상태 확인만** 하고, 다운로드·업로드는 러너(`.github/workflows/fetch-youtube-source.yml`)가 맡습니다. 함수가 큰 파일을 중계하지 않으므로 타임아웃 위험이 없습니다.
+- **중복 방지**: 같은 영상 ID 가 이미 드라이브에 있으면 워크플로우를 돌리지 않고 그 파일을 그대로 돌려줍니다(`already: true`). 워크플로우 쪽도 같은 이름 파일이 있으면 새로 만들지 않습니다.
+- **실패하면 이유와 대안**: 자동 다운로드가 실패하면 화면에 사유와 함께 `cnvmp3`·`9convert`·드라이브 열기 링크, 기존 `📤 폰에서 영상 바로 올리기` 안내가 함께 나옵니다.
+- 계약(새 Edge Function 액션 2개)
+  ```json
+  { "action": "source_fetch_start", "youtubeUrl": "https://youtu.be/<id>" }
+  → { ok, already, videoId, runId, status, htmlUrl, file?{id,name,size,webViewLink} }
+  { "action": "source_fetch_status", "runId": 123, "videoId": "<id>" }
+  → { ok, runId, status, conclusion, htmlUrl, file|null }
+  ```
+- **배포·설정 (PR 병합 뒤 한 번)**
+  1. `supabase functions deploy run-ai-meeting` — 새 액션 2개가 함수에 들어가야 버튼이 동작합니다.
+  2. Secrets 확인 — Supabase: `GH_WORKFLOW_PAT`(이미 사용 중) · `GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN`(이미 사용 중). GitHub Actions: `GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN`(이미 사용 중).
+  3. (선택) GitHub Actions Secret `YT_COOKIES` — 유튜브가 러너 IP 를 막을 때 로그인 쿠키(Netscape `cookies.txt` 내용)를 넣으면 통과율이 올라갑니다. 넣지 않아도 동작합니다.
+  4. 드라이브 리프레시 토큰에 **쓰기 권한**(`drive` 또는 `drive.file`)이 있어야 업로드됩니다. 앱의 `📤 폰에서 영상 바로 올리기`가 이미 쓰고 있으므로 같은 토큰으로 동작해야 합니다(첫 실행에서 확인).
+- 점검: `.github/workflows/fetch-youtube-source.yml` 을 `workflow_dispatch` 로 1회 실행해 러너에서 유튜브 차단이 뚫리는지 확인합니다(`gh workflow run fetch-youtube-source.yml -f youtube_url=<주소>`).
+- 자산 버전 `2.7.0`, 서비스워커 캐시 `v69`.
+
 ## 이번 버전(v2.6.0)에서 달라진 점 — 🏢 AI 오피스 (2D 오피스 판 · 캐릭터 산책/회의 · 실데이터 업무 관제)
 
 - **🏢 AI 오피스 화면** (`?view=office`, 왼쪽 사이드바 · 하단 탭 · 드로어에 메뉴 추가)

@@ -2620,6 +2620,8 @@
     retitleBusy: false,
     /* 5) 🎬 GitHub Actions 자동 영상 만들기 */
     render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '', startTime: '' },
+    /* 5-1) ⬇️ 유튜브 주소 → 드라이브 바로 저장 */
+    yt: { url: '', busy: false, runId: null, videoId: '', status: '', conclusion: '', htmlUrl: '', error: '', file: null },
     /* 6) 🚀 유튜브 예약 업로드 + 노션 등록 */
     publish: { open: false, busy: false, confirming: false, error: '', result: null, dry: null },
     titlesAt: 0,
@@ -3311,6 +3313,7 @@
         driveChips = '<div style="margin-top:6px;font-size:12px;opacity:.75">쇼츠 업로드함에 올라간 영상 파일이 아직 없어요.</div>';
       }
     }
+    out.push(ssYtSourceHtml());
     out.push('<div class="ss-retrybar ss-renderbar" style="margin-top:8px">' +
       '<div class="ss-retrybar-text" style="flex:1;min-width:220px">' +
         '<b>🎬 원클릭 자동 영상 만들기</b> ' +
@@ -3897,6 +3900,164 @@
     }
   }
 
+  /* ── ⬇️ 유튜브 주소 → 구글 드라이브 「쇼츠 업로드함」 바로 저장 ────────
+     서버(Edge Function)는 실행 요청·상태 확인만 하고, 실제 다운로드·업로드는
+     GitHub Actions 러너가 한다. 완료되면 고른 파일을 아래 자동 영상 만들기의
+     원본(sourceUrl)으로 바로 잡아 준다. */
+  function ssYtState() {
+    if (!shortsState.yt) shortsState.yt = { url: '', busy: false, runId: null, videoId: '', status: '', conclusion: '', htmlUrl: '', error: '', file: null };
+    return shortsState.yt;
+  }
+
+  function ssYtFileText(f) {
+    var mb = f && f.size ? (' · ' + (Number(f.size) / 1048576).toFixed(1) + 'MB') : '';
+    return (f && f.name ? f.name : '원본 영상') + mb;
+  }
+
+  function ssYtSourceHtml() {
+    var y = ssYtState();
+    var head = '<section class="ss-card ss-ytsrc">' +
+      '<div class="ss-card-head"><h3>⬇️ 유튜브 주소 → 드라이브로 바로 저장</h3>' +
+        '<small>' + (y.file ? '✅ 저장됨' : '원본 MP4 · 원클릭') + '</small></div>' +
+      '<p class="ss-note">유튜브 주소만 넣으면 GitHub 서버가 <b>원본 MP4(최대 1080p)</b>를 받아 구글 드라이브 <b>쇼츠 업로드함</b>에 넣습니다. 완료되면 아래 자동 영상 만들기의 원본으로 바로 잡힙니다.</p>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+        '<input id="ssYtUrl" type="url" value="' + esc(y.url || '') + '" placeholder="https://youtu.be/..." ' +
+          'aria-label="유튜브 원본 주소" style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
+        '<button type="button" class="ss-mini strong" data-ss="ytsave"' + (y.busy ? ' disabled' : '') + '>' +
+          (y.busy ? '⏳ 내려받는 중…' : '⬇️ 드라이브로 바로 저장') + '</button>' +
+      '</div>';
+    var body = '';
+    if (y.busy) {
+      body += '<div style="margin-top:6px;font-size:12px">⏳ GitHub 서버에서 받고 있어요 — ' + esc(y.status || 'starting') +
+        ' <small>(보통 1~3분)</small>' +
+        (y.htmlUrl ? ' <a href="' + esc(y.htmlUrl) + '" target="_blank" rel="noopener">진행 보기 ↗</a>' : '') + '</div>';
+    }
+    if (y.file) {
+      body += '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+        '<span style="font-size:12px">✅ ' + esc(ssYtFileText(y.file)) + '</span>' +
+        (y.file.webViewLink ? '<a class="ss-mini strong" href="' + esc(y.file.webViewLink) + '" target="_blank" rel="noopener" style="text-decoration:none">📁 드라이브에서 보기</a>' : '') +
+        '<button type="button" class="ss-mini" data-ss="yt_pick">🎯 이 영상으로 대본·영상 만들기</button>' +
+      '</div>';
+    }
+    if (y.error) {
+      body += '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(y.error) + '</div>' +
+        '<div style="margin-top:4px;font-size:12px;opacity:.85">자동으로 안 되면 여기서 직접 받아 올린 뒤 <b>📤 폰에서 영상 바로 올리기</b>를 눌러 주세요: ' +
+          '<a class="ss-mini" href="' + esc(SS_CONVERTER) + '" target="_blank" rel="noopener">⬇ cnvmp3</a> ' +
+          '<a class="ss-mini" href="' + esc(SS_CONVERTER2) + '" target="_blank" rel="noopener">⬇ 9convert</a> ' +
+          '<a class="ss-mini" href="' + esc(SS_DRIVE) + '" target="_blank" rel="noopener">📁 드라이브 열기</a></div>';
+    }
+    return head + body + '</section>';
+  }
+
+  async function ssYtSavedStart() {
+    var y = ssYtState();
+    if (y.busy) return;
+    var el = document.getElementById('ssYtUrl');
+    var url = String((el && el.value) || y.url || '').trim();
+    var m = url.match(/(?:v=|\/shorts\/|\/live\/|youtu\.be\/|\/embed\/)([A-Za-z0-9_-]{11})/);
+    if (!m) {
+      toast('유튜브 주소를 넣어 주세요. (예: https://youtu.be/...)');
+      return;
+    }
+    var fnUrl = ssFnUrl();
+    if (!fnUrl) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    shortsState.yt = { url: url, busy: true, runId: null, videoId: m[1], status: 'starting', conclusion: '', htmlUrl: '', error: '', file: null };
+    renderShortsRoom();
+    try {
+      var res = await fetch(fnUrl, {
+        method: 'POST',
+        headers: ssHeaders(),
+        body: JSON.stringify({ action: 'source_fetch_start', youtubeUrl: url })
+      });
+      var data = await res.json();
+      if (!res.ok || !data || !data.ok) {
+        shortsState.yt.busy = false;
+        shortsState.yt.error = (data && data.message) ? data.message : ('요청 실패 (' + res.status + ')');
+        renderShortsRoom();
+        return;
+      }
+      shortsState.yt.videoId = data.videoId || m[1];
+      if (data.already && data.file) {
+        shortsState.yt.busy = false;
+        shortsState.yt.file = data.file;
+        shortsState.yt.status = 'completed';
+        shortsState.yt.conclusion = 'success';
+        shortsState.yt.error = '';
+        if (!shortsState.render) shortsState.render = {};
+        shortsState.render.sourceUrl = 'drive:' + data.file.id;
+        toast('✅ 이미 받아 둔 원본이 있어요 — 드라이브에서 그대로 잡았습니다.');
+        renderShortsRoom();
+        return;
+      }
+      shortsState.yt.runId = data.runId || null;
+      shortsState.yt.status = data.status || 'queued';
+      shortsState.yt.htmlUrl = data.htmlUrl || '';
+      shortsState.yt.error = data.runId ? '' : '실행 번호를 받지 못했습니다. 실행 보기에서 확인해 주세요.';
+      renderShortsRoom();
+      if (data.runId) ssYtPoll(data.runId, shortsState.yt.videoId);
+      else shortsState.yt.busy = false;
+    } catch (e) {
+      shortsState.yt.busy = false;
+      shortsState.yt.error = (e && e.message) ? e.message : '네트워크 오류';
+      renderShortsRoom();
+    }
+  }
+
+  async function ssYtPoll(runId, videoId) {
+    var fnUrl = ssFnUrl();
+    if (!fnUrl || !runId) return;
+    for (var i = 0; i < 100; i++) {
+      await new Promise(function (resolve) { setTimeout(resolve, 6000); });
+      var y = ssYtState();
+      if (y.runId !== runId) return;
+      try {
+        var res = await fetch(fnUrl, {
+          method: 'POST',
+          headers: ssHeaders(),
+          body: JSON.stringify({ action: 'source_fetch_status', runId: runId, videoId: videoId })
+        });
+        var data = await res.json();
+        if (!data || !data.ok) continue;
+        y.status = data.status || '';
+        y.conclusion = data.conclusion || '';
+        y.htmlUrl = data.htmlUrl || y.htmlUrl;
+        if (data.status === 'completed') {
+          y.busy = false;
+          if (data.conclusion === 'success' && data.file) {
+            y.file = data.file;
+            y.error = '';
+            if (!shortsState.render) shortsState.render = {};
+            shortsState.render.sourceUrl = 'drive:' + data.file.id;
+            toast('✅ 드라이브 저장 완료 — 원본으로 바로 잡았어요!');
+          } else if (data.conclusion === 'success') {
+            y.error = '내려받기는 끝났는데 드라이브에서 파일을 확인하지 못했어요. 드라이브를 새로고침해 보세요.';
+            ssLoadDriveList();
+          } else {
+            y.error = '자동 다운로드에 실패했어요 (유튜브 차단 또는 시간 초과). 아래 직접 받기 링크를 써 주세요.';
+          }
+          renderShortsRoom();
+          return;
+        }
+        renderShortsRoom();
+      } catch (_e) { /* 다음 주기에 재시도 */ }
+    }
+    var ys = ssYtState();
+    if (ys.runId === runId) {
+      ys.busy = false;
+      ys.error = '시간 초과 — 진행 보기에서 상태를 확인해 주세요.';
+      renderShortsRoom();
+    }
+  }
+
+  function ssYtPickFile() {
+    var y = ssYtState();
+    if (!y.file || !y.file.id) return;
+    if (!shortsState.render) shortsState.render = {};
+    shortsState.render.sourceUrl = 'drive:' + y.file.id;
+    toast('🎯 원본으로 잡았습니다: ' + (y.file.name || y.file.id));
+    renderShortsRoom();
+  }
+
   /* ── 🎬 원클릭 GitHub Actions 자동 영상 만들기 ───────────────── */
   async function ssStartRender() {
     var rnd = shortsState.render || (shortsState.render = {});
@@ -4377,6 +4538,11 @@
   function bindShortsRoom() {
     var root = $('#shortsView');
     if (!root) return;
+    root.addEventListener('input', function (e) {
+      var t = e.target;
+      if (!t || !t.id) return;
+      if (t.id === 'ssYtUrl') ssYtState().url = t.value;
+    });
     root.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-ss]');
       if (!btn) return;
@@ -4390,6 +4556,8 @@
       if (act === 'drive_upload') { ssTriggerDriveUpload(); return; }
       if (act === 'drive_list') { ssLoadDriveList(); return; }
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
+      if (act === 'ytsave') { ssYtSavedStart(); return; }
+      if (act === 'yt_pick') { ssYtPickFile(); return; }
       if (act === 'render') { ssStartRender(); return; }
       if (act === 'publish_open') { var pst = ssPublishState(); pst.open = !pst.open; pst.confirming = false; pst.error = ''; renderShortsRoom(); return; }
       if (act === 'publish_close') { var pst2 = ssPublishState(); pst2.open = false; pst2.confirming = false; renderShortsRoom(); return; }

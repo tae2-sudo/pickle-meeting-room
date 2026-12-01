@@ -3184,6 +3184,62 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
 }
 
 // ────────────────────────────── 요청 처리 ──────────────────────────────
+
+/* ⬇️ 유튜브 원본 → 드라이브 `쇼츠 업로드함` 도우미
+   이 함수(Supabase)와 로컬 작업 환경은 유튜브 봇 차단에 걸려 영상을 직접 받을 수 없다.
+   그래서 실제 다운로드·업로드는 GitHub Actions 러너(fetch-youtube-source.yml)가 맡고,
+   여기서는 ① 실행 요청 ② 상태·완료 링크 확인만 한다. 비밀키는 이 함수/러너 안에만 있다. */
+const SOURCE_DRIVE_FOLDER = "1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08";
+const SOURCE_WORKFLOW_FILE = "fetch-youtube-source.yml";
+const SOURCE_REPO = "tae2-sudo/pickle-meeting-room";
+
+function sourceVideoId(raw: unknown): string | null {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  const m = text.match(/(?:v=|\/shorts\/|\/live\/|youtu\.be\/|\/embed\/)([A-Za-z0-9_-]{11})/) ||
+    text.match(/^([A-Za-z0-9_-]{11})$/);
+  return m ? m[1] : null;
+}
+
+async function sourceDriveToken(): Promise<string | null> {
+  const cid = (Deno.env.get("GOOGLE_DRIVE_CLIENT_ID") || "").trim();
+  const csec = (Deno.env.get("GOOGLE_DRIVE_CLIENT_SECRET") || "").trim();
+  const ref = (Deno.env.get("GOOGLE_DRIVE_REFRESH_TOKEN") || "").trim();
+  if (!cid || !csec || !ref) return null;
+  try {
+    const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: cid,
+        client_secret: csec,
+        refresh_token: ref,
+        grant_type: "refresh_token",
+      }),
+    });
+    const tok = await tokRes.json();
+    return tokRes.ok && tok.access_token ? String(tok.access_token) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 폴더 안에서 이름에 영상 ID 가 들어간 영상 파일을 최신순으로 찾는다. */
+async function sourceDriveFiles(token: string, videoId: string): Promise<Dict[]> {
+  const q = `'${SOURCE_DRIVE_FOLDER}' in parents and trashed = false and name contains '${videoId}'`;
+  const url = "https://www.googleapis.com/drive/v3/files?" +
+    `q=${encodeURIComponent(q)}&orderBy=modifiedTime+desc&pageSize=5` +
+    "&fields=files(id,name,size,modifiedTime,webViewLink)";
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return arr(data.files).filter((f) => String(f?.name || "").toLowerCase().endsWith(".mp4") || f?.size);
+  } catch {
+    return [];
+  }
+}
+
 function rosterPayload() {
   return LEADERS.map((l) => ({
     id: l.id,
@@ -3410,6 +3466,113 @@ Deno.serve(async (req: Request) => {
     } catch (e) {
       return jsonResponse(req, { ok: false, error: "drive_init_error", message: String((e as Error)?.message || "세션 오류") }, 500);
     }
+  }
+
+  /* ⬇️ 유튜브 주소 → 드라이브 `쇼츠 업로드함` 저장 시작 */
+  if (body.action === "source_fetch_start") {
+    const videoId = sourceVideoId(body.youtubeUrl);
+    if (!videoId) {
+      return jsonResponse(req, { ok: false, error: "bad_youtube_url", message: "유튜브 주소를 다시 확인해 주세요." }, 400);
+    }
+    const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
+    if (!ghPat) {
+      return jsonResponse(req, { ok: false, error: "missing_gh_pat", message: "서버에 GH_WORKFLOW_PAT가 설정되지 않았습니다." }, 500);
+    }
+    // 이미 받아 둔 파일이 있으면 워크플로우를 돌리지 않는다(무료 분·시간 절약)
+    const token = await sourceDriveToken();
+    if (token) {
+      const hit = (await sourceDriveFiles(token, videoId))[0];
+      if (hit) {
+        return jsonResponse(req, {
+          ok: true, already: true, videoId, status: "completed", conclusion: "success", file: hit,
+        });
+      }
+    }
+    const filename = String(body.filename || "").trim().slice(0, 120);
+    const maxHeight = /^\d{3,4}$/.test(String(body.maxHeight || "")) ? String(body.maxHeight) : "1080";
+    const ghHeaders = {
+      "Authorization": `token ${ghPat}`,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "pickle-meeting-room",
+    };
+    const dispRes = await fetch(
+      `https://api.github.com/repos/${SOURCE_REPO}/actions/workflows/${SOURCE_WORKFLOW_FILE}/dispatches`,
+      {
+        method: "POST",
+        headers: ghHeaders,
+        body: JSON.stringify({
+          ref: "main",
+          inputs: {
+            youtube_url: String(body.youtubeUrl || "").trim().slice(0, 300),
+            filename,
+            max_height: maxHeight,
+            folder_id: SOURCE_DRIVE_FOLDER,
+          },
+        }),
+      },
+    );
+    if (!dispRes.ok) {
+      const errTxt = await dispRes.text();
+      return jsonResponse(req, { ok: false, error: "github_dispatch_failed", message: `GitHub 실행 요청 실패 (${dispRes.status}): ${errTxt.slice(0, 200)}` }, 502);
+    }
+    await new Promise((r) => setTimeout(r, 2500));
+    let runId: number | null = null;
+    let htmlUrl = `https://github.com/${SOURCE_REPO}/actions/workflows/${SOURCE_WORKFLOW_FILE}`;
+    try {
+      const runsRes = await fetch(
+        `https://api.github.com/repos/${SOURCE_REPO}/actions/workflows/${SOURCE_WORKFLOW_FILE}/runs?per_page=1`,
+        { headers: ghHeaders },
+      );
+      if (runsRes.ok) {
+        const rj = await runsRes.json();
+        const first = arr(rj?.workflow_runs)[0];
+        if (first) {
+          runId = first.id ?? null;
+          htmlUrl = first.html_url || htmlUrl;
+        }
+      }
+    } catch { /* runId 없이도 상태 조회는 가능 */ }
+    return jsonResponse(req, { ok: true, already: false, videoId, runId, status: "queued", htmlUrl });
+  }
+
+  /* ⬇️ 유튜브 원본 저장 진행 상태 — 완료되면 드라이브 파일(링크)을 돌려준다 */
+  if (body.action === "source_fetch_status") {
+    const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
+    const runId = Number(body.runId);
+    const videoId = sourceVideoId(body.videoId) || String(body.videoId || "").trim();
+    if (!ghPat || !runId) {
+      return jsonResponse(req, { ok: false, error: "bad_request", message: "실행 번호가 없습니다." }, 400);
+    }
+    let run: Dict = {};
+    try {
+      const rRes = await fetch(`https://api.github.com/repos/${SOURCE_REPO}/actions/runs/${runId}`, {
+        headers: {
+          "Authorization": `token ${ghPat}`,
+          "Accept": "application/vnd.github+json",
+          "User-Agent": "pickle-meeting-room",
+        },
+      });
+      if (!rRes.ok) {
+        return jsonResponse(req, { ok: false, error: "run_fetch_failed", status: rRes.status }, 502);
+      }
+      run = await rRes.json();
+    } catch (e) {
+      return jsonResponse(req, { ok: false, error: "run_fetch_error", message: String((e as Error)?.message || "상태 조회 오류") }, 502);
+    }
+    let file: Dict | null = null;
+    if (run.status === "completed" && run.conclusion === "success" && videoId) {
+      const token = await sourceDriveToken();
+      if (token) file = (await sourceDriveFiles(token, videoId))[0] || null;
+    }
+    return jsonResponse(req, {
+      ok: true,
+      runId,
+      status: run.status || "queued",
+      conclusion: run.conclusion || null,
+      htmlUrl: run.html_url || `https://github.com/${SOURCE_REPO}/actions/runs/${runId}`,
+      file,
+    });
   }
 
   // 🎬 GitHub Actions 원클릭 자동 영상 렌더 시작 / 상태 조회
