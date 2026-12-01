@@ -1934,6 +1934,8 @@ function ssClipClean(c: Dict): { score: number; keep: boolean; why: string } {
   if (SS_NEWS_RE.test(chTitle)) { s -= 18; why += "·뉴스"; }
   if (SS_SOURCE_MARK_RE.test(hay)) { s -= 10; why += "·출처표기"; }
   if (/랭킹|이슈|썰|필름|가십|gossip|연예\s*(?:뉴스|이슈)/i.test(String(c?.channelTitle || ""))) { s -= 14; why += "·집계채널"; }
+  // 'OO반응'·'리액션' 같은 재가공·모음 채널은 남의 영상에 자막·나레이션을 입힌 경우가 많다
+  if (/반응|리액션|reaction|재업|짤|클립\s*모음/i.test(String(c?.channelTitle || ""))) { s -= 22; why += "·재가공채널"; }
   if (SS_CLEAN_GOOD_RE.test(chTitle)) { s += 6; why += "·현장"; }
   if (Number(c?.viewCount || 0) >= 500_000) s += 2;
   return { score: s, keep: true, why };
@@ -2408,6 +2410,18 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     if (!found.length) continue;
     queries.push(q);
     for (const id of found) if (id && !ids.includes(id)) ids.push(id);
+    if (ids.length >= 16) break;
+  }
+  // 쇼츠 보강 — 같은 씨앗에 #shorts 를 붙여 원본 직캠·현장 쇼츠를 따로 모는다(공개 검색 = 할당량 0).
+  // 이 보강이 없으면 추천 풀이 롱폼만 차서 '쇼츠도 함께'가 화면에 드러나지 않는다.
+  for (const q of seeds.slice(0, 2)) {
+    try {
+      const found = await ssYtPublicSearchIds(`${q} #shorts`, lang, 6);
+      if (found.length) {
+        queries.push(`${q} #shorts`);
+        for (const id of found) if (id && !ids.includes(id)) ids.push(id);
+      }
+    } catch (_e) { /* 쇼츠 보강 실패는 무시 — 롱폼 풀만으로 진행 */ }
     if (ids.length >= 24) break;
   }
   if (!ids.length) {
@@ -2462,7 +2476,17 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     ranked.filter((c) => ssIsShortCard(c)),
     12,
   );
-  return { ok: pool.length > 0, queries, videos: pool, error: pool.length ? null : (tokenError || "쓸 만한 원본 영상을 찾지 못했습니다.") };
+  return {
+    ok: pool.length > 0,
+    queries,
+    videos: pool,
+    forms: {
+      long: pool.filter((c) => !ssIsShortCard(c)).length,
+      short: pool.filter((c) => ssIsShortCard(c)).length,
+      dropped: ids.length - pool.length,
+    },
+    error: pool.length ? null : (tokenError || "쓸 만한 원본 영상을 찾지 못했습니다."),
+  };
 }
 
 async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boolean): Promise<Dict> {
@@ -2587,6 +2611,15 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       sources: {
         queries: poolInfo.queries,
         poolCount: videos.length,
+        poolForms: poolInfo.forms || null,
+        pool: videos.slice(0, 12).map((v) => ({
+          videoId: v.videoId,
+          title: String(v.title || "").slice(0, 70),
+          channel: v.channelTitle,
+          durationText: v.durationText,
+          isShort: ssIsShortCard(v),
+          why: ssClipClean(v).why,
+        })),
         linkedCount: ideas.filter((it) => it.videoId).length,
         summaryProvider,
         error: poolInfo.error || null,
