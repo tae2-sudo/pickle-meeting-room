@@ -3114,7 +3114,7 @@
           (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
       '</div>' +
       (vid
-        ? '<p class="ss-ok">✅ 고른 영상 파일: <b>' + esc(shortsState.videoName || '드라이브 영상') + '</b> — 🧠 이 영상 보고 대본 짜기를 누르면 바로 대본을 씁니다.</p>'
+        ? '<p class="ss-ok">✅ 고른 영상 파일: <b>' + esc(shortsState.videoName || ('드라이브 영상(끝자리 ' + vid.slice(-6) + ')')) + '</b> — 🧠 이 영상 보고 대본 짜기를 누르면 바로 대본을 씁니다.</p>'
         : '<p class="ss-note">아직 고른 영상 파일이 없습니다 — 위 버튼으로 올리거나 골라 주세요.</p>') +
       body +
       (an.busy ? '<p class="ss-note">🧠 AI가 영상 화면과 소리를 직접 보는 중… 보통 40~90초. 끝나면 시작 시간까지 자동으로 넣습니다.</p>' : '') +
