@@ -42,18 +42,19 @@
    v69: 🏢 AI 오피스 배경을 JPEG(215KB)로 — 첫 로딩에 판이 비어 보이지 않게 (v2.6.0)
    v68: 🏢 AI 오피스 — 2D 오피스 판·8명 캐릭터 산책/회의·실데이터 업무 관제 (v2.6.0)
    v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0)
-   v71: 🧹 쇼츠 제작실 — 불필요한 드라이브 열기·안내 카드/버튼 제거 · 회의실로 보내기 멘션 @모두 → @전체 (v2.6.1) */
-const CACHE = 'pickle-meeting-room-v71';
+   v71: 🧹 쇼츠 제작실 — 불필요한 드라이브 열기·안내 카드/버튼 제거 · 회의실로 보내기 멘션 @모두 → @전체 (v2.6.1)
+   v72: 🎬 쇼츠 제작실 — 완성 영상 미리보기 플레이어 · 📅 예약 / ⚡ 지금 바로 공개 선택 + 빠른 시각 버튼 · 추천에 원본 쇼츠 포함(워터마크·방송사·2차 편집 차단 강화) (v2.6.2) */
+const CACHE = 'pickle-meeting-room-v72';
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=2.3.1',
   './shell-v2.css?v=2.6.0',
   './office.css?v=2.6.0',
-  './config.js?v=2.6.0',
+  './config.js?v=2.6.2',
   './vendor/supabase.js',
   './office.js?v=2.6.0',
-  './app.js?v=2.6.1',
+  './app.js?v=2.6.2',
   './manifest.webmanifest?v=2.6.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',

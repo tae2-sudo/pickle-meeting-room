@@ -1893,6 +1893,63 @@ function ssClipCard(v: Dict, extra: Dict = {}): Dict {
   };
 }
 
+/* ── 🧼 원본 청정도 점수 (롱폼 + 원본 쇼츠 · 워터마크/방송사/2차 편집 차단) ──────
+   예전에는 '60초 이하 = 쇼츠'를 무조건 버려서 롱폼만 추천됐고, 반대로 필터가 느슨해서
+   방송사 로고·스톡 워터마크·남의 자막이 박힌 재업로드가 섞여 들어왔다.
+   그래서 형식(롱폼/쇼츠)이 아니라 '깨끗한 원본인가'로 점수를 매긴다.
+   · 제외(keep=false): 스톡·워터마크 채널, 틱톡/릴스/캡컷 재업로드, 모음·레전드·총정리 같은 2차 짜깁기,
+     쇼츠 마커가 과도한 재업로드, 30분 넘는 장시간 방송
+   · 강한 감점(살아남되 맨 뒤로): 지상파·종편·외신 뉴스, 뉴스 키워드, 집계·이슈 채널 */
+const SS_STOCK_RE = /shutterstock|getty\s*images?|istock|adobe\s*stock|alamy|dreamstime|123rf|depositphotos|pond5|envato|stock\s*(?:footage|video)|스톡\s*(?:영상|푸티지|이미지)|newsflare|storyful|viralhog|caters|jukin/i;
+const SS_PLATFORM_RE = /tiktok|틱톡|릴스|reels|capcut|캡컷|워터마크|watermark/i;
+/* 방송사·언론사 — 앞쪽 경계만 본다(MBCkpop·SBS뉴스처럼 붙여 쓴 채널명도 잡으려고) */
+const SS_BROADCAST_RE = /(?:^|[^a-z0-9])(?:sbs|mbc|kbs|jtbc|ytn|mbn|ocn|tv\s*조선|tvchosun|채널\s*a|channel\s*a|연합뉴스|연합tv|뉴시스|뉴스1|bbc|cnn|reuters|로이터|associated\s*press|ap\s*archive|afp|nhk|fnn|jnn|ann\s*news|니혼\s*tv|후지\s*tv|아사히|요미우리|마이니치|산케이|교도통신)/i;
+const SS_NEWS_RE = /뉴스|news|속보|보도|앵커|기자\s*리포트|브리핑|press\s*conference/i;
+const SS_REUPLOAD_RE = /레전드|모음|총정리|몰아보기|모아보기|합본|컴필|compilation|랭킹|top\s*\d|best\s*\d|리액션|reaction|패러디|parody|자막\s*(?:버전|달린)|나레이션|다시\s*보기|재업|짤\s*모음/i;
+const SS_SHORTS_MARK_RE = /#?쇼츠|shorts|틱톡|tiktok|릴스|reels/gi;
+const SS_SOURCE_MARK_RE = /출처\s*[:：]|source\s*[:：]|직역|번역\s*자막|자막\s*제작|subbed\s*by/i;
+const SS_CLEAN_GOOD_RE = /직캠|fancam|현장|원본|풀영상|4k|uhd|무편집|no\s*edit|풍경|브이로그|vlog|워킹|walking|투어|tour/i;
+
+function ssIsShortCard(c: Dict): boolean {
+  const dur = Number(c?.durationSec || 0);
+  return dur > 0 && dur <= 62;
+}
+
+/** 영상 1건의 청정도 — keep=false 면 후보에서 아예 뺀다. */
+function ssClipClean(c: Dict): { score: number; keep: boolean; why: string } {
+  const hay = `${c?.title || ""} ${c?.channelTitle || ""} ${c?.description || ""} ${arr(c?.tags).join(" ")}`;
+  const chTitle = `${c?.channelTitle || ""} ${c?.title || ""}`;
+  const short = ssIsShortCard(c);
+  if (SS_STOCK_RE.test(hay)) return { score: -1000, keep: false, why: "스톡·워터마크" };
+  if (SS_PLATFORM_RE.test(hay)) return { score: -1000, keep: false, why: "틱톡·캡컷 재업로드" };
+  if (Number(c?.durationSec || 0) > 1_800) return { score: -1000, keep: false, why: "30분 초과 방송" };
+  if (SS_REUPLOAD_RE.test(chTitle)) return { score: -1000, keep: false, why: "2차 편집·모음" };
+  if (short && (hay.match(SS_SHORTS_MARK_RE) || []).length >= 3) return { score: -1000, keep: false, why: "쇼츠 재업로드 마커 과다" };
+
+  // 롱폼과 원본 쇼츠를 같은 출발선에 둔다 — 쇼츠는 짧아서 소재 밀도가 높으니 조금만 낮게
+  let s = short ? 24 : (Number(c?.durationSec || 0) >= 90 ? 30 : 26);
+  let why = short ? "원본 쇼츠" : "롱폼 원본";
+  if (short && (hay.match(SS_SHORTS_MARK_RE) || []).length === 2) { s -= 8; why += "·쇼츠태그"; }
+  if (SS_BROADCAST_RE.test(hay)) { s -= 45; why += "·방송사"; }
+  if (SS_NEWS_RE.test(chTitle)) { s -= 18; why += "·뉴스"; }
+  if (SS_SOURCE_MARK_RE.test(hay)) { s -= 10; why += "·출처표기"; }
+  if (/랭킹|이슈|썰|필름|가십|gossip|연예\s*(?:뉴스|이슈)/i.test(String(c?.channelTitle || ""))) { s -= 14; why += "·집계채널"; }
+  if (SS_CLEAN_GOOD_RE.test(chTitle)) { s += 6; why += "·현장"; }
+  if (Number(c?.viewCount || 0) >= 500_000) s += 2;
+  return { score: s, keep: true, why };
+}
+
+/** 롱폼·쇼츠를 1:1로 번갈아 섞는다(한쪽이 떨어지면 남은 쪽으로 채운다) */
+function ssMixForms(longs: Dict[], shorts: Dict[], max: number): Dict[] {
+  const out: Dict[] = [];
+  let i = 0, j = 0;
+  while (out.length < max && (i < longs.length || j < shorts.length)) {
+    if (i < longs.length) out.push(longs[i++]);
+    if (out.length < max && j < shorts.length) out.push(shorts[j++]);
+  }
+  return out;
+}
+
 /** 채널 성격에 맞는 실제 검색어 2~3개 (첫 번째가 대표) */
 function ssClipQueries(spec: ShortsChannelSpec, topic: string, notes: string): string[] {
   const base = String(topic || "").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().slice(0, 70);
@@ -2152,15 +2209,25 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   };
 
   try {
-    // 1차: 원본 일반 영상(쇼츠 제외) 넉넉히 수집 후 쇼츠·2차 편집본 걸러냄
+    // 1차: 롱폼 + 쇼츠를 함께 받는다(예전엔 검색어에 -shorts 를 붙여 쇼츠를 통째로 빼버려 롱폼만 나왔다)
     for (const q of queries.slice(0, 2)) {
       try {
-        pushIds(await ssYtSearchIds(`${q} -shorts -#shorts`, lang, token, false, 12));
+        pushIds(await ssYtSearchIds(q, lang, token, false, 12));
         used.push(q);
       } catch (e) {
         searchError = scrubKeys((e as Error)?.message || "검색 실패");
       }
       if (ids.length >= 20) break;
+    }
+    // 1-2차: 쇼츠 후보 보강 — 같은 검색어에 #shorts 를 붙여 한 번 더 찾는다(공개 검색 = 할당량 0)
+    if (ids.length < 20 && queries[0]) {
+      try {
+        const more = await ssYtPublicSearchIds(`${queries[0]} #shorts`, lang, 8);
+        if (more.length) {
+          pushIds(more);
+          used.push(`${queries[0]} #shorts`);
+        }
+      } catch (_e) { /* 쇼츠 보강 실패는 무시 — 롱폼만으로도 후보는 만든다 */ }
     }
     // 2차: 결과가 너무 적으면 일반 검색어로 보충
     if (ids.length < 6) {
@@ -2190,16 +2257,18 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     }
   }
 
+  /* 청정도 점수 — 형식이 아니라 '워터마크·방송사 로고·2차 자막이 없는 원본'인지로 줄을 세운다.
+     쇼츠도 원본 직캠·현장이면 후보에 들어온다(예전엔 60초 이하를 전부 버렸다).
+     주제 해시로 롱폼/쇼츠 우선순위를 조금씩 돌려, 검색할 때마다 양쪽이 골고루 1순위가 되게 한다. */
+  const shortBias = (() => {
+    let h = 0;
+    for (const ch of String(topic || "")) h = (h * 31 + ch.charCodeAt(0)) % 9_973;
+    return h % 2 === 0 ? 3 : -3;
+  })();
   const clipScore = (c: Dict): number => {
-    const title = String(c.title || "");
-    const ch = String(c.channel || "");
-    const dur = Number(c.durationSec || 0);
-    const isShort = /#shorts|\bshorts\b|쇼츠/i.test(title) || (dur > 0 && dur <= 62);
-    if (isShort) return -100;
-    let s = dur >= 90 ? 10 : 5;
-    if (/official|rescene|kbs|mbc|sbs|jtbc|tvn|mnet|studio choom|1thek|kpop|뉴스|news|라디오|radio|behind|비하인드|직캠|풀버전/i.test(`${title} ${ch}`)) s += 8;
-    if (/랭킹|필름|이슈|썰|모음|요약|리뷰/i.test(ch)) s -= 20;
-    return s;
+    const clean = ssClipClean(c);
+    if (!clean.keep) return -1000;
+    return clean.score + (ssIsShortCard(c) ? shortBias : -shortBias);
   };
 
   let allCards: Dict[] = wanted
@@ -2208,9 +2277,9 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     .map((v: Dict) => ssClipCard(v, { source: "search" }))
     .sort((a: Dict, b: Dict) => clipScore(b) - clipScore(a));
 
-  // 남이 자막·워터마크 박은 2차 쇼츠/편집 채널(점수 < 0)만 빼고 일반 원본 영상은 전부 살린다
-  const cleanOriginals = allCards.filter((c) => clipScore(c) >= 0);
-  let candidates: Dict[] = (cleanOriginals.length >= 4 ? cleanOriginals : allCards).slice(0, SS_MAX_CLIPS);
+  // 워터마크·2차 편집·스톡은 아예 뺀다 — 남는 원본이 없을 때만 후보 없음으로 안내한다
+  const cleanCards = allCards.filter((c) => clipScore(c) > -1000);
+  let candidates: Dict[] = (cleanCards.length ? cleanCards : []).slice(0, SS_MAX_CLIPS);
 
   // 참고 메모에 직접 넣은 유튜브 링크 → 맨 위 '직접 입력한 영상'
   const directIds: string[] = [];
@@ -2261,7 +2330,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     queryProvider,
     note: candidates.length
       ? null
-      : "이 주제로는 쇼츠 검색 결과를 찾지 못했습니다. 주제를 조금 넓히거나 참고 메모에 유튜브 링크를 넣어 주세요.",
+      : "이 주제로는 워터마크·방송사 로고·2차 편집이 없는 원본 영상을 찾지 못했습니다. 주제를 조금 넓히거나 참고 메모에 유튜브 링크를 넣어 주세요.",
     error: searchError && !candidates.length ? searchError : null,
     elapsedMs: Date.now() - t0,
   };
@@ -2364,11 +2433,9 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     })
     .filter((x): x is Dict => !!x && !!x.videoId)
     .filter((c) => {
-      // 남이 자본·워터마크 박은 2차 쇼츠(60초 이하), 모음·몰아보기·합본, 30분 넘는 장시간 방송은 뺀다
-      if (c.isShort || (Number(c.durationSec || 0) > 0 && Number(c.durationSec) <= 62)) return false;
-      if (Number(c.durationSec || 0) > 1_800) return false;
-      if (/랭킹|모음|몰아보기|모아보기|컴필|합본|요약|정리|playlist|compilation|\.zip|top\s*\d|best\s*\d/i.test(`${c.channelTitle} ${c.title}`)) return false;
-      return true;
+      // 워터마크·스톡·방송사 로고·2차 자막·모음/합본/30분 초과는 뺀다.
+      // 쇼츠(60초 이하)도 '깨끗한 원본 직캠·현장'이면 후보로 살린다(예전엔 전부 버려 롱폼만 나왔다).
+      return ssClipClean(c).keep;
     });
   const allIds = new Set(cards.map((c) => c.videoId));
   const fallback = ids
@@ -2376,17 +2443,25 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     .map((id) => byId[id] || ssPublicMetaCache[id])
     .filter((v): v is Dict => !!v)
     .map((v) => ssClipCard(v))
-    .filter((c) => c.videoId && !(Number(c.durationSec || 0) > 0 && Number(c.durationSec) <= 62));
+    .filter((c) => c.videoId && ssClipClean(c).keep);
 
   const score = (c: Dict): number => {
+    const clean = ssClipClean(c);
+    if (!clean.keep) return -1_000;
     const days = c.publishedAt ? (Date.now() - new Date(c.publishedAt).getTime()) / 86_400_000 : 9_999;
-    let s = Math.log10(Math.max(1, Number(c.viewCount || 0))) * 6;
-    s += days <= 30 ? 8 : days <= 90 ? 4 : days <= 365 ? 1 : 0;
-    if (/official|공식|kbs|mbc|sbs|jtbc|mnet|kpop|studio|직캠|full|풀영상|news|뉴스/i.test(`${c.title} ${c.channelTitle}`)) s += 4;
+    let s = clean.score + Math.log10(Math.max(1, Number(c.viewCount || 0))) * 4;
+    s += days <= 30 ? 6 : days <= 90 ? 3 : days <= 365 ? 1 : 0;
     return s;
   };
-  const ranked = (cards.length >= 6 ? cards : cards.concat(fallback)).sort((a, b) => score(b) - score(a));
-  const pool = ranked.slice(0, 12);
+  const ranked = (cards.length >= 6 ? cards : cards.concat(fallback))
+    .filter((c) => ssClipClean(c).keep)
+    .sort((a, b) => score(b) - score(a));
+  // 롱폼과 원본 쇼츠를 번갈아 깔아, 추천 5개가 롱폼에만 쏠리지 않게 한다
+  const pool = ssMixForms(
+    ranked.filter((c) => !ssIsShortCard(c)),
+    ranked.filter((c) => ssIsShortCard(c)),
+    12,
+  );
   return { ok: pool.length > 0, queries, videos: pool, error: pool.length ? null : (tokenError || "쓸 만한 원본 영상을 찾지 못했습니다.") };
 }
 
@@ -2421,6 +2496,9 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     "너는 유튜브 쇼츠 채널의 소재 발굴 담당이다.",
     "- 아래 '실제 영상 후보' 목록에 있는 영상만 소재로 쓴다. 목록에 없는 영상·사건을 상상해서 만들지 않는다.",
     "- 각 소재마다 반드시 그 근거가 되는 videoId 하나를 고르고, 제목·각도·키워드는 그 영상의 제목·설명·요약에 실제로 있는 내용만으로 쓴다.",
+    "- 워터마크·방송사 로고·남의 자막이 없는 '깨끗한 일반 현장 영상'을 최우선으로 고른다. 롱폼과 원본 쇼츠(60초 이하 직캠·현장) 모두 가능하다.",
+    "- 스톡 영상, 지상파·종편·외신 뉴스, 남이 자막·나레이션·로고를 박아 재업로드한 영상(레전드·모음·총정리·리액션·틱톡·릴스)은 소재로 쓰지 않는다. 의심되면 그 후보를 버린다.",
+    "- 롱폼과 쇼츠를 고르게 섞는다 — 5개 중 2~3개는 쇼츠 후보에서 고른다(쇼츠 후보가 없거나 모두 수상하면 롱폼만 내도 된다).",
     "- 이미 올린 소재와 같은 소재는 절대 내지 않는다(같은 사건의 다른 각도도 금지).",
     "- 확인할 수 없는 사건·수치·루머는 쓰지 않는다.",
     "- 출력은 JSON 하나뿐이다. 인사·설명·코드블록을 붙이지 않는다.",
@@ -2435,6 +2513,7 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       v.titleKo ? `   한국어 제목: ${v.titleKo}` : "",
       v.summaryKo ? `   요약: ${v.summaryKo}` : "",
       `   채널: ${String(v.channelTitle || "").slice(0, 60)} · 조회 ${Number(v.viewCount || 0).toLocaleString("en-US")} · 길이 ${v.durationText || "?"} · 올린 날 ${String(v.publishedAt || "").slice(0, 10)}`,
+      `   형식: ${ssIsShortCard(v) ? "쇼츠(원본 직캠·현장)" : "롱폼"} · 청정도: ${ssClipClean(v).why}`,
       v.description ? `   설명: ${String(v.description).slice(0, 240).replace(/\s+/g, " ")}` : "",
     ].filter(Boolean).join("\n")).join("\n")
     : "(후보 없음)";
@@ -2446,7 +2525,7 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
     avoidSet.size ? `# 방금 화면에 보여 준 후보 (다시 내지 말 것)\n${[...avoidSet].map((x) => `- ${x.slice(0, 90)}`).join("\n")}` : "",
     `# 실제 영상 후보 (여기 있는 영상만 소재로 쓴다)\n${videoBlock}`,
     "# 요청",
-    "서로 완전히 다른 소재 5개. 각 소재마다:",
+    "서로 완전히 다른 소재 5개(롱폼 + 원본 쇼츠 섞어서). 각 소재마다:",
     "- videoId: 위 후보 중 이 소재의 근거 영상 ID 그대로(11자)",
     "- title: 그 영상의 실제 내용을 가리키는 제목형 한 줄(한국어, 18~30자, 숫자나 대비가 보이게)",
     "- keywords: 그 영상을 다시 찾을 검색어 1줄(한국어, 필요하면 영어/일본어 병기)",
@@ -2481,6 +2560,7 @@ async function ssTopicIdeas(spec: ShortsChannelSpec, avoid: string[], force: boo
       thumbnail: src ? src.thumbnail : "",
       durationSec: src ? src.durationSec : null,
       durationText: src ? src.durationText || "" : "",
+      isShort: src ? ssIsShortCard(src) : false,
       viewCount: src ? src.viewCount : 0,
       publishedAt: src ? src.publishedAt : "",
       source: src ? "youtube" : "ai",
@@ -3007,8 +3087,14 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
   const description = String(body.description || "").slice(0, 4_900);
   const tags = arr(body.tags).map((t: unknown) => String(t || "").trim()).filter(Boolean).slice(0, 30);
   const pinnedComment = String(body.pinnedComment || "").trim().slice(0, 9_000);
-  const publishAtRaw = String(body.publishAt || "").trim();
+  const publishAtInput = String(body.publishAt || "").trim();
   const privacyRaw = String(body.privacyStatus || "").trim();
+  const modeRaw = String(body.publishMode || "").trim().toLowerCase();
+  // publishMode='now' → 지금 바로 공개(privacyStatus: public · publishAt 없음).
+  // 예약(publishAt 포함)과 동시에 올 수 없으므로 예약 시각은 무시한다.
+  const publishNow = modeRaw === "now" || modeRaw === "now_public" || body.publishNow === true || body.publishNow === "true" || (privacyRaw === "public" && !publishAtInput);
+  const publishAtRaw = publishNow ? "" : publishAtInput;
+  const statusText = publishNow ? "✅ 공개(즉시)" : publishAtRaw ? "⏳ 예약" : "🔒 비공개";
 
   if (!teamChannel) {
     return {
@@ -3039,7 +3125,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     if (size > YT_MAX_UPLOAD_BYTES) throw new Error(`완성 영상이 너무 큽니다(${Math.round(size / 1048576)}MB).`);
   }
 
-  // 예약(publishAt) 이 있으면 비공개 + 공개 시각, 없으면 비공개 업로드(사용자가 스튜디오에서 공개).
+  // 예약(publishAt) 이 있으면 비공개 + 공개 시각, publishMode='now' 면 바로 공개, 둘 다 아니면 비공개 업로드.
   const privacyStatus = publishAtRaw ? "private" : (["public", "unlisted", "private"].includes(privacyRaw) ? privacyRaw : "private");
 
   const init = await ytTeamCall("init-upload", {
@@ -3093,14 +3179,14 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
       channel: teamChannel,
       source: { label: src.label, bytes: size, urlHost: (() => { try { return new URL(src.url).host; } catch { return ""; } })() },
       uploadSession: { issued: true, expiresInHours },
-      request: { title, privacyStatus, publishAt: publishAtRaw || null, tags, descriptionChars: description.length },
+      request: { title, privacyStatus, publishAt: publishAtRaw || null, publishMode: publishNow ? "now" : "scheduled", tags, descriptionChars: description.length },
       notion: table
         ? { found: true, tableId: table.tableId, header: table.header, sampleRow: {
             dateText: when?.dateText || "",
             timeText: when?.timeText || "",
             channelText: episode ? `${channelLabel} · ${episode}` : channelLabel,
             title,
-            statusText: publishAtRaw ? "⏳ 예약" : "🔒 비공개",
+            statusText,
           } }
         : { found: false, error: notionFindError },
       note: "dryRun — 업로드 세션까지만 확인했습니다. 실제 영상은 올라가지 않았습니다.",
@@ -3156,7 +3242,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
         channelText: episode ? `${channelLabel} · ${episode}` : channelLabel,
         title,
         videoUrl,
-        statusText: publishAtRaw ? "⏳ 예약" : "🔒 비공개",
+        statusText,
         noteText: `${videoId}${body.topic ? " · " + String(body.topic).slice(0, 40) : ""}`,
       }, table, false);
     } catch (e) {
@@ -3173,6 +3259,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     videoId,
     videoUrl,
     privacyStatus,
+    publishMode: publishNow ? "now" : "scheduled",
     scheduled: !!publishAtRaw,
     publishAt: publishAtRaw || null,
     publishAtKst: when?.fullText || null,
@@ -3244,7 +3331,7 @@ Deno.serve(async (req: Request) => {
         reviewer: SS_REVIEWERS.map((w) => ({ provider: w.provider, label: w.label })),
         publishedPage: SS_PUBLISHED_PAGE,
         maxClips: SS_MAX_CLIPS,
-        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보 6~8개 · { action: 'topic_ideas', channel, avoid } → 실제 유튜브 영상(videoId)에 연결된 추천 주제 5개 · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, hook, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로 + 새 제목 기준 도파민 재채점(dopamine).",
+        note: "POST { action: 'clip_search', channel, topic, notes } → 실제 유튜브 클립 후보(롱폼 + 원본 쇼츠 · 워터마크/방송사/2차 편집 제외) · { action: 'topic_ideas', channel, avoid } → 실제 유튜브 영상(videoId)에 연결된 추천 주제 5개(롱폼+쇼츠 섞어서) · { action: 'shorts_studio', channel, topic, notes, selectedVideoId, avoidTitles } → 선택 영상 내용 기반 한 편 세트 · { action: 'shorts_titles', channel, topic, script, hook, avoidTitles, current } → 대본은 그대로 두고 제목·썸네일만 새 각도로 + 새 제목 기준 도파민 재채점(dopamine) · { action: 'youtube_publish', channel, runId|mp4Url, title, publishMode: 'scheduled'|'now', publishAt } → 예약(비공개+publishAt) 또는 지금 바로 공개(public).",
       },
       note: "POST { topic, notes, mode: 'fast'|'full', round, history } 로 라운드 1개를 실행합니다.",
     });

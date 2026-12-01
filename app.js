@@ -3370,6 +3370,11 @@
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') + '</div>' : '') +
         (rnd.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(rnd.error) + ' ' +
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">로그 보기 ↗</a>' : '') + '</div>' : '') +
+        (rnd.mp4Url ? '<div style="margin-top:10px">' +
+          '<div style="font-size:11px;opacity:.7;margin-bottom:4px">▶️ 완성 영상 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
+          '<video controls playsinline preload="metadata"' + (rnd.thumbUrl ? ' poster="' + esc(rnd.thumbUrl) + '"' : '') +
+            ' style="width:100%;max-height:420px;border-radius:12px;background:#000;display:block" src="' + esc(rnd.mp4Url) + '"></video>' +
+          '</div>' : '') +
         (rnd.mp4Url ? '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
           '<a class="ss-mini strong" href="' + esc(rnd.mp4Url) + '" target="_blank" rel="noopener" style="text-decoration:none">⬇️ 완성 영상(MP4) 받기</a>' +
           (rnd.thumbUrl ? '<a class="ss-mini" href="' + esc(rnd.thumbUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🖼️ 썸네일 받기</a>' : '') +
@@ -4010,6 +4015,19 @@
     var d = new Date(Date.now() + 86400000);
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T18:30';
   }
+  /* 빠른 예약 시각 — 폰에서 날짜·시간 고르기 번거로울 때 한 번에 */
+  function ssPublishQuickAt(kind) {
+    var d = new Date();
+    if (kind === 'today0730') { d.setDate(d.getDate()); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T07:30'; }
+    if (kind === 'today1830') { d.setDate(d.getDate()); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T18:30'; }
+    if (kind === 'tomorrow0730') d.setDate(d.getDate() + 1);
+    else d.setDate(d.getDate() + 1);
+    var hhmm = (kind === 'tomorrow0730') ? 'T07:30' : 'T18:30';
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + hhmm;
+  }
+  function ssPublishMode(v) {
+    return String((v && v.mode) || 'schedule') === 'now' ? 'now' : 'schedule';
+  }
   function ssPublishState() {
     if (!shortsState.publish) shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     return shortsState.publish;
@@ -4032,6 +4050,7 @@
       description: String(p.description || ''),
       tags: (p.hashtags || []).join(' '),
       publishAt: ssPublishDefaultAt(),
+      mode: 'schedule',
       pinned: String(p.pinnedComment || ''),
       withComment: !!(p.pinnedComment)
     };
@@ -4046,10 +4065,11 @@
     var v = st.values || {};
     var chLabel = ssChannelLabel(r.channel || shortsState.channel);
     var inp = 'width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px';
+    var mode = ssPublishMode(v);
     var out = '<div class="ss-pubcard" style="margin-top:10px;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04)">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
-        '<b>🚀 유튜브 예약 업로드 + 노션 등록</b>' +
-        '<small style="opacity:.75">' + esc(chLabel) + ' · 비공개로 올리고 예약 시각에 공개</small>' +
+        '<b>🚀 유튜브 업로드 + 노션 등록</b>' +
+        '<small style="opacity:.75">' + esc(chLabel) + ' · ' + (mode === 'now' ? '지금 바로 공개로 올라감' : '비공개로 올리고 예약 시각에 공개') + '</small>' +
       '</div>' +
       '<label style="display:block;margin-top:8px;font-size:11px;opacity:.8">제목<small> (100자)</small>' +
         '<input data-ss-field="title" maxlength="100" value="' + esc(v.title || '') + '" style="' + inp + '" /></label>' +
@@ -4057,27 +4077,41 @@
         '<textarea data-ss-field="description" rows="4" maxlength="4500" style="' + inp + '">' + esc(v.description || '') + '</textarea></label>' +
       '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">태그 (공백·쉼표로 구분)' +
         '<input data-ss-field="tags" value="' + esc(v.tags || '') + '" style="' + inp + '" /></label>' +
-      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
-        '<label style="flex:1;min-width:170px;font-size:11px;opacity:.8">예약 공개 시각 (KST)' +
-          '<input type="datetime-local" data-ss-field="publishAt" value="' + esc(v.publishAt || '') + '" style="' + inp + '" /></label>' +
-        '<label style="display:flex;gap:6px;align-items:center;font-size:11px;opacity:.85;margin-top:14px">' +
-          '<input type="checkbox" data-ss-check="withComment"' + (v.withComment ? ' checked' : '') + ' /> 고정 댓글도 등록</label>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
+        '<button type="button" class="ss-mini' + (mode === 'schedule' ? ' primary' : '') + '" data-ss="pub_mode" data-mode="schedule">📅 예약 올리기</button>' +
+        '<button type="button" class="ss-mini' + (mode === 'now' ? ' primary' : '') + '" data-ss="pub_mode" data-mode="now">⚡ 지금 바로 공개</button>' +
       '</div>' +
+      (mode === 'now'
+        ? '<div style="margin-top:6px;font-size:11px;opacity:.8">올리는 즉시 <b>공개(public)</b> 상태가 됩니다 — 예약 시각은 쓰지 않습니다.</div>'
+        : '<div style="margin-top:8px">' +
+            '<label style="display:block;font-size:11px;opacity:.8">예약 공개 시각 (KST) — 원하는 날짜·시간을 직접 골라도 됩니다' +
+              '<input type="datetime-local" data-ss-field="publishAt" value="' + esc(v.publishAt || '') + '" style="' + inp + '" /></label>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' +
+              '<button type="button" class="ss-mini" data-ss="pub_quick" data-at="today1830">오늘 18:30</button>' +
+              '<button type="button" class="ss-mini" data-ss="pub_quick" data-at="tomorrow0730">내일 07:30</button>' +
+              '<button type="button" class="ss-mini" data-ss="pub_quick" data-at="tomorrow1830">내일 18:30</button>' +
+            '</div>' +
+          '</div>') +
+      '<label style="display:flex;gap:6px;align-items:center;font-size:11px;opacity:.85;margin-top:10px">' +
+        '<input type="checkbox" data-ss-check="withComment"' + (v.withComment ? ' checked' : '') + ' /> 고정 댓글도 등록</label>' +
       (v.withComment
         ? '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">고정 댓글' +
           '<textarea data-ss-field="pinned" rows="3" maxlength="4500" style="' + inp + '">' + esc(v.pinned || '') + '</textarea></label>'
         : '') +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
         '<button type="button" class="ss-mini" data-ss="publish_dry"' + (st.busy ? ' disabled' : '') + '>🔎 업로드 가능 확인 (올리지 않음)</button>' +
-        '<button type="button" class="ss-mini strong" data-ss="publish_ask"' + (st.busy ? ' disabled' : '') + '>🚀 예약 업로드 실행</button>' +
+        '<button type="button" class="ss-mini strong" data-ss="publish_ask"' + (st.busy ? ' disabled' : '') + '>' + (mode === 'now' ? '⚡ 지금 바로 공개 실행' : '🚀 예약 업로드 실행') + '</button>' +
         '<button type="button" class="ss-mini" data-ss="publish_close"' + (st.busy ? ' disabled' : '') + '>닫기</button>' +
       '</div>' +
       (st.busy ? '<div style="margin-top:8px;font-size:12px">⏳ 업로드 중… (영상 크기에 따라 30~90초)</div>' : '');
 
     if (st.confirming && !st.busy) {
       out += '<div style="margin-top:10px;padding:10px;border-radius:10px;border:1px solid rgba(255,140,140,.6);background:rgba(255,80,80,.10);font-size:12px">' +
-        '<b>⚠️ 정말 올릴까요?</b><br/>' + esc(chLabel) + ' 채널에 <b>비공개</b> 영상 1개가 올라가고, ' +
-        (v.publishAt ? '<b>' + esc(String(v.publishAt).replace('T', ' ')) + ' (KST)</b>에 공개로 전환됩니다. ' : '공개 시각이 없어 비공개로만 올라갑니다. ') +
+        '<b>⚠️ 정말 올릴까요?</b><br/>' + esc(chLabel) + ' 채널에 ' +
+        (mode === 'now'
+          ? '영상 1개가 <b>지금 바로 공개(public)</b> 상태로 올라갑니다. '
+          : '<b>비공개</b> 영상 1개가 올라가고, ' +
+            (v.publishAt ? '<b>' + esc(String(v.publishAt).replace('T', ' ')) + ' (KST)</b>에 공개로 전환됩니다. ' : '공개 시각이 없어 비공개로만 올라갑니다. ')) +
         '노션 업로드 캘린더에도 1행이 기록됩니다.<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
         '<button type="button" class="ss-mini primary" data-ss="publish_run">✅ 올리기</button>' +
         '<button type="button" class="ss-mini" data-ss="publish_cancel">취소</button>' +
@@ -4095,7 +4129,7 @@
     if (st.result && st.result.ok) {
       var rr = st.result;
       out += '<div style="margin-top:8px;font-size:12px;line-height:1.6">' +
-        '✅ <b>업로드 완료</b> — ' + (rr.scheduled ? '예약 ' + esc(rr.publishAtKst || rr.publishAt || '') : '비공개 업로드') + '<br/>' +
+        '✅ <b>업로드 완료</b> — ' + (rr.scheduled ? '예약 ' + esc(rr.publishAtKst || rr.publishAt || '') : (rr.privacyStatus === 'public' ? '✅ 지금 바로 공개' : '비공개 업로드')) + '<br/>' +
         '· 영상: <a href="' + esc(rr.videoUrl || '') + '" target="_blank" rel="noopener">' + esc(rr.videoUrl || rr.videoId || '') + '</a><br/>' +
         '· 고정 댓글: ' + (rr.comment && rr.comment.ok ? '✅ 등록' : (rr.comment && rr.comment.skipped ? '—' : '❌ ' + esc((rr.comment && rr.comment.error) || '실패'))) + '<br/>' +
         '· 노션 기록: ' + (rr.notion && rr.notion.recorded ? '✅ ' + esc((rr.notion.cells || []).slice(0, 3).join(' · ')) : '❌ ' + esc((rr.notion && rr.notion.error) || '미기록')) +
@@ -4109,6 +4143,7 @@
     var st = ssPublishState();
     var v = st.values || {};
     var rnd = shortsState.render || {};
+    var mode = ssPublishMode(v);
     var when = String(v.publishAt || '').trim();
     if (when && when.indexOf('T') > 0 && !/[+-]\d{2}:\d{2}$|Z$/.test(when)) when += ':00+09:00';
     return {
@@ -4119,7 +4154,10 @@
       title: String(v.title || '').trim(),
       description: String(v.description || ''),
       tags: String(v.tags || '').split(/[,\s]+/).filter(Boolean),
-      publishAt: when || '',
+      /* 바로 공개면 예약 시각을 비우고 public 으로, 예약이면 비공개 + publishAt */
+      publishMode: mode,
+      privacyStatus: mode === 'now' ? 'public' : 'private',
+      publishAt: mode === 'now' ? '' : (when || ''),
       pinnedComment: v.withComment ? String(v.pinned || '') : '',
       topic: String((shortsState.result && shortsState.result.topic) || shortsState.topic || ''),
       dryRun: !!dry
@@ -4377,6 +4415,8 @@
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
       if (act === 'render') { ssStartRender(); return; }
       if (act === 'publish_open') { var pst = ssPublishState(); pst.open = !pst.open; pst.confirming = false; pst.error = ''; renderShortsRoom(); return; }
+      if (act === 'pub_mode') { var psm = btn.getAttribute('data-mode') === 'now' ? 'now' : 'schedule'; ssPublishSet('mode', psm); ssPublishState().confirming = false; renderShortsRoom(); return; }
+      if (act === 'pub_quick') { ssPublishSet('publishAt', ssPublishQuickAt(btn.getAttribute('data-at'))); ssPublishState().confirming = false; renderShortsRoom(); return; }
       if (act === 'publish_close') { var pst2 = ssPublishState(); pst2.open = false; pst2.confirming = false; renderShortsRoom(); return; }
       if (act === 'publish_ask') { var pst3 = ssPublishState(); pst3.confirming = true; pst3.error = ''; renderShortsRoom(); return; }
       if (act === 'publish_cancel') { var pst4 = ssPublishState(); pst4.confirming = false; renderShortsRoom(); return; }
