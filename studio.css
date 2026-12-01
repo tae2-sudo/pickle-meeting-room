@@ -34,6 +34,10 @@ body.guide-mode .topbar { background: transparent; }
 @media (min-width: 700px) {
   .s-scroll { padding: 14px 20px calc(env(safe-area-inset-bottom, 0px) + 26px); }
 }
+/* 폰(하단 탭이 떠 있는 폭)에서는 마지막 버튼이 탭에 가리지 않게 아래를 더 비운다 */
+@media (max-width: 767px) {
+  .s-scroll { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); }
+}
 
 /* ── 머리글 ─────────────────────────────────────────────────── */
 .s-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 2px 2px 14px; }

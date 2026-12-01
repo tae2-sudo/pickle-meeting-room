@@ -15,20 +15,20 @@
 <body>
 <div class="row">
   <div class="box">
-    <div class="cap">접힘 375 × 812</div>
-    <iframe id="a" width="375" height="812" src="./?view=intake"></iframe>
+    <div class="cap">접힘 375 × 1400</div>
+    <iframe id="a" width="375" height="1400" src="./?view=intake"></iframe>
   </div>
   <div class="box">
-    <div class="cap">펼침 840 × 812</div>
-    <iframe id="b" width="840" height="812" src="./?view=intake"></iframe>
+    <div class="cap">펼침 840 × 1400</div>
+    <iframe id="b" width="840" height="1400" src="./?view=intake"></iframe>
   </div>
 </div>
 <script>
   var v = new URLSearchParams(location.search).get('view') || 'intake';
   document.getElementById('a').src = './?view=' + v + '&fit=1&t=' + Date.now();
   document.getElementById('b').src = './?view=' + v + '&fit=1&t=' + Date.now();
-  document.querySelectorAll('.cap')[0].textContent = v + ' · 접힘 375 × 812';
-  document.querySelectorAll('.cap')[1].textContent = v + ' · 펼침 840 × 812';
+  document.querySelectorAll('.cap')[0].textContent = v + ' · 접힘 375 × 1400';
+  document.querySelectorAll('.cap')[1].textContent = v + ' · 펼침 840 × 1400';
 </script>
 </body>
 </html>
