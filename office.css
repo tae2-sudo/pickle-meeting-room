@@ -94,8 +94,9 @@ body.office-mode .officeroom { display: flex; }
   aspect-ratio: 16 / 9;
   width: 100%;
   container-type: inline-size;
-  background-image: url("assets/office/office-bg.png");
-  background-size: 100% 100%;
+  background-color: #1b1712;
+  background-image: url("assets/office/office-bg.jpg"), url("assets/office/office-bg-tiny.jpg");
+  background-size: 100% 100%, 100% 100%;
   background-repeat: no-repeat;
   background-position: center;
   overflow: hidden;

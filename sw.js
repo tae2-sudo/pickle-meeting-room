@@ -39,9 +39,10 @@
    v64: ⬇️ 클립 후보 카드에 백업 변환 사이트 9convert 링크 추가 (v2.3.9)
    v65: ⚠️ 자막 미수신 시 결과 상단 빨간 경고 배너 표시 (v2.3.10)
    v66: 🔥 추천 주제를 실제 유튜브 영상에서 뽑아 videoId까지 연결 · 🔁 제목만 다시 뽑기에 도파민 재채점 · 자막 규격을 노션 02/파이프라인과 동일하게(안전영역 y=1342~1462 · 숏까뜨 v4) (v2.4.0)
+   v69: 🏢 AI 오피스 배경을 JPEG(215KB)로 — 첫 로딩에 판이 비어 보이지 않게 (v2.6.0)
    v68: 🏢 AI 오피스 — 2D 오피스 판·8명 캐릭터 산책/회의·실데이터 업무 관제 (v2.6.0)
    v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0) */
-const CACHE = 'pickle-meeting-room-v68';
+const CACHE = 'pickle-meeting-room-v69';
 const ASSETS = [
   './',
   './index.html',
@@ -53,7 +54,8 @@ const ASSETS = [
   './office.js?v=2.6.0',
   './app.js?v=2.6.0',
   './manifest.webmanifest?v=2.6.0',
-  './assets/office/office-bg.png',
+  './assets/office/office-bg.jpg',
+  './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',
   './assets/office/avatar-suji.png',
   './assets/office/avatar-bori.png',
