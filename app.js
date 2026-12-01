@@ -5366,7 +5366,7 @@
     var sub = [];
     if (st.subscribers != null) sub.push('구독 ' + fCount(st.subscribers) + '명');
     if (st.videos != null) sub.push('영상 ' + fCount(st.videos) + '편');
-    if (an.ok && an.endDate) sub.push('스튜디오 ' + an.endDate.slice(5).replace('-', '/') + ' 기준');
+    if (an.ok && an.endDate) sub.push(an.endDate.slice(5).replace('-', '/') + ' 기준');
     var aiBadge = ch.ai && ch.ai.ok
       ? '<span class="f-ai ok">🤖 AI 분석</span>'
       : '<span class="f-ai warn" title="' + esc((ch.ai && ch.ai.error) || '') + '">규칙 기반</span>';
@@ -5426,7 +5426,7 @@
     if (cacheEl) {
       var bits = [];
       if (range.endDate) bits.push('유튜브 스튜디오 ' + range.endDate + '까지 집계');
-      if (range.note) bits.push(range.note);
+      bits.push('최근 2일은 집계 전');
       bits.push('3시간 캐시 · 「새로고침」은 직접 갱신');
       cacheEl.textContent = bits.join(' · ');
     }
