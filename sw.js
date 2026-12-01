@@ -38,16 +38,17 @@
    v63: 📤 대본 생성 전 상단에도 폰 영상 업로드·완성 영상 다운로드 버튼 상시 표시 (v2.3.8)
    v64: ⬇️ 클립 후보 카드에 백업 변환 사이트 9convert 링크 추가 (v2.3.9)
    v65: ⚠️ 자막 미수신 시 결과 상단 빨간 경고 배너 표시 (v2.3.10)
-   v66: 🔥 추천 주제를 실제 유튜브 영상에서 뽑아 videoId까지 연결 · 🔁 제목만 다시 뽑기에 도파민 재채점 · 자막 규격을 노션 02/파이프라인과 동일하게(안전영역 y=1342~1462 · 숏까뜨 v4) (v2.4.0) */
-const CACHE = 'pickle-meeting-room-v66';
+   v66: 🔥 추천 주제를 실제 유튜브 영상에서 뽑아 videoId까지 연결 · 🔁 제목만 다시 뽑기에 도파민 재채점 · 자막 규격을 노션 02/파이프라인과 동일하게(안전영역 y=1342~1462 · 숏까뜨 v4) (v2.4.0)
+   v67: 🚀 유튜브 예약 업로드+노션 등록 · ⏱️ 시작 시간 지정(02:15) · 유튜브 봇 차단 우회(android/ios/tv_embedded) · BGM 14곡(분위기별) (v2.5.0) */
+const CACHE = 'pickle-meeting-room-v67';
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=2.3.1',
   './shell-v2.css?v=2.3.1',
-  './config.js?v=2.3.1',
+  './config.js?v=2.5.0',
   './vendor/supabase.js',
-  './app.js?v=2.3.1',
+  './app.js?v=2.5.0',
   './manifest.webmanifest?v=2.3.1',
   './icons/icon-192.png',
   './icons/icon-512.png',

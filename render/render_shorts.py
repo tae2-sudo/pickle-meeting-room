@@ -55,11 +55,43 @@ CHANNEL_VOICE = {
     "rescenews": "Puck",
 }
 
+# ── BGM 14곡 ──────────────────────────────────────────────────
+# 1) 브금대통령(기존 4곡) · 2) Pixabay Music 무료·상업용 음원 10곡(로그인 없이 받은 실제 MP3)
+#   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
+#   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
 BGM_TRACKS = {
+    # 브금대통령 (기존)
     "lucky7": ("13-lucky7.mp3", "브금대통령 - Lucky 7", 4.0, 0.14),
     "modern_times": ("14-modern-times.mp3", "브금대통령 - Modern Times", 4.0, 0.14),
     "sunrise": ("16-sunrise.mp3", "브금대통령 - Sunrise", 8.0, 0.14),
     "ready_to_eat": ("17-ready-to-eat.mp3", "브금대통령 - Ready To Eat", 4.0, 0.14),
+    # 긴장
+    "tension_suspense": ("21-tension-suspense.mp3", "Pixabay - Tension Suspense", 0.0, 0.13),
+    "suspense_tense": ("22-suspense-tense.mp3", "Pixabay - Suspenseful Tense", 0.0, 0.13),
+    # 코믹
+    "comedy_cartoon": ("23-comedy-cartoon.mp3", "Pixabay - Comedy Cartoon", 0.0, 0.12),
+    "comedy_quirky": ("24-comedy-quirky.mp3", "Pixabay - Comedy Quirky", 0.0, 0.12),
+    # 감동
+    "emotional_piano": ("25-emotional-piano.mp3", "Pixabay - Emotional Piano", 0.0, 0.13),
+    "emotional_epic": ("26-emotional-epic.mp3", "Pixabay - Emotional Epic", 0.0, 0.13),
+    # 트렌디
+    "trendy_upbeat_pop": ("27-trendy-upbeat-pop.mp3", "Pixabay - Trendy Upbeat Pop", 0.0, 0.13),
+    "trendy_fashion_house": ("28-trendy-fashion-house.mp3", "Pixabay - Trendy Fashion House", 0.0, 0.13),
+    # 잔잔
+    "calm_white_clouds": ("29-calm-white-clouds.mp3", "Pixabay - White Clouds", 0.0, 0.12),
+    "calm_soft_piano": ("30-calm-soft-piano.mp3", "Pixabay - Soft Piano", 0.0, 0.12),
+}
+
+# 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.
+BGM_MOODS = {
+    "tension": ["tension_suspense", "suspense_tense", "lucky7"],
+    "comic": ["comedy_cartoon", "comedy_quirky"],
+    "emotional": ["emotional_piano", "emotional_epic", "sunrise"],
+    "trendy": ["trendy_upbeat_pop", "trendy_fashion_house", "lucky7"],
+    "calm": ["calm_white_clouds", "calm_soft_piano", "modern_times"],
+    "food": ["ready_to_eat", "trendy_upbeat_pop"],
+    "news": ["lucky7", "tension_suspense", "modern_times"],
+    "default": ["modern_times", "trendy_upbeat_pop", "calm_soft_piano"],
 }
 
 
@@ -67,29 +99,44 @@ def is_sk_channel(channel: str) -> bool:
     return (channel or "").strip().lower() in ("sk", "shortkkatte")
 
 
+def detect_mood_key(channel: str, script: str) -> str:
+    """대본 문장으로 분위기를 고른다(기존 자동 선곡 규칙 유지 + 분위기 확장)."""
+    txt = script or ""
+    if any(k in txt for k in ("눈물", "감동", "구조", "기적", "울었", "어머니", "강아지")):
+        return "emotional"
+    if any(k in txt for k in ("음식", "라면", "도시락", "편의점", "먹", "맛")):
+        return "food"
+    if any(k in txt for k in ("황당", "어이없", "실수", "엉뚱", "코믹", "웃음")):
+        return "comic"
+    if is_sk_channel(channel) or channel == "rescenews" or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
+        return "news"
+    if any(k in txt for k in ("긴장", "위험", "사고", "경고", "수사")):
+        return "tension"
+    return "default"
+
+
 def pick_bgm(bgm_opt: str, channel: str, script: str) -> tuple[Path, str, float, float] | None:
     opt = (bgm_opt or "auto").strip().lower()
     if opt == "none":
         return None
     if opt in BGM_TRACKS:
-        fn, label, start_s, vol = BGM_TRACKS[opt]
-        p = BGM_DIR / fn
-        if not p.exists():
-            return None
-        return (p, label, start_s, 0.06 if is_sk_channel(channel) else vol)
-    txt = script or ""
-    if any(k in txt for k in ("눈물", "감동", "구조", "기적", "울었", "어머니", "강아지")):
-        key = "sunrise"
-    elif any(k in txt for k in ("음식", "라면", "도시락", "편의점", "먹", "맛")):
-        key = "ready_to_eat"
-    elif is_sk_channel(channel) or channel == "rescenews" or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
-        key = "lucky7"
+        key = opt
     else:
-        key = "modern_times"
+        pool = BGM_MOODS.get(opt) or BGM_MOODS.get(detect_mood_key(channel, script)) or BGM_MOODS["default"]
+        # 같은 대본이면 항상 같은 곡이 나오게 대본 글자 합으로 고정한다
+        key = pool[sum(script.encode("utf-8")) % len(pool)] if pool else "modern_times"
     fn, label, start_s, vol = BGM_TRACKS[key]
     p = BGM_DIR / fn
     if not p.exists():
-        return None
+        print(f"[bgm] {fn} 파일이 없어 기본 곡으로 대체합니다", file=sys.stderr)
+        for alt in ("modern_times", "lucky7"):
+            ap = BGM_DIR / BGM_TRACKS[alt][0]
+            if ap.exists():
+                fn, label, start_s, vol = BGM_TRACKS[alt]
+                p = ap
+                break
+        else:
+            return None
     return (p, label, start_s, 0.06 if is_sk_channel(channel) else vol)
 
 
@@ -243,6 +290,103 @@ def download_from_drive_oauth(file_id: str, dst: Path) -> bool:
     return dst.exists() and dst.stat().st_size > 10000
 
 
+# ── 유튜브 다운로드 (yt-dlp 봇 차단 우회 폴백) ──────────────────
+# 유튜브는 데이터센터 IP(GitHub Actions)에서 'sign in to confirm you're not a bot'·403 으로
+# 막는 경우가 많다. android → ios → tv_embedded → 기본(web) 순서로 player_client 를 바꿔가며
+# 1080p 이하 mp4(영상+음성 병합)를 시도하고, 모두 막히면 드라이브 업로드 폴백을 안내한다.
+YTDLP_CLIENTS = ("android", "ios", "tv_embedded", "web")
+YTDLP_FORMAT = "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[ext=mp4]/b"
+BOT_BLOCK_HINTS = (
+    "sign in to confirm",
+    "confirm you're not a bot",
+    "confirm your age",
+    "not a bot",
+    "http error 403",
+    "403 forbidden",
+    "this content isn't available",
+    "please sign in",
+    "cookies",
+)
+YOUTUBE_BLOCKED = False
+_ytdlp_upgraded = False
+
+DRIVE_FALLBACK_GUIDE = """
+============================================================
+❌ 유튜브가 이 서버(GitHub Actions)를 봇으로 막았습니다.
+   (403 / Sign in to confirm you're not a bot / Please sign in)
+
+   ✔ 해결 방법 — 구글 드라이브 업로드함으로 폴백하세요
+     1) 원본 영상을 내려받아 구글 드라이브 '쇼츠 업로드함' 폴더에 올립니다.
+        https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08
+     2) 쇼츠 제작실의 '📁 드라이브 최신 영상 고르기'에서 그 영상을 고르거나,
+        원본 주소 간에 drive:<파일ID> 를 직접 넣습니다.
+     3) 다시 '🎬 자동 영상 만들기'를 누르면 드라이브에서 바로 렌더링합니다.
+   · 오래 걸리는 우회를 반복하지 않고 바로 이 방법을 쓰는 게 가장 빠릅니다.
+============================================================
+"""
+
+
+def maybe_upgrade_ytdlp() -> None:
+    """yt-dlp 최신 버전 유지 — 유튜브 쪽 변경을 따라가려면 최신이 가장 중요하다."""
+    global _ytdlp_upgraded
+    if _ytdlp_upgraded:
+        return
+    _ytdlp_upgraded = True
+    if (os.environ.get("YTDLP_UPGRADE", "1").strip() == "0"):
+        return
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--upgrade", "--quiet", "yt-dlp"],
+            capture_output=True, text=True, timeout=180,
+        )
+        if r.returncode == 0:
+            print("[yt-dlp] 최신 버전으로 업그레이드 완료")
+        else:
+            print(f"[yt-dlp] 업그레이드 건너뜀: {r.stderr.strip()[-160:]}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 — 업그레이드 실패는 렌더링을 막지 않는다
+        print(f"[yt-dlp] 업그레이드 실패(무시): {e}", file=sys.stderr)
+
+
+def looks_bot_blocked(stderr: str) -> bool:
+    s = (stderr or "").lower()
+    return any(h in s for h in BOT_BLOCK_HINTS)
+
+
+def download_youtube(url: str, dst: Path) -> bool:
+    """player_client 를 바꿔가며 다운로드. 하나도 안 되면 봇 차단인지 돌려준다."""
+    global YOUTUBE_BLOCKED
+    maybe_upgrade_ytdlp()
+    for client in YTDLP_CLIENTS:
+        args = ["yt-dlp"]
+        if client != "web":
+            args += ["--extractor-args", f"youtube:player_client={client}"]
+        args += [
+            "-f", YTDLP_FORMAT,
+            "--merge-output-format", "mp4",
+            "--no-playlist", "--no-warnings", "--retries", "3", "--fragment-retries", "3",
+            "--socket-timeout", "20",
+            "-o", str(dst), url,
+        ]
+        print(f"[source] YouTube try player_client={client}")
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            print(f"[source] yt-dlp({client}) 시간 초과", file=sys.stderr)
+            continue
+        if r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000:
+            print(f"[source] YouTube OK (player_client={client}, {dst.stat().st_size} bytes)")
+            return True
+        tail = (r.stderr or "").strip().splitlines()[-3:]
+        print(f"[source] yt-dlp({client}) 실패: {' | '.join(tail)[-300:]}", file=sys.stderr)
+        if looks_bot_blocked(r.stderr):
+            print(f"[source] 봇 차단 응답 감지 (player_client={client})", file=sys.stderr)
+    # 모든 클라이언트 실패 — 유튜브 봇 차단으로 본다(다른 소스는 계속 시도한다)
+    YOUTUBE_BLOCKED = True
+    print(DRIVE_FALLBACK_GUIDE, file=sys.stderr)
+    print(DRIVE_FALLBACK_GUIDE)
+    return False
+
+
 def download_one_source(url: str, dst: Path) -> bool:
     m = re.match(r"^drive:([A-Za-z0-9_-]{15,})$", url) or re.search(r"(?:drive\.google\.com/file/d/|id=)([A-Za-z0-9_-]{20,})", url)
     if m:
@@ -255,14 +399,7 @@ def download_one_source(url: str, dst: Path) -> bool:
 
     if "youtube.com" in url or "youtu.be" in url:
         print(f"[source] downloading YouTube via yt-dlp: {url}")
-        r = subprocess.run(
-            ["yt-dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4", "-o", str(dst), url],
-            capture_output=True, text=True,
-        )
-        if r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000:
-            return True
-        print(f"[source] yt-dlp failed: {r.stderr[-300:]}", file=sys.stderr)
-        return False
+        return download_youtube(url, dst)
 
     print(f"[source] downloading direct URL: {url}")
     urllib.request.urlretrieve(url, dst)
@@ -286,8 +423,11 @@ def download_sources(source_url: str, work_dir: Path, allow_placeholder: bool, d
         return out_paths
 
     if not allow_placeholder:
-        if urls and any("youtube.com" in u or "youtu.be" in u for u in urls):
-            raise RuntimeError("유튜브 서버 봇 차단으로 직접 다운로드가 막혔습니다. 구글 드라이브 업로드함에 올린 뒤 선택해 주세요.")
+        if YOUTUBE_BLOCKED or (urls and any("youtube.com" in u or "youtu.be" in u for u in urls)):
+            raise RuntimeError(
+                "유튜브 봇 차단(403/Sign in to confirm)으로 직접 다운로드가 막혔습니다. "
+                "구글 드라이브 쇼츠 업로드함에 원본을 올린 뒤 source_url 에 drive:<파일ID> 를 넣어 주세요."
+            )
         raise RuntimeError("영상 소스 링크가 없거나 내려받을 수 없습니다.")
 
     print("[source] generating placeholder clip (test mode)")
@@ -297,6 +437,32 @@ def download_sources(source_url: str, work_dir: Path, allow_placeholder: bool, d
         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(dst),
     ], check=True)
     return [dst]
+
+
+def parse_start_time(raw) -> float:
+    """시작 시간 입력을 초로 바꿉니다 — 'MM:SS' · 'HH:MM:SS' · '초'(숫자) 모두 허용.
+    비었거나 이상한 값이면 0(자동)으로 둔다."""
+    s = str(raw or "").strip()
+    if not s:
+        return 0.0
+    s = s.replace("：", ":").replace(" ", "")
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        v = float(s)
+    else:
+        parts = s.split(":")
+        try:
+            nums = [float(p) for p in parts]
+        except ValueError:
+            return 0.0
+        if len(nums) == 2:
+            v = nums[0] * 60 + nums[1]
+        elif len(nums) == 3:
+            v = nums[0] * 3600 + nums[1] * 60 + nums[2]
+        else:
+            return 0.0
+    if v < 0 or v > 6 * 3600:
+        return 0.0
+    return round(v, 3)
 
 
 def find_audio_highlight_start(src_mp4: Path, src_dur: float, target_dur: float) -> float:
@@ -323,19 +489,33 @@ def find_audio_highlight_start(src_mp4: Path, src_dur: float, target_dur: float)
     return best_t
 
 
-def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path) -> None:
-    """여러 소스 또는 단일 긴 영상에서 서로 다른 구간(최소 6~10초 간격)으로 컷을 잘라 이어 붙인다."""
+def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path, start_at: float = 0.0) -> None:
+    """여러 소스 또는 단일 긴 영상에서 서로 다른 구간(최소 6~10초 간격)으로 컷을 잘라 이어 붙인다.
+
+    start_at > 0 (사용자가 시작 시간을 지정): 그 지점부터 순서대로(연속으로) 30~45초를 때어 낸다.
+    지점을 넣지 않았을 때는 기존처럼 영상 전체에 컷을 고르게 분산한다.
+    """
     src_durs = [probe_duration(p) for p in sources]
     n_src = len(sources)
     segs: list[Path] = []
     # 각 소스별 다음 시작 커서(겹침 방지)
     cursors = [0.0] * n_src
+    taken = 0.0
 
     for i, dt in enumerate(cut_durs):
         s_idx = i % n_src
         sdur = src_durs[s_idx]
-        # 단일 소스면서 길이가 충분하면 전체 길이 안에 균등 분산 배치
-        if n_src == 1 and sdur > sum(cut_durs) * 1.1:
+        if start_at > 0 and n_src == 1:
+            # 지정 시점부터 연속으로 — 소스 끝에 닿으면 지정 시점으로 되돌아가 다시 이어 붙인다
+            span = max(dt + 0.4, sdur - start_at - 0.2)
+            off = (taken + 0.25 * i) % span
+            ss = min(start_at + off, max(0.0, sdur - dt - 0.1))
+            taken += dt
+        elif start_at > 0:
+            # 여러 소스: 첫 소스는 지정 시점부터, 나머지는 각 소스의 같은 비율 위치
+            ss = min(start_at, max(0.0, sdur - dt - 0.1)) if i == 0 else min(start_at, max(0.0, sdur - dt - 0.1))
+        # 단일 소스면서 길이가 충분하면 전체 길이 안에 고르게 분산 배치
+        elif n_src == 1 and sdur > sum(cut_durs) * 1.1:
             stride = max(dt + 2.0, (sdur - dt) / max(1, len(cut_durs) - 1))
             ss = min(max(0.0, sdur - dt - 0.2), i * stride)
         else:
@@ -612,6 +792,7 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
     source_url = job.get("source_url", "")
     bgm_opt = job.get("bgm", "auto")
     allow_placeholder = str(job.get("allow_placeholder", "false")).lower() == "true"
+    start_at = parse_start_time(job.get("start_time") or os.environ.get("START_TIME", ""))
 
     media_y, media_h = 320, 1200
     bot_y = 1520
@@ -638,7 +819,12 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
     max_main = max(15.0, 44.0 - intro_dur - outro_dur)
     main_dur = min(src_dur, max_main)
     total_dur = intro_dur + main_dur + outro_dur
-    hl_start = find_audio_highlight_start(src_mp4, src_dur, main_dur) if src_has_audio else 0.0
+    if start_at > 0:
+        # 사용자가 시작 시간을 지정한 경우: 자동 하이라이트 탐색보다 그 지점을 우선한다
+        hl_start = min(start_at, max(0.0, src_dur - main_dur - 0.2))
+        print(f"[sk] start_time={start_at:.2f}s 지정 → hl_start={hl_start:.2f}s")
+    else:
+        hl_start = find_audio_highlight_start(src_mp4, src_dur, main_dur) if src_has_audio else 0.0
     print(f"[sk] intro={intro_dur:.2f}s main={main_dur:.2f}s(start={hl_start:.2f}s,src={src_dur:.2f}s) outro={outro_dur:.2f}s total={total_dur:.2f}s audio={src_has_audio}")
 
     bgm_pick = pick_bgm(bgm_opt, channel, script)
@@ -795,6 +981,7 @@ def main() -> None:
     source_url = job.get("source_url", "")
     bgm_opt = job.get("bgm", "auto")
     allow_placeholder = str(job.get("allow_placeholder", "false")).lower() == "true"
+    start_at = parse_start_time(job.get("start_time") or os.environ.get("START_TIME", ""))
 
     media_y, media_h = 320, 1240
     bot_y = media_y + media_h  # 1560
@@ -831,8 +1018,9 @@ def main() -> None:
         t += dt
 
     # 자막 컷 수(또는 다중 소스)에 맞춰 서로 다른 구간 컷 자동 조립
+    # (시작 시간 start_at 을 넣으면 그 지점부터 연속으로 30~45초를 때어 낸다)
     concat_vid = work / "multicut.mp4"
-    build_multicut_video(sources, cut_durs, media_h, concat_vid)
+    build_multicut_video(sources, cut_durs, media_h, concat_vid, start_at)
 
     inputs = ["-i", str(concat_vid), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
     for sp, _, _ in sub_files:

@@ -2609,7 +2609,9 @@
     titleHistory: [],
     retitleBusy: false,
     /* 5) 🎬 GitHub Actions 자동 영상 만들기 */
-    render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '' },
+    render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '', startTime: '' },
+    /* 6) 🚀 유튜브 예약 업로드 + 노션 등록 */
+    publish: { open: false, busy: false, confirming: false, error: '', result: null, dry: null },
     titlesAt: 0,
     sending: false
   };
@@ -2669,7 +2671,8 @@
           mp4Url: String(d.render.mp4Url || ''),
           thumbUrl: String(d.render.thumbUrl || ''),
           error: '',
-          sourceUrl: String(d.render.sourceUrl || '')
+          sourceUrl: String(d.render.sourceUrl || ''),
+          startTime: String(d.render.startTime || '')
         };
       }
       /* 저장된 후보가 다른 채널 것이면 버린다 */
@@ -2713,7 +2716,8 @@
           htmlUrl: shortsState.render.htmlUrl || '',
           mp4Url: shortsState.render.mp4Url || '',
           thumbUrl: shortsState.render.thumbUrl || '',
-          sourceUrl: shortsState.render.sourceUrl || ''
+          sourceUrl: shortsState.render.sourceUrl || '',
+          startTime: shortsState.render.startTime || ''
         } : null
       }));
     } catch (e) { /* 저장 실패는 조용히 */ }
@@ -3311,19 +3315,44 @@
         '</div>' +
         driveChips +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-          '<select id="ssRenderBgm" aria-label="브금대통령 BGM 선택" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
-            '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 브금대통령 자동 선곡</option>' +
-            '<option value="lucky7"' + (defBgm === 'lucky7' ? ' selected' : '') + '>🎵 Lucky 7 (경쾌·어그로)</option>' +
-            '<option value="modern_times"' + (defBgm === 'modern_times' ? ' selected' : '') + '>🎵 Modern Times (리듬·정보)</option>' +
-            '<option value="sunrise"' + (defBgm === 'sunrise' ? ' selected' : '') + '>🎵 Sunrise (감동·피아노)</option>' +
-            '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +
+          '<select id="ssRenderBgm" aria-label="BGM 선택" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
+            '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 BGM 자동 선곡 (대본 분위기)</option>' +
+            '<optgroup label="분위기로 고르기">' +
+              '<option value="tension"' + (defBgm === 'tension' ? ' selected' : '') + '>😱 긴장 (어그로·사건)</option>' +
+              '<option value="comic"' + (defBgm === 'comic' ? ' selected' : '') + '>😂 코믹 (황당·실수)</option>' +
+              '<option value="emotional"' + (defBgm === 'emotional' ? ' selected' : '') + '>🥹 감동 (사연·눈물)</option>' +
+              '<option value="trendy"' + (defBgm === 'trendy' ? ' selected' : '') + '>💃 트렌디 (연예·이슈)</option>' +
+              '<option value="calm"' + (defBgm === 'calm' ? ' selected' : '') + '>🌙 잔잔 (정보·설명)</option>' +
+            '</optgroup>' +
+            '<optgroup label="브금대통령">' +
+              '<option value="lucky7"' + (defBgm === 'lucky7' ? ' selected' : '') + '>🎵 Lucky 7 (경쾌·어그로)</option>' +
+              '<option value="modern_times"' + (defBgm === 'modern_times' ? ' selected' : '') + '>🎵 Modern Times (리듬·정보)</option>' +
+              '<option value="sunrise"' + (defBgm === 'sunrise' ? ' selected' : '') + '>🎵 Sunrise (감동·피아노)</option>' +
+              '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +
+            '</optgroup>' +
+            '<optgroup label="무료 음원 (Pixabay)">' +
+              '<option value="tension_suspense"' + (defBgm === 'tension_suspense' ? ' selected' : '') + '>🎻 Tension Suspense</option>' +
+              '<option value="suspense_tense"' + (defBgm === 'suspense_tense' ? ' selected' : '') + '>🎻 Suspenseful Tense</option>' +
+              '<option value="comedy_cartoon"' + (defBgm === 'comedy_cartoon' ? ' selected' : '') + '>🎪 Comedy Cartoon</option>' +
+              '<option value="comedy_quirky"' + (defBgm === 'comedy_quirky' ? ' selected' : '') + '>🎪 Comedy Quirky</option>' +
+              '<option value="emotional_piano"' + (defBgm === 'emotional_piano' ? ' selected' : '') + '>🎹 Emotional Piano</option>' +
+              '<option value="emotional_epic"' + (defBgm === 'emotional_epic' ? ' selected' : '') + '>🎻 Emotional Epic</option>' +
+              '<option value="trendy_upbeat_pop"' + (defBgm === 'trendy_upbeat_pop' ? ' selected' : '') + '>🕺 Trendy Upbeat Pop</option>' +
+              '<option value="trendy_fashion_house"' + (defBgm === 'trendy_fashion_house' ? ' selected' : '') + '>🕺 Trendy Fashion House</option>' +
+              '<option value="calm_white_clouds"' + (defBgm === 'calm_white_clouds' ? ' selected' : '') + '>🕊️ White Clouds</option>' +
+              '<option value="calm_soft_piano"' + (defBgm === 'calm_soft_piano' ? ' selected' : '') + '>🕊️ Soft Piano</option>' +
+            '</optgroup>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
           '</select>' +
+          '<input id="ssRenderStart" type="text" inputmode="numeric" value="' + esc(rnd.startTime || '') + '" ' +
+            'placeholder="시작 시간 (예: 02:15)" title="원본에서 이 지점부터 30~45초를 때어 쇼츠로 만듭니다 (MM:SS / HH:MM:SS / 초)" ' +
+            'style="width:132px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
           '<input id="ssRenderCredit" type="text" value="' + esc(defCredit) + '" placeholder="설명란 출처 (영상 화면엔 미표기)" ' +
             'style="flex:1;min-width:160px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
           '<button type="button" class="ss-mini strong" data-ss="render"' + (rnd.busy ? ' disabled' : '') + '>' +
             (rnd.busy ? '⏳ 만드는 중…' : '🎬 자동 영상 만들기') + '</button>' +
         '</div>' +
+        '<div style="margin-top:4px;font-size:11px;opacity:.65">시작 시간을 비우면 원본에서 가장 반응이 좋은 구간을 자동으로 찾고, 적으면 그 지점부터 30~45초를 때어 씁니다.</div>' +
         (rnd.busy ? '<div style="margin-top:6px;font-size:12px">⏳ GitHub 서버에서 렌더링 중… (' + esc(rnd.status || 'queued') + ') ' +
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') + '</div>' : '') +
         (rnd.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(rnd.error) + ' ' +
@@ -3331,9 +3360,10 @@
         (rnd.mp4Url ? '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
           '<a class="ss-mini strong" href="' + esc(rnd.mp4Url) + '" target="_blank" rel="noopener" style="text-decoration:none">⬇️ 완성 영상(MP4) 받기</a>' +
           (rnd.thumbUrl ? '<a class="ss-mini" href="' + esc(rnd.thumbUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🖼️ 썸네일 받기</a>' : '') +
+          '<button type="button" class="ss-mini primary" data-ss="publish_open">🚀 유튜브 예약 + 노션 등록</button>' +
           '<button type="button" class="ss-mini primary" data-ss="sendroom"' + (shortsState.sending ? ' disabled' : '') + '>' +
             (shortsState.sending ? '📨 보내는 중…' : '📨 완성본 회의실로 보내기') + '</button>' +
-        '</div>' : '') +
+        '</div>' + ssPublishPanelHtml(r, p, rnd) : '') +
       '</div></div>');
     if (dopa.fixes && dopa.fixes.length) {
       out.push('<ul class="ss-fixes">' + dopa.fixes.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>');
@@ -3867,9 +3897,15 @@
     var srcEl = document.getElementById('ssRenderSrc');
     var bgmEl = document.getElementById('ssRenderBgm');
     var credEl = document.getElementById('ssRenderCredit');
+    var startEl = document.getElementById('ssRenderStart');
     var sourceUrl = srcEl ? String(srcEl.value || '').trim() : String(rnd.sourceUrl || '');
     var bgm = bgmEl ? String(bgmEl.value || 'auto').trim() : (rnd.bgm || 'auto');
     var bottomCredit = credEl ? String(credEl.value || '').trim() : (rnd.bottomCredit || '');
+    var startTime = startEl ? String(startEl.value || '').trim() : (rnd.startTime || '');
+    if (startTime && !/^\d{1,2}(:\d{1,2}){0,2}$/.test(startTime)) {
+      toast('시작 시간은 02:15 · 1:02:15 · 135 처럼 넣어 주세요.');
+      return;
+    }
     if (!sourceUrl) {
       toast('먼저 📁 드라이브 최신 영상 고르기 또는 영상 주소를 넣어 주세요!');
       return;
@@ -3882,8 +3918,9 @@
     shortsState.render = {
       busy: true, runId: null, status: 'dispatching', conclusion: '',
       htmlUrl: '', mp4Url: '', thumbUrl: '', error: '',
-      sourceUrl: sourceUrl, bgm: bgm, bottomCredit: bottomCredit
+      sourceUrl: sourceUrl, bgm: bgm, bottomCredit: bottomCredit, startTime: startTime
     };
+    shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     renderShortsRoom();
     try {
       var res = await fetch(url, {
@@ -3898,6 +3935,7 @@
           subs: subs,
           source_url: sourceUrl,
           bgm: bgm,
+          start_time: startTime,
           bottom_credit: bottomCredit,
           allow_placeholder: false
         })
@@ -3956,6 +3994,163 @@
     if (shortsState.render && shortsState.render.runId === runId) {
       shortsState.render.busy = false;
       shortsState.render.error = '시간 초과 — 실행 보기 링크에서 상태를 확인해 주세요.';
+      renderShortsRoom();
+    }
+  }
+
+  /* ── 🚀 유튜브 예약 업로드 + 노션 등록 ───────────────────────
+     완성 영상(GitHub Release MP4)을 youtube-team-api 로 비공개+예약 업로드하고
+     고정 댓글과 노션 업로드 캘린더 기록까지 서버(run-ai-meeting)에서 처리한다.
+     화면은 값만 모아 보내고, 실제 업로드는 사용자가 [예약 업로드 실행]을 누를 때만 일어난다. */
+  function ssPublishDefaultAt() {
+    var d = new Date(Date.now() + 86400000);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T18:30';
+  }
+  function ssPublishState() {
+    if (!shortsState.publish) shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
+    return shortsState.publish;
+  }
+  function ssPublishValue(field) {
+    var st = ssPublishState();
+    var v = st.values || (st.values = {});
+    return v[field];
+  }
+  function ssPublishSet(field, val) {
+    var st = ssPublishState();
+    if (!st.values) st.values = {};
+    st.values[field] = val;
+  }
+  function ssPublishSeed(r, p) {
+    var st = ssPublishState();
+    if (st.seededFor === (rnd0(r) + '|' + (p.title || ''))) return;
+    st.values = {
+      title: String(p.title || ''),
+      description: String(p.description || ''),
+      tags: (p.hashtags || []).join(' '),
+      publishAt: ssPublishDefaultAt(),
+      pinned: String(p.pinnedComment || ''),
+      withComment: !!(p.pinnedComment)
+    };
+    st.seededFor = rnd0(r) + '|' + (p.title || '');
+  }
+  function rnd0(r) { return String((shortsState.render && shortsState.render.runId) || '') ; }
+
+  function ssPublishPanelHtml(r, p, rnd) {
+    var st = ssPublishState();
+    if (!st.open) return '';
+    ssPublishSeed(r, p);
+    var v = st.values || {};
+    var chLabel = ssChannelLabel(r.channel || shortsState.channel);
+    var inp = 'width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px';
+    var out = '<div class="ss-pubcard" style="margin-top:10px;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04)">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<b>🚀 유튜브 예약 업로드 + 노션 등록</b>' +
+        '<small style="opacity:.75">' + esc(chLabel) + ' · 비공개로 올리고 예약 시각에 공개</small>' +
+      '</div>' +
+      '<label style="display:block;margin-top:8px;font-size:11px;opacity:.8">제목<small> (100자)</small>' +
+        '<input data-ss-field="title" maxlength="100" value="' + esc(v.title || '') + '" style="' + inp + '" /></label>' +
+      '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">설명란' +
+        '<textarea data-ss-field="description" rows="4" maxlength="4500" style="' + inp + '">' + esc(v.description || '') + '</textarea></label>' +
+      '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">태그 (공백·쉼표로 구분)' +
+        '<input data-ss-field="tags" value="' + esc(v.tags || '') + '" style="' + inp + '" /></label>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+        '<label style="flex:1;min-width:170px;font-size:11px;opacity:.8">예약 공개 시각 (KST)' +
+          '<input type="datetime-local" data-ss-field="publishAt" value="' + esc(v.publishAt || '') + '" style="' + inp + '" /></label>' +
+        '<label style="display:flex;gap:6px;align-items:center;font-size:11px;opacity:.85;margin-top:14px">' +
+          '<input type="checkbox" data-ss-check="withComment"' + (v.withComment ? ' checked' : '') + ' /> 고정 댓글도 등록</label>' +
+      '</div>' +
+      (v.withComment
+        ? '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">고정 댓글' +
+          '<textarea data-ss-field="pinned" rows="3" maxlength="4500" style="' + inp + '">' + esc(v.pinned || '') + '</textarea></label>'
+        : '') +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
+        '<button type="button" class="ss-mini" data-ss="publish_dry"' + (st.busy ? ' disabled' : '') + '>🔎 업로드 가능 확인 (올리지 않음)</button>' +
+        '<button type="button" class="ss-mini strong" data-ss="publish_ask"' + (st.busy ? ' disabled' : '') + '>🚀 예약 업로드 실행</button>' +
+        '<button type="button" class="ss-mini" data-ss="publish_close"' + (st.busy ? ' disabled' : '') + '>닫기</button>' +
+      '</div>' +
+      (st.busy ? '<div style="margin-top:8px;font-size:12px">⏳ 업로드 중… (영상 크기에 따라 30~90초)</div>' : '');
+
+    if (st.confirming && !st.busy) {
+      out += '<div style="margin-top:10px;padding:10px;border-radius:10px;border:1px solid rgba(255,140,140,.6);background:rgba(255,80,80,.10);font-size:12px">' +
+        '<b>⚠️ 정말 올릴까요?</b><br/>' + esc(chLabel) + ' 채널에 <b>비공개</b> 영상 1개가 올라가고, ' +
+        (v.publishAt ? '<b>' + esc(String(v.publishAt).replace('T', ' ')) + ' (KST)</b>에 공개로 전환됩니다. ' : '공개 시각이 없어 비공개로만 올라갑니다. ') +
+        '노션 업로드 캘린더에도 1행이 기록됩니다.<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+        '<button type="button" class="ss-mini primary" data-ss="publish_run">✅ 올리기</button>' +
+        '<button type="button" class="ss-mini" data-ss="publish_cancel">취소</button>' +
+        '</div></div>';
+    }
+    if (st.error) out += '<div style="margin-top:8px;font-size:12px;color:#ff8a8a">❌ ' + esc(st.error) + '</div>';
+    if (st.dry && st.dry.ok) {
+      var d = st.dry;
+      out += '<div style="margin-top:8px;font-size:12px;line-height:1.6">' +
+        '🔎 <b>업로드 가능 확인</b> — 세션 발급 OK (영상은 안 올라감)<br/>' +
+        '· 원본: ' + esc((d.source && d.source.label) || '—') + ' (' + Math.round(((d.source && d.source.bytes) || 0) / 1048576 * 10) / 10 + 'MB)<br/>' +
+        '· 노션 표: ' + (d.notion && d.notion.found ? '✅ 찾았음 (' + esc((d.notion.header || []).join(' / ')) + ')' : '❌ ' + esc((d.notion && d.notion.error) || '표 없음')) +
+        '</div>';
+    }
+    if (st.result && st.result.ok) {
+      var rr = st.result;
+      out += '<div style="margin-top:8px;font-size:12px;line-height:1.6">' +
+        '✅ <b>업로드 완료</b> — ' + (rr.scheduled ? '예약 ' + esc(rr.publishAtKst || rr.publishAt || '') : '비공개 업로드') + '<br/>' +
+        '· 영상: <a href="' + esc(rr.videoUrl || '') + '" target="_blank" rel="noopener">' + esc(rr.videoUrl || rr.videoId || '') + '</a><br/>' +
+        '· 고정 댓글: ' + (rr.comment && rr.comment.ok ? '✅ 등록' : (rr.comment && rr.comment.skipped ? '—' : '❌ ' + esc((rr.comment && rr.comment.error) || '실패'))) + '<br/>' +
+        '· 노션 기록: ' + (rr.notion && rr.notion.recorded ? '✅ ' + esc((rr.notion.cells || []).slice(0, 3).join(' · ')) : '❌ ' + esc((rr.notion && rr.notion.error) || '미기록')) +
+        '</div>';
+    }
+    out += '</div>';
+    return out;
+  }
+
+  function ssPublishPayload(dry) {
+    var st = ssPublishState();
+    var v = st.values || {};
+    var rnd = shortsState.render || {};
+    var when = String(v.publishAt || '').trim();
+    if (when && when.indexOf('T') > 0 && !/[+-]\d{2}:\d{2}$|Z$/.test(when)) when += ':00+09:00';
+    return {
+      action: 'youtube_publish',
+      channel: (shortsState.result && shortsState.result.channel) || shortsState.channel || 'kr',
+      runId: rnd.runId || null,
+      mp4Url: rnd.mp4Url || '',
+      title: String(v.title || '').trim(),
+      description: String(v.description || ''),
+      tags: String(v.tags || '').split(/[,\s]+/).filter(Boolean),
+      publishAt: when || '',
+      pinnedComment: v.withComment ? String(v.pinned || '') : '',
+      topic: String((shortsState.result && shortsState.result.topic) || shortsState.topic || ''),
+      dryRun: !!dry
+    };
+  }
+
+  async function ssPublishRun(dry) {
+    var st = ssPublishState();
+    if (st.busy) return;
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    var payload = ssPublishPayload(dry);
+    var rnd = shortsState.render || {};
+    if (!rnd.runId && !rnd.mp4Url) { toast('먼저 자동 영상을 만들어 주세요.'); return; }
+    if (!payload.title) { toast('제목을 넣어 주세요.'); return; }
+    st.busy = true; st.error = ''; st.confirming = false;
+    if (!dry) st.result = null;
+    renderShortsRoom();
+    try {
+      var res = await fetch(url, { method: 'POST', headers: ssHeaders(), body: JSON.stringify(payload), cache: 'no-store' });
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        st.error = (data && (data.message || data.hint || data.error)) || ('HTTP ' + res.status);
+      } else if (dry) {
+        st.dry = data;
+        toast('🔎 업로드 세션 발급 확인 완료 (영상은 올라가지 않았습니다)');
+      } else {
+        st.result = data;
+        toast('🚀 업로드 완료 · ' + (data.videoUrl || data.videoId || ''));
+      }
+    } catch (e) {
+      st.error = (e && e.message) ? e.message : '네트워크 오류';
+    } finally {
+      st.busy = false;
       renderShortsRoom();
     }
   }
@@ -4182,6 +4377,12 @@
       if (act === 'drive_list') { ssLoadDriveList(); return; }
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
       if (act === 'render') { ssStartRender(); return; }
+      if (act === 'publish_open') { var pst = ssPublishState(); pst.open = !pst.open; pst.confirming = false; pst.error = ''; renderShortsRoom(); return; }
+      if (act === 'publish_close') { var pst2 = ssPublishState(); pst2.open = false; pst2.confirming = false; renderShortsRoom(); return; }
+      if (act === 'publish_ask') { var pst3 = ssPublishState(); pst3.confirming = true; pst3.error = ''; renderShortsRoom(); return; }
+      if (act === 'publish_cancel') { var pst4 = ssPublishState(); pst4.confirming = false; renderShortsRoom(); return; }
+      if (act === 'publish_run') { ssPublishRun(false); return; }
+      if (act === 'publish_dry') { ssPublishRun(true); return; }
       if (act === 'stop') {
         if (ssAbort) { try { ssAbort.abort(); } catch (err) { /* ignore */ } }
         if (ssClipAbort) { try { ssClipAbort.abort(); } catch (err2) { /* ignore */ } }
@@ -4269,6 +4470,12 @@
     });
     root.addEventListener('input', function (e) {
       var id = e.target && e.target.id;
+      var pfield = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-field');
+      if (pfield) {
+        /* 🚀 유튜브 예약 패널 — 다시 그리지 않고 값만 담아 둔다(입력이 날아가지 않게) */
+        ssPublishSet(pfield, e.target.value);
+        return;
+      }
       if (id === 'ssTopic') shortsState.topic = e.target.value;
       else if (id === 'ssNotes') shortsState.notes = e.target.value;
       else if (e.target && e.target.getAttribute && e.target.getAttribute('data-ss-edit')) {
@@ -4280,6 +4487,16 @@
         return;
       } else return;
       ssSaveSoon();
+    });
+    root.addEventListener('change', function (e) {
+      var el = e.target;
+      if (!el || !el.getAttribute) return;
+      var pfield = el.getAttribute('data-ss-field');
+      if (pfield) { ssPublishSet(pfield, el.value); return; }
+      if (el.getAttribute('data-ss-check') === 'withComment') {
+        ssPublishSet('withComment', !!el.checked);
+        renderShortsRoom();
+      }
     });
     root.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !ssBusy()) closeShortsRoom();

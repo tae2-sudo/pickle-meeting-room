@@ -2832,6 +2832,357 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
 }
 
 
+/* ────────────────────────────── 🚀 유튜브 예약 업로드 + 노션 기록 ──────────────────────────────
+   쇼츠 제작실에서 만든 완성본(GitHub Release MP4 · 드라이브 영상)을
+   ① youtube-team-api 로 예약 업로드(비공개 + publishAt) ② 고정 댓글 등록 ③ 노션 업로드 캘린더 표에 행 추가.
+   · OAuth 토큰·노션 키는 이 함수의 Secrets 에만 있고 브라우저로 내려가지 않는다.
+   · 필요한 Secrets: YT_TEAM_INVITE_TOKEN(회의실 초대 토큰) · NOTION_API_KEY · GH_WORKFLOW_PAT
+   · 실제 업로드는 사용자가 화면에서 확인 버튼을 누를 때만 실행된다(dryRun 은 업로드 세션까지만). */
+const YT_TEAM_API_URL = (Deno.env.get("YT_TEAM_API_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/youtube-team-api").replace(/\/+$/, "");
+const NOTION_CALENDAR_PAGE_ID = (Deno.env.get("NOTION_UPLOAD_CALENDAR_PAGE") || "42384f0c-8f19-8137-abf1-ea561e37ebcf").trim();
+const YT_PUBLISH_CHANNELS: Dict = { kr: "kr", jp: "jp", sk: "shortkkatte", shortkkatte: "shortkkatte" };
+const YT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+async function ytTeamCall(action: string, payload: Dict, timeoutMs = 60_000): Promise<Probe> {
+  const token = (Deno.env.get("YT_TEAM_INVITE_TOKEN") || "").trim();
+  if (!token) {
+    throw new Error(
+      "YT_TEAM_INVITE_TOKEN 시크릿이 없어 유튜브 자동 업로드를 할 수 없습니다. " +
+      "(Supabase → Edge Functions → run-ai-meeting → Secrets 에 회의실 초대 토큰을 넣어 주세요)",
+    );
+  }
+  return await postJson(
+    YT_TEAM_API_URL,
+    { "Content-Type": "application/json", "x-invite-token": token },
+    { action, ...payload },
+    timeoutMs,
+  );
+}
+
+async function notionCall(path: string, init: Dict = {}): Promise<{ ok: boolean; status: number; body: Dict }> {
+  const key = (Deno.env.get("NOTION_API_KEY") || "").trim();
+  if (!key) throw new Error("NOTION_API_KEY 시크릿이 없어 노션에 기록할 수 없습니다.");
+  const res = await fetch(`https://api.notion.com/v1${path}`, {
+    method: init.method || "GET",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Notion-Version": "2022-06-28",
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    ...(init.body ? { body: JSON.stringify(init.body) } : {}),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text();
+  let body: Dict = {};
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    body = { raw: text.slice(0, 300) };
+  }
+  return { ok: res.ok, status: res.status, body };
+}
+
+function rtCell(content: string, url?: string): Dict[] {
+  const text: Dict = { content: String(content || "").slice(0, 1_900) };
+  if (url) text.link = { url };
+  return [{ type: "text", text }];
+}
+
+function cellText(cell: Dict[]): string {
+  return arr(cell).map((r: Dict) => String(r?.plain_text || "")).join("").trim();
+}
+
+/** 노션 '업로드 캘린더' 페이지에서 시각·채널 머리글을 가진 표를 찾는다(읽기만). */
+async function notionFindCalendarTable(): Promise<Dict | null> {
+  const top = await notionCall(`/blocks/${NOTION_CALENDAR_PAGE_ID}/children?page_size=100`);
+  if (!top.ok) {
+    throw new Error(`노션 캘린더 페이지를 읽지 못했습니다 (${top.status}) ${String(top.body?.message || "").slice(0, 160)}`.trim());
+  }
+  const tables = arr(top.body.results).filter((b: Dict) => b?.type === "table");
+  for (const t of tables) {
+    const rows = await notionCall(`/blocks/${t.id}/children?page_size=5`);
+    if (!rows.ok) continue;
+    const first = arr(rows.body?.results)[0];
+    const header = arr(first?.table_row?.cells).map((c: Dict[]) => cellText(c));
+    const hasTime = header.some((h: string) => /시각|시간/.test(h));
+    const hasChannel = header.some((h: string) => /채널/.test(h));
+    if (hasTime && hasChannel) {
+      return {
+        tableId: String(t.id),
+        width: Number(t?.table?.table_width || header.length || 0),
+        header,
+        rowCount: arr(rows.body?.results).length,
+      };
+    }
+  }
+  return null;
+}
+
+function kstParts(iso: string): Dict | null {
+  let s = String(iso || "").trim();
+  if (!s) return null;
+  // 시간대가 없으면 한국 시간(KST)으로 본다 — youtube-team-api 의 publishAt 해석 규칙과 같다.
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) s += "+09:00";
+  const t = new Date(s);
+  if (!t.getTime() || Number.isNaN(t.getTime())) return null;
+  const d = new Date(t.getTime() + 9 * 3600 * 1000);
+  const pad = (n: number) => (n < 10 ? "0" : "") + n;
+  const dow = ["일", "월", "화", "수", "목", "금", "토"][d.getUTCDay()];
+  return {
+    year: d.getUTCFullYear(),
+    month: d.getUTCMonth() + 1,
+    day: d.getUTCDate(),
+    hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
+    dow,
+    dateText: `${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} (${dow})`,
+    timeText: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`,
+    fullText: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} (KST)`,
+  };
+}
+
+function ssChannelKorean(teamChannel: string): string {
+  return teamChannel === "kr" ? "별별해외이슈" : teamChannel === "jp" ? "ショッと見て" : "숏까뜨";
+}
+
+/** 노션 표에 예약/공개 기록 1행을 추가한다. */
+async function notionRecordUpload(info: Dict, table: Dict, dryRun: boolean): Promise<Dict> {
+  const header: string[] = arr(table?.header).map((h: unknown) => String(h || ""));
+  const cells: Dict[][] = header.map((h) => {
+    if (/날짜/.test(h)) return rtCell(String(info.dateText || ""));
+    if (/시각|시간/.test(h)) return rtCell(String(info.timeText || ""));
+    if (/채널/.test(h)) return rtCell(String(info.channelText || ""));
+    if (/제목|내용/.test(h)) return rtCell(String(info.title || ""), info.videoUrl || undefined);
+    const wantsStatus = /상태|결과/.test(h);
+    const wantsNote = /비고|메모/.test(h);
+    // '상태 · 비고' 처럼 한 칸으로 묶인 표가 많다 — 둘 다면 함께 넣는다
+    if (wantsStatus && wantsNote) return rtCell([info.statusText, info.noteText].filter(Boolean).join(" · "));
+    if (wantsStatus) return rtCell(String(info.statusText || ""));
+    if (wantsNote) return rtCell(String(info.noteText || ""));
+    return rtCell("");
+  });
+  if (dryRun) {
+    return { recorded: false, dryRun: true, tableId: table.tableId, header, sample: cells.map((c) => cellText(c)) };
+  }
+  const res = await notionCall(`/blocks/${table.tableId}/children`, {
+    method: "PATCH",
+    body: { children: [{ type: "table_row", table_row: { cells } }] },
+  });
+  if (!res.ok) {
+    return { recorded: false, tableId: table.tableId, error: `노션 행 추가 실패 (${res.status}) ${String(res.body?.message || "").slice(0, 200)}`.trim() };
+  }
+  return { recorded: true, tableId: table.tableId, blockId: String(res.body?.results?.[0]?.id || res.body?.id || ""), cells: cells.map((c) => cellText(c)) };
+}
+
+/** 완성본 MP4 위치 확인 — runId(Release 자산) 또는 mp4Url */
+async function resolveShortsSource(body: Dict): Promise<{ url: string; label: string }> {
+  const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
+  const runId = Number(body.runId || 0);
+  let url = String(body.mp4Url || "").trim();
+  let label = url ? "직접 주소" : "";
+  if (runId) {
+    if (!ghPat) throw new Error("GH_WORKFLOW_PAT 시크릿이 없어 GitHub Release 완성본을 찾을 수 없습니다.");
+    const rel = await fetch(`https://api.github.com/repos/tae2-sudo/pickle-meeting-room/releases/tags/render-${runId}`, {
+      headers: { Authorization: `token ${ghPat}`, Accept: "application/vnd.github+json", "User-Agent": "pickle-meeting-room" },
+      signal: AbortSignal.timeout(20_000),
+    });
+    const rj = await rel.json().catch(() => ({}));
+    const asset = arr(rj?.assets).find((a: Dict) => String(a?.name || "") === "shorts_final.mp4");
+    if (!asset) {
+      throw new Error(`실행 #${runId} 의 완성 영상(shorts_final.mp4)을 Release 에서 찾지 못했습니다. 렌더가 성공했는지 먼저 확인해 주세요.`);
+    }
+    url = String(asset.browser_download_url || "");
+    label = `GitHub Release #${runId}`;
+  }
+  if (!url) throw new Error("완성 영상 주소가 없습니다. 먼저 '🎬 자동 영상 만들기'로 렌더를 끝내 주세요.");
+  return { url, label };
+}
+
+async function publishShortsYouTube(body: Dict): Promise<Dict> {
+  const channelRaw = String(body.channel || "kr").trim().toLowerCase();
+  const teamChannel = YT_PUBLISH_CHANNELS[channelRaw] || "";
+  const dryRun = body.dryRun === true || body.dryRun === "true";
+  const title = String(body.title || "").trim().slice(0, 100);
+  const description = String(body.description || "").slice(0, 4_900);
+  const tags = arr(body.tags).map((t: unknown) => String(t || "").trim()).filter(Boolean).slice(0, 30);
+  const pinnedComment = String(body.pinnedComment || "").trim().slice(0, 9_000);
+  const publishAtRaw = String(body.publishAt || "").trim();
+  const privacyRaw = String(body.privacyStatus || "").trim();
+
+  if (!teamChannel) {
+    return {
+      ok: false,
+      error: "channel_not_supported",
+      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: 별별해외이슈·ショッと見て·숏까뜨). 리센뉴스는 유튜브 스튜디오에서 직접 올려 주세요.`,
+    };
+  }
+  if (!title) {
+    return { ok: false, error: "title_required", message: "제목을 입력해 주세요(100자 이내)." };
+  }
+
+  const src = await resolveShortsSource(body);
+
+  // 완성본 내려받기(최대 200MB) — 업로드는 메모리에서 한 번에 PUT 한다.
+  let bytes: Uint8Array | null = null;
+  let size = 0;
+  if (dryRun) {
+    const head = await fetch(src.url, { method: "HEAD", signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    size = Number(head?.headers.get("content-length") || 0);
+  } else {
+    const dl = await fetch(src.url, { signal: AbortSignal.timeout(120_000) });
+    if (!dl.ok) throw new Error(`완성 영상을 내려받지 못했습니다 (${dl.status}) — ${src.label}`);
+    const len = Number(dl.headers.get("content-length") || 0);
+    if (len > YT_MAX_UPLOAD_BYTES) throw new Error(`완성 영상이 너무 큽니다(${Math.round(len / 1048576)}MB). 200MB 이하로 줄여 주세요.`);
+    bytes = new Uint8Array(await dl.arrayBuffer());
+    size = bytes.byteLength;
+    if (size > YT_MAX_UPLOAD_BYTES) throw new Error(`완성 영상이 너무 큽니다(${Math.round(size / 1048576)}MB).`);
+  }
+
+  // 예약(publishAt) 이 있으면 비공개 + 공개 시각, 없으면 비공개 업로드(사용자가 스튜디오에서 공개).
+  const privacyStatus = publishAtRaw ? "private" : (["public", "unlisted", "private"].includes(privacyRaw) ? privacyRaw : "private");
+
+  const init = await ytTeamCall("init-upload", {
+    channel: teamChannel,
+    title,
+    description,
+    tags,
+    privacyStatus,
+    ...(publishAtRaw ? { publishAt: publishAtRaw } : {}),
+    size: size || undefined,
+    mimeType: "video/mp4",
+    madeForKids: false,
+    categoryId: "24",
+    defaultLanguage: teamChannel === "jp" ? "ja" : "ko",
+  });
+  if (!init.ok || !init.json?.uploadUrl) {
+    const msg = String(init.json?.message || init.text || "").slice(0, 400);
+    return {
+      ok: false,
+      error: "upload_session_failed",
+      message: `유튜브 업로드 세션을 열지 못했습니다 (${init.status}) — ${msg || "원인 미상"}`,
+      hint: /quota|quotaExceeded/i.test(msg)
+        ? "YouTube API 일일 쿼터가 소진되었습니다. 내일 0시(태평양시) 이후 다시 시도해 주세요."
+        : /invalid_grant|unauthorized|401|403/.test(msg)
+        ? "채널 OAuth 권한이 만료되었을 수 있습니다. youtube-team-api 의 리프레시 토큰을 다시 발급해 주세요."
+        : undefined,
+      channel: teamChannel,
+    };
+  }
+  const uploadUrl = String(init.json.uploadUrl);
+  const expiresInHours = Number(init.json.expiresInHours || 168);
+
+  // 노션 표 탐색(기록 대상 확인) — 실제 기록은 업로드 뒤에 한다.
+  let table: Dict | null = null;
+  let notionFindError = "";
+  try {
+    table = await notionFindCalendarTable();
+    if (!table) notionFindError = "노션 업로드 캘린더에서 시각·채널 열이 있는 표를 찾지 못했습니다.";
+  } catch (e) {
+    notionFindError = scrubKeys((e as Error)?.message || "노션 조회 실패");
+  }
+
+  if (dryRun) {
+    const when = kstParts(publishAtRaw || new Date().toISOString());
+    const episode = String(body.episode || "").trim();
+    const channelLabel = ssChannelKorean(teamChannel);
+    return {
+      ok: true,
+      action: "youtube_publish",
+      dryRun: true,
+      channel: teamChannel,
+      source: { label: src.label, bytes: size, urlHost: (() => { try { return new URL(src.url).host; } catch { return ""; } })() },
+      uploadSession: { issued: true, expiresInHours },
+      request: { title, privacyStatus, publishAt: publishAtRaw || null, tags, descriptionChars: description.length },
+      notion: table
+        ? { found: true, tableId: table.tableId, header: table.header, sampleRow: {
+            dateText: when?.dateText || "",
+            timeText: when?.timeText || "",
+            channelText: episode ? `${channelLabel} · ${episode}` : channelLabel,
+            title,
+            statusText: publishAtRaw ? "⏳ 예약" : "🔒 비공개",
+          } }
+        : { found: false, error: notionFindError },
+      note: "dryRun — 업로드 세션까지만 확인했습니다. 실제 영상은 올라가지 않았습니다.",
+    };
+  }
+
+  // 실제 업로드(PUT) — 이 시점부터 채널에 영상이 생긴다.
+  const put = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "video/mp4", "Content-Length": String(size) },
+    body: bytes as unknown as BodyInit,
+    signal: AbortSignal.timeout(180_000),
+  });
+  const putText = await put.text();
+  let pj: Dict = {};
+  try {
+    pj = putText ? JSON.parse(putText) : {};
+  } catch {
+    pj = { raw: putText.slice(0, 300) };
+  }
+  const videoId = String(pj?.id || "");
+  if (!put.ok || !videoId) {
+    return {
+      ok: false,
+      error: "upload_failed",
+      message: `유튜브 업로드 실패 (${put.status}) — ${String(pj?.error?.message || pj?.raw || "").slice(0, 300)}`,
+      channel: teamChannel,
+    };
+  }
+  const videoUrl = `https://youtube.com/shorts/${videoId}`;
+
+  // 고정 댓글
+  let comment: Dict = { ok: false, skipped: !pinnedComment };
+  if (pinnedComment) {
+    try {
+      const c = await ytTeamCall("comment", { channel: teamChannel, videoId, text: pinnedComment });
+      comment = { ok: c.ok, commentId: c.json?.commentId || null, error: c.ok ? null : String(c.json?.message || "").slice(0, 200) };
+    } catch (e) {
+      comment = { ok: false, error: scrubKeys((e as Error)?.message || "댓글 실패") };
+    }
+  }
+
+  // 노션 기록
+  const when = kstParts(publishAtRaw || new Date().toISOString());
+  let notion: Dict = { recorded: false };
+  if (table) {
+    const channelLabel = ssChannelKorean(teamChannel);
+    const episode = String(body.episode || "").trim();
+    try {
+      notion = await notionRecordUpload({
+        dateText: when?.dateText || "",
+        timeText: when?.timeText || "",
+        channelText: episode ? `${channelLabel} · ${episode}` : channelLabel,
+        title,
+        videoUrl,
+        statusText: publishAtRaw ? "⏳ 예약" : "🔒 비공개",
+        noteText: `${videoId}${body.topic ? " · " + String(body.topic).slice(0, 40) : ""}`,
+      }, table, false);
+    } catch (e) {
+      notion = { recorded: false, error: scrubKeys((e as Error)?.message || "노션 기록 실패") };
+    }
+  } else {
+    notion = { recorded: false, error: notionFindError || "노션 표를 찾지 못했습니다." };
+  }
+
+  return {
+    ok: true,
+    action: "youtube_publish",
+    channel: teamChannel,
+    videoId,
+    videoUrl,
+    privacyStatus,
+    scheduled: !!publishAtRaw,
+    publishAt: publishAtRaw || null,
+    publishAtKst: when?.fullText || null,
+    title,
+    comment,
+    notion,
+    source: { label: src.label, bytes: size },
+  };
+}
+
 // ────────────────────────────── 요청 처리 ──────────────────────────────
 function rosterPayload() {
   return LEADERS.map((l) => ({
@@ -3074,6 +3425,7 @@ Deno.serve(async (req: Request) => {
     const subs = String(body.subs || "").trim().slice(0, 2500);
     const sourceUrl = String(body.source_url || "").trim().slice(0, 500);
     const bgm = String(body.bgm || "auto").trim().slice(0, 40);
+    const startTime = String(body.start_time || "").trim().slice(0, 12);
     const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
     const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
     if (!script) {
@@ -3100,6 +3452,7 @@ Deno.serve(async (req: Request) => {
             subs,
             source_url: sourceUrl,
             bgm,
+            start_time: startTime,
             bottom_credit: bottomCredit,
             allow_placeholder: allowPlaceholder,
           },
@@ -3167,6 +3520,20 @@ Deno.serve(async (req: Request) => {
       mp4Url,
       thumbUrl,
     });
+  }
+
+  // 🚀 원클릭 유튜브 예약 업로드 + 노션 기록 (dryRun 이면 업로드 세션까지만 검증)
+  if (body.action === "youtube_publish") {
+    try {
+      const result = await publishShortsYouTube(body);
+      return jsonResponse(req, result, result.ok ? 200 : 502);
+    } catch (e) {
+      return jsonResponse(
+        req,
+        { ok: false, error: "youtube_publish_failed", message: scrubKeys((e as Error)?.message || "업로드 준비 중 오류") },
+        502,
+      );
+    }
   }
 
   // 🔁 제목만 다시 뽑기 — 대본은 그대로, 제목·썸네일·상단 고정 제목만 새 각도로(PASS 뒤에도 계속)
