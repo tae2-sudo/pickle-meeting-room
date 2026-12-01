@@ -1679,8 +1679,6 @@
     var acts = '<div class="y-card-acts">' +
       '<button type="button" class="y-aibtn small" data-ytai="analyze" data-scope="' + esc(ch.key || '') + '"' +
         (ch.pending || ch.error ? ' disabled' : '') + '>🤖 AI 분석</button>' +
-      '<button type="button" class="y-aibtn small" data-ytai="meeting" data-scope="' + esc(ch.key || '') + '"' +
-        (ch.pending || ch.error ? ' disabled' : '') + '>🏛️ 회의실로</button>' +
     '</div>';
 
     return '<div class="y-cardwrap">' +
@@ -5066,7 +5064,7 @@
     var dur = '';
     if (v.durationSeconds) dur = Math.floor(v.durationSeconds / 60) + ':' + pad2(v.durationSeconds % 60);
     var pct = maxViews > 0 ? Math.max(3, Math.round((Number(v.views) || 0) / maxViews * 100)) : 3;
-    var when = ytMMDD(v.publishedAt) || '';
+    var when = String(v.publishedAt || '').slice(5, 10).replace('-', '/');
     return '<div class="s-crow">' +
       '<span class="n">' + pad2(rank) + '</span>' +
       '<span class="b">' +

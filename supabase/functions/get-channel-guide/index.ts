@@ -266,9 +266,12 @@ function cleanPills(pills: Dict[]): Dict[] {
     if (!value || value.length > 26) continue;
     if (/채널\s*ID|구독자|조회수|^U[A-Za-z0-9_-]{16,}$/.test(value)) continue;
     if (label === "화면" && !/\d{3,4}\s*[×x]\s*\d{3,4}/.test(value)) continue;
+    if (label === "예약" && !/\d{1,2}:\d{2}/.test(value)) continue;      // 시각이 없으면 규격이 아니다
+    if (label === "길이" && !/\d/.test(value)) continue;
     if (seen.has(label)) continue;
     seen.add(label);
-    out.push({ icon: p.icon || "•", label, value });
+    const tidy = value.replace(/(\d+)\.(\d+)\s*초/g, (_m, a, b) => `${Math.round(Number(a + "." + b))}초`);
+    out.push({ icon: p.icon || "•", label, value: tidy });
   }
   return out.slice(0, 5);
 }
