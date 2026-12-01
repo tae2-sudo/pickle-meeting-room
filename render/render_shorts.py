@@ -26,6 +26,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+try:  # 화려한 모션·그래픽(fancy) 레이어 — 없으면 기존 렌더로 자동 폴백
+    import shorts_fx as FX
+except Exception as _fx_exc:  # pragma: no cover
+    FX = None
+    print(f"[fx] shorts_fx import failed: {_fx_exc}", file=sys.stderr)
+
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
 BGM_DIR = ROOT / "bgm"
@@ -503,50 +509,87 @@ def find_audio_highlight_start(src_mp4: Path, src_dur: float, target_dur: float)
     return best_t
 
 
-def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path, start_at: float = 0.0) -> None:
-    """여러 소스 또는 단일 긴 영상에서 서로 다른 구간(최소 6~10초 간격)으로 컷을 잘라 이어 붙인다.
+def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path,
+                         start_at: float = 0.0, fancy: bool = False, xfade_dur: float = 0.28) -> None:
+    """여러 소스/구간을 이어 붙인다.
 
-    start_at > 0 (사용자가 시작 시간을 지정): 그 지점부터 순서대로(연속으로) 30~45초를 때어 낸다.
-    지점을 넣지 않았을 때는 기존처럼 영상 전체에 컷을 고르게 분산한다.
+    fancy=True 면 컷마다 은은한 줌인/줌아웃 모션 + xfade 전환(줌인·슬라이드·화이트 플래시)을 넣는다.
+    구간 길이에 전환 길이를 더해 뽑아 두어 최종 길이가 오디오(TTS)보다 짧아지지 않게 한다.
     """
     src_durs = [probe_duration(p) for p in sources]
     n_src = len(sources)
     segs: list[Path] = []
-    # 각 소스별 다음 시작 커서(겹침 방지)
     cursors = [0.0] * n_src
     taken = 0.0
+    n_cuts = len(cut_durs)
+    extra = xfade_dur if (fancy and n_cuts > 1) else 0.0
+    # 화이트 플래시·거친 슬라이드는 어색하다는 피드백 → 부드러운 줌/원형/크로스페이드만
+    trans = ["zoomin", "circleopen", "smoothleft", "fade", "dissolve"]
 
     for i, dt in enumerate(cut_durs):
         s_idx = i % n_src
         sdur = src_durs[s_idx]
+        seg_dt = dt + extra
         if start_at > 0 and n_src == 1:
-            # 지정 시점부터 연속으로 — 소스 끝에 닿으면 지정 시점으로 되돌아가 다시 이어 붙인다
             span = max(dt + 0.4, sdur - start_at - 0.2)
             off = (taken + 0.25 * i) % span
-            ss = min(start_at + off, max(0.0, sdur - dt - 0.1))
+            ss = min(start_at + off, max(0.0, sdur - seg_dt - 0.1))
             taken += dt
         elif start_at > 0:
-            # 여러 소스: 첫 소스는 지정 시점부터, 나머지는 각 소스의 같은 비율 위치
-            ss = min(start_at, max(0.0, sdur - dt - 0.1)) if i == 0 else min(start_at, max(0.0, sdur - dt - 0.1))
-        # 단일 소스면서 길이가 충분하면 전체 길이 안에 고르게 분산 배치
+            ss = min(start_at, max(0.0, sdur - seg_dt - 0.1))
         elif n_src == 1 and sdur > sum(cut_durs) * 1.1:
             stride = max(dt + 2.0, (sdur - dt) / max(1, len(cut_durs) - 1))
-            ss = min(max(0.0, sdur - dt - 0.2), i * stride)
+            ss = min(max(0.0, sdur - seg_dt - 0.2), i * stride)
         else:
             ss = cursors[s_idx]
-            if ss + dt > sdur:
+            if ss + seg_dt > sdur:
                 ss = 0.0
-            cursors[s_idx] = ss + dt + (2.0 if sdur > dt * 2 else 0.0)
+            cursors[s_idx] = ss + seg_dt + (2.0 if sdur > seg_dt * 2 else 0.0)
 
         seg_path = out_vid.parent / f"seg_{i:02d}.mp4"
+        vf = (f"scale={W}:{media_h}:force_original_aspect_ratio=increase,"
+              f"crop={W}:{media_h},fps={FPS},setsar=1")
+        if fancy:
+            nf = max(2, int(seg_dt * FPS))
+            z = (f"1.0+0.075*on/{nf}" if i % 2 == 0 else f"1.075-0.075*on/{nf}")
+            vf += (f",zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                   f":d=1:s={W}x{media_h}:fps={FPS}")
         subprocess.run([
             "ffmpeg", "-y", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", str(sources[s_idx]),
-            "-t", f"{dt:.3f}", "-an",
-            "-vf", f"scale={W}:{media_h}:force_original_aspect_ratio=increase,crop={W}:{media_h},fps={FPS},setsar=1",
+            "-t", f"{seg_dt:.3f}", "-an",
+            "-vf", vf,
             "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", str(seg_path),
         ], check=True)
         segs.append(seg_path)
-        print(f"[cut #{i+1}] src={s_idx} ss={ss:.2f}s dt={dt:.2f}s")
+        print(f"[cut #{i+1}] src={s_idx} ss={ss:.2f}s dt={seg_dt:.2f}s{' (motion)' if fancy else ''}")
+
+    # 컷 전환 — xfade 체인(실패하면 기존 이어붙이기로 폴백)
+    if fancy and len(segs) > 1:
+        try:
+            inputs: list[str] = []
+            for pth in segs:
+                inputs += ["-i", str(pth)]
+            fc = []
+            for i in range(len(segs)):
+                fc.append(f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p[s{i}]")
+            prev = "s0"
+            cum = seg_durs = cut_durs[0] + extra
+            for i in range(1, len(segs)):
+                off = max(0.0, cum - xfade_dur)
+                fc.append(f"[{prev}][s{i}]xfade=transition={trans[(i - 1) % len(trans)]}"
+                          f":duration={xfade_dur}:offset={off:.3f}[x{i}]")
+                prev = f"x{i}"
+                cum = off + cut_durs[i] + extra
+            subprocess.run([
+                "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", f"[{prev}]",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(out_vid),
+            ], check=True, capture_output=True)
+            print(f"[cuts] xfade transitions applied ({len(segs)-1} cuts)")
+            return
+        except subprocess.CalledProcessError as e:
+            print(f"[cuts] xfade failed, falling back to concat: {e.stderr[:200] if e.stderr else e}",
+                  file=sys.stderr)
 
     list_txt = out_vid.parent / "concat.txt"
     list_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in segs), encoding="utf-8")
@@ -798,7 +841,7 @@ def make_subtitle_png_sk(text: str, font_path: str, out_png: Path) -> None:
     im.save(out_png)
 
 
-def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
+def run_sk_render(job: dict, work: Path, fancy: bool = False) -> tuple[Path, Path]:
     """숏까뜨 지침서 v4: 상단 320 / 중단 1200 / 하단 400, 도입 TTS -> 본편(원본 육성 100%, 하이라이트 자동 추출) -> 마무리 TTS (30~45초)."""
     channel = job.get("channel", "sk")
     voice = job.get("voice") or CHANNEL_VOICE.get(channel, "Umbriel")
@@ -849,20 +892,28 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
 
     top_png = work / "top.png"
     bot_png = work / "bot.png"
-    make_top_band(top1, top2, channel, top_png)
-    make_bottom_band(bot_y, bot_png)
+    if fancy:
+        FX.make_top_band(top1, top2, channel, find_top_font(channel), top_png)
+        FX.make_bottom_band(bot_y, bot_png)
+    else:
+        make_top_band(top1, top2, channel, top_png)
+        make_bottom_band(bot_y, bot_png)
 
     subs = split_subs(script, job.get("subs", ""))
     sub_font = find_sub_font(channel)
     weights = [max(1, len(s)) for s in subs]
     total_w = sum(weights)
     sub_files = []
+    spans = []
     t = 0.0
     for idx, (txt, w) in enumerate(zip(subs, weights)):
         dt = total_dur * (w / total_w)
-        sp = work / f"sub_{idx:02d}.png"
-        make_subtitle_png(txt, sub_font, sp, "sk")
+        sp = None
+        if not fancy:
+            sp = work / f"sub_{idx:02d}.png"
+            make_subtitle_png(txt, sub_font, sp, "sk")
         sub_files.append((sp, t, t + dt))
+        spans.append((txt, t, t + dt))
         t += dt
 
     # 긴 원본 영상이나 일부 손상된 패킷이 있는 MP4에서도 끊기지 않도록 ignore_err + discardcorrupt 적용
@@ -890,6 +941,11 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
             *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
             str(hl_clip),
         ], check=True)
+
+    if fancy:
+        return _render_sk_fancy(job, work, channel, hl_clip, total_dur, media_y, media_h, bot_y,
+                                intro_wav, intro_dur, outro_wav, outro_dur, src_has_audio,
+                                spans, sub_font, bgm_pick, main_dur)
 
     inputs = ["-stream_loop", "-1", "-i", str(hl_clip), "-i", str(top_png), "-i", str(bot_png)]
     next_idx = 3
@@ -939,18 +995,18 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
             vol_expr = f"if(gt(t,{main_dur:.3f}),0.12,1.0)"
         else:
             vol_expr = "1.0"
-        fc.append(f"[0:a]aresample=48000,volume='{vol_expr}':eval=frame[srca]")
+        fc.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
         audio_parts.append("[srca]")
     else:
         fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[sila]")
         audio_parts.append("[sila]")
 
     if intro_idx is not None:
-        fc.append(f"[{intro_idx}:a]aresample=48000[inta]")
+        fc.append(f"[{intro_idx}:a]aresample=48000,aformat=channel_layouts=stereo[inta]")
         audio_parts.append("[inta]")
     if outro_idx is not None:
         delay_ms = int((intro_dur + main_dur) * 1000)
-        fc.append(f"[{outro_idx}:a]aresample=48000,adelay={delay_ms}|{delay_ms}[outa]")
+        fc.append(f"[{outro_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
         audio_parts.append("[outa]")
     if bgm_idx is not None:
         fc.append(f"[{bgm_idx}:a]aresample=48000,volume={bgm_pick[3]}[bgma]")
@@ -977,6 +1033,258 @@ def run_sk_render(job: dict, work: Path) -> tuple[Path, Path]:
     return out_mp4, out_thumb
 
 
+def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_dur: float,
+                     media_y: int, media_h: int, bot_y: int, intro_wav: Path, intro_dur: float,
+                     outro_wav: Path, outro_dur: float, src_has_audio: bool,
+                     spans: list[tuple[str, float, float]], sub_font: str, bgm_pick,
+                     main_dur: float) -> tuple[Path, Path]:
+    """숏까뜨 fancy 합성 — v4 규격(320/1200/400)을 유지한 채 모션·배지·아웃트로·덕킹."""
+    top_png = work / "top.png"
+    bot_png = work / "bot.png"
+    subs_mov = FX.render_subtitle_overlay(
+        spans, sub_font, total_dur, work / "subs.mov", style="sk", band_top=bot_y,
+        band_h=H - bot_y, sk_pos=(SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B), sk_px=(74, 68, 60),
+        channel=channel)
+    badge_mov = FX.render_badge_overlay(
+        spans, find_top_font(channel), total_dur, work / "badges.mov", y0=media_y, band_h=300,
+        channel=channel)
+    outro_y = bot_y - 260
+    outro_mov = FX.render_outro_overlay(total_dur, find_top_font(channel), channel,
+                                        work / "outro.mov", y0=outro_y, band_h=260)
+    sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
+
+    inputs = [
+        "-stream_loop", "-1", "-i", str(hl_clip),
+        "-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i", str(top_png),
+        "-i", str(bot_png),
+        "-i", str(subs_mov),
+        "-i", str(badge_mov),
+        "-i", str(outro_mov),
+    ]
+    next_idx = 6
+    intro_idx = None
+    outro_idx = None
+    if intro_dur > 0:
+        intro_idx = next_idx
+        inputs += ["-i", str(intro_wav)]
+        next_idx += 1
+    if outro_dur > 0:
+        outro_idx = next_idx
+        inputs += ["-i", str(outro_wav)]
+        next_idx += 1
+    sfx_idx = next_idx
+    inputs += ["-i", str(sfx_wav)]
+    next_idx += 1
+    bgm_idx = None
+    if bgm_pick:
+        bgm_idx = next_idx
+        inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+        next_idx += 1
+
+    fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, total_dur,
+                                    media_h, media_zoom=True)
+
+    voice_parts: list[str] = []
+    if src_has_audio:
+        if intro_dur > 0 and outro_dur > 0:
+            vol_expr = f"if(lt(t,{intro_dur:.3f})+gt(t,{intro_dur + main_dur:.3f}),0.12,1.0)"
+        elif intro_dur > 0:
+            vol_expr = f"if(lt(t,{intro_dur:.3f}),0.12,1.0)"
+        elif outro_dur > 0:
+            vol_expr = f"if(gt(t,{main_dur:.3f}),0.12,1.0)"
+        else:
+            vol_expr = "1.0"
+        fc.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
+        voice_parts.append("[srca]")
+    else:
+        fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[sila]")
+        voice_parts.append("[sila]")
+    if intro_idx is not None:
+        fc.append(f"[{intro_idx}:a]aresample=48000,aformat=channel_layouts=stereo[inta]")
+        voice_parts.append("[inta]")
+    if outro_idx is not None:
+        delay_ms = int((intro_dur + main_dur) * 1000)
+        fc.append(f"[{outro_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
+        voice_parts.append("[outa]")
+
+    fc.append(f"{''.join(voice_parts)}amix=inputs={len(voice_parts)}:duration=longest"
+              f":dropout_transition=2:normalize=0[voiceraw]")
+    mix_parts: list[str] = []
+    if bgm_idx is not None:
+        fc.append("[voiceraw]asplit=2[voice][key]")
+        fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_pick[3]}[bgmr]")
+        fc.append("[bgmr][key]sidechaincompress=threshold=0.02:ratio=7:attack=15:release=320:makeup=1[bgmd]")
+        mix_parts += ["[voice]", "[bgmd]"]
+    else:
+        fc.append("[voiceraw]anull[voice]")
+        mix_parts.append("[voice]")
+    fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
+    mix_parts.append("[sfx]")
+    fc.append(f"{''.join(mix_parts)}amix=inputs={len(mix_parts)}:duration=first:normalize=0,"
+              f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
+
+    out_mp4 = OUT_DIR / "shorts_final.mp4"
+    out_thumb = OUT_DIR / "thumb.png"
+    subprocess.run([
+        "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
+        "-map", f"[{vout}]", "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+    ], check=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{min(2.0, total_dur / 2):.2f}", "-i", str(out_mp4),
+        "-vframes", "1", str(out_thumb),
+    ], check=True)
+    print("[fx] fancy preset applied (sk · subs motion · badges · outro · sfx · ducking)")
+    return out_mp4, out_thumb
+
+
+def _fx_enabled(job: dict) -> bool:
+    """fx 프리셋 — 기본 fancy(화려한 모션·그래픽). normal/off 면 기존 렌더."""
+    val = str(job.get("fx", os.environ.get("SHORTS_FX", "fancy"))).strip().lower()
+    return FX is not None and val not in ("normal", "off", "none", "0", "false", "simple")
+
+
+def _fancy_media_filters(media_h: int, zoom: bool = False) -> str:
+    """원본 색감·선명도 보정 + 은은한 비네팅 (+ 필요하면 느린 줌)."""
+    f = (f"scale={W}:{media_h}:force_original_aspect_ratio=increase,crop={W}:{media_h},"
+         f"fps={FPS},setsar=1,"
+         f"eq=contrast=1.06:saturation=1.13:brightness=0.012:gamma=1.02,"
+         f"unsharp=5:5:0.55:3:3:0.0,"
+         f"vignette=angle=PI/5.5")
+    if zoom:
+        f += (f",zoompan=z='min(1.0+0.0008*on,1.07)':x='iw/2-(iw/zoom/2)'"
+              f":y='ih/2-(ih/zoom/2)':d=1:s={W}x{media_h}:fps={FPS}")
+    return f
+
+
+def _fancy_overlay_graph(media_y: int, bot_y: int, top_i: int, bot_i: int, subs_i: int,
+                         badge_i: int, outro_i: int, outro_y: int, dur: float,
+                         media_h: int, media_zoom: bool = False) -> tuple[list[str], str]:
+    """영상 → 상단 타이틀(슬라이드 인) → 하단 띠 → 자막 → 배지 → 아웃트로 순서 합성."""
+    fc = [
+        f"[0:v]{_fancy_media_filters(media_h, media_zoom)}[vid]",
+        f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={dur:.3f}[bg]",
+        f"[bg][vid]overlay=0:{media_y}:shortest=1[v0]",
+        f"[{top_i}:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[topf]",
+        f"[v0][topf]overlay=x=0:y='-320*pow(1-min(t/0.5,1),2)'[v1]",
+        f"[v1][{bot_i}:v]overlay=0:{bot_y}[v2]",
+        f"[v2][{subs_i}:v]overlay=0:{bot_y}[v3]",
+        f"[v3][{badge_i}:v]overlay=0:{media_y}[v4]",
+        f"[v4][{outro_i}:v]overlay=0:{outro_y}[v5]",
+    ]
+    return fc, "v5"
+
+
+def _fancy_audio_graph(voice_i: int, sfx_i: int | None, bgm_i: int | None, bgm_vol: float,
+                       total_dur: float) -> tuple[list[str], str]:
+    """TTS가 나오는 구간에만 BGM을 낮추는 오토 덕킹 + 음량/음질 보정."""
+    fc: list[str] = []
+    parts: list[str] = []
+    if bgm_i is not None:
+        fc.append(f"[{voice_i}:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[voice][key]")
+        fc.append(f"[{bgm_i}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_vol}[bgmr]")
+        # 내레이션(키)이 들어오면 BGM을 부드럽게 눌렀다가, 끝나면 천천히 복구
+        fc.append("[bgmr][key]sidechaincompress=threshold=0.02:ratio=7:attack=15:release=320:makeup=1[bgmd]")
+        parts += ["[voice]", "[bgmd]"]
+    else:
+        fc.append(f"[{voice_i}:a]aresample=48000,aformat=channel_layouts=stereo[voice]")
+        parts.append("[voice]")
+    if sfx_i is not None:
+        fc.append(f"[{sfx_i}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
+        parts.append("[sfx]")
+    fc.append(f"{''.join(parts)}amix=inputs={len(parts)}:duration=first:normalize=0,"
+              f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
+    return fc, "[aout]"
+
+
+def _sfx_events(spans: list[tuple[str, float, float]], total_dur: float) -> list[tuple[float, str, float]]:
+    """컷 전환 · 자막 강조 타이밍의 효과음 이벤트."""
+    events: list[tuple[float, str, float]] = [(0.04, "boom", 0.45)]
+    for i, (text, st, en) in enumerate(spans):
+        if i > 0:
+            events.append((max(0.0, st - 0.10), "whoosh", 0.40))
+        events.append((st + 0.03, "pop", 0.22))
+        if FX and FX.badge_token(text):
+            events.append((st + 0.10, "ding", 0.20))
+    return events
+
+
+def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources: list[Path],
+                       bgm_pick, channel: str, subs: list[str], sub_font: str) -> tuple[Path, Path]:
+    media_y = MEDIA_Y
+    media_h = min(MEDIA_MAX_H, SUB_BAND_TOP - media_y)
+    bot_y = media_y + media_h
+
+    top_png = work / "top.png"
+    bot_png = work / "bot.png"
+    FX.make_top_band(job.get("top_line1", ""), job.get("top_line2", ""), channel,
+                     find_top_font(channel), top_png)
+    FX.make_bottom_band(bot_y, bot_png)
+
+    weights = [max(1, len(x)) for x in subs]
+    total_w = sum(weights)
+    spans: list[tuple[str, float, float]] = []
+    cut_durs: list[float] = []
+    t = 0.0
+    for txt, w in zip(subs, weights):
+        dt = dur * (w / total_w)
+        cut_durs.append(dt)
+        spans.append((txt, t, t + dt))
+        t += dt
+
+    concat_vid = work / "multicut.mp4"
+    build_multicut_video(sources, cut_durs, media_h, concat_vid,
+                         parse_start_time(job.get("start_time") or ""), fancy=True)
+
+    subs_mov = FX.render_subtitle_overlay(
+        spans, sub_font, dur, work / "subs.mov", style="safe", band_top=bot_y,
+        band_h=H - bot_y, sub_center=SUB_CENTER, px1=SUB_SAFE_PX1, px2=SUB_SAFE_PX2,
+        max_w=SUB_SAFE_MAX_W, channel=channel)
+    badge_mov = FX.render_badge_overlay(
+        spans, find_top_font(channel), dur, work / "badges.mov", y0=media_y, band_h=300, channel=channel)
+    outro_y = bot_y - 260
+    outro_mov = FX.render_outro_overlay(dur, find_top_font(channel), channel,
+                                        work / "outro.mov", y0=outro_y, band_h=260)
+    sfx_wav = FX.build_sfx(_sfx_events(spans, dur), dur, work / "sfx.wav")
+
+    inputs = [
+        "-i", str(concat_vid),
+        "-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(top_png),
+        "-i", str(bot_png),
+        "-i", str(subs_mov),
+        "-i", str(badge_mov),
+        "-i", str(outro_mov),
+        "-i", str(tts_wav),
+        "-i", str(sfx_wav),
+    ]
+    bgm_i = None
+    if bgm_pick:
+        bgm_i = 8
+        inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+
+    fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, dur, media_h)
+    afc, aout = _fancy_audio_graph(6, 7, bgm_i, bgm_pick[3] if bgm_pick else 0.13, dur)
+    fc += afc
+
+    out_mp4 = OUT_DIR / "shorts_final.mp4"
+    out_thumb = OUT_DIR / "thumb.png"
+    subprocess.run([
+        "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
+        "-map", f"[{vout}]", "-map", aout,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+    ], check=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{min(1.5, dur / 2):.2f}", "-i", str(out_mp4),
+        "-vframes", "1", str(out_thumb),
+    ], check=True)
+    print(f"[fx] fancy preset applied (subs motion · badges · outro · sfx · ducking)")
+    return out_mp4, out_thumb
+
+
 def main() -> None:
     job_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("job.json")
     job = json.loads(job_path.read_text(encoding="utf-8"))
@@ -984,9 +1292,10 @@ def main() -> None:
     channel = job.get("channel", "kr")
     work = OUT_DIR / "_work"
     work.mkdir(parents=True, exist_ok=True)
+    fancy = _fx_enabled(job)
 
     if is_sk_channel(channel):
-        out_mp4, out_thumb = run_sk_render(job, work)
+        out_mp4, out_thumb = run_sk_render(job, work, fancy)
         print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
         return
 
@@ -999,12 +1308,10 @@ def main() -> None:
     allow_placeholder = str(job.get("allow_placeholder", "false")).lower() == "true"
     start_at = parse_start_time(job.get("start_time") or os.environ.get("START_TIME", ""))
 
-    # 3단 배치: 중앙 영상은 항상 하단 검은 띠(SUB_BAND_TOP=1560) 위에서 끝난다
     media_y = MEDIA_Y
-    media_h = min(MEDIA_MAX_H, SUB_BAND_TOP - media_y)  # 1240
-    bot_y = media_y + media_h  # 1560 — 검은 띠 시작
-    print(f"[layout] top=0~{TOP_H} video={media_y}~{bot_y}(h={media_h}) sub_band={bot_y}~{H} sub_center={SUB_CENTER}")
-    # 자막 규격은 make_subtitle_png style='safe'(하단 검은 띠 중앙)가 갖고 있다
+    media_h = min(MEDIA_MAX_H, SUB_BAND_TOP - media_y)
+    bot_y = media_y + media_h
+    print(f"[layout] top=0~{TOP_H} video={media_y}~{bot_y}(h={media_h}) sub_band={bot_y}~{H} sub_center={SUB_CENTER} fx={'fancy' if fancy else 'normal'}")
 
     tts_wav = work / "tts.wav"
     synthesize_tts(script, voice, channel, tts_wav, trim=True)
@@ -1016,14 +1323,21 @@ def main() -> None:
     if bgm_pick:
         print(f"[bgm] selected {bgm_pick[1]} (start={bgm_pick[2]}s, vol={bgm_pick[3]})")
 
+    subs = split_subs(script, job.get("subs", ""))
+    sub_font = find_sub_font(channel)
+
+    if fancy:
+        out_mp4, out_thumb = _render_main_fancy(job, work, tts_wav, dur, sources, bgm_pick,
+                                                channel, subs, sub_font)
+        print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
+        return
+
     top_png = work / "top.png"
     bot_png = work / "bot.png"
     make_top_band(top1, top2, channel, top_png)
     make_bottom_band(bot_y, bot_png)
 
-    subs = split_subs(script, job.get("subs", ""))
-    sub_font = find_sub_font(channel)
-    weights = [max(1, len(s)) for s in subs]
+    weights = [max(1, len(x)) for x in subs]
     total_w = sum(weights)
     sub_files = []
     cut_durs = []
@@ -1036,8 +1350,6 @@ def main() -> None:
         sub_files.append((sp, t, t + dt))
         t += dt
 
-    # 자막 컷 수(또는 다중 소스)에 맞춰 서로 다른 구간 컷 자동 조립
-    # (시작 시간 start_at 을 넣으면 그 지점부터 연속으로 30~45초를 때어 낸다)
     concat_vid = work / "multicut.mp4"
     build_multicut_video(sources, cut_durs, media_h, concat_vid, start_at)
 

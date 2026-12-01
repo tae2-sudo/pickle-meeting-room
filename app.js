@@ -3295,7 +3295,7 @@
     out.push('<div class="ss-retrybar ss-renderbar" style="margin-top:8px">' +
       '<div class="ss-retrybar-text" style="flex:1;min-width:220px">' +
         '<b>🎬 원클릭 자동 영상 만들기</b> ' +
-        '<small>(브금대통령 BGM + Gemini 원본 음성 + 멀티컷·하이라이트 자동)</small>' +
+        '<small>(BGM + Gemini 음성 + 멀티컷·하이라이트 + ✨자막 모션·배지·아웃트로 자동)</small>' +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
           '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
@@ -3351,7 +3351,7 @@
           '<button type="button" class="ss-mini strong" data-ss="render"' + (rnd.busy ? ' disabled' : '') + '>' +
             (rnd.busy ? '⏳ 만드는 중…' : '🎬 자동 영상 만들기') + '</button>' +
         '</div>' +
-        '<div style="margin-top:4px;font-size:11px;opacity:.65">시작 시간을 비우면 원본에서 가장 반응이 좋은 구간을 자동으로 찾고, 적으면 그 지점부터 30~45초를 때어 씁니다.</div>' +
+        '<div style="margin-top:4px;font-size:11px;opacity:.65">시작 시간을 비우면 원본에서 가장 반응이 좋은 구간을 자동으로 찾고, 적으면 그 지점부터 30~45초를 때어 씁니다.<br>✨ 화려한 효과 기본 적용 — 자막 팝인·핵심어 하이라이트·컷 전환 줌·핵심 숫자 배지·구독 아웃트로·효과음·BGM 자동 덕킹.</div>' +
         (rnd.busy ? '<div style="margin-top:6px;font-size:12px">⏳ GitHub 서버에서 렌더링 중… (' + esc(rnd.status || 'queued') + ') ' +
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') + '</div>' : '') +
         (rnd.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(rnd.error) + ' ' +

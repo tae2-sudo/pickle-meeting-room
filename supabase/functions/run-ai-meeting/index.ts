@@ -4693,6 +4693,7 @@ Deno.serve(async (req: Request) => {
     const startTime = String(body.start_time || "").trim().slice(0, 12);
     const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
     const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
+    const fx = String(body.fx || "fancy").trim().toLowerCase() === "normal" ? "normal" : "fancy";
     if (!script) {
       return jsonResponse(req, { ok: false, error: "script_required", message: "대본이 비어 있습니다." }, 400);
     }
@@ -4720,6 +4721,7 @@ Deno.serve(async (req: Request) => {
             start_time: startTime,
             bottom_credit: bottomCredit,
             allow_placeholder: allowPlaceholder,
+            fx,
           },
         }),
       },
