@@ -6665,9 +6665,9 @@
       var target = d.target;
       if (!target) return;
       if (target === 'shorts') {
-        if (d.topic) shortsState.topic = d.topic;
+        /* 결재 카드는 '보고 있는 세트로 이동'만 한다 — 새 클립 검색을 걸면
+           검수 중이던 세트(shortsState.result)가 지워지기 때문(2026-12-01). */
         pnGo('shorts');
-        if (d.topic) setTimeout(function () { if (shortsState.open) ssFindClips({ topic: d.topic }); }, 400);
         return;
       }
       if (target === 'yt' || target === 'cal' || target === 'ai' || target === 'chat') { pnGo(target); return; }
