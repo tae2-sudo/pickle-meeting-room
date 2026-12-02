@@ -33,6 +33,10 @@ on:
         description: "시작 시간 (예: 02:15 / 1:02:15 / 135초 — 비우면 자동으로 하이라이트)"
         required: false
         default: ""
+      edit:
+        description: "✂️ 편집(JSON) — {\"cuts\":[{\"start\":\"0:12\",\"end\":\"0:16\",\"volume\":80}],\"crop\":{\"top\":0,\"bottom\":18},\"zoom\":1.2,\"orig\":65}"
+        required: false
+        default: ""
       bottom_credit:
         description: "하단 원본 출처"
         required: false
@@ -87,21 +91,46 @@ jobs:
           INPUT_SOURCE_URL: ${{ inputs.source_url }}
           INPUT_BGM: ${{ inputs.bgm }}
           INPUT_START_TIME: ${{ inputs.start_time }}
+          INPUT_EDIT: ${{ inputs.edit }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_ALLOW_PH: ${{ inputs.allow_placeholder }}
           INPUT_FX: ${{ inputs.fx }}
         run: |
           python3 -c '
-          import json, os
+          import base64, json, os
+          edit_raw = (os.environ.get("INPUT_EDIT", "") or "").strip()
+          try:
+              edit = json.loads(edit_raw) if edit_raw else {}
+          except ValueError:
+              edit = {}
+          if not isinstance(edit, dict):
+              edit = {}
+          # 화면이 source_url 끝(#edit=base64)에 실어 보낸 편집값 호환 — Edge Function 재배포 전에도 동작
+          source_url = os.environ["INPUT_SOURCE_URL"]
+          if "#edit=" in source_url:
+              base, frag = source_url.split("#edit=", 1)
+              source_url = base
+              if not edit:
+                  try:
+                      pad = "=" * (-len(frag) % 4)
+                      packed = json.loads(base64.urlsafe_b64decode(frag + pad).decode("utf-8"))
+                      edit = {"cuts": packed.get("c"), "crop": packed.get("k"),
+                              "zoom": packed.get("z"), "orig": packed.get("o")}
+                  except Exception:
+                      pass
           job = {
               "channel": os.environ["INPUT_CHANNEL"],
               "top_line1": os.environ["INPUT_TOP1"],
               "top_line2": os.environ["INPUT_TOP2"],
               "script": os.environ["INPUT_SCRIPT"],
               "subs": os.environ["INPUT_SUBS"],
-              "source_url": os.environ["INPUT_SOURCE_URL"],
+              "source_url": source_url,
               "bgm": os.environ["INPUT_BGM"],
               "start_time": os.environ.get("INPUT_START_TIME", ""),
+              "cuts": edit.get("cuts") or {},
+              "crop": edit.get("crop") or {},
+              "zoom": edit.get("zoom") or "1.0",
+              "orig_volume": edit.get("orig") if edit.get("orig") is not None else "0",
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": os.environ["INPUT_ALLOW_PH"],
               "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
