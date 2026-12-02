@@ -5627,7 +5627,7 @@
         sub.textContent = '태블릿이 꺼져 있거나 터널이 끊겼습니다. 태블릿에서 6번 스크립트를 다시 실행하면 새 주소가 자동 보고됩니다.' +
           (d.checked_at ? ' (마지막 확인 ' + relTime(Date.parse(d.checked_at)) + ')' : '');
       } else {
-        sub.textContent = '다운로드 서버' + (h.version ? ' v' + h.version : '') + ' · 디스크·배터리·임시파일을 태블릿에서 직접 읽었습니다' +
+        sub.textContent = '다운로드 서버' + (h.version ? ' v' + h.version : '') + ' · 태블릿 /health 응답을 읽었습니다' +
           (d.checked_at ? ' · ' + relTime(Date.parse(d.checked_at)) : '') + ' · 태블릿 토큰은 브라우저에 없습니다';
         if (h.free_mb == null && !(h.battery && h.battery.percent != null)) {
           sub.textContent += ' (6번 올인원으로 업데이트하면 배터리·저장공간이 보입니다)';
@@ -5651,11 +5651,11 @@
         '<div class="t-metric"><span>🗂️ 임시 폴더</span><b>' + esc(tmpTxt) + '</b><small>다운로드 후 자동 삭제</small></div>' +
         '<div class="t-metric"><span>⏱️ 서버 업타임</span><b>' + esc(upTxt) + '</b><small>' + esc(h.tunnel_url ? '터널 연결됨' : '터널 확인 중') + '</small></div>';
     }
-    var canCtrl = online && !tabletState.busy;
+    var canCtrl = online && !tabletState.busy && !!(h.version && (h.features || []).indexOf('admin') >= 0);
     var cl = $('#tabletCleanup');
     var rs = $('#tabletRestart');
-    if (cl) cl.disabled = !canCtrl;
-    if (rs) rs.disabled = !canCtrl;
+    if (cl) { cl.disabled = !canCtrl; cl.title = canCtrl ? '' : '태블릿을 6번 올인원으로 업데이트하면 켜집니다'; }
+    if (rs) { rs.disabled = !canCtrl; rs.title = canCtrl ? '' : '태블릿을 6번 올인원으로 업데이트하면 켜집니다'; }
   }
 
   function tabletAction(kind) {
