@@ -8,6 +8,8 @@
   노션 지침서 v4 — 상단 320 / 미디어 1200 / 하단 400
   도입 TTS -> 본편(오디오 에너지 기반 하이라이트 자동 추출, 원본 육성 100%) -> 마무리 TTS (30~45초)
 - 모든 채널 공통: 화면 내 출처/BGM 글씨 미표기(유튜브 설명란에만 표기)
+- TTS: 기본은 Gemini TTS(Puck/Umbriel), 리쎈뉴스(rescenews)는 01~05편과 같은
+  Google Cloud TTS `ko-KR-Chirp3-HD-Enceladus`(CHANNEL_VOICE 에 Chirp3-HD 이름을 넣으면 Cloud TTS 로 간다)
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -64,13 +67,24 @@ WHITE = (255, 255, 255)
 SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B = 1592, 1560, 1668
 SUB_MAX_CHARS = 14
 TTS_MODEL = "gemini-2.5-flash-preview-tts"
+# 리쎈뉴스는 01~05편과 같은 Google Cloud TTS(Chirp3-HD Enceladus) 음성으로 합성한다.
+#   Chirp3-HD 이름이 들어오면 synthesize_tts() 가 Cloud TTS 로 보낸다(나머지 채널은 Gemini TTS).
 CHANNEL_VOICE = {
     "kr": "Puck",
     "jp": "Umbriel",
     "sk": "Umbriel",
     "shortkkatte": "Umbriel",
-    "rescenews": "Puck",
+    "rescenews": "ko-KR-Chirp3-HD-Enceladus",
 }
+# ── Google Cloud Text-to-Speech (Chirp3-HD) ─────────────────────
+#   무료 한도: Chirp3-HD 월 100만 자(매월 1일 00:00 PT 리셋) — 25초 쇼츠 대본은 250~400자라 안전.
+#   인증: 서비스 계정 JSON. ① GOOGLE_TTS_SA_JSON(base64 또는 원문) ② GOOGLE_TTS_SA_FILE
+#         ③ 드라이브 🔐 백업 폴더(노션 '07 - AI·디자인·TTS API 전체 정리')에서 기존 GOOGLE_DRIVE_* OAuth 로 내려받기.
+CLOUD_TTS_ENDPOINT = "https://texttospeech.googleapis.com/v1/text:synthesize"
+CLOUD_TTS_SA_DRIVE_ID = "1DBE0XnqRyylfehmHTaSPX7y8m347Vl5c"
+CLOUD_TTS_RATE = 24000          # WAV 24kHz 16bit mono (Gemini TTS 와 같은 규격)
+CLOUD_TTS_MAX_BYTES = 4200      # Cloud TTS 요청 본문 5000바이트 제한 — 문장 단위로 나눠 보낸다
+CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 대부분 깎아낸다)
 
 # ── BGM 14곡 ──────────────────────────────────────────────────
 # 1) 브금대통령(기존 4곡) · 2) Pixabay Music 무료·상업용 음원 10곡(로그인 없이 받은 실제 MP3)
@@ -224,7 +238,156 @@ def trim_silence(wav_path: Path) -> None:
         tmp.unlink()
 
 
+def resolve_cloud_tts_voice(voice: str) -> str | None:
+    """Google Cloud TTS(Chirp3-HD) 음성이면 전체 이름을, 아니면 None.
+
+    `ko-KR-Chirp3-HD-Enceladus` 같은 전체 이름과, 01~05편 때 쓰던 짧은 이름 `Enceladus` 를 받는다.
+    다른 채널(Puck/Umbriel)은 그대로 Gemini TTS 로 간다.
+    """
+    v = (voice or "").strip()
+    if not v:
+        return None
+    if "chirp3-hd" in v.lower():
+        return v
+    if v.lower() == "enceladus":
+        return "ko-KR-Chirp3-HD-Enceladus"
+    return None
+
+
+def _load_cloud_tts_sa() -> dict | None:
+    """Cloud TTS 서비스 계정 JSON — 환경변수 → 파일 → 드라이브 🔐 백업 순서."""
+    raw = (os.environ.get("GOOGLE_TTS_SA_JSON") or "").strip()
+    if raw:
+        try:
+            if raw.startswith("{"):
+                return json.loads(raw)
+            return json.loads(base64.b64decode(raw).decode("utf-8"))
+        except Exception as e:  # pragma: no cover
+            print(f"[tts] GOOGLE_TTS_SA_JSON 해석 실패: {e}", file=sys.stderr)
+    path = (os.environ.get("GOOGLE_TTS_SA_FILE") or "").strip()
+    if path and Path(path).is_file():
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception as e:  # pragma: no cover
+            print(f"[tts] GOOGLE_TTS_SA_FILE 해석 실패: {e}", file=sys.stderr)
+    fid = (os.environ.get("GOOGLE_TTS_SA_DRIVE_ID") or CLOUD_TTS_SA_DRIVE_ID).strip()
+    cached = OUT_DIR / "_work" / "google_tts_sa.json"
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if download_from_drive_oauth(fid, cached, min_bytes=500):
+            return json.loads(cached.read_text(encoding="utf-8"))
+    except Exception as e:  # pragma: no cover
+        print(f"[tts] 드라이브 서비스 계정 키 내려받기 실패: {e}", file=sys.stderr)
+    return None
+
+
+def _cloud_tts_token(sa: dict) -> str:
+    """서비스 계정 키로 OAuth 액세스 토큰 발급(RS256 JWT → 구글 토큰 엔드포인트)."""
+    try:
+        import jwt  # PyJWT — `pip install PyJWT cryptography`
+    except ImportError as e:  # pragma: no cover
+        raise RuntimeError("PyJWT 가 없어 Cloud TTS 인증을 못 합니다(pip install PyJWT cryptography)") from e
+    now = int(time.time())
+    claim = {
+        "iss": sa["client_email"],
+        "scope": "https://www.googleapis.com/auth/cloud-platform",
+        "aud": sa["token_uri"],
+        "iat": now,
+        "exp": now + 3600,
+    }
+    assertion = jwt.encode(claim, sa["private_key"], algorithm="RS256")
+    body = urllib.parse.urlencode({
+        "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "assertion": assertion,
+    }).encode()
+    req = urllib.request.Request(sa["token_uri"], data=body, method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))["access_token"]
+
+
+def _cloud_tts_chunks(text: str, limit: int = CLOUD_TTS_MAX_BYTES) -> list[str]:
+    """요청 본문 5000바이트 제한에 걸리지 않게 문장 단위로 나누고, 한 문장이 너무 길면 글자로 자른다."""
+    text = text.strip()
+    if not text:
+        return []
+    chunks: list[str] = []
+    cur = ""
+    for sent in re.split(r"(?<=[.!?。！？])\s*", text):
+        if not sent:
+            continue
+        while len(sent.encode("utf-8")) > limit:  # 쉼표도 없는 긴 문장은 글자 수로 강제 분할
+            cut = sent.encode("utf-8")[:limit].decode("utf-8", "ignore")
+            if not cut:
+                cut = sent[: limit // 3]
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(cut)
+            sent = sent[len(cut):].lstrip()
+        if len((cur + " " + sent).encode("utf-8")) > limit and cur:
+            chunks.append(cur)
+            cur = sent
+        else:
+            cur = (cur + " " + sent).strip() if cur else sent
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _cloud_tts_pcm(text: str, voice: str, token: str) -> bytes:
+    lang = voice[:5] if re.match(r"^[a-z]{2}-[A-Z]{2}-", voice) else "ko-KR"
+    body = {
+        "input": {"text": text},
+        "voice": {"languageCode": lang, "name": voice},
+        "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": CLOUD_TTS_RATE,
+                        "speakingRate": 1.0, "pitch": 0.0},
+    }
+    req = urllib.request.Request(
+        CLOUD_TTS_ENDPOINT, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return base64.b64decode(data["audioContent"])
+
+
+def cloud_tts_synthesize(text: str, voice: str, out_wav: Path, trim: bool = True) -> None:
+    """Google Cloud TTS(Chirp3-HD)로 WAV(24kHz 16bit mono) 합성 — 기존 trim·후처리와 동일하게 연결."""
+    sa = _load_cloud_tts_sa()
+    if not sa:
+        raise RuntimeError("Google Cloud TTS 서비스 계정 키가 없습니다(GOOGLE_TTS_SA_JSON/드라이브 백업 확인).")
+    token = _cloud_tts_token(sa)
+    chunks = _cloud_tts_chunks(text)
+    if not chunks:
+        raise RuntimeError("Cloud TTS 로 보낼 대본이 비어 있습니다.")
+    gap = b"\x00\x00" * int(CLOUD_TTS_RATE * CLOUD_TTS_GAP_S)
+    pcm = b""
+    for i, chunk in enumerate(chunks, 1):
+        piece = _cloud_tts_pcm(chunk, voice, token)
+        if pcm and piece:
+            pcm += gap
+        pcm += piece
+    if len(pcm) < 2000:
+        raise RuntimeError("Cloud TTS 응답에 오디오가 없습니다.")
+    out_wav.write_bytes(pcm_to_wav(pcm, CLOUD_TTS_RATE))
+    if trim:
+        trim_silence(out_wav)
+    print(f"[tts] cloud ok ({voice}, {len(chunks)}요청, {len(pcm) / 2 / CLOUD_TTS_RATE:.2f}s, "
+          f"{out_wav.stat().st_size} bytes)")
+
+
 def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True) -> None:
+    cloud_voice = resolve_cloud_tts_voice(voice)
+    if cloud_voice:
+        try:
+            cloud_tts_synthesize(script, cloud_voice, out_wav, trim=trim)
+            return
+        except Exception as e:
+            # 렌더가 통째로 막히지 않게 Gemini TTS 같은 이름의 음성으로 대체(로그를 크게 남긴다)
+            fallback = cloud_voice.rsplit("-", 1)[-1]
+            print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
+            voice = fallback
     keys = [os.environ.get("GEMINI_TTS_KEY", "").strip(), os.environ.get("GEMINI_TTS_KEY_2", "").strip()]
     keys = [k for k in keys if k]
     if not keys:
@@ -295,7 +458,7 @@ def has_audio_stream(path: Path) -> bool:
     return bool(r.stdout.strip())
 
 
-def download_from_drive_oauth(file_id: str, dst: Path) -> bool:
+def download_from_drive_oauth(file_id: str, dst: Path, min_bytes: int = 10000) -> bool:
     cid = os.environ.get("GOOGLE_DRIVE_CLIENT_ID", "").strip()
     csec = os.environ.get("GOOGLE_DRIVE_CLIENT_SECRET", "").strip()
     ref = os.environ.get("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()
@@ -316,7 +479,7 @@ def download_from_drive_oauth(file_id: str, dst: Path) -> bool:
     with urllib.request.urlopen(req, timeout=120) as resp, open(dst, "wb") as f:
         shutil.copyfileobj(resp, f)
     print(f"[source] Drive OAuth download ok ({dst.stat().st_size} bytes)")
-    return dst.exists() and dst.stat().st_size > 10000
+    return dst.exists() and dst.stat().st_size > min_bytes
 
 
 # ── 유튜브 다운로드 (yt-dlp 봇 차단 우회 폴백) ──────────────────
