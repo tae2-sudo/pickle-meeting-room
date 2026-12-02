@@ -580,6 +580,9 @@ def download_youtube(url: str, dst: Path) -> bool:
 
 
 def download_one_source(url: str, dst: Path) -> bool:
+    if not re.match(r"^(?:drive:|https?://)", url) and Path(url).is_file():
+        shutil.copy(url, dst)   # 로컬 시험 렌더용
+        return dst.exists() and dst.stat().st_size > 10000
     m = re.match(r"^drive:([A-Za-z0-9_-]{15,})$", url) or re.search(r"(?:drive\.google\.com/file/d/|id=)([A-Za-z0-9_-]{20,})", url)
     if m:
         fid = m.group(1)
@@ -1201,7 +1204,8 @@ def split_subs(script: str, subs_raw: str) -> list[str]:
     return out or _chunk_text(script.strip())
 
 
-def make_subtitle_png(text: str, font_path: str, out_png: Path, style: str = "safe") -> None:
+def make_subtitle_png(text: str, font_path: str, out_png: Path, style: str = "safe",
+                      color: tuple[int, int, int] | None = None) -> None:
     """자막 한 장 — style='safe'(별별해외이슈·ショッと見て·리센뉴스 안전영역) / 'sk'(숏까뜨 v4 하단 띠)."""
     if style == "sk":
         make_subtitle_png_sk(text, font_path, out_png)
@@ -1235,7 +1239,7 @@ def make_subtitle_png(text: str, font_path: str, out_png: Path, style: str = "sa
                         radius=20, fill=(0, 0, 0, int(255 * SUB_BOX_ALPHA)))
     yy = y + 15
     for line, h in zip(lines, heights):
-        _draw_words(d, W // 2, yy + h // 2, line, f, GOLD + (255,), px, bold=2)
+        _draw_words(d, W // 2, yy + h // 2, line, f, (color or GOLD) + (255,), px, bold=2)
         yy += h + gap
     im.save(out_png)
 
@@ -1729,14 +1733,356 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
     return out_mp4, out_thumb
 
 
+# ── 🎬 타임라인 렌더 모드 (2026-12-02) ────────────────────────────────────────
+#   컷 한 줄마다 (소스·시작초·길이·크롭·확대·자막·나레이션·원음)을 지정한다.
+#   · "voices": {"a": "나레이션 문장들"} 로 묶고, 컷에 "voice": "a", "w": 1.2 를 주면
+#     한 번 합성한 나레이션을 컷 무게(w)대로 이어서 나눠 쓴다(TTS 호출 수를 줄인다).
+#   · "audio": "orig" 인 컷은 원본 육성(방송 인터뷰 음성)을 그대로 쓴다 — TTS 없음.
+#   · 컷 길이는 나레이션 길이에서 자동 계산되므로 자막·육성이 정확히 맞는다.
+
+def _time_s(raw, default=0.0):
+    """'0:12' · '1:02:15' · '12.5' · 12.5 → 초."""
+    if raw is None or raw == "":
+        return default
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    s = str(raw).strip().replace("：", ":").replace(" ", "")
+    if not s:
+        return default
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return float(s)
+    try:
+        nums = [float(p) for p in s.split(":")]
+    except ValueError:
+        return default
+    if len(nums) == 2:
+        return nums[0] * 60 + nums[1]
+    if len(nums) == 3:
+        return nums[0] * 3600 + nums[1] * 60 + nums[2]
+    return default
+
+
+def _timeline_crop_vf(crop):
+    """crop = [x, y, w, h](원본 픽셀) 또는 {top,bottom,left,right}(%) → ffmpeg crop 필터 조각."""
+    if not crop:
+        return ""
+    if isinstance(crop, (list, tuple)) and len(crop) == 4:
+        x, y, w, h = [int(round(float(v))) for v in crop]
+        w -= w % 2
+        h -= h % 2
+        x -= x % 2
+        y -= y % 2
+        return f"crop={w}:{h}:{x}:{y},"
+    if isinstance(crop, dict):
+        e = parse_crop(crop)
+        if any(e.values()):
+            l, r = e["left"] / 100.0, e["right"] / 100.0
+            t, b = e["top"] / 100.0, e["bottom"] / 100.0
+            return (f"crop=w=floor(iw*(1-{l:.4f}-{r:.4f})/2)*2"
+                    f":h=floor(ih*(1-{t:.4f}-{b:.4f})/2)*2"
+                    f":x=floor(iw*{l:.4f}/2)*2:y=floor(ih*{t:.4f}/2)*2,")
+    return ""
+
+
+def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0) -> str:
+    s = _timeline_crop_vf(crop)
+    s += (f"scale={W}:{media_h}:flags=lanczos:force_original_aspect_ratio=increase,crop={W}:{media_h},"
+          "unsharp=5:5:0.7:5:5:0.0,"
+          f"fps={FPS},setsar=1")
+    if punch and punch > 0.001:
+        frames = max(1, int(round(dur * FPS)))
+        s += (f",zoompan=z='min(1+{punch:.3f}*on/{frames},{1 + punch:.3f})'"
+              f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{media_h}:fps={FPS}")
+        s += ",setsar=1"
+    return s
+
+
+def _tl_fit_wav(src_wav: Path, dur: float, out_wav: Path, tempo: float = 1.0) -> None:
+    """나레이션을 그룹 전체 길이에 맞춘다 — 길면 atempo 로 압축, 짧으면 뒤를 무음으로 채운다."""
+    d = probe_duration(src_wav) / max(0.01, tempo)
+    st = 1.0 / max(0.01, tempo)
+    af = []
+    if st > 1.001:
+        af.append(f"atempo={st:.4f}")
+    if d > dur + 0.02:
+        af.append(f"atempo={min(1.5, d / dur):.4f}")
+    af += ["aresample=48000", "aformat=channel_layouts=stereo",
+           f"apad,atrim=0:{dur:.3f}"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src_wav), "-af", ",".join(af),
+                    "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", str(out_wav)], check=True)
+
+
+def _tl_orig_wav(src: Path, start: float, dur: float, out_wav: Path, vol: float = 1.0,
+                 af: str = "") -> None:
+    chain = ["aresample=48000", "aformat=channel_layouts=stereo"]
+    if af:
+        chain.append(af)
+    chain += [f"volume={vol:.2f}", "afade=t=in:st=0:d=0.03",
+              f"apad,atrim=0:{dur:.3f}",
+              f"afade=t=out:st={max(0.0, dur - 0.05):.3f}:d=0.05"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
+                    "-i", str(src), "-vn", "-af", ",".join(chain), "-c:a", "pcm_s16le",
+                    "-ac", "2", "-ar", "48000", str(out_wav)], check=True)
+
+
+def _tl_silence(dur: float, out_wav: Path) -> None:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}",
+                    "-c:a", "pcm_s16le", str(out_wav)], check=True)
+
+
+def _tl_slice(src_wav: Path, start: float, dur: float, out_wav: Path) -> None:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, start):.3f}",
+                    "-t", f"{dur:.3f}", "-i", str(src_wav), "-c:a", "pcm_s16le",
+                    "-ac", "2", "-ar", "48000", str(out_wav)], check=True)
+
+
+TL_SUB_Y, TL_SUB_H = SUB_BAND_TOP, SUB_BAND_H
+
+
+def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
+    channel = job.get("channel", "kr")
+    voice = job.get("voice") or CHANNEL_VOICE.get(channel, "Puck")
+    timeline = job.get("timeline") or []
+    if not timeline:
+        raise RuntimeError("timeline 이 비어 있습니다.")
+    voices = job.get("voices") or {}
+    tempo = float(job.get("tts_tempo", 1.0) or 1.0)
+    media_y, media_h = 320, 1240
+    bot_y = media_y + media_h
+
+    entries = []
+    for i, e in enumerate(timeline):
+        entries.append({
+            "i": i,
+            "src": int(e.get("src", 0)),
+            "start": round(_time_s(e.get("start"), 0.0), 3),
+            "dur": round(_time_s(e.get("dur"), 0.0), 3) if e.get("dur") not in (None, "") else None,
+            "crop": e.get("crop"),
+            "punch": float(e.get("punch", 0) or 0),
+            "sub": (e.get("sub") or "").strip(),
+            "color": (e.get("color") or "gold").strip().lower(),
+            "voice": (e.get("voice") or "").strip(),
+            "w": float(e.get("w", 1) or 1),
+            "say": (e.get("say") or "").strip(),
+            "audio": (e.get("audio") or ("tts" if (e.get("voice") or e.get("say")) else "mute")).strip().lower(),
+            "vol": float(e.get("vol", 1.0) or 0),
+            "af": (e.get("af") or "").strip(),
+            "freeze": bool(e.get("freeze", False)),
+        })
+
+    sources = download_sources(job.get("source_url", ""), work,
+                               str(job.get("allow_placeholder", "false")).lower() == "true", 30.0)
+
+    # ── 나레이션 그룹 합성 (TTS 호출은 그룹당 1회) ─────────────────
+    groups: dict[str, dict] = {}
+    for e in entries:
+        if e["voice"]:
+            groups.setdefault(e["voice"], {"items": []})["items"].append(e)
+        elif e["say"]:
+            key = f"_single_{e['i']}"
+            groups[key] = {"items": [e]}
+            e["voice"] = key
+
+    tracks = job.get("voice_tracks") or {}
+    for key, g in groups.items():
+        text = voices.get(key) or " ".join(x["say"] for x in g["items"] if x["say"])
+        raw = work / f"tl_tts_{key}.wav"
+        track = str(tracks.get(key, "")).strip()
+        if track:  # 이미 만들어 둔 나레이션(드라이브) — TTS 한도와 무관하게 그대로 쓴다
+            fid = track[6:] if track.startswith("drive:") else ""
+            if not fid and Path(track).is_file():   # 로컬 시험 렌더용
+                shutil.copy(track, raw)
+                ok = True
+            else:
+                ok = download_from_drive_oauth(fid, raw) if fid else download_one_source(track, raw)
+            if not ok or not raw.exists():
+                raise RuntimeError(f"나레이션 트랙 '{key}' 를 내려받지 못했습니다: {track}")
+            print(f"[tl:{key}] voice_tracks 사용")
+        else:
+            if not text.strip():
+                raise RuntimeError(f"나레이션 '{key}' 의 문장이 없습니다.")
+            synthesize_tts(text, voice, channel, raw, trim=True)
+        g["len"] = probe_duration(raw) / max(0.01, tempo)
+        g["raw"] = raw
+        total_w = sum(x["w"] for x in g["items"]) or 1.0
+        for x in g["items"]:
+            if x["dur"] is None:
+                x["dur"] = round(g["len"] * x["w"] / total_w, 3)
+        g["dur"] = sum(x["dur"] for x in g["items"])
+        fitted = work / f"tl_fit_{key}.wav"
+        _tl_fit_wav(raw, g["dur"], fitted, tempo)
+        g["fitted"] = fitted
+        print(f"[tl:{key}] tts {g['len']:.2f}s → 컷 {len(g['items'])}개 {g['dur']:.2f}s")
+
+    for e in entries:
+        if e["dur"] is None or e["dur"] <= 0:
+            raise RuntimeError(f"timeline #{e['i'] + 1} 의 길이를 알 수 없습니다(dur 또는 voice 필요).")
+    total = round(sum(e["dur"] for e in entries), 3)
+    print(f"[tl] 컷 {len(entries)}개 · 총 {total:.2f}s · 소스 {len(sources)}개")
+
+    # ── 컷 영상·오디오 만들기 ──────────────────────────────────
+    video_parts, audio_parts = [], []
+    for e in entries:
+        src = sources[e["src"] % len(sources)]
+        vout = work / f"tl_v_{e['i']:02d}.mp4"
+        vf = _tl_media_vf(media_h, e["crop"], e["punch"], e["dur"])
+        if e["freeze"]:
+            png = work / f"tl_freeze_{e['i']:02d}.png"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{e['start']:.3f}",
+                            "-i", str(src), "-frames:v", "1", str(png)], check=True)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(png),
+                            "-t", f"{e['dur']:.3f}", "-vf", vf, "-an",
+                            "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                            "-pix_fmt", "yuv420p", str(vout)], check=True)
+        else:
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{e['start']:.3f}",
+                            "-t", f"{e['dur']:.3f}", "-i", str(src), "-an", "-vf", vf,
+                            "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                            "-pix_fmt", "yuv420p", str(vout)], check=True)
+        video_parts.append(vout)
+
+        aout = work / f"tl_a_{e['i']:02d}.wav"
+        if e["audio"] == "orig":
+            _tl_orig_wav(src, e["start"], e["dur"], aout, e["vol"], e["af"])
+        elif e["voice"] and e["audio"] != "mute":
+            g = groups[e["voice"]]
+            off = 0.0
+            for x in g["items"]:
+                if x["i"] == e["i"]:
+                    break
+                off += x["dur"]
+            _tl_slice(g["fitted"], off, e["dur"], aout)
+        else:
+            _tl_silence(e["dur"], aout)
+        audio_parts.append(aout)
+
+    # ── 이어 붙이기 ────────────────────────────────────────────
+    vlist = work / "tl_concat_v.txt"
+    vlist.write_text("\n".join(f"file '{p.resolve()}'" for p in video_parts), encoding="utf-8")
+    concat_vid = work / "tl_video.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
+                    "-c", "copy", str(concat_vid)], check=True)
+
+    alist = work / "tl_concat_a.txt"
+    alist.write_text("\n".join(f"file '{p.resolve()}'" for p in audio_parts), encoding="utf-8")
+    voice_wav = work / "tl_voice.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
+                    "-c", "copy", str(voice_wav)], check=True)
+
+    # ── 상·하단 띠·자막 ─────────────────────────────────────────
+    job_text = job.get("script") or " ".join(voices.get(k, "") for k in voices)
+    top1 = job.get("top_line1", "")
+    top2 = job.get("top_line2", "")
+    top_png, bot_png = work / "tl_top.png", work / "tl_bot.png"
+    make_top_band(top1, top2, channel, top_png)
+    make_bottom_band(bot_y, bot_png)
+
+    sub_font = find_sub_font(channel)
+    sub_items, t = [], 0.0
+    for e in entries:
+        if e["sub"]:
+            sp = work / f"tl_sub_{e['i']:02d}.png"
+            make_subtitle_png(e["sub"], sub_font, sp, "safe",
+                              color=GOLD if e["color"] == "gold" else WHITE)
+            # 자막 띠만 잘라 작은 PNG 로 — 1080x1920 풀프레임 24장을 얹으면 메모리가 터진다
+            small = work / f"tl_sub_{e['i']:02d}_c.png"
+            with Image.open(sp) as im:
+                im.crop((0, TL_SUB_Y, W, TL_SUB_Y + TL_SUB_H)).save(small)
+            sub_items.append((small, t, t + e["dur"]))
+        t += e["dur"]
+
+    inputs = ["-i", str(concat_vid), "-i", str(voice_wav), "-i", str(top_png), "-i", str(bot_png)]
+    for sp, _, _ in sub_items:
+        inputs += ["-i", str(sp)]
+    bgm_pick = pick_bgm(job.get("bgm", "auto"), channel, job_text)
+    bgm_idx = None
+    if bgm_pick:
+        bgm_idx = 4 + len(sub_items)
+        inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+        print(f"[tl] bgm {bgm_pick[1]} (start={bgm_pick[2]}s)")
+
+    fc = [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
+          f"[bg][0:v]overlay=0:{media_y}:shortest=1[v0]",
+          "[v0][2:v]overlay=0:0[v1]",
+          f"[v1][3:v]overlay=0:{bot_y}[v2]"]
+    prev = "v2"
+    for i, (_, st, en) in enumerate(sub_items):
+        nxt = f"vs{i}"
+        fc.append(f"[{prev}][{4 + i}:v]overlay=0:{TL_SUB_Y}:"
+                  f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
+        prev = nxt
+
+    # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
+    fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
+    if bgm_idx is not None:
+        fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                  f"volume={bgm_pick[3]:.3f}[bgm0]")
+        fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
+        fc.append("[vo][bgmd]amix=inputs=2:duration=first:normalize=0,"
+                  "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+    else:
+        fc.append("[vo]loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+
+    out_mp4 = OUT_DIR / "shorts_final.mp4"
+    r = subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
+                        "-map", f"[{prev}]", "-map", "[aout]",
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "21",
+                        "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                        "-t", f"{total:.3f}", "-movflags", "+faststart", str(out_mp4)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        print("[tl] final ffmpeg stderr:\n" + (r.stderr or "")[-3000:], file=sys.stderr)
+        raise RuntimeError("최종 합성 실패")
+
+    out_thumb = OUT_DIR / "thumb.png"
+    thumb_src = work / "tl_thumb.png"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.05", "-i", str(out_mp4),
+                    "-frames:v", "1", str(thumb_src)], check=True)
+    shutil.copy(thumb_src, out_thumb)
+    print(f"[tl] done {out_mp4} ({out_mp4.stat().st_size} bytes)")
+    return out_mp4, out_thumb
+
+
+def _job_from_script(job: dict) -> dict:
+    """워크플로 입력칸을 그대로 쓰기 위해, script 칸에 실어 보낸 job JSON(TLJOB:<base64>)을 읽는다.
+
+    쇼츠 제작실 화면은 정해진 입력만 넘길 수 있어서, 타임라인처럼 긴 설정은
+    'script' 칸에 TLJOB:<base64(JSON)> 형태로 실어 보낸다.
+    """
+    raw = (job.get("script") or "").strip()
+    tag = "TLJOB:"
+    if not raw.startswith(tag):
+        return job
+    try:
+        payload = raw[len(tag):].strip()
+        pad = "=" * (-len(payload) % 4)
+        emb = json.loads(base64.urlsafe_b64decode(payload + pad).decode("utf-8"))
+    except Exception as e:
+        print(f"[job] TLJOB 해석 실패: {e}", file=sys.stderr)
+        return job
+    if not isinstance(emb, dict) or not emb.get("timeline"):
+        return job
+    merged = dict(job)
+    merged.update(emb)
+    print(f"[job] script 로 넘어온 타임라인 job 사용 (컷 {len(merged['timeline'])}개)")
+    return merged
+
+
 def main() -> None:
     job_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("job.json")
-    job = json.loads(job_path.read_text(encoding="utf-8"))
+    job = _job_from_script(json.loads(job_path.read_text(encoding="utf-8")))
 
     channel = job.get("channel", "kr")
     work = OUT_DIR / "_work"
     work.mkdir(parents=True, exist_ok=True)
     fancy = _fx_enabled(job)
+
+    if job.get("timeline"):
+        out_mp4, out_thumb = run_timeline_render(job, work)
+        print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
+        return
 
     if is_sk_channel(channel):
         out_mp4, out_thumb = run_sk_render(job, work, fancy)
