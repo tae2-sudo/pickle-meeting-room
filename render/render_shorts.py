@@ -1891,6 +1891,9 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
 #   · "voices": {"a": "나레이션 문장들"} 로 묶고, 컷에 "voice": "a", "w": 1.2 를 주면
 #     한 번 합성한 나레이션을 컷 무게(w)대로 이어서 나눠 쓴다(TTS 호출 수를 줄인다).
 #   · "audio": "orig" 인 컷은 원본 육성(방송 인터뷰 음성)을 그대로 쓴다 — TTS 없음.
+#   · "bed": 0.4 — 나레이션이 있는 컷에서도 원본 현장음을 40%로 깔아 준다(나레이션 구간만
+#     사이드체인으로 눌러 줌). 현장음이 중요한 편은 나레이션 컷에 bed, 현장음만 들려줄
+#     컷은 {"audio": "orig", "vol": 1.0} 로 번갈아 쓰면 된다.
 #   · 컷 길이는 나레이션 길이에서 자동 계산되므로 자막·육성이 정확히 맞는다.
 #   · "badges": [{"pos": "tl", "kicker": "…", "value": "1위", "label": "…", "note": "…",
 #     "rows": ["…"], "t": 0.2, "dur": 5.4}] — 중앙 영상 위에 숫자·부문 팝업 카드를 띄운다.
@@ -2240,6 +2243,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             "say": (e.get("say") or "").strip(),
             "audio": (e.get("audio") or ("tts" if (e.get("voice") or e.get("say")) else "mute")).strip().lower(),
             "vol": float(e.get("vol", 1.0) or 0),
+            # bed: 나레이션 컷에서도 원본 현장음을 아래에 깔아 주는 볼륨(0~1). 0이면 기존과 동일.
+            "bed": float(e.get("bed", 0) or 0),
             "af": (e.get("af") or "").strip(),
             "freeze": bool(e.get("freeze", False)),
             "badges": [b for b in (e.get("badges") or []) if isinstance(b, dict)],
@@ -2327,8 +2332,26 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                     break
                 off += x["dur"]
             _tl_slice(g["fitted"], off, e["dur"], aout)
+            if e["bed"] > 0.001:
+                # 원본 현장음을 나레이션 아래에 깔고, 나레이션이 나올 때만 눌러 준다(사이드체인 덕킹)
+                bed = work / f"tl_bed_{e['i']:02d}.wav"
+                _tl_orig_wav(src, e["start"], e["dur"], bed, e["bed"], e["af"])
+                mixed = work / f"tl_mix_{e['i']:02d}.wav"
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(aout), "-i", str(bed),
+                                "-filter_complex",
+                                "[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[v1][vk];"
+                                "[1:a]aresample=48000,aformat=channel_layouts=stereo[b0];"
+                                "[b0][vk]sidechaincompress=threshold=0.03:ratio=5:attack=8:release=220[bd];"
+                                "[v1][bd]amix=inputs=2:duration=first:normalize=0[a]",
+                                "-map", "[a]", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000",
+                                str(mixed)], check=True)
+                aout = mixed
+                print(f"[tl] 컷 #{e['i'] + 1} 나레이션 + 원본 현장음 {int(e['bed'] * 100)}% 믹싱")
         else:
-            _tl_silence(e["dur"], aout)
+            if e["bed"] > 0.001:
+                _tl_orig_wav(src, e["start"], e["dur"], aout, e["bed"], e["af"])
+            else:
+                _tl_silence(e["dur"], aout)
         audio_parts.append(aout)
 
     # ── 이어 붙이기 ────────────────────────────────────────────
