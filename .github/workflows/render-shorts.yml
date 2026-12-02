@@ -41,10 +41,6 @@ on:
         description: "하단 원본 출처"
         required: false
         default: ""
-      allow_placeholder:
-        description: "테스트용 기본 배경 허용 (true/false)"
-        required: false
-        default: "false"
       fx:
         description: "화려한 효과 (fancy: 자막 모션·컷 전환·배지·아웃트로·SFX·오토덕킹 / normal: 기존 단순 렌더)"
         required: false
@@ -93,7 +89,6 @@ jobs:
           INPUT_START_TIME: ${{ inputs.start_time }}
           INPUT_EDIT: ${{ inputs.edit }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
-          INPUT_ALLOW_PH: ${{ inputs.allow_placeholder }}
           INPUT_FX: ${{ inputs.fx }}
         run: |
           python3 -c '
@@ -132,7 +127,7 @@ jobs:
               "zoom": edit.get("zoom") or "1.0",
               "orig_volume": edit.get("orig") if edit.get("orig") is not None else "0",
               "bottom_credit": os.environ["INPUT_CREDIT"],
-              "allow_placeholder": os.environ["INPUT_ALLOW_PH"],
+              "allow_placeholder": "false",
               "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
           }
           with open("job.json", "w", encoding="utf-8") as f:
