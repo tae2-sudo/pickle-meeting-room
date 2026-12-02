@@ -209,6 +209,14 @@ def main() -> int:
         code, _, _ = req(base + "/?action=render_video&id=20990101-000000-abcdef&k=nope")
         check("없는 job → 404", code == 404, f"code={code}")
 
+        # 6-1) 기존 기능(상태·없는 동작)이 그대로인지 — 회귀 방지
+        code, _, raw = req(base + "/?action=status")
+        d1 = json.loads(raw)
+        check("기존 status 동작 유지", code == 200 and d1.get("ok") is True and "online" in d1,
+              json.dumps({k: d1.get(k) for k in ("ok", "online", "message")}, ensure_ascii=False)[:120])
+        code, _, raw = req(base + "/?action=nope")
+        check("모르는 action → 400 목록", code == 400 and "render_start" in raw.decode("utf-8", "replace"))
+
         # 7) 대본 없음
         code, _, raw = req(base + "/?action=render_start", "POST", {"channel": "kr", "script": " "})
         check("대본 없음 render_start → 400", code == 400, raw[:80].decode("utf-8", "replace"))
