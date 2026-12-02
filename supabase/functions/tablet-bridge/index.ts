@@ -14,6 +14,14 @@
 //      POST { action:"cleanup" }         태블릿 /admin/cleanup 대신 호출
 //      POST { action:"restart" }         태블릿 /admin/restart 대신 호출
 //
+//  · 태블릿 렌더 워커(8788 · render/tablet_render_server.py) 중계
+//      GET  ?action=render_status        렌더 서버 /health (features 에 render 가 있으면 사용 가능)
+//      POST { action:"render_start", ... } 쇼츠 렌더 요청 → { jobId, videoUrl, thumbUrl }
+//      GET  ?action=render_job&id=...    /status/{id} (진행률·로그 요약)
+//      GET  ?action=render_video&id=..&k=..  완성 MP4 (Range 그대로 넘김)
+//      GET  ?action=render_thumb&id=..&k=..  썸네일 PNG
+//      POST { tunnel_url, token, service:"render" }  렌더 워커가 새 터널 주소 보고
+//
 //  · 저장소: GitHub 저장소 변수 TABLET_DL_URL (평문·워크플로가 읽는다)
 //      + 가능하면 GitHub Secret TABLET_DL_URL 도 갱신(libsodium sealed box)
 //      + 노션 02 페이지의 trycloudflare 주소 문자열 갱신
@@ -23,7 +31,7 @@
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -35,6 +43,10 @@ const ADMIN_KEY = (Deno.env.get("TABLET_ADMIN_KEY") || "").trim();
 const GH_TOKEN = (Deno.env.get("GH_PAT_PICKLE") || Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
 const GH_REPO = (Deno.env.get("TABLET_GH_REPO") || "tae2-sudo/pickle-meeting-room").trim();
 const URL_VAR = (Deno.env.get("TABLET_URL_VAR") || "TABLET_DL_URL").trim();
+// 렌더 워커(8788)는 다운로드 서버(8787)와 다른 터널 주소를 쓸 수 있다 — 따로 저장한다.
+const RENDER_URL_VAR = (Deno.env.get("TABLET_RENDER_URL_VAR") || "TABLET_RENDER_URL").trim();
+// GitHub 변수를 못 쓰는 상황(토큰 없음)에서는 시크릿 TABLET_RENDER_URL 만으로도 동작한다.
+const RENDER_URL_ENV = cleanUrl(Deno.env.get("TABLET_RENDER_URL") || "");
 
 const NOTION_TOKEN = (Deno.env.get("NOTION_TOKEN") || Deno.env.get("NOTION_API_KEY") || "").trim();
 const NOTION_PAGE = (Deno.env.get("TABLET_NOTION_PAGE_ID") || "42184f0c-8f19-81be-98cc-df39e743cb20").trim();
@@ -42,7 +54,10 @@ const NOTION_PAGE = (Deno.env.get("TABLET_NOTION_PAGE_ID") || "42184f0c-8f19-81b
 const HTTP_TIMEOUT = 8_000;
 
 // ── 응답 캐시(웜 인스턴스에서만) ──────────────────────────────
-const MEM: Dict = { url: "", savedAt: "", health: null, healthAt: 0, radar: null, radarAt: 0 };
+const MEM: Dict = {
+  url: "", savedAt: "", health: null, healthAt: 0, radar: null, radarAt: 0,
+  renderUrl: "", renderSavedAt: "", rhealth: null, rhealthAt: 0,
+};
 
 const ALLOWED_ORIGINS = ["https://tae2-sudo.github.io"];
 const LOCAL_ORIGIN_RE = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/;
@@ -59,7 +74,8 @@ function corsHeaders(origin: string): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-app-key, x-tablet-token",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-app-key, x-tablet-token, range",
+    "Access-Control-Expose-Headers": "content-length, content-range, accept-ranges",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
@@ -86,9 +102,10 @@ function eqSafe(a: string, b: string): boolean {
 
 function cleanUrl(raw: string): string {
   const s = String(raw || "").trim().replace(/\/+$/, "");
-  if (!/^https:\/\/[a-z0-9.-]+$/i.test(s)) return "";
-  if (s.length > 200) return "";
-  return s;
+  if (/^https:\/\/[a-z0-9.-]+$/i.test(s)) return s.length > 200 ? "" : s;
+  // 로컬 시험용(터널 대신 127.0.0.1)
+  if (/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(s)) return s;
+  return "";
 }
 
 function appKeyOk(req: Request): boolean {
@@ -250,20 +267,61 @@ async function tabletUrl(): Promise<{ url: string; savedAt: string; source: stri
 }
 
 async function tabletHealth(url: string): Promise<Dict> {
-  const now =(Date.now() / 1000);
+  const now = (Date.now() / 1000);
   if (MEM.health && now - MEM.healthAt < 5) return { ...MEM.health, cached: true };
+  const out = await probeHealth(url);
+  MEM.health = out;
+  MEM.healthAt = now;
+  return out;
+}
+
+async function probeHealth(url: string, ms = 6000): Promise<Dict> {
   try {
-    const r = await timedFetch(`${url}/health`, { headers: { "Accept": "application/json" } }, 6000);
+    const r = await timedFetch(`${url}/health`, { headers: { "Accept": "application/json" } }, ms);
     const text = await r.text();
     let d: Dict = {};
     try { d = JSON.parse(text); } catch { d = {}; }
-    const out = { ok: r.ok && d.ok !== false, http: r.status, at: new Date().toISOString(), ...d };
-    MEM.health = out;
-    MEM.healthAt = now;
-    return out;
+    return { ok: r.ok && d.ok !== false, http: r.status, at: new Date().toISOString(), ...d };
   } catch (e) {
     return { ok: false, error: "unreachable", detail: String((e as Error)?.message || e).slice(0, 160), at: new Date().toISOString() };
   }
+}
+
+// ───────────────────── 태블릿 렌더 워커(8788) ─────────────────────
+async function tabletRenderUrl(): Promise<{ url: string; source: string }> {
+  if (MEM.renderUrl) return { url: MEM.renderUrl, source: "memory" };
+  if (RENDER_URL_ENV) {
+    MEM.renderUrl = RENDER_URL_ENV;
+    return { url: RENDER_URL_ENV, source: "env" };
+  }
+  const v = await ghGetVariable(RENDER_URL_VAR);
+  if (v.ok && v.value) {
+    const clean = cleanUrl(v.value);
+    if (clean) {
+      MEM.renderUrl = clean;
+      return { url: clean, source: "github_variable" };
+    }
+  }
+  return { url: "", source: "none" };
+}
+
+async function renderHealth(url: string): Promise<Dict> {
+  const now = Date.now() / 1000;
+  if (MEM.rhealth && now - MEM.rhealthAt < 10) return { ...MEM.rhealth, cached: true };
+  const out = await probeHealth(url);
+  MEM.rhealth = out;
+  MEM.rhealthAt = now;
+  return out;
+}
+
+function renderJobId(raw: unknown): string {
+  const s = String(raw || "").trim();
+  return /^[A-Za-z0-9_-]{6,64}$/.test(s) ? s : "";
+}
+
+function renderPublicUrl(base: string, kind: "output" | "thumb", id: string, key: string): string {
+  const file = kind === "output" ? `/output/${id}.mp4` : `/thumb/${id}.png`;
+  return key ? `${base}${file}?k=${encodeURIComponent(key)}` : `${base}${file}`;
 }
 
 async function tabletAdmin(url: string, action: "cleanup" | "restart"): Promise<Dict> {
@@ -321,6 +379,30 @@ Deno.serve(async (req: Request) => {
       const prev = await tabletUrl();
       const same = prev.url === newUrl;
       const now = new Date().toISOString();
+
+      // 렌더 워커(8788)는 다운로드 서버와 별도 주소 — 변수만 갱신하고 노션·시크릿은 건드리지 않는다.
+      const service = String(body.service || "").trim().toLowerCase();
+      if (service === "render") {
+        const prevRender = await tabletRenderUrl();
+        const sameRender = prevRender.url === newUrl;
+        const variable = await ghSetVariable(RENDER_URL_VAR, newUrl);
+        if (variable.ok || sameRender) {
+          MEM.renderUrl = newUrl;
+          MEM.renderSavedAt = now;
+          MEM.rhealth = null;
+          MEM.rhealthAt = 0;
+        }
+        return json(req, 200, {
+          ok: !!(variable.ok || sameRender),
+          version: VERSION,
+          service: "render",
+          url: newUrl,
+          previous_url: prevRender.url || null,
+          changed: !sameRender,
+          saved_at: now,
+          github: { repo: GH_REPO, variable: RENDER_URL_VAR, saved: variable.ok, error: variable.error || null },
+        });
+      }
 
       const [variable, secret, notion] = await Promise.all([
         ghSetVariable(URL_VAR, newUrl),
@@ -390,7 +472,181 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // ── 4) 웹: 임시파일 비우기 / 서버 재시작 ─────────────────
+    // ── 4) 웹: 태블릿 렌더 워커 상태 ─────────────────────────
+    if (action === "render_status") {
+      const prev = await tabletRenderUrl();
+      if (!prev.url) {
+        return json(req, 200, {
+          ok: true, available: false, reason: "no_render_url", source: prev.source,
+          message: "태블릿 렌더 서버 주소가 아직 없습니다. 태블릿에서 start-render.sh start 를 실행해 주세요.",
+        }, "public, max-age=5");
+      }
+      const h = await renderHealth(prev.url);
+      const features = Array.isArray(h.features) ? h.features.map((x: unknown) => String(x)) : [];
+      const available = !!h.ok && features.includes("render");
+      return json(req, 200, {
+        ok: true,
+        available,
+        reason: available ? "ready" : (h.ok ? "no_render_feature" : "unreachable"),
+        url: prev.url,
+        version: h.version || null,
+        service: h.service || null,
+        features,
+        busy: !!h.busy,
+        queue: Number(h.queue || 0),
+        jobs: h.jobs || null,
+        engine: h.engine || null,
+        tts_keys: Number(h.tts_keys || 0),
+        token_set: !!h.token_set,
+        disk_free: h.disk_free || null,
+        checked_at: new Date().toISOString(),
+      }, "public, max-age=5");
+    }
+
+    // ── 5) 웹: 태블릿에서 바로 렌더 시작 ───────────────────
+    if (req.method === "POST" && action === "render_start") {
+      if (!appKeyOk(req)) return json(req, 401, { ok: false, error: "unauthorized" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) {
+        return json(req, 200, { ok: false, error: "render_unavailable", reason: "no_render_url", mode: "tablet" });
+      }
+      if (!TABLET_TOKEN) {
+        return json(req, 200, { ok: false, error: "no_tablet_token", mode: "tablet",
+          message: "서버에 TABLET_DL_TOKEN 이 없습니다." });
+      }
+      const script = String(body.script || "");
+      if (!script.trim()) return json(req, 400, { ok: false, error: "script_required", message: "대본이 비어 있습니다." });
+
+      const payload: Dict = {
+        channel: String(body.channel || "kr").slice(0, 20),
+        top_line1: String(body.top_line1 || "").slice(0, 200),
+        top_line2: String(body.top_line2 || "").slice(0, 200),
+        script,
+        subs: String(body.subs || "").slice(0, 4000),
+        source_url: String(body.source_url || "").slice(0, 2000),
+        bgm: String(body.bgm || "auto").slice(0, 40),
+        start_time: String(body.start_time || "").slice(0, 12),
+        bottom_credit: String(body.bottom_credit || "").slice(0, 100),
+        cuts: Array.isArray(body.cuts) ? body.cuts.slice(0, 20) : [],
+        crop: body.crop && typeof body.crop === "object" ? body.crop : {},
+        zoom: body.zoom ?? 1,
+        orig_volume: body.orig_volume ?? 0,
+        allow_placeholder: body.allow_placeholder === true || body.allow_placeholder === "true",
+        fx: String(body.fx || "fancy") === "normal" ? "normal" : "fancy",
+        mode: String(body.mode || body.skMode || "").slice(0, 30),
+        topic: String(body.topic || "").slice(0, 200),
+        voice: String(body.voice || "").slice(0, 40),
+        origin: "pickle-meeting-room",
+      };
+      if (Array.isArray(body.timeline)) payload.timeline = body.timeline;
+
+      try {
+        const r = await timedFetch(`${prev.url}/render`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-tablet-token": TABLET_TOKEN },
+          body: JSON.stringify(payload),
+        }, 25_000);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d || !d.job_id) {
+          return json(req, 200, {
+            ok: false, error: "tablet_render_rejected", mode: "tablet", http: r.status,
+            message: String(d?.message || d?.error || `태블릿 렌더 거절 (${r.status})`).slice(0, 200),
+          });
+        }
+        const id = renderJobId(d.job_id);
+        const key = String(d.key || "");
+        const self = new URL(req.url);
+        const bridgeBase = `${self.origin}${self.pathname}`;
+        return json(req, 200, {
+          ok: true,
+          mode: "tablet",
+          engine: "tablet",
+          jobId: id,
+          key,
+          status: d.status || "queued",
+          queue: d.queue ?? null,
+          videoUrl: renderPublicUrl(prev.url, "output", id, key),
+          thumbUrl: renderPublicUrl(prev.url, "thumb", id, key),
+          bridgeVideoUrl: `${bridgeBase}?action=render_video&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}`,
+          bridgeThumbUrl: `${bridgeBase}?action=render_thumb&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}`,
+          version: VERSION,
+        });
+      } catch (e) {
+        return json(req, 200, {
+          ok: false, error: "tablet_unreachable", mode: "tablet",
+          message: String((e as Error)?.message || e).slice(0, 200),
+        });
+      }
+    }
+
+    // ── 6) 웹: 렌더 진행 상태 ────────────────────────────────
+    if (action === "render_job") {
+      const id = renderJobId(u.searchParams.get("id") || body.id || body.jobId);
+      if (!id) return json(req, 400, { ok: false, error: "bad_job_id" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) return json(req, 200, { ok: false, error: "no_render_url", status: "unknown" });
+      try {
+        const r = await timedFetch(`${prev.url}/status/${id}`, {
+          headers: { "x-tablet-token": TABLET_TOKEN },
+        }, 15_000);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.ok === false) {
+          return json(req, 200, { ok: false, status: "unknown", http: r.status,
+            error: String(d?.error || `status ${r.status}`) });
+        }
+        const key = String(d.key || "");
+        const self = new URL(req.url);
+        const bridgeBase = `${self.origin}${self.pathname}`;
+        return json(req, 200, {
+          ...d,
+          ok: true,
+          mode: "tablet",
+          videoUrl: key ? renderPublicUrl(prev.url, "output", id, key) : "",
+          thumbUrl: key ? renderPublicUrl(prev.url, "thumb", id, key) : "",
+          bridgeVideoUrl: key ? `${bridgeBase}?action=render_video&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}` : "",
+          bridgeThumbUrl: key ? `${bridgeBase}?action=render_thumb&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}` : "",
+        });
+      } catch (e) {
+        return json(req, 200, { ok: false, status: "unknown", error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160) });
+      }
+    }
+
+    // ── 7) 웹: 완성 MP4 / 썸네일 — Range 그대로 넘긴다 ────────
+    if (action === "render_video" || action === "render_thumb") {
+      const id = renderJobId(u.searchParams.get("id") || body.id);
+      if (!id) return json(req, 400, { ok: false, error: "bad_job_id" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) return json(req, 409, { ok: false, error: "no_render_url" });
+      const k = String(u.searchParams.get("k") || "").trim();
+      const file = action === "render_video" ? `/output/${id}.mp4` : `/thumb/${id}.png`;
+      const qs = k ? `?k=${encodeURIComponent(k)}` : `?token=${encodeURIComponent(TABLET_TOKEN)}`;
+      const headers: Dict = {};
+      const range = req.headers.get("range");
+      if (range) headers["Range"] = range;
+      if (!k) headers["x-tablet-token"] = TABLET_TOKEN;
+      try {
+        const r = await timedFetch(`${prev.url}${file}${qs}`, { headers }, 30_000);
+        if (!r.ok || !r.body) {
+          // 태블릿은 key 가 틀리면 401, 아직 파일이 없으면 404 — 브라우저에는 "없음(404)"으로 알린다
+          const code = (r.status === 401 || r.status === 404) ? 404 : 502;
+          return json(req, code, { ok: false, error: "render_file_unavailable", http: r.status });
+        }
+        const out = new Headers(corsHeaders(origin));
+        out.set("Content-Type", r.headers.get("content-type") || (action === "render_video" ? "video/mp4" : "image/png"));
+        for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+          const v = r.headers.get(h);
+          if (v) out.set(h, v);
+        }
+        out.set("Cache-Control", "private, max-age=0");
+        return new Response(r.body, { status: r.status, headers: out });
+      } catch (e) {
+        return json(req, 502, { ok: false, error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160) });
+      }
+    }
+
+    // ── 8) 웹: 임시파일 비우기 / 서버 재시작 ─────────────────
     if (action === "cleanup" || action === "restart") {
       if (!appKeyOk(req)) return json(req, 401, { ok: false, error: "unauthorized" });
       if (!ctrlGate(action)) return json(req, 429, { ok: false, error: "too_frequent", message: "20초에 한 번만 실행할 수 있습니다." });
@@ -406,13 +662,13 @@ Deno.serve(async (req: Request) => {
       return json(req, 200, { ok: true, action, at: new Date().toISOString(), ...res });
     }
 
-    // ── 5) 태블릿: 하트비트 ────────────────────────────────
+    // ── 9) 태블릿: 하트비트 ────────────────────────────────
     if (action === "heartbeat") {
       if (!isTablet) return json(req, 401, { ok: false, error: "unauthorized" });
       return json(req, 200, { ok: true, version: VERSION, at: new Date().toISOString() });
     }
 
-    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel"] });
+    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel", "render_status", "render_start", "render_job", "render_video", "render_thumb"] });
   } catch (e) {
     return json(req, 500, { ok: false, error: "internal", detail: String((e as Error)?.message || e).slice(0, 300) });
   }

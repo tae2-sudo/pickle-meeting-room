@@ -2473,8 +2473,10 @@
     /* 4) 🔁 제목 다시 뽑기 — 지금까지 낸 제목(다음 요청에서 제외 목록으로 넘긴다) */
     titleHistory: [],
     retitleBusy: false,
-    /* 5) 🎬 GitHub Actions 자동 영상 만들기 */
-    render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '', startTime: '' },
+    /* 5) 🎬 자동 영상 만들기 — 태블릿(8788) 직접 렌더 또는 GitHub Actions */
+    render: { busy: false, mode: '', jobId: '', progress: 0, stage: '', runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '', error: '', sourceUrl: '', startTime: '' },
+    /* 5-0) 렌더 엔진 선택 — auto | tablet | github (기기에 남긴다) */
+    renderMode: 'auto',
     /* 5-1) ✂️ 편집 패널 — 컷 구간 · 크롭/확대 · 원본 소리 (기기에 남긴다) */
     editPanel: { open: false, cuts: [], crop: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 1, orig: 0 },
     /* 5-1b) ✍️ 채팅에서 만든 대본 붙여넣기 칸 열림 여부 */
@@ -2559,16 +2561,30 @@
       if (d.render && typeof d.render === 'object') {
         shortsState.render = {
           busy: false,
+          mode: String(d.render.mode || ''),
+          jobId: String(d.render.jobId || ''),
+          progress: Number(d.render.progress) || 0,
+          stage: '',
           runId: d.render.runId || null,
           status: String(d.render.status || ''),
           conclusion: String(d.render.conclusion || ''),
           htmlUrl: String(d.render.htmlUrl || ''),
           mp4Url: String(d.render.mp4Url || ''),
           thumbUrl: String(d.render.thumbUrl || ''),
+          bridgeVideoUrl: String(d.render.bridgeVideoUrl || ''),
           error: '',
           sourceUrl: String(d.render.sourceUrl || ''),
           startTime: String(d.render.startTime || '')
         };
+        /* 태블릿 렌더가 아직 돌고 있었으면 이어서 진행률을 본다 */
+        if (shortsState.render.mode === 'tablet' && shortsState.render.jobId && !shortsState.render.mp4Url) {
+          shortsState.render.busy = true;
+          shortsState.render.status = shortsState.render.status || 'running';
+          setTimeout(function () { ssPollTablet(shortsState.render.jobId); }, 1200);
+        }
+      }
+      if (d.renderMode === 'tablet' || d.renderMode === 'github' || d.renderMode === 'auto') {
+        shortsState.renderMode = d.renderMode;
       }
       /* 저장된 후보가 다른 채널 것이면 버린다 */
       if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
@@ -2607,13 +2623,18 @@
         titleHistory: shortsState.titleHistory,
         titlesAt: shortsState.titlesAt,
         editPanel: shortsState.editPanel,
+        renderMode: shortsState.renderMode || 'auto',
         render: shortsState.render ? {
+          mode: shortsState.render.mode || '',
+          jobId: shortsState.render.jobId || '',
+          progress: shortsState.render.progress || 0,
           runId: shortsState.render.runId || null,
           status: shortsState.render.status || '',
           conclusion: shortsState.render.conclusion || '',
           htmlUrl: shortsState.render.htmlUrl || '',
           mp4Url: shortsState.render.mp4Url || '',
           thumbUrl: shortsState.render.thumbUrl || '',
+          bridgeVideoUrl: shortsState.render.bridgeVideoUrl || '',
           sourceUrl: shortsState.render.sourceUrl || '',
           startTime: shortsState.render.startTime || ''
         } : null
@@ -3693,6 +3714,17 @@
         '<b>🎬 원클릭 자동 영상 만들기</b> ' +
         '<small>(BGM + Gemini 음성 + 멀티컷·하이라이트 + ✨자막 모션·배지·아웃트로 자동)</small>' +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          '<select id="ssRenderEngine" aria-label="렌더 엔진" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
+            '<option value="auto"' + (ssRenderMode() === 'auto' ? ' selected' : '') + '>🔀 자동 — 태블릿 있으면 태블릿</option>' +
+            '<option value="tablet"' + (ssRenderMode() === 'tablet' ? ' selected' : '') + '>📱 태블릿에서 바로 렌더</option>' +
+            '<option value="github"' + (ssRenderMode() === 'github' ? ' selected' : '') + '>☁️ GitHub Actions</option>' +
+          '</select>' +
+          '<span id="ssTabletChip" style="font-size:12px;opacity:.9">' + esc(ssTabletChip()) + '</span>' +
+          '<button type="button" class="ss-mini" data-ss="tablet_check" title="태블릿 렌더 워커(8788) 상태를 지금 확인"' +
+            (ssTabletRender.checking ? ' disabled' : '') + '>' +
+            (ssTabletRender.checking ? '⏳ 확인 중…' : '📱 태블릿 확인') + '</button>' +
+        '</div>' +
+        '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
           '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
@@ -3758,17 +3790,27 @@
         '</div>' +
         (ssEp().open ? ssEditPanelHtml(p) : '') +
         '<div style="margin-top:4px;font-size:11px;opacity:.65">시작 시간을 비우면 원본에서 가장 반응이 좋은 구간을 자동으로 찾고, 적으면 그 지점부터 30~45초를 때어 씁니다.<br>✨ 화려한 효과 기본 적용 — 자막 팝인·핵심어 하이라이트·컷 전환 줌·핵심 숫자 배지·구독 아웃트로·효과음·BGM 자동 덕킹.</div>' +
-        (rnd.busy ? '<div style="margin-top:6px;font-size:12px">⏳ GitHub 서버에서 렌더링 중… (' + esc(rnd.status || 'queued') + ') ' +
-          (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') + '</div>' : '') +
+        (rnd.busy ? '<div style="margin-top:6px;font-size:12px">' +
+          (rnd.mode === 'tablet'
+            ? ('📱 태블릿에서 렌더링 중… ' + Math.max(0, Math.min(100, Number(rnd.progress) || 0)) + '%' +
+               (rnd.stage ? ' · ' + esc(rnd.stage) : ''))
+            : ('⏳ GitHub 서버에서 렌더링 중… (' + esc(rnd.status || 'queued') + ')')) +
+          (rnd.htmlUrl ? ' <a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') +
+          '</div>' : '') +
+        (rnd.busy && rnd.mode === 'tablet' ? '<div style="margin-top:4px;height:6px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden">' +
+          '<div style="height:100%;width:' + Math.max(0, Math.min(100, Number(rnd.progress) || 0)) + '%;background:linear-gradient(90deg,#5ef1c0,#7aa2ff);transition:width .4s"></div></div>' : '') +
         (rnd.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(rnd.error) + ' ' +
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">로그 보기 ↗</a>' : '') + '</div>' : '') +
+        (rnd.error && rnd.logTail && rnd.logTail.length ? '<pre style="margin-top:4px;font-size:10.5px;line-height:1.45;max-height:110px;overflow:auto;background:rgba(0,0,0,.4);padding:6px 8px;border-radius:8px">' + esc(rnd.logTail.join('\n')) + '</pre>' : '') +
         (rnd.mp4Url ? '<div style="margin-top:10px">' +
-          '<div style="font-size:11px;opacity:.7;margin-bottom:4px">▶️ 완성 영상 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
+          '<div style="font-size:11px;opacity:.7;margin-bottom:4px">' + (rnd.mode === 'tablet' ? '📱 태블릿이 만든 영상' : '▶️ 완성 영상') + ' 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
           '<video controls playsinline preload="metadata"' + (rnd.thumbUrl ? ' poster="' + esc(rnd.thumbUrl) + '"' : '') +
             ' style="width:100%;max-height:420px;border-radius:12px;background:#000;display:block" src="' + esc(rnd.mp4Url) + '"></video>' +
           '</div>' : '') +
         (rnd.mp4Url ? '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
           '<a class="ss-mini strong" href="' + esc(rnd.mp4Url) + '" target="_blank" rel="noopener" style="text-decoration:none">⬇️ 완성 영상(MP4) 받기</a>' +
+          (rnd.bridgeVideoUrl && rnd.bridgeVideoUrl !== rnd.mp4Url
+            ? '<a class="ss-mini" href="' + esc(rnd.bridgeVideoUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🔁 서버 경유로 받기</a>' : '') +
           (rnd.thumbUrl ? '<a class="ss-mini" href="' + esc(rnd.thumbUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🖼️ 썸네일 받기</a>' : '') +
           '<button type="button" class="ss-mini primary" data-ss="publish_open">🚀 유튜브 예약 + 노션 등록</button>' +
           '<button type="button" class="ss-mini primary" data-ss="sendroom"' + (shortsState.sending ? ' disabled' : '') + '>' +
@@ -3970,6 +4012,10 @@
     var fresh = shortsState.ideas.length && (Date.now() - shortsState.ideasAt) < 10 * 60 * 1000;
     if (!fresh && !shortsState.ideasBusy) {
       setTimeout(function () { if (shortsState.open) ssLoadIdeas(false); }, 250);
+    }
+    /* 📱 태블릿 렌더 워커가 켜져 있는지 한 번 확인(30초 캐시) — 렌더 전에 미리 보이게 */
+    if (ssRenderMode() !== 'github') {
+      setTimeout(function () { if (shortsState.open) ssTabletRenderCheck(false); }, 600);
     }
   }
   function closeShortsRoom() {
@@ -4381,17 +4427,80 @@
     }
   }
 
-  /* ── 🎬 원클릭 GitHub Actions 자동 영상 만들기 ───────────────── */
-  async function ssStartRender() {
-    var rnd = shortsState.render || (shortsState.render = {});
-    if (rnd.busy) return;
+  /* ── 📱 태블릿 직접 렌더 (8788 · render/tablet_render_server.py) ──
+     태블릿이 켜져 있으면 GitHub Actions 대신 **태블릿이 직접 FFmpeg 로** 렌더한다.
+     · 태블릿 렌더 서버가 없으면(꺼짐·미설치) 100% 기존 GitHub Actions 경로로 되돌아간다.
+     · 렌더 요청·진행률·완성 MP4 는 모두 tablet-bridge 를 거친다(태블릿 토큰은 브라우저에 없다).
+     · 완성 MP4 는 태블릿 터널 주소(Range 지원)로 바로 재생·업로드하고, 막히면 브리지 경유 주소를 쓴다. */
+  var ssTabletRender = { checkedAt: 0, available: false, reason: '', busy: false, queue: 0, detail: null, error: '', checking: false };
+  var ssTabletPolling = '';
+
+  function ssRenderMode() {
+    var m = shortsState.renderMode;
+    return (m === 'tablet' || m === 'github') ? m : 'auto';
+  }
+  function ssRenderModeLabel(m) {
+    m = m || ssRenderMode();
+    return m === 'tablet' ? '📱 태블릿' : (m === 'github' ? '☁️ GitHub' : '🔀 자동');
+  }
+  function ssTabletChip() {
+    var t = ssTabletRender;
+    if (t.available) return '🟢 태블릿 준비됨' + (t.busy ? ' · 렌더 중' : '') + (t.queue ? ' · 대기 ' + t.queue : '');
+    if (t.checking && !t.checkedAt) return '⏳ 태블릿 확인 중…';
+    if (!t.checkedAt) return '⚪ 태블릿 확인 안 함';
+    if (t.reason === 'no_render_url') return '🔴 태블릿 워커 주소 없음';
+    if (t.reason === 'unreachable') return '🔴 태블릿 연결 안 됨';
+    return '🔴 태블릿 렌더 꺼짐';
+  }
+  function ssPaintTabletChip() {
+    var el = document.getElementById('ssTabletChip');
+    if (el) el.textContent = ssTabletChip();
+  }
+  /* 태블릿 /health 확인 — 30초 캐시. force=true 면 무조건 새로 읽는다 */
+  function ssTabletRenderCheck(force) {
+    return new Promise(function (resolve) {
+      if (!force && ssTabletRender.checkedAt && Date.now() - ssTabletRender.checkedAt < 30000) {
+        resolve(ssTabletRender); return;
+      }
+      ssTabletRender.checking = true;
+      ssPaintTabletChip();
+      fetch(tabletUrl() + '?action=render_status&t=' + Date.now(), { headers: functionHeaders(), cache: 'no-store' })
+        .then(function (res) {
+          return res.json().then(function (j) { return { ok: res.ok, body: j }; })
+            .catch(function () { return { ok: false, body: null }; });
+        })
+        .then(function (r) {
+          var j = (r.body || {});
+          ssTabletRender.available = !!(r.ok && j.available);
+          ssTabletRender.reason = String(j.reason || (r.ok ? '' : 'error'));
+          ssTabletRender.busy = !!j.busy;
+          ssTabletRender.queue = Number(j.queue || 0);
+          ssTabletRender.detail = j;
+          ssTabletRender.error = ssTabletRender.available ? '' :
+            String(j.message || (j.reason === 'unreachable' ? '태블릿에 연결하지 못했습니다.' : ''));
+        })
+        .catch(function (e) {
+          ssTabletRender.available = false;
+          ssTabletRender.reason = 'error';
+          ssTabletRender.error = (e && e.message) || '태블릿 렌더 상태를 읽지 못했습니다.';
+        })
+        .then(function () {
+          ssTabletRender.checking = false;
+          ssTabletRender.checkedAt = Date.now();
+          ssPaintTabletChip();
+          resolve(ssTabletRender);
+        });
+    });
+  }
+
+  /* 화면 입력을 한 번만 읽어 렌더 요청 값으로 만든다(태블릿·GitHub 공통) */
+  function ssRenderPayload() {
+    var rnd = shortsState.render || {};
     var r = shortsState.result;
-    if (!r) { toast('먼저 대본을 만들어 주세요.'); return; }
-    var url = ssFnUrl();
-    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    if (!r) { toast('먼저 대본을 만들어 주세요.'); return null; }
     var p = ssEditedPackage();
     var script = String(p.script || '').trim();
-    if (script.length < 10) { toast('대본이 비어 있습니다.'); return; }
+    if (script.length < 10) { toast('대본이 비어 있습니다.'); return null; }
     var srcEl = document.getElementById('ssRenderSrc');
     var bgmEl = document.getElementById('ssRenderBgm');
     var credEl = document.getElementById('ssRenderCredit');
@@ -4402,11 +4511,11 @@
     var startTime = startEl ? String(startEl.value || '').trim() : (rnd.startTime || '');
     if (startTime && !/^\d{1,2}(:\d{1,2}){0,2}$/.test(startTime)) {
       toast('시작 시간은 02:15 · 1:02:15 · 135 처럼 넣어 주세요.');
-      return;
+      return null;
     }
     /* ✂️ 편집 패널 — 컷/크롭/확대/원본 소리 */
     var cutErr = ssCutsError();
-    if (cutErr) { toast(cutErr); return; }
+    if (cutErr) { toast(cutErr); return null; }
     var ep = ssEp();
     var cutsPayload = ssCutsPayload();
     var cropPayload = {
@@ -4418,7 +4527,7 @@
     var zoomPayload = Math.max(1, Math.min(1.6, Number(ep.zoom) || 1));
     var origPayload = Math.max(0, Math.min(100, Number(ep.orig) || 0));
     /* 편집값을 source_url 끝(#edit=base64)에도 실어 보낸다 —
-       Edge Function 을 아직 새로 배포하지 않았어도 워크플로가 읽어 적용한다. */
+       Edge Function 을 아직 새로 배포하지 않았어도 워크플로·태블릿 워커가 읽어 적용한다. */
     var srcForSend = sourceUrl;
     var hasEdit = cutsPayload.length || cropPayload.top || cropPayload.bottom || cropPayload.left ||
       cropPayload.right || zoomPayload > 1 || origPayload > 0;
@@ -4431,42 +4540,181 @@
     }
     if (!sourceUrl) {
       toast('먼저 📁 드라이브 최신 영상 고르기 또는 영상 주소를 넣어 주세요!');
-      return;
+      return null;
     }
     var pinned = Array.isArray(p.pinnedTitle) ? p.pinnedTitle : String(p.pinnedTitle || '').split('\n');
     var top1 = String(pinned[0] || p.thumbMain || p.title || '').trim();
     var top2 = String(pinned[1] || p.thumbSub || '').trim();
     var subs = Array.isArray(p.subs) ? p.subs.join('\n') : '';
+    return {
+      channel: r.channel || shortsState.channel || 'kr',
+      top_line1: top1,
+      top_line2: top2,
+      script: script,
+      subs: subs,
+      source_url: srcForSend,
+      bgm: bgm,
+      start_time: startTime,
+      bottom_credit: bottomCredit,
+      cuts: cutsPayload,
+      crop: cropPayload,
+      zoom: zoomPayload,
+      orig_volume: origPayload,
+      allow_placeholder: false,
+      fx: 'fancy',
+      topic: String(shortsState.topic || ''),
+      mode: shortsState.channel === 'sk' ? String(shortsState.skMode || '') : ''
+    };
+  }
 
+  /* ── 🎬 자동 영상 만들기 — 태블릿 우선, 안 되면 GitHub ─────────── */
+  async function ssStartRender() {
+    var rnd = shortsState.render || (shortsState.render = {});
+    if (rnd.busy) return;
+    var payload = ssRenderPayload();
+    if (!payload) return;
+    var mode = ssRenderMode();
+    if (mode !== 'github') {
+      var st = await ssTabletRenderCheck(true);
+      if (st && st.available) {
+        var started = await ssTabletStart(payload);
+        if (started) return;
+        if (mode === 'tablet') return;   /* 이미 화면에 이유를 띄웠다 — GitHub로 몰래 넘어가지 않는다 */
+        toast('📱 태블릿에서 시작하지 못해 GitHub로 만듭니다');
+      } else if (mode === 'tablet') {
+        shortsState.render = {
+          busy: false, mode: 'tablet', jobId: '', progress: 0, stage: '', runId: null,
+          status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
+          error: '태블릿 렌더 서버가 꺼져 있습니다. 태블릿에서 「sh start-render.sh start」를 실행하거나, 엔진을 ☁️ GitHub 로 바꿔 주세요.',
+          sourceUrl: payload.source_url, startTime: payload.start_time
+        };
+        renderShortsRoom();
+        return;
+      } else {
+        toast('📱 태블릿 렌더 서버가 없어 GitHub에서 만듭니다');
+      }
+    }
+    await ssStartRenderGithub(payload);
+  }
+
+  /* 태블릿에 렌더 요청 → jobId 를 받고 진행률 폴링 시작 */
+  async function ssTabletStart(payload) {
     shortsState.render = {
-      busy: true, runId: null, status: 'dispatching', conclusion: '',
-      htmlUrl: '', mp4Url: '', thumbUrl: '', error: '',
-      sourceUrl: sourceUrl, bgm: bgm, bottomCredit: bottomCredit, startTime: startTime
+      busy: true, mode: 'tablet', jobId: '', progress: 0, stage: '태블릿에 요청 중', runId: null,
+      status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
+      error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
+      bgm: payload.bgm, bottomCredit: payload.bottom_credit
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     renderShortsRoom();
     try {
-      var res = await fetch(url, {
-        method: 'POST',
-        headers: ssHeaders(),
-        body: JSON.stringify({
-          action: 'render_start',
-          channel: r.channel || shortsState.channel || 'kr',
-          top_line1: top1,
-          top_line2: top2,
-          script: script,
-          subs: subs,
-          source_url: srcForSend,
-          bgm: bgm,
-          start_time: startTime,
-          bottom_credit: bottomCredit,
-          cuts: cutsPayload,
-          crop: cropPayload,
-          zoom: zoomPayload,
-          orig_volume: origPayload,
-          allow_placeholder: false
-        })
-      });
+      var body = { action: 'render_start' };
+      for (var k in payload) { if (payload.hasOwnProperty(k)) body[k] = payload[k]; }
+      var res = await fetch(tabletUrl(), { method: 'POST', headers: ssHeaders(), body: JSON.stringify(body) });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok || !data.jobId) {
+        shortsState.render.busy = false;
+        shortsState.render.error = '태블릿 렌더 요청 실패 — ' +
+          ((data && (data.message || data.error)) ? (data.message || data.error) : ('HTTP ' + res.status)) +
+          (payload.source_url.indexOf('drive:') === 0 ? ' (드라이브 원본은 ☁️ GitHub 엔진이 안전합니다)' : '');
+        renderShortsRoom();
+        return false;
+      }
+      shortsState.render.jobId = data.jobId;
+      shortsState.render.status = data.status || 'queued';
+      shortsState.render.progress = 0;
+      shortsState.render.stage = '대기 중';
+      shortsState.render.tabletVideoUrl = data.videoUrl || '';
+      shortsState.render.tabletThumbUrl = data.thumbUrl || '';
+      shortsState.render.bridgeVideoUrl = data.bridgeVideoUrl || '';
+      renderShortsRoom();
+      ssPollTablet(data.jobId);
+      return true;
+    } catch (err) {
+      shortsState.render.busy = false;
+      shortsState.render.error = (err && err.message) ? err.message : '태블릿 연결 오류';
+      renderShortsRoom();
+      return false;
+    }
+  }
+
+  /* 태블릿 렌더 진행률 — 6초마다, 최대 40분. 새로고침해도 이어서 본다. */
+  async function ssPollTablet(jobId) {
+    if (!jobId || ssTabletPolling === jobId) return;
+    ssTabletPolling = jobId;
+    var fails = 0;
+    try {
+      for (var i = 0; i < 400; i++) {
+        await new Promise(function (resolve) { setTimeout(resolve, i === 0 ? 1500 : 6000); });
+        var cur = shortsState.render || {};
+        if (cur.jobId !== jobId) return;
+        if (cur.mp4Url) return;
+        try {
+          var res = await fetch(tabletUrl() + '?action=render_job&id=' + encodeURIComponent(jobId) + '&t=' + Date.now(),
+            { headers: functionHeaders(), cache: 'no-store' });
+          var d = await res.json().catch(function () { return null; });
+          if (!d || d.ok === false) { fails++; if (fails >= 8) throw new Error('status_unavailable'); continue; }
+          fails = 0;
+        } catch (_e) {
+          fails++;
+          if (fails >= 8) {
+            shortsState.render.busy = false;
+            shortsState.render.error = '태블릿 상태를 계속 읽지 못했습니다 — 태블릿이 켜져 있는지 확인해 주세요. (렌더 자체는 계속 돌고 있을 수 있습니다)';
+            renderShortsRoom();
+            return;
+          }
+          continue;
+        }
+        shortsState.render.status = d.status || '';
+        shortsState.render.progress = Number(d.progress) || 0;
+        shortsState.render.stage = String(d.stage || '');
+        if (d.status === 'done') {
+          shortsState.render.busy = false;
+          shortsState.render.mp4Url = d.videoUrl || d.bridgeVideoUrl || '';
+          shortsState.render.thumbUrl = d.thumbUrl || d.bridgeThumbUrl || '';
+          shortsState.render.bridgeVideoUrl = d.bridgeVideoUrl || '';
+          shortsState.render.error = '';
+          shortsState.render.stage = '완료';
+          shortsState.render.progress = 100;
+          toast('📱 태블릿에서 렌더링 완료!');
+          renderShortsRoom();
+          return;
+        }
+        if (d.status === 'error') {
+          shortsState.render.busy = false;
+          shortsState.render.error = '태블릿 렌더 실패 — ' + (d.error || '로그를 확인해 주세요.');
+          shortsState.render.logTail = (d.log_tail || []).slice(-6);
+          renderShortsRoom();
+          return;
+        }
+        renderShortsRoom();
+      }
+      if (shortsState.render && shortsState.render.jobId === jobId && !shortsState.render.mp4Url) {
+        shortsState.render.busy = false;
+        shortsState.render.error = '태블릿 렌더가 40분을 넘겼습니다 — 태블릿에서 상태를 확인해 주세요.';
+        renderShortsRoom();
+      }
+    } finally {
+      if (ssTabletPolling === jobId) ssTabletPolling = '';
+    }
+  }
+
+  /* ── ☁️ GitHub Actions 렌더 (태블릿이 없을 때 그대로 쓰는 기존 경로) ── */
+  async function ssStartRenderGithub(payload) {
+    var url = ssFnUrl();
+    if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    shortsState.render = {
+      busy: true, mode: 'github', jobId: '', progress: 0, stage: '', runId: null,
+      status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
+      error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
+      bgm: payload.bgm, bottomCredit: payload.bottom_credit
+    };
+    shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
+    renderShortsRoom();
+    try {
+      var body = { action: 'render_start' };
+      for (var k in payload) { if (payload.hasOwnProperty(k)) body[k] = payload[k]; }
+      var res = await fetch(url, { method: 'POST', headers: ssHeaders(), body: JSON.stringify(body) });
       var data = await res.json();
       if (!res.ok || !data || !data.ok) {
         shortsState.render.busy = false;
@@ -4922,6 +5170,16 @@
   function bindShortsRoom() {
     var root = $('#shortsView');
     if (!root) return;
+    /* 렌더 엔진 선택(📱 태블릿 / ☁️ GitHub / 🔀 자동) */
+    root.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t || t.id !== 'ssRenderEngine') return;
+      var m = String(t.value || 'auto');
+      shortsState.renderMode = (m === 'tablet' || m === 'github') ? m : 'auto';
+      ssSaveSoon();
+      if (shortsState.renderMode !== 'github') ssTabletRenderCheck(false);
+      toast('렌더 엔진: ' + ssRenderModeLabel());
+    });
     root.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-ss]');
       if (!btn) return;
@@ -4937,6 +5195,7 @@
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
       if (act === 'analyze_video') { ssAnalyzeVideo(btn.getAttribute('data-id') || '', btn.getAttribute('data-name') || ''); return; }
       if (act === 'render') { ssStartRender(); return; }
+      if (act === 'tablet_check') { ssTabletRenderCheck(true); return; }
       if (act === 'editpanel') {
         var epNow = ssEp();
         epNow.open = !epNow.open;

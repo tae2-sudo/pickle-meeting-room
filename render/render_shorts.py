@@ -388,16 +388,18 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
             fallback = cloud_voice.rsplit("-", 1)[-1]
             print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
             voice = fallback
-    # Gemini TTS 무료 키 4개를 돌려 쓴다 — 429(한도)·5xx(과부하)면 곧바로 다음 키로 넘어간다 (2026-12-02 확장)
+    # Gemini TTS 무료 키 5개를 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·401/403(키 오류)면
+    # 곧바로 다음 키로 넘어간다 (2026-12-02: 키 5까지 확장 — 하루 최대 50회)
     keys = [
         os.environ.get("GEMINI_TTS_KEY", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_2", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_3", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_4", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_5", "").strip(),
     ]
     keys = [k for k in keys if k]
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY(1~4)가 하나도 설정되지 않았습니다.")
+        raise RuntimeError("GEMINI_TTS_KEY(1~5)가 하나도 설정되지 않았습니다.")
 
     if is_sk_channel(channel):
         style = "Read in a calm, warm, natural Korean male YouTube Shorts narrator tone at normal speaking speed."
@@ -450,7 +452,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
                 body = e.read().decode("utf-8", "ignore")[:300]
             except Exception:
                 pass
-            kind = "한도·과부하" if (e.code == 429 or e.code >= 500) else "키 오류"
+            kind = "선불 소진" if e.code == 402 else ("한도·과부하" if (e.code == 429 or e.code >= 500) else "키 오류")
             print(f"[tts] key #{idx}/{len(keys)} failed: HTTP {e.code} ({kind}) → 다음 키 {body}",
                   file=sys.stderr)
         except Exception as e:
