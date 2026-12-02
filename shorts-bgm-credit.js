@@ -39,6 +39,20 @@
         return String(str || '').replace(/\s+$/, '');
     }
 
+    function ltrimSymbols(s) {
+        var str = String(s || '');
+        var i = 0;
+        while (i < str.length) {
+            var c = str.charCodeAt(i);
+            var isWord = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                         (c >= 0x00C0 && c <= 0x024F) || (c >= 0x3040 && c <= 0x30FF) ||
+                         (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3);
+            if (isWord) break;
+            i++;
+        }
+        return str.slice(i);
+    }
+
     function utf8Bytes(str) {
         var s = String(str || '');
         var bytes = [];
@@ -125,8 +139,7 @@
     }
 
     function cleanTrackName(rawText) {
-        var t = (rawText || "").toString();
-        t = t.replace(/^[\s🎵🎶🔊🔈🔉🔊⭐✨🔥💯👍✅❌]+/, '');
+        var t = ltrimSymbols(rawText);
         t = rtrim(t);
         t = t.replace(/^브금대통령\s*[-–—]\s*/i, '');
         t = rtrim(t);

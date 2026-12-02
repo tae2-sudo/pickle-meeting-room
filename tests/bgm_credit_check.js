@@ -122,6 +122,24 @@ test('append keeps total length <= 4500 for a 4490-char description and still en
     assert.strictEqual(res.slice(-block.length), block);
 });
 
+test('이모지가 붙은 곡 이름도 깨지지 않는다 (🎻/🛸/🕊️)', function() {
+    var tracks = credit.tracksFromOptions([
+        { value: 'the_last_message', text: '🎻 The Last Message (웅장·영화)', group: '브금대통령' },
+        { value: 'singularity', text: '🛸 Singularity (미스터리·다큐)', group: '브금대통령' },
+        { value: '31-new-track', text: '🎵 New Track (신남)', group: '브금대통령' },
+        { value: 'calm_soft_piano', text: '🕊️ Soft Piano', group: '무료 음원 (Pixabay)' }
+    ]);
+    assert.strictEqual(tracks['the_last_message'].name, 'The Last Message');
+    assert.strictEqual(tracks['the_last_message'].credit, true);
+    assert.strictEqual(tracks['singularity'].name, 'Singularity');
+    assert.strictEqual(tracks['31-new-track'].name, 'New Track');
+    assert.strictEqual(tracks['calm_soft_piano'].name, 'Soft Piano');
+    assert.strictEqual(tracks['calm_soft_piano'].credit, false);
+    var desc = credit.append('Base description', tracks['the_last_message']);
+    assert.strictEqual(desc.indexOf('\uFFFD'), -1);
+    assert.ok(desc.indexOf('🎵 Track : The Last Message') !== -1);
+});
+
 test('append is idempotent when called twice', function() {
     var t = { key: 'modern_times', name: 'Modern Times', credit: true };
     var r1 = credit.append('My awesome video', t);
