@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 try:  # 화려한 모션·그래픽(fancy) 레이어 — 없으면 기존 렌더로 자동 폴백
     import shorts_fx as FX
@@ -1827,6 +1827,9 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
 #     한 번 합성한 나레이션을 컷 무게(w)대로 이어서 나눠 쓴다(TTS 호출 수를 줄인다).
 #   · "audio": "orig" 인 컷은 원본 육성(방송 인터뷰 음성)을 그대로 쓴다 — TTS 없음.
 #   · 컷 길이는 나레이션 길이에서 자동 계산되므로 자막·육성이 정확히 맞는다.
+#   · "badges": [{"pos": "tl", "kicker": "…", "value": "1위", "label": "…", "note": "…",
+#     "rows": ["…"], "t": 0.2, "dur": 5.4}] — 중앙 영상 위에 숫자·부문 팝업 카드를 띄운다.
+#     pos 는 tl·tr·tc·bl·br·bc(중앙 영상 안쪽)뿐이다. 상단 제목·하단 자막 영역은 건드리지 않는다.
 
 def _time_s(raw, default=0.0):
     """'0:12' · '1:02:15' · '12.5' · 12.5 → 초."""
@@ -1927,6 +1930,223 @@ def _tl_slice(src_wav: Path, start: float, dur: float, out_wav: Path) -> None:
 
 TL_SUB_Y, TL_SUB_H = SUB_BAND_TOP, SUB_BAND_H
 
+# ── 컷별 팝업 그래픽(숫자·순위·부문 배지) ──────────────────────────
+#   타임라인 컷마다 "badges" 를 적으면 중앙 영상 위에 유리 카드가 떠오른다.
+#   ["badges": [{"pos": "tl", "kicker": "2026 유튜브 연말결산", "value": "1위",
+#                 "label": "최고 인기 크리에이터", "note": "구독자 247만",
+#                 "rows": ["인기 주제", "최고 인기곡 3위"], "t": 0.2, "dur": 5.4}]]
+#   pos: tl·tr·tc·bl·br·bc (중앙 영상 안쪽 · 상단 제목/하단 자막과 겹치지 않음)
+TL_BADGE_MARGIN = 40
+TL_BADGE_MAX_W = 720
+GOLD_TOP, GOLD_BOT = (255, 246, 178), (243, 158, 12)
+
+
+def _tl_words(text: str, font, px: int) -> float:
+    words = [w for w in (text or "").split() if w]
+    if not words:
+        return 0.0
+    return sum(font.getlength(w) for w in words) + _space_px(px) * (len(words) - 1)
+
+
+def _tl_draw_words(d: ImageDraw.ImageDraw, x: float, cy: float, text: str, font,
+                   px: int, fill, stroke: int = 0, stroke_fill=None) -> None:
+    gap = _space_px(px)
+    for w in [w for w in (text or "").split() if w]:
+        d.text((x, cy), w, font=font, fill=fill, anchor="lm",
+               stroke_width=stroke, stroke_fill=stroke_fill)
+        x += font.getlength(w) + gap
+
+
+def _tl_badge_card(spec: dict, font_path: str) -> Image.Image:
+    """배지 한 장을 RGBA 카드로 그린다 — kicker(작은 금색 라벨) · value(큰 숫자/순위) ·
+    label(흰 문장) · note(작은 설명) · rows(부문 목록) 를 있는 것만 위에서 아래로 쌓는다."""
+    kicker = str(spec.get("kicker") or "").strip()
+    value = str(spec.get("value") or "").strip()
+    unit = str(spec.get("unit") or "").strip()
+    label = str(spec.get("label") or "").strip()
+    note = str(spec.get("note") or "").strip()
+    rows = [str(r).strip() for r in (spec.get("rows") or []) if str(r).strip()]
+    rows = [r for r in rows if r]
+    tone = str(spec.get("tone") or "gold").lower()
+    accent = (255, 82, 122) if tone == "red" else ((150, 200, 255) if tone == "blue" else (255, 226, 96))
+
+    f_kick = ImageFont.truetype(font_path, 26)
+    f_lab = ImageFont.truetype(font_path, 42)
+    f_note = ImageFont.truetype(font_path, 27)
+    f_row = ImageFont.truetype(font_path, 30)
+    vpx = 92
+    f_val = ImageFont.truetype(font_path, vpx)
+    while vpx > 46 and _tl_words(value, f_val, vpx) > TL_BADGE_MAX_W - 150:
+        vpx -= 4
+        f_val = ImageFont.truetype(font_path, vpx)
+    f_unit = ImageFont.truetype(font_path, max(30, int(vpx * 0.42)))
+
+    pad, gap = 30, 8
+    inner = 0.0
+    for txt, fnt, px in ((kicker, f_kick, 26), (label, f_lab, 42), (note, f_note, 27)):
+        if txt:
+            inner = max(inner, _tl_words(txt, fnt, px))
+    if value:
+        inner = max(inner, _tl_words(value, f_val, vpx) + ((_tl_words(unit, f_unit, int(vpx * 0.42)) + 14) if unit else 0))
+    for r in rows:
+        inner = max(inner, _tl_words(r, f_row, 30) + 34)
+    inner = max(inner, 210)
+    bw = int(min(TL_BADGE_MAX_W, inner + pad * 2 + 16))
+
+    hs = []
+    if kicker:
+        hs.append(36)
+    if value:
+        hs.append(int(vpx * 1.16))
+    if label:
+        hs.append(54)
+    if note:
+        hs.append(36)
+    if rows:
+        hs.append(14 + 44 * len(rows))
+    bh = int(sum(hs) + pad * 2 + gap * max(0, len(hs) - 1))
+
+    card = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    sh = Image.new("RGBA", (bw + 40, bh + 40), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([20, 24, 20 + bw, 24 + bh], radius=26, fill=(0, 0, 0, 150))
+    card.alpha_composite(sh.filter(ImageFilter.GaussianBlur(14)).crop((0, 0, bw, bh)))
+
+    mask = Image.new("L", (bw, bh), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=26, fill=255)
+    grad = Image.new("RGBA", (bw, bh))
+    gd = ImageDraw.Draw(grad)
+    for yy in range(bh):
+        a = int(238 - 22 * yy / max(1, bh))
+        gd.line([(0, yy), (bw, yy)], fill=(20, 17, 13, a))
+    card.alpha_composite(Image.composite(grad, Image.new("RGBA", (bw, bh), (0, 0, 0, 0)), mask))
+
+    d = ImageDraw.Draw(card)
+    d.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=26, outline=(244, 206, 9, 130), width=2)
+    acc = Image.new("RGBA", (10, bh - 36))
+    ad = ImageDraw.Draw(acc)
+    for yy in range(bh - 36):
+        p = yy / max(1, bh - 37)
+        ad.line([(0, yy), (10, yy)], fill=(int(accent[0]), int(accent[1] * (1 - 0.25 * p)), int(accent[2] * (1 - 0.35 * p)), 245))
+    card.alpha_composite(acc, (18, 18))
+
+    x = pad + 18
+    y = pad
+    if kicker:
+        _tl_draw_words(d, x, y + 18, kicker, f_kick, 26, (255, 220, 90, 255))
+        y += 36 + gap
+    if value:
+        vmask = Image.new("L", (bw, bh), 0)
+        vm = ImageDraw.Draw(vmask)
+        vw = _tl_words(value, f_val, vpx)
+        _tl_draw_words(vm, x, y + int(vpx * 0.58), value, f_val, vpx, 255)
+        vh = int(vpx * 1.1)
+        vg = Image.new("RGBA", (bw, vh))
+        vgd = ImageDraw.Draw(vg)
+        for yy in range(vh):
+            p = yy / max(1, vh - 1)
+            vgd.line([(0, yy), (bw, yy)], fill=(int(GOLD_TOP[0] + (GOLD_BOT[0] - GOLD_TOP[0]) * p),
+                                                int(GOLD_TOP[1] + (GOLD_BOT[1] - GOLD_TOP[1]) * p),
+                                                int(GOLD_TOP[2] + (GOLD_BOT[2] - GOLD_TOP[2]) * p), 255))
+        card.alpha_composite(Image.composite(vg, Image.new("RGBA", (bw, vh), (0, 0, 0, 0)),
+                                             vmask.crop((0, y, bw, y + vh))), (0, y))
+        if unit:
+            _tl_draw_words(d, x + vw + 14, y + int(vpx * 0.62), unit, f_unit, int(vpx * 0.42), (255, 240, 170, 255))
+        y += int(vpx * 1.16) + gap
+    if label:
+        _tl_draw_words(d, x, y + 26, label, f_lab, 42, (255, 255, 255, 255), 2, (0, 0, 0, 180))
+        y += 54 + gap
+    if note:
+        _tl_draw_words(d, x, y + 17, note, f_note, 27, (226, 226, 226, 230))
+        y += 36 + gap
+    if rows:
+        y += 6
+        for r in rows:
+            d.rounded_rectangle([x, y + 14, x + 12, y + 26], radius=4, fill=(244, 206, 9, 240))
+            _tl_draw_words(d, x + 26, y + 20, r, f_row, 30, (255, 255, 255, 235))
+            y += 44
+    return card
+
+
+def _tl_badge_xy(spec: dict, card: Image.Image, media_y: int, media_h: int) -> tuple[int, int]:
+    pos = str(spec.get("pos") or "tr").lower()
+    if pos not in ("tl", "tr", "tc", "bl", "br", "bc"):
+        pos = "tr"
+    m = int(spec.get("margin", TL_BADGE_MARGIN))
+    if pos[-1] == "l":
+        x = m
+    elif pos[-1] == "r":
+        x = W - m - card.width
+    else:
+        x = (W - card.width) // 2
+    y = media_y + m if pos[0] == "t" else media_y + media_h - m - card.height
+    return int(x), int(y)
+
+
+def render_tl_badges(entries: list[dict], font_path: str, media_y: int, media_h: int,
+                     work: Path, fps: int = FPS) -> list[tuple[Path, int, int, float, float]]:
+    """컷별 배지를 컷 구간만큼의 RGBA 영상으로 미리 렌더한다(팝인·페이드아웃).
+    돌려주는 값: (mov, x, y, 컷 시작, 컷 끝) — 최종 합성에서 그 구간에만 얹는다."""
+    if FX is None:
+        print("[tl:badge] shorts_fx 가 없어 배지를 건너뜁니다", file=sys.stderr)
+        return []
+    items: list[tuple[Path, int, int, float, float]] = []
+    t = 0.0
+    for e in entries:
+        cut_st, dur = t, e["dur"]
+        t += dur
+        specs = e.get("badges") or []
+        if not specs:
+            continue
+        events = []
+        for s in specs:
+            if not isinstance(s, dict):
+                continue
+            card = _tl_badge_card(s, font_path)
+            x, y = _tl_badge_xy(s, card, media_y, media_h)
+            at = float(s.get("t", 0.18) or 0)
+            ed = float(s.get("dur", 0) or 0) or max(0.4, dur - at - 0.12)
+            events.append({"at": at, "dur": min(ed, max(0.4, dur - at)), "card": card, "x": x, "y": y})
+        if not events:
+            continue
+        x0 = max(0, min(ev["x"] for ev in events) - 24)
+        x1 = min(W, max(ev["x"] + ev["card"].width for ev in events) + 24)
+        y0 = max(0, min(ev["y"] for ev in events) - 24)
+        y1 = min(H, max(ev["y"] + ev["card"].height for ev in events) + 24)
+        x0 -= x0 % 2; y0 -= y0 % 2
+        x1 -= (x1 - x0) % 2; y1 -= (y1 - y0) % 2
+        bw, bh = x1 - x0, y1 - y0
+        n = int(round(dur * fps)) + 1
+
+        def frames(events=events, bw=bw, bh=bh, n=n, x0=x0, y0=y0):
+            for i in range(n):
+                tl = i / fps
+                frame = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+                for ev in events:
+                    if not (ev["at"] - 0.02 <= tl < ev["at"] + ev["dur"]):
+                        continue
+                    dt = tl - ev["at"]
+                    out_t = ev["at"] + ev["dur"] - tl
+                    p = min(1.0, dt / 0.26)
+                    scale = 0.74 + 0.26 * FX._ease_out_back(p)
+                    alpha = min(1.0, dt / 0.12)
+                    if out_t < 0.20:
+                        alpha *= max(0.0, out_t / 0.20)
+                    dy = 18 * (1 - FX._ease_out_cubic(p))
+                    cw, ch = ev["card"].width, ev["card"].height
+                    w = max(2, int(cw * scale)); h = max(2, int(ch * scale))
+                    im2 = ev["card"].resize((w, h), Image.BILINEAR)
+                    if alpha < 0.999:
+                        im2.putalpha(im2.getchannel("A").point(lambda v: int(v * alpha)))
+                    frame.alpha_composite(im2, (ev["x"] - x0 + (cw - w) // 2,
+                                                ev["y"] - y0 + (ch - h) // 2 + int(dy)))
+                yield frame
+
+        mov = work / f"tl_badge_{e['i']:02d}.mov"
+        FX._encode_frames(frames(), (bw, bh), fps, mov)
+        items.append((mov, x0, y0, cut_st, cut_st + dur))
+        print(f"[tl:badge] 컷 #{e['i'] + 1} 배지 {len(events)}개 · 밴드 {bw}x{bh}")
+    return items
+
 
 def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     channel = job.get("channel", "kr")
@@ -1957,6 +2177,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             "vol": float(e.get("vol", 1.0) or 0),
             "af": (e.get("af") or "").strip(),
             "freeze": bool(e.get("freeze", False)),
+            "badges": [b for b in (e.get("badges") or []) if isinstance(b, dict)],
         })
 
     sources = download_sources(job.get("source_url", ""), work,
@@ -2071,7 +2292,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     for e in entries:
         if e["sub"]:
             sp = work / f"tl_sub_{e['i']:02d}.png"
-            make_subtitle_png(e["sub"], sub_font, sp, "safe",
+            make_subtitle_png(e["sub"], sub_font, sp,
+                              "sk" if is_sk_channel(channel) else "safe",
                               color=GOLD if e["color"] == "gold" else WHITE)
             # 자막 띠만 잘라 작은 PNG 로 — 1080x1920 풀프레임 24장을 얹으면 메모리가 터진다
             small = work / f"tl_sub_{e['i']:02d}_c.png"
@@ -2080,13 +2302,19 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             sub_items.append((small, t, t + e["dur"]))
         t += e["dur"]
 
+    badge_items = render_tl_badges(entries, sub_font if channel == "jp" else find_top_font(channel),
+                                   media_y, media_h, work)
+
     inputs = ["-i", str(concat_vid), "-i", str(voice_wav), "-i", str(top_png), "-i", str(bot_png)]
     for sp, _, _ in sub_items:
         inputs += ["-i", str(sp)]
+    badge_base = 4 + len(sub_items)
+    for mov, _, _, _, _ in badge_items:
+        inputs += ["-i", str(mov)]
     bgm_pick = pick_bgm(job.get("bgm", "auto"), channel, job_text)
     bgm_idx = None
     if bgm_pick:
-        bgm_idx = 4 + len(sub_items)
+        bgm_idx = badge_base + len(badge_items)
         inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
         print(f"[tl] bgm {bgm_pick[1]} (start={bgm_pick[2]}s)")
 
@@ -2101,16 +2329,26 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                   f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
         prev = nxt
 
+    # 컷별 팝업 그래픽 — 컷 구간에만, 시작 시각으로 시각을 밀어(pts) 팝인 애니메이션을 살린다
+    for j, (_, bx, by, st, en) in enumerate(badge_items):
+        idx = badge_base + j
+        fc.append(f"[{idx}:v]setpts=PTS+{st:.3f}/TB,format=rgba[bd{j}]")
+        nxt = f"vb{j}"
+        fc.append(f"[{prev}][bd{j}]overlay={bx}:{by}:eof_action=pass:"
+                  f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
+        prev = nxt
+
     # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
-    fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
     if bgm_idx is not None:
+        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
         fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
                   f"volume={bgm_pick[3]:.3f}[bgm0]")
         fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
         fc.append("[vo][bgmd]amix=inputs=2:duration=first:normalize=0,"
                   "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
     else:
-        fc.append("[vo]loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                  "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     r = subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
