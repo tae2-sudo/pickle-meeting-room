@@ -537,8 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         if files["shorts_fx.py"]:
             feats.append("fancy")
         try:
-            st = os.statvfs(str(self.store.jobs))
-            free = st.f_bavail * st.f_frsize
+            free = shutil.disk_usage(str(self.store.jobs)).free
         except Exception:
             free = 0
         keys = sum(1 for k in ("GEMINI_TTS_KEY", "GEMINI_TTS_KEY_2", "GEMINI_TTS_KEY_3",
