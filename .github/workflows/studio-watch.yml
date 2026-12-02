@@ -1,0 +1,37 @@
+name: Studio Watch (4채널 떡상·댓글 감시)
+
+# 15분마다 studio-watch Edge Function 을 호출한다.
+#  · 공개 직후 댓글 0건 영상 → 채널 명의 자동 댓글 + 회의실 「상단 고정만 필요」 알림
+#  · 24시간 내 조회수 급등(떡상 조짐) → 회의실 알림
+#  · 24시간 내 새 미응답 댓글 → 회의실 알림
+# 태블릿 6번 스크립트도 같은 함수를 15분마다 부르므로, 둘 중 하나만 살아 있으면 돈다.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: studio-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call studio-watch
+        env:
+          WATCH_URL: https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/studio-watch
+          WATCH_KEY: ${{ secrets.TABLET_DL_TOKEN }}
+        run: |
+          set -e
+          echo "호출: $WATCH_URL"
+          code=$(curl -sS -m 120 -o /tmp/watch.json -w '%{http_code}' \
+            -X POST "$WATCH_URL?action=run" \
+            -H "x-watch-key: $WATCH_KEY" \
+            -H 'Content-Type: application/json' \
+            -d '{}')
+          echo "HTTP $code"
+          head -c 4000 /tmp/watch.json || true
+          echo
+          test "$code" = "200"
