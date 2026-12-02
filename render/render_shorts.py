@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import shutil
@@ -1984,6 +1985,14 @@ def _tl_orig_wav(src: Path, start: float, dur: float, out_wav: Path, vol: float 
                     "-ac", "2", "-ar", "48000", str(out_wav)], check=True)
 
 
+def _mean_volume_db(path: Path) -> float | None:
+    """volumedetect 의 mean_volume(dBFS) — 원본 현장음이 작은 영상에서 bed 레벨을 맞추는 데 쓴다."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-af", "volumedetect",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    m = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?) dB", r.stderr or "")
+    return float(m.group(1)) if m else None
+
+
 def _tl_silence(dur: float, out_wav: Path) -> None:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                     "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}",
@@ -2333,23 +2342,39 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                 off += x["dur"]
             _tl_slice(g["fitted"], off, e["dur"], aout)
             if e["bed"] > 0.001:
-                # 원본 현장음을 나레이션 아래에 깔고, 나레이션이 나올 때만 눌러 준다(사이드체인 덕킹)
+                # 원본 현장음을 나레이션 아래에 깔고, 나레이션이 나올 때만 살짝 눌러 준다(사이드체인)
+                # 원본 현장음이 작은 영상이 많아, bed 는 '나레이션보다 20log10(bed) dB 아래'로 자동 레벨을 맞춘다.
                 bed = work / f"tl_bed_{e['i']:02d}.wav"
-                _tl_orig_wav(src, e["start"], e["dur"], bed, e["bed"], e["af"])
+                _tl_orig_wav(src, e["start"], e["dur"], bed, 1.0, e["af"])
+                v_db, b_db = _mean_volume_db(aout), _mean_volume_db(bed)
+                if v_db is not None and b_db is not None:
+                    # bed 0.4 → 나레이션보다 약 -8dB (들리되 말소리를 가리지 않는 정도)
+                    gain = (v_db + 20 * math.log10(max(0.02, e["bed"]))) - b_db
+                else:
+                    gain = 20 * math.log10(max(0.02, e["bed"]))
+                gain = max(-12.0, min(30.0, gain))
                 mixed = work / f"tl_mix_{e['i']:02d}.wav"
                 subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(aout), "-i", str(bed),
                                 "-filter_complex",
                                 "[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[v1][vk];"
-                                "[1:a]aresample=48000,aformat=channel_layouts=stereo[b0];"
-                                "[b0][vk]sidechaincompress=threshold=0.03:ratio=5:attack=8:release=220[bd];"
+                                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={gain:.2f}dB[b0];"
+                                "[b0][vk]sidechaincompress=threshold=0.09:ratio=2:attack=20:release=300[bd];"
                                 "[v1][bd]amix=inputs=2:duration=first:normalize=0[a]",
                                 "-map", "[a]", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000",
                                 str(mixed)], check=True)
                 aout = mixed
-                print(f"[tl] 컷 #{e['i'] + 1} 나레이션 + 원본 현장음 {int(e['bed'] * 100)}% 믹싱")
+                print(f"[tl] 컷 #{e['i'] + 1} 나레이션 + 원본 현장음 {int(e['bed'] * 100)}% 믹싱 "
+                      f"(현장음 {gain:+.1f}dB 조정)")
         else:
             if e["bed"] > 0.001:
-                _tl_orig_wav(src, e["start"], e["dur"], aout, e["bed"], e["af"])
+                _tl_orig_wav(src, e["start"], e["dur"], aout, 1.0, e["af"])
+                b_db = _mean_volume_db(aout)
+                if b_db is not None:
+                    gain = max(-12.0, min(30.0, (-22.0 + 20 * math.log10(max(0.02, e["bed"]))) - b_db))
+                    tmp = work / f"tl_bedg_{e['i']:02d}.wav"
+                    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(aout), "-af",
+                                    f"volume={gain:.2f}dB", "-c:a", "pcm_s16le", str(tmp)], check=True)
+                    aout = tmp
             else:
                 _tl_silence(e["dur"], aout)
         audio_parts.append(aout)
