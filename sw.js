@@ -51,20 +51,21 @@
 /* v78: 🏛️ AI 팀 회의실 제거 · 📥 제작 접수 & 레이더 · 📋 4채널 지침서 · 📈 터진/안 터진 쇼츠 비교 (v2.7.0) */
 /* v84: 🔥 대박 공식 분석 & 소재 추천 — 4채널 스튜디오 Top3(조회·구독 유입·유지율·참여율) → 대박 공식 3 + 다음 소재 3 · 하단 탭 9개 한 줄 (v2.8.0) */
 /* v86: ✨ 쇼츠 렌더 fancy 엔진 — 자막 팝인·핵심어 하이라이트·컷 전환 줌/원형/슬라이드(화이트플래시 제외)·상단 글래스 카드/하단 필·핵심 숫자 배지·마지막 1.5초 구독 아웃트로(일본어 분기)·SFX·BGM 오토덕킹·색감/선명도 보정 (v2.8.2) */
-/* v87: 🎬 쇼츠 렌더 — 구독 배지를 쇼츠 왼쪽 아래 프로필·구독 버튼 위로 옮기고 바운스 ↓화살표 추가 · 하단 자막 전용 폰트 Pretendard-ExtraBold (v2.8.3) */
-const CACHE = 'pickle-meeting-room-v87';
+/* v87: 🎬 쇼츠 렌더 — 구독 배지를 쇼츠 왼쪽 아래 프로필·구독 버튼 위로 옮기고 바운스 ↓화살표 추가 · 하단 자막 전용 폰트 Pretendard-ExtraBold (v2.9.0) */
+/* v88: ✂️ 쇼츠 제작실 편집 — 컷별 초단위 구간 · 크롭/확대(로고 제거) · 원본 소리 볼륨 · 1080x1920 실시간 미리보기 · 화면 자막 줄별 편집 · 대본 붙여넣기/덮어쓰기 방지 · 상단 채널명·SHORTS 마크 제거 · 하단 진행 게이지 제거 (v2.9.0) */
+const CACHE = 'pickle-meeting-room-v88';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2.8.3',
-  './shell-v2.css?v=2.8.3',
+  './styles.css?v=2.9.0',
+  './shell-v2.css?v=2.9.0',
   './office.css?v=2.6.0',
-  './studio.css?v=2.8.3',
-  './config.js?v=2.8.3',
+  './studio.css?v=2.9.0',
+  './config.js?v=2.9.0',
   './vendor/supabase.js',
-  './office.js?v=2.8.3',
-  './app.js?v=2.8.3',
-  './manifest.webmanifest?v=2.8.3',
+  './office.js?v=2.9.0',
+  './app.js?v=2.9.0',
+  './manifest.webmanifest?v=2.9.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',

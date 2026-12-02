@@ -2475,6 +2475,11 @@
     retitleBusy: false,
     /* 5) 🎬 GitHub Actions 자동 영상 만들기 */
     render: { busy: false, runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', error: '', sourceUrl: '', startTime: '' },
+    /* 5-1) ✂️ 편집 패널 — 컷 구간 · 크롭/확대 · 원본 소리 (기기에 남긴다) */
+    editPanel: { open: false, cuts: [], crop: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 1, orig: 0 },
+    /* 5-1b) ✍️ 채팅에서 만든 대본 붙여넣기 칸 열림 여부 */
+    pasteOpen: false,
+    subsPasteOpen: false,
     /* 5-2) 🧠 올린 영상(드라이브)을 AI가 직접 보고 대본 짜기 */
     analyze: { busy: false, fileId: '', fileName: '', error: '', startedAt: 0 },
     /* 지금 대본용으로 고른 영상 파일 이름 (게이트 카드에 표시) */
@@ -2533,6 +2538,24 @@
       shortsState.editOpen = (d.editOpen && typeof d.editOpen === 'object') ? d.editOpen : {};
       shortsState.titleHistory = Array.isArray(d.titleHistory) ? d.titleHistory.filter(function (x) { return typeof x === 'string' && x; }) : [];
       shortsState.titlesAt = Number(d.titlesAt) || 0;
+      if (d.editPanel && typeof d.editPanel === 'object') {
+        var epIn = d.editPanel;
+        shortsState.editPanel = {
+          open: !!epIn.open,
+          cuts: Array.isArray(epIn.cuts) ? epIn.cuts.map(function (c) {
+            c = c || {};
+            return { start: String(c.start || ''), end: String(c.end || ''), volume: (c.volume === 0 || c.volume) ? String(c.volume) : '' };
+          }) : [],
+          crop: {
+            top: Number(epIn.crop && epIn.crop.top) || 0,
+            bottom: Number(epIn.crop && epIn.crop.bottom) || 0,
+            left: Number(epIn.crop && epIn.crop.left) || 0,
+            right: Number(epIn.crop && epIn.crop.right) || 0
+          },
+          zoom: Number(epIn.zoom) || 1,
+          orig: (epIn.orig == null ? 0 : Number(epIn.orig)) || 0
+        };
+      }
       if (d.render && typeof d.render === 'object') {
         shortsState.render = {
           busy: false,
@@ -2583,6 +2606,7 @@
         editOpen: shortsState.editOpen,
         titleHistory: shortsState.titleHistory,
         titlesAt: shortsState.titlesAt,
+        editPanel: shortsState.editPanel,
         render: shortsState.render ? {
           runId: shortsState.render.runId || null,
           status: shortsState.render.status || '',
@@ -3099,8 +3123,226 @@
     if (e.hashtags != null) {
       out.hashtags = String(e.hashtags).split(/[\s,]+/).map(function (s) { return s.trim(); }).filter(Boolean);
     }
+    if (e.subs != null) {
+      /* 줄별로 고친 화면 자막 — 빈 줄은 버리고 그대로 렌더에 보낸다 */
+      out.subs = String(e.subs).split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    }
     return out;
   }
+
+  /* ── 💬 화면 자막 줄별 편집 ────────────────────────────────────
+     서버가 준 자막은 문장 단위로 쪼개져 있다. 사용자가 한 줄씩 고치면
+     shortsState.edits.subs 에 그대로 담겨 렌더(render_shorts.py)로 넘어간다. */
+  function ssSubsRaw(p) {
+    var e = shortsState.edits || {};
+    if (e.subs != null) return String(e.subs).split('\n');
+    return ((p && p.subs) || []).map(function (s) { return String(s || ''); });
+  }
+  function ssSubsSet(lines) {
+    shortsState.edits = shortsState.edits || {};
+    shortsState.edits.subs = (lines || []).join('\n');
+    ssSaveSoon();
+  }
+  /* 붙여넣은 대본을 자막 줄로 — 줄바꿈 우선, 긴 줄은 문장·어절 단위로 나눈다 */
+  function ssSplitSubs(text) {
+    var raw = String(text || '').replace(/\r/g, '').trim();
+    if (!raw) return [];
+    var out = [];
+    raw.split('\n').forEach(function (ln) {
+      ln = ln.replace(/^\s*[-•*·>]\s*/, '').replace(/^\s*\d+[.)]\s*/, '').trim();
+      if (!ln) return;
+      if (ln.length <= 28) { out.push(ln); return; }
+      var parts = ln.match(/[^.!?。！？]+[.!?。！？]?/g) || [ln];
+      parts.forEach(function (p) {
+        p = p.trim();
+        if (!p) return;
+        if (p.length <= 22) { out.push(p); return; }
+        var cur = '';
+        p.split(/\s+/).forEach(function (w) {
+          if (!cur) { cur = w; return; }
+          if ((cur + ' ' + w).length <= 18) cur += ' ' + w;
+          else { out.push(cur); cur = w; }
+        });
+        if (cur) out.push(cur);
+      });
+    });
+    return out;
+  }
+
+  /* ── ✂️ 컷 구간 · 크롭/확대 ───────────────────────────────── */
+  function ssEp() {
+    if (!shortsState.editPanel) {
+      shortsState.editPanel = { open: false, cuts: [], crop: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 1, orig: 0 };
+    }
+    var ep = shortsState.editPanel;
+    if (!ep.crop) ep.crop = { top: 0, bottom: 0, left: 0, right: 0 };
+    if (!Array.isArray(ep.cuts)) ep.cuts = [];
+    return ep;
+  }
+  /* '0:12' · '1:02:15' · '12.5' → 초 (서버 parse_cuts_arg 와 같은 규칙) */
+  function ssParseSec(raw) {
+    var s = String(raw == null ? '' : raw).replace(/：/g, ':').replace(/\s+/g, '');
+    if (!s) return null;
+    var v;
+    if (/^\d+(\.\d+)?$/.test(s)) v = parseFloat(s);
+    else {
+      var parts = s.split(':');
+      if (parts.length === 2) v = Number(parts[0]) * 60 + Number(parts[1]);
+      else if (parts.length === 3) v = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+      else return null;
+    }
+    if (!isFinite(v) || v < 0) return null;
+    return v;
+  }
+  function ssCutsPayload() {
+    var out = [];
+    ssEp().cuts.forEach(function (c) {
+      var st = ssParseSec(c.start);
+      var en = ssParseSec(c.end);
+      if (st == null) return;
+      var o = { start: st };
+      if (en != null && en > st) o.end = en;
+      if (c.volume !== '' && c.volume != null && isFinite(Number(c.volume))) {
+        o.volume = Math.max(0, Math.min(100, Number(c.volume)));
+      }
+      out.push(o);
+    });
+    return out;
+  }
+  /* 컷 칸에 잘못 쓴 값이 있으면 렌더 전에 잡아 준다 */
+  function ssCutsError() {
+    var bad = '';
+    ssEp().cuts.forEach(function (c, i) {
+      if (bad) return;
+      var st = ssParseSec(c.start);
+      var en = ssParseSec(c.end);
+      var hasAny = String(c.start || '').trim() || String(c.end || '').trim();
+      if (!hasAny) return;
+      if (st == null) { bad = (i + 1) + '번 컷 시작 시간을 02:15 · 135 처럼 넣어 주세요.'; return; }
+      if (String(c.end || '').trim() && en == null) { bad = (i + 1) + '번 컷 끝 시간을 02:19 · 139 처럼 넣어 주세요.'; return; }
+      if (en != null && en <= st) { bad = (i + 1) + '번 컷 끝 시간이 시작보다 빠릅니다.'; }
+    });
+    return bad;
+  }
+  function ssCutTotalSec() {
+    var total = 0;
+    ssEp().cuts.forEach(function (c) {
+      var st = ssParseSec(c.start);
+      var en = ssParseSec(c.end);
+      if (st != null && en != null && en > st) total += (en - st);
+    });
+    return total;
+  }
+  function ssFmtSec(v) {
+    v = Math.max(0, Number(v) || 0);
+    var m = Math.floor(v / 60);
+    var s = v - m * 60;
+    return (m ? m + '분 ' : '') + (m ? (s < 10 ? '0' : '') : '') + s.toFixed(1) + '초';
+  }
+  /* 1080x1240 미디어 칸에 16:9 원본을 크롭·확대해 넣었을 때의 위치(근사 아님 — ffmpeg 와 같은 계산) */
+  function ssCropGeom(crop, zoom) {
+    crop = crop || {};
+    var l = Math.max(0, Math.min(40, Number(crop.left) || 0)) / 100;
+    var r = Math.max(0, Math.min(40, Number(crop.right) || 0)) / 100;
+    var t = Math.max(0, Math.min(40, Number(crop.top) || 0)) / 100;
+    var b = Math.max(0, Math.min(40, Number(crop.bottom) || 0)) / 100;
+    if (l + r > 0.8) r = Math.max(0, 0.8 - l);
+    if (t + b > 0.8) b = Math.max(0, 0.8 - t);
+    var w1 = Math.max(0.05, 1 - l - r), h1 = Math.max(0.05, 1 - t - b);
+    var cx = l + w1 / 2, cy = t + h1 / 2;
+    var z = Math.max(1, Number(zoom) || 1);
+    var w2 = w1 / z, h2 = h1 / z;
+    var SRC_A = 16 / 9, BOX_A = 1080 / 1240;
+    var ar = (w2 * SRC_A) / h2;
+    var w3 = w2, h3 = h2;
+    if (ar > BOX_A) w3 = w2 * (BOX_A / ar); else h3 = h2 * (ar / BOX_A);
+    return {
+      wPct: 100 / w3,
+      hPct: 100 / h3,
+      leftPct: -((cx - w3 / 2) / w3) * 100,
+      topPct: -((cy - h3 / 2) / h3) * 100
+    };
+  }
+  function ssPreviewThumb(p) {
+    var rnd = shortsState.render || {};
+    var sel = (shortsState.result && shortsState.result.selectedClip) || ssClipById(shortsState.selectedVideoId) || {};
+    if (sel.thumbnailHq || sel.thumbnail) return sel.thumbnailHq || sel.thumbnail;
+    var card = (shortsState.candidates || []).filter(function (c) {
+      return c && (c.videoId === shortsState.selectedVideoId);
+    })[0];
+    if (card && (card.thumbnailHq || card.thumbnail)) return card.thumbnailHq || card.thumbnail;
+    return rnd.thumbUrl || '';
+  }
+  function ssPrevSubLine(p) {
+    var lines = ssSubsRaw(p).filter(function (s) { return String(s || '').trim(); });
+    if (!lines.length) return '자막이 여기에 나옵니다';
+    var idx = Number(shortsState.previewLine) || 0;
+    if (idx < 0 || idx >= lines.length) idx = 0;
+    return lines[idx];
+  }
+  function ssPrevSize() {
+    var el = document.getElementById('ssPrev');
+    if (!el) return;
+    var w = el.clientWidth || 260;
+    el.style.setProperty('--pw', w + 'px');
+  }
+  /* 컷/크롭/확대/자막을 고치는 즉시 미리보기만 다시 그린다(화면 전체를 다시 그리지 않아 커서가 안 튄다) */
+  function ssPrevApply() {
+    var ep = ssEp();
+    var img = document.getElementById('ssPrevImg');
+    if (img) {
+      var g = ssCropGeom(ep.crop, ep.zoom);
+      img.style.width = g.wPct.toFixed(1) + '%';
+      img.style.height = g.hPct.toFixed(1) + '%';
+      img.style.left = g.leftPct.toFixed(1) + '%';
+      img.style.top = g.topPct.toFixed(1) + '%';
+    }
+    var sum = document.getElementById('ssPrevSum');
+    if (sum) sum.innerHTML = ssCutSumHtml();
+    var sub = document.getElementById('ssPrevSub');
+    if (sub) sub.textContent = ssPrevSubLine(ssEditedPackage());
+  }
+
+  /* ✍️ 붙여넣은 대본을 그대로 결과 세트로 — AI 호출 없이 바로 렌더할 수 있게 */
+  function ssUseManualScript(text) {
+    var script = String(text || '').replace(/\r/g, '').trim();
+    if (script.length < 10) { toast('대본을 붙여넣어 주세요 (10자 이상).'); return; }
+    var lines = ssSplitSubs(script);
+    var topic = String(shortsState.topic || '').trim();
+    var flat = script.replace(/\s+/g, ' ').trim();
+    shortsState.result = {
+      channel: shortsState.channel,
+      at: Date.now(),
+      manual: true,
+      topic: topic,
+      package: {
+        title: '', thumbMain: '', thumbSub: '',
+        pinnedTitle: topic ? [topic.length > 24 ? topic.slice(0, 24) : topic] : [],
+        script: script,
+        subs: lines,
+        pinnedComment: '', description: '', hashtags: [], facts: [], risk: '',
+        clips: {}
+      },
+      script: { charCount: flat.length, estSeconds: Math.max(1, Math.round(flat.length / 5.2)) },
+      sourceNote: '채팅에서 만든 대본을 그대로 붙여넣었습니다 — 상단 제목·자막은 ✏️ 수정으로 다듬고, 영상을 고른 뒤 🎬 자동 영상 만들기만 누르면 됩니다.'
+    };
+    shortsState.edits = { subs: lines.join('\n') };
+    shortsState.editOpen = {};
+    shortsState.at = Date.now();
+    shortsState.pasteOpen = false;
+    shortsState.subsPasteOpen = false;
+    shortsState.previewLine = 0;
+    shortsState.error = null;
+    ssSave();
+    renderShortsRoom();
+    toast('✅ 대본을 ' + lines.length + '줄 자막으로 나눴습니다 — 영상을 고르고 🎬 자동 영상 만들기를 누르세요');
+  }
+  /* 지금 화면에 살아 있는 대본이 있는가 — 있으면 영상 선택·업로드가 자동으로 덮어쓰지 않는다 */
+  function ssHasScript() {
+    var p = ssEditedPackage();
+    return String(p.script || '').replace(/\s+/g, ' ').trim().length >= 10;
+  }
+
   /* ── 🔁 제목 다시 뽑기 ────────────────────────────────────
      PASS·반려와 상관없이 계속 돌릴 수 있게, 지금까지 나온 제목을 모아
      다음 요청의 제외 목록(avoidTitles)으로 넘긴다 — 매번 새 각도가 나온다. */
@@ -3191,6 +3433,160 @@
     }
     toast('📨 비서 통합 회의실로 보냈습니다 (' + text.length.toLocaleString() + '자)');
     renderShortsRoom();
+  }
+
+  /* ── 🖼️ 1080x1920 실시간 미리보기 (렌더 전 3단 확인용) ──────────
+     상단 제목 2줄(0~320) · 크롭/확대가 반영된 중앙 영상(320~1560) · 하단 자막(1560~1920).
+     채널명 배지·SHORTS 마크·진행 게이지는 렌더와 똑같이 넣지 않는다. */
+  function ssPreviewHtml(p) {
+    var ep = ssEp();
+    var g = ssCropGeom(ep.crop, ep.zoom);
+    var thumb = ssPreviewThumb(p);
+    var pinned = Array.isArray(p.pinnedTitle) ? p.pinnedTitle : String(p.pinnedTitle || '').split('\n');
+    var t1 = String(pinned[0] || p.thumbMain || p.title || '상단 제목 1줄').trim();
+    var t2 = String(pinned[1] || p.thumbSub || '').trim();
+    var sub = ssPrevSubLine(p);
+    return '<div class="ssprev-wrap">' +
+      '<div class="ssprev" id="ssPrev">' +
+        '<div class="ssprev-top"><span class="ssprev-t1">' + esc(t1) + '</span>' +
+          (t2 ? '<span class="ssprev-t2">' + esc(t2) + '</span>' : '') + '</div>' +
+        '<div class="ssprev-media">' +
+          (thumb
+            ? '<img class="ssprev-img" id="ssPrevImg" alt="" src="' + esc(thumb) + '" referrerpolicy="no-referrer" ' +
+              'style="width:' + g.wPct.toFixed(1) + '%;height:' + g.hPct.toFixed(1) + '%;left:' + g.leftPct.toFixed(1) + '%;top:' + g.topPct.toFixed(1) + '%">'
+            : '<div class="ssprev-noimg">원본 영상을 고르면<br>여기에 크롭·확대가 보입니다</div>') +
+        '</div>' +
+        '<div class="ssprev-bot"><span class="ssprev-sub" id="ssPrevSub">' + esc(sub) + '</span></div>' +
+      '</div>' +
+      '<div class="ssprev-cap">렌더 전 미리보기 (16:9 원본 기준)</div>' +
+    '</div>';
+  }
+
+  /* ── ✂️ 편집 패널 (접이식) — 컷 · 크롭/확대 · 원본 소리 ────────── */
+  function ssCutSumHtml() {
+    var total = ssCutTotalSec();
+    var stat = ssScriptStat(ssEditedPackage(), (shortsState.result || {}).script);
+    if (total <= 0) return '컷을 지정하면 그 구간만 정확히 뽑아 이어 붙입니다.';
+    return '지정한 컷 합계 <b>' + ssFmtSec(total) + '</b> · 대본 약 ' + stat.sec + '초' +
+      (total + 0.3 < stat.sec ? ' <span class="sscut-warn">(컷을 반복해 채웁니다)</span>' : '');
+  }
+
+  function ssCutRowsHtml() {
+    var ep = ssEp();
+    var rows = ep.cuts.length
+      ? ep.cuts.map(function (c, i) {
+          return '<div class="sscut" data-cut-row="' + i + '">' +
+            '<span class="sscut-n">' + (i + 1) + '</span>' +
+            '<input class="sscut-t" data-ss-cut="' + i + ':start" value="' + esc(c.start || '') + '" placeholder="0:12" inputmode="numeric" aria-label="' + (i + 1) + '번 컷 시작">' +
+            '<span class="sscut-dash">~</span>' +
+            '<input class="sscut-t" data-ss-cut="' + i + ':end" value="' + esc(c.end || '') + '" placeholder="0:16" inputmode="numeric" aria-label="' + (i + 1) + '번 컷 끝">' +
+            '<input class="sscut-v" data-ss-cut="' + i + ':volume" value="' + esc(c.volume || '') + '" placeholder="소리%" inputmode="numeric" title="이 컷만 원본 소리 다르게 (0~100, 비우면 전체 설정)" aria-label="' + (i + 1) + '번 컷 원본 소리">' +
+            '<button type="button" class="sscut-x" data-ss="cut_del:' + i + '" aria-label="' + (i + 1) + '번 컷 지우기">✕</button>' +
+          '</div>';
+        }).join('')
+      : '<div class="sscut-empty">컷을 넣지 않으면 위 <b>시작 시간</b>부터 자동으로 30~45초를 씁니다.</div>';
+    return rows +
+      '<div class="sscut-acts">' +
+        '<button type="button" class="ss-mini" data-ss="cut_add">＋ 컷 추가</button>' +
+        (ep.cuts.length ? '<button type="button" class="ss-mini" data-ss="cut_clear">컷 비우기</button>' : '') +
+      '</div>' +
+      '<div class="sscut-sum" id="ssPrevSum">' + ssCutSumHtml() + '</div>';
+  }
+
+  function ssEditPanelHtml(p) {
+    var ep = ssEp();
+    var crop = ep.crop;
+    function num(k, label) {
+      return '<label class="sscrop-f"><span>' + label + '</span>' +
+        '<input type="number" min="0" max="40" step="1" data-ss-crop="' + k + '" value="' + (Number(crop[k]) || 0) + '" inputmode="numeric">' +
+        '</label>';
+    }
+    return '<div class="ssedit">' +
+      '<div class="ssedit-col ssedit-prevcol">' + ssPreviewHtml(p) + '</div>' +
+      '<div class="ssedit-col ssedit-ctrl">' +
+        '<div class="ssedit-sec">' +
+          '<h4>✂️ 컷 구간 <small>초 단위 · 여러 컷을 순서대로</small></h4>' +
+          ssCutRowsHtml() +
+        '</div>' +
+        '<div class="ssedit-sec">' +
+          '<h4>🔍 크롭 · 확대 <small>방송사 로고·박힌 자막 지우기</small></h4>' +
+          '<div class="sscrop-grid">' + num('top', '상단 %') + num('bottom', '하단 %') + num('left', '좌 %') + num('right', '우 %') + '</div>' +
+          '<div class="sscrop-quick">' +
+            '<button type="button" class="ss-mini" data-ss="crop_preset:bottom">하단 12% 자르기</button>' +
+            '<button type="button" class="ss-mini" data-ss="crop_preset:top">상단 10% 자르기</button>' +
+            '<button type="button" class="ss-mini" data-ss="crop_preset:none">초기화</button>' +
+          '</div>' +
+          '<label class="sszoom-row"><span>확대</span>' +
+            '<input type="range" min="1" max="1.6" step="0.05" data-ss-zoom value="' + (Number(ep.zoom) || 1) + '">' +
+            '<b id="ssZoomVal">' + (Number(ep.zoom) || 1).toFixed(2) + 'x</b></label>' +
+        '</div>' +
+        '<div class="ssedit-sec">' +
+          '<h4>🔊 원본 소리 <small>TTS·BGM과 자연스럽게 섞기</small></h4>' +
+          '<label class="sszoom-row"><span>볼륨</span>' +
+            '<input type="range" min="0" max="100" step="5" data-ss-orig value="' + (Number(ep.orig) || 0) + '">' +
+            '<b id="ssOrigVal">' + (Number(ep.orig) || 0) + '%</b></label>' +
+          '<div class="ssedit-hint">0% = 원본 소리 끔(지금까지와 같음). 컷별로 다르게 하려면 위 컷 줄의 <b>소리%</b> 칸을 채우세요.</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  /* ── 💬 화면 자막 줄별 편집 ─────────────────────────────────── */
+  function ssSubEditorHtml(p) {
+    var lines = ssSubsRaw(p);
+    var body = lines.length
+      ? lines.map(function (s, i) {
+          return '<div class="sssub-row">' +
+            '<span class="sssub-n">' + (i + 1) + '</span>' +
+            '<input class="sssub-in" data-ss-sub="' + i + '" value="' + esc(s) + '" maxlength="60" aria-label="' + (i + 1) + '번 자막">' +
+            '<button type="button" class="sscut-x" data-ss="sub_del:' + i + '" aria-label="' + (i + 1) + '번 자막 지우기">✕</button>' +
+          '</div>';
+        }).join('')
+      : '<div class="sscut-empty">자막이 없습니다 — 아래에 대본을 붙여넣거나 ＋ 줄 추가로 직접 넣으세요.</div>';
+    return '<div class="sssub-list">' + body + '</div>' +
+      '<div class="sscut-acts">' +
+        '<button type="button" class="ss-mini" data-ss="sub_add">＋ 줄 추가</button>' +
+        '<button type="button" class="ss-mini" data-ss="subs_paste_toggle">📋 대본 붙여넣어 자동으로 나누기</button>' +
+        '<button type="button" class="ss-mini" data-ss="sub_reset">↩ 원래 자막으로</button>' +
+      '</div>' +
+      (shortsState.subsPasteOpen
+        ? '<div class="sssub-paste">' +
+            '<textarea id="ssSubPaste" rows="4" placeholder="채팅에서 만든 대본을 그대로 붙여넣으세요. 문장별로 나눠 아래 자막 줄에 넣습니다."></textarea>' +
+            '<button type="button" class="ss-mini strong" data-ss="sub_split">줄로 나눠 넣기</button>' +
+          '</div>'
+        : '') +
+      '<p class="ss-note">한 줄은 14자 안팎이 가장 예쁩니다(넘으면 렌더가 두 줄로 감쌉니다). 고친 자막은 <b>🎬 자동 영상 만들기</b>에 그대로 들어갑니다.</p>';
+  }
+
+  /* ── ⚠️ 대본 덮어쓰기 방지 — 영상을 골랐을 때 기존 대본이 있으면 선택하게 */
+  function ssAnalyzeChoiceHtml() {
+    var ch = shortsState.analyzeChoice;
+    if (!ch) return '';
+    var chars = String(ssEditedPackage().script || '').replace(/\s+/g, ' ').trim().length;
+    return '<section class="ss-card ss-choice" id="ssAnalyzeChoice">' +
+      '<div class="ss-card-head"><h3>⚠️ 대본이 이미 있어요</h3></div>' +
+      '<p class="ss-note">고른 영상: <b>' + esc(ch.name || (ch.fileId ? '드라이브 영상(끝자리 ' + String(ch.fileId).slice(-6) + ')' : '영상')) + '</b><br>' +
+      '지금 대본(' + chars + '자)과 자막 수정을 그대로 두고 영상만 연결할까요, 아니면 이 영상으로 <b>새 대본을 다시</b> 짜서 덮어쓸까요?</p>' +
+      '<div class="sscut-acts">' +
+        '<button type="button" class="ss-mini strong" data-ss="choice:keep">✅ 기존 대본 유지</button>' +
+        '<button type="button" class="ss-mini" data-ss="choice:new">🔁 이 영상으로 새 대본 짜기</button>' +
+      '</div></section>';
+  }
+
+  /* ── ✍️ 채팅에서 만든 대본 붙여넣기 (AI 없이 바로 렌더) ─────────── */
+  function ssPasteHtml() {
+    if (shortsState.result) return '';
+    var open = !!shortsState.pasteOpen;
+    return '<section class="ss-card ss-paste">' +
+      '<div class="ss-card-head"><h3>✍️ 채팅에서 만든 대본 붙여넣기</h3>' +
+        '<button type="button" class="ss-mini' + (open ? ' strong' : '') + '" data-ss="paste_toggle" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+          (open ? '접기' : '열기') + '</button></div>' +
+      '<p class="ss-note">이미 완성된 대본이 있으면 AI한테 다시 시키지 말고 그대로 붙여넣으세요. 문장별 <b>자막 줄</b>로 자동으로 나뉘고, 영상을 고른 뒤 <b>🎬 자동 영상 만들기</b>만 누르면 됩니다.</p>' +
+      (open
+        ? '<textarea id="ssManualScript" class="ss-edit" rows="6" placeholder="예)\n일본 편의점 도시락이 한국보다 두 배 비싼데도 줄을 서는 이유\n첫째, 기온 차이입니다…"></textarea>' +
+          '<div class="sscut-acts"><button type="button" class="ss-mini strong" data-ss="paste_use">이 대본으로 자막 줄 만들기</button></div>'
+        : '') +
+      '</section>';
   }
 
   function ssResultHtml() {
@@ -3351,6 +3747,16 @@
           '<button type="button" class="ss-mini strong" data-ss="render"' + (rnd.busy ? ' disabled' : '') + '>' +
             (rnd.busy ? '⏳ 만드는 중…' : '🎬 자동 영상 만들기') + '</button>' +
         '</div>' +
+        '<div class="ssedit-toggle-row">' +
+          '<button type="button" class="ss-mini' + (ssEp().open ? ' strong' : '') + '" data-ss="editpanel" aria-expanded="' + (ssEp().open ? 'true' : 'false') + '">' +
+            (ssEp().open ? '▾ 편집 접기' : '✂️ 편집 — 컷 · 크롭/확대 · 원본 소리 · 미리보기') + '</button>' +
+          (ssEp().cuts.length ? '<span class="ss-ep-chip">컷 ' + ssEp().cuts.length + '개</span>' : '') +
+          (Number(ssEp().zoom) > 1 ? '<span class="ss-ep-chip">줌 ' + Number(ssEp().zoom).toFixed(2) + 'x</span>' : '') +
+          (Number(ssEp().orig) > 0 ? '<span class="ss-ep-chip">원본 ' + Number(ssEp().orig) + '%</span>' : '') +
+          ((Number(ssEp().crop.top) || Number(ssEp().crop.bottom) || Number(ssEp().crop.left) || Number(ssEp().crop.right))
+            ? '<span class="ss-ep-chip">크롭</span>' : '') +
+        '</div>' +
+        (ssEp().open ? ssEditPanelHtml(p) : '') +
         '<div style="margin-top:4px;font-size:11px;opacity:.65">시작 시간을 비우면 원본에서 가장 반응이 좋은 구간을 자동으로 찾고, 적으면 그 지점부터 30~45초를 때어 씁니다.<br>✨ 화려한 효과 기본 적용 — 자막 팝인·핵심어 하이라이트·컷 전환 줌·핵심 숫자 배지·구독 아웃트로·효과음·BGM 자동 덕킹.</div>' +
         (rnd.busy ? '<div style="margin-top:6px;font-size:12px">⏳ GitHub 서버에서 렌더링 중… (' + esc(rnd.status || 'queued') + ') ' +
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">실행 보기 ↗</a>' : '') + '</div>' : '') +
@@ -3415,8 +3821,14 @@
         '<div class="ss-card-acts">' + ssEditBtn('script', editScript) + ssCopyBtn('script', '복사') + '</div></div>' +
       (script.note && !editScript ? '<p class="ss-note">' + esc(script.note) + '</p>' : '') +
       (editScript ? ssEditBox('script', p, 8) : '<pre class="ss-script">' + esc(p.script || '') + '</pre>') +
-      ((p.subs && p.subs.length) ? '<div class="ss-subs"><span class="ss-subs-label">화면 자막</span>' +
-        p.subs.map(function (s) { return '<span class="ss-sub-chip">' + esc(s) + '</span>'; }).join('') + '</div>' : '') +
+      '</section>');
+
+    /* 3-2. 화면 자막 — 한 줄씩 직접 수정 (렌더에 그대로 반영) */
+    var subCount = ssSubsRaw(p).filter(function (s) { return String(s || '').trim(); }).length;
+    out.push('<section class="ss-card" id="ssSubsCard">' +
+      '<div class="ss-card-head"><h3>💬 화면 자막 <small>' + subCount + '줄 · 줄별 수정</small></h3>' +
+        '<button type="button" class="ss-mini" data-ss="copy:subs">복사</button></div>' +
+      ssSubEditorHtml(p) +
       '</section>');
 
     /* 4. 고정 댓글 */
@@ -3495,7 +3907,9 @@
 
     out.push(ssChannelsHtml());
     out.push(ssIdeasHtml());
+    out.push(ssAnalyzeChoiceHtml());
     out.push(ssVideoGateHtml());
+    out.push(ssPasteHtml());
 
     out.push('<section class="ai-card ss-form">' +
       '<label class="ai-field"><span>주제 / 소재</span>' +
@@ -3531,6 +3945,7 @@
     if (!box) return;
     keepScroll(box, function () { box.innerHTML = shortsBodyHtml(); });
     ssVoiceSetUI();
+    ssPrevSize();
     /* 첫 진입(딥링크 ?view=shorts 포함)이면 추천 주제를 한 번 뽑아 둔다 */
     if (shortsState.open && !shortsState._ideasTried && !shortsState.ideasBusy && !shortsState.ideas.length) {
       shortsState._ideasTried = true;
@@ -3764,10 +4179,16 @@
     shortsState.render.sourceUrl = 'drive:' + id;
     shortsState.videoName = String(name || '');
     ssSave();
-    toast('📁 선택됨: ' + (name || id) + ' — AI가 이 영상을 직접 봅니다');
     renderShortsRoom();
-    /* 대본이 아직 없으면 = 게이트에서 고른 것 → 바로 영상 직접 분석(대본)으로 이어간다 */
-    if (!shortsState.result) ssAnalyzeVideo(id, name || '');
+    /* 대본이 이미 있으면 절대 자동으로 새로 짜지 않는다 — 유지/새로 짜기를 고르게 한다 */
+    if (ssHasScript()) {
+      shortsState.analyzeChoice = { fileId: id, name: String(name || '') };
+      toast('📁 영상만 연결했습니다 — 대본은 그대로 둘지, 새로 짤지 골라 주세요');
+      renderShortsRoom();
+      return;
+    }
+    toast('📁 선택됨: ' + (name || id) + ' — AI가 이 영상을 직접 봅니다');
+    ssAnalyzeVideo(id, name || '');
   }
 
   /* 지금 대본용으로 고른 영상 파일(드라이브 id) — 이게 없으면 대본을 짜지 않는다 */
@@ -3938,9 +4359,15 @@
         var hintTopic = String(shortsState.topic || '').trim();
         shortsState.videoName = String(uploaded.name || file.name || '');
         ssSave();
-        /* 파일을 올렸으니 바로 AI가 그 영상을 직접 보고 대본을 쓴다(주제 없어도 됨) */
+        /* 대본이 이미 있으면 자동으로 새로 짜서 덮어쓰지 않는다 */
         setTimeout(function () {
           if (shortsState.analyze && shortsState.analyze.busy) return;
+          if (ssHasScript()) {
+            shortsState.analyzeChoice = { fileId: uploaded.id, name: uploaded.name || file.name || '' };
+            toast('📤 올렸습니다 — 기존 대본은 그대로 두고 영상만 연결했어요');
+            renderShortsRoom();
+            return;
+          }
           toast('🧠 방금 올린 영상을 AI가 직접 봅니다' + (hintTopic ? ' — ' + hintTopic.slice(0, 24) : ''));
           ssAnalyzeVideo(uploaded.id, uploaded.name || file.name);
         }, 300);
@@ -3977,6 +4404,31 @@
       toast('시작 시간은 02:15 · 1:02:15 · 135 처럼 넣어 주세요.');
       return;
     }
+    /* ✂️ 편집 패널 — 컷/크롭/확대/원본 소리 */
+    var cutErr = ssCutsError();
+    if (cutErr) { toast(cutErr); return; }
+    var ep = ssEp();
+    var cutsPayload = ssCutsPayload();
+    var cropPayload = {
+      top: Math.max(0, Math.min(40, Number(ep.crop.top) || 0)),
+      bottom: Math.max(0, Math.min(40, Number(ep.crop.bottom) || 0)),
+      left: Math.max(0, Math.min(40, Number(ep.crop.left) || 0)),
+      right: Math.max(0, Math.min(40, Number(ep.crop.right) || 0))
+    };
+    var zoomPayload = Math.max(1, Math.min(1.6, Number(ep.zoom) || 1));
+    var origPayload = Math.max(0, Math.min(100, Number(ep.orig) || 0));
+    /* 편집값을 source_url 끝(#edit=base64)에도 실어 보낸다 —
+       Edge Function 을 아직 새로 배포하지 않았어도 워크플로가 읽어 적용한다. */
+    var srcForSend = sourceUrl;
+    var hasEdit = cutsPayload.length || cropPayload.top || cropPayload.bottom || cropPayload.left ||
+      cropPayload.right || zoomPayload > 1 || origPayload > 0;
+    if (hasEdit) {
+      try {
+        var pack = JSON.stringify({ c: cutsPayload, k: cropPayload, z: zoomPayload, o: origPayload });
+        var b64 = btoa(unescape(encodeURIComponent(pack))).replace(/=+$/, '');
+        if ((sourceUrl + '#edit=' + b64).length <= 500) srcForSend = sourceUrl + '#edit=' + b64;
+      } catch (e) { /* 인코딩 실패하면 그냥 원본 URL */ }
+    }
     if (!sourceUrl) {
       toast('먼저 📁 드라이브 최신 영상 고르기 또는 영상 주소를 넣어 주세요!');
       return;
@@ -4004,10 +4456,14 @@
           top_line2: top2,
           script: script,
           subs: subs,
-          source_url: sourceUrl,
+          source_url: srcForSend,
           bgm: bgm,
           start_time: startTime,
           bottom_credit: bottomCredit,
+          cuts: cutsPayload,
+          crop: cropPayload,
+          zoom: zoomPayload,
+          orig_volume: origPayload,
           allow_placeholder: false
         })
       });
@@ -4454,6 +4910,10 @@
       aiCopyText(t.join('\n'), '썸네일·제목을 복사했습니다');
       return;
     }
+    if (payload === 'subs') {
+      aiCopyText(ssSubsRaw(p).filter(function (s) { return String(s || '').trim(); }).join('\n'), '화면 자막 줄을 복사했습니다');
+      return;
+    }
     if (payload === 'pinned') {
       aiCopyText((p.pinnedTitle || []).join('\n'), '상단 고정 제목을 복사했습니다');
     }
@@ -4477,6 +4937,132 @@
       if (act === 'drive_pick') { ssPickDriveFile(btn.getAttribute('data-id'), btn.getAttribute('data-name')); return; }
       if (act === 'analyze_video') { ssAnalyzeVideo(btn.getAttribute('data-id') || '', btn.getAttribute('data-name') || ''); return; }
       if (act === 'render') { ssStartRender(); return; }
+      if (act === 'editpanel') {
+        var epNow = ssEp();
+        epNow.open = !epNow.open;
+        /* 처음 열면 지금 시작 시간을 첫 컷으로 채워 준다 */
+        if (epNow.open && !epNow.cuts.length) {
+          var stNow = String((shortsState.render && shortsState.render.startTime) ||
+            ((document.getElementById('ssRenderStart') || {}).value) || '').trim();
+          if (stNow) epNow.cuts.push({ start: stNow, end: '', volume: '' });
+        }
+        ssSaveSoon();
+        renderShortsRoom();
+        if (epNow.open) {
+          setTimeout(function () {
+            ssPrevSize();
+            var el = document.getElementById('ssPrev');
+            if (el && el.scrollIntoView && window.innerWidth < 700) {
+              try { el.scrollIntoView({ block: 'center' }); } catch (e2) { /* ignore */ }
+            }
+          }, 60);
+        }
+        return;
+      }
+      if (act === 'cut_add') {
+        var epA = ssEp();
+        var last = epA.cuts.length ? epA.cuts[epA.cuts.length - 1] : null;
+        epA.cuts.push({ start: '', end: '', volume: '' });
+        ssSaveSoon();
+        renderShortsRoom();
+        return;
+      }
+      if (act.indexOf('cut_del:') === 0) {
+        var epD = ssEp();
+        epD.cuts.splice(Number(act.slice(8)) || 0, 1);
+        ssSaveSoon();
+        renderShortsRoom();
+        return;
+      }
+      if (act === 'cut_clear') {
+        ssEp().cuts = [];
+        ssSaveSoon();
+        renderShortsRoom();
+        return;
+      }
+      if (act.indexOf('crop_preset:') === 0) {
+        var which = act.slice(12);
+        var epC = ssEp();
+        if (which === 'none') epC.crop = { top: 0, bottom: 0, left: 0, right: 0 };
+        else if (which === 'bottom') epC.crop.bottom = 12;
+        else if (which === 'top') epC.crop.top = 10;
+        ssSaveSoon();
+        renderShortsRoom();
+        return;
+      }
+      if (act === 'sub_add') {
+        var linesA = ssSubsRaw(ssEditedPackage());
+        linesA.push('');
+        ssSubsSet(linesA);
+        renderShortsRoom();
+        setTimeout(function () {
+          var ins = document.querySelectorAll('[data-ss-sub]');
+          if (ins.length) { try { ins[ins.length - 1].focus(); } catch (e3) { /* ignore */ } }
+        }, 40);
+        return;
+      }
+      if (act.indexOf('sub_del:') === 0) {
+        var linesD = ssSubsRaw(ssEditedPackage());
+        linesD.splice(Number(act.slice(8)) || 0, 1);
+        ssSubsSet(linesD);
+        renderShortsRoom();
+        return;
+      }
+      if (act === 'sub_reset') {
+        if (shortsState.edits) delete shortsState.edits.subs;
+        ssSave();
+        renderShortsRoom();
+        toast('서버가 만든 원래 자막으로 돌렸습니다');
+        return;
+      }
+      if (act === 'subs_paste_toggle') {
+        shortsState.subsPasteOpen = !shortsState.subsPasteOpen;
+        renderShortsRoom();
+        return;
+      }
+      if (act === 'sub_split') {
+        var box = document.getElementById('ssSubPaste');
+        var txt = box ? String(box.value || '') : '';
+        var parts = ssSplitSubs(txt);
+        if (!parts.length) { toast('나눌 대본이 없습니다 — 붙여넣고 다시 눌러 주세요.'); return; }
+        ssSubsSet(parts);
+        shortsState.subsPasteOpen = false;
+        shortsState.previewLine = 0;
+        renderShortsRoom();
+        toast('자막 ' + parts.length + '줄로 나눴습니다 — 고친 뒤 🎬 자동 영상 만들기를 누르세요');
+        return;
+      }
+      if (act === 'paste_toggle') {
+        shortsState.pasteOpen = !shortsState.pasteOpen;
+        renderShortsRoom();
+        if (shortsState.pasteOpen) {
+          setTimeout(function () {
+            var ta = document.getElementById('ssManualScript');
+            if (ta) { try { ta.focus(); } catch (e4) { /* ignore */ } }
+          }, 60);
+        }
+        return;
+      }
+      if (act === 'paste_use') {
+        var mt = document.getElementById('ssManualScript');
+        ssUseManualScript(mt ? mt.value : '');
+        return;
+      }
+      if (act === 'choice:keep') {
+        shortsState.analyzeChoice = null;
+        renderShortsRoom();
+        toast('✅ 기존 대본 유지 — 영상만 연결했습니다');
+        return;
+      }
+      if (act === 'choice:new') {
+        var ch = shortsState.analyzeChoice;
+        shortsState.analyzeChoice = null;
+        if (!ch) { renderShortsRoom(); return; }
+        shortsState.edits = {};
+        shortsState.previewLine = 0;
+        ssAnalyzeVideo(ch.fileId, ch.name, { force: true });
+        return;
+      }
       if (act === 'publish_open') { var pst = ssPublishState(); pst.open = !pst.open; pst.confirming = false; pst.error = ''; renderShortsRoom(); return; }
       if (act === 'pub_mode') { var psm = btn.getAttribute('data-mode') === 'now' ? 'now' : 'schedule'; ssPublishSet('mode', psm); ssPublishState().confirming = false; renderShortsRoom(); return; }
       if (act === 'pub_quick') { ssPublishSet('publishAt', ssPublishQuickAt(btn.getAttribute('data-at'))); ssPublishState().confirming = false; renderShortsRoom(); return; }
@@ -4594,6 +5180,47 @@
     });
     root.addEventListener('input', function (e) {
       var id = e.target && e.target.id;
+      var cutAttr = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-cut');
+      if (cutAttr) {
+        var cp = cutAttr.split(':');
+        var epIn = ssEp();
+        var row = epIn.cuts[Number(cp[0])];
+        if (row) { row[cp[1]] = e.target.value; ssSaveSoon(); ssPrevApply(); }
+        return;
+      }
+      var cropKey = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-crop');
+      if (cropKey) {
+        ssEp().crop[cropKey] = Math.max(0, Math.min(40, Number(e.target.value) || 0));
+        ssSaveSoon(); ssPrevApply();
+        return;
+      }
+      if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-ss-zoom')) {
+        ssEp().zoom = Math.max(1, Math.min(1.6, Number(e.target.value) || 1));
+        var zv = document.getElementById('ssZoomVal');
+        if (zv) zv.textContent = Number(ssEp().zoom).toFixed(2) + 'x';
+        ssSaveSoon(); ssPrevApply();
+        return;
+      }
+      if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-ss-orig')) {
+        ssEp().orig = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+        var ov = document.getElementById('ssOrigVal');
+        if (ov) ov.textContent = Number(ssEp().orig) + '%';
+        ssSaveSoon();
+        return;
+      }
+      var subAttr = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-sub');
+      if (subAttr != null) {
+        var lines = ssSubsRaw(ssEditedPackage());
+        var si = Number(subAttr) || 0;
+        while (lines.length <= si) lines.push('');
+        lines[si] = e.target.value;
+        shortsState.edits = shortsState.edits || {};
+        shortsState.edits.subs = lines.join('\n');
+        shortsState.previewLine = si;
+        ssSaveSoon();
+        ssPrevApply();
+        return;
+      }
       var pfield = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-field');
       if (pfield) {
         /* 🚀 유튜브 예약 패널 — 다시 그리지 않고 값만 담아 둔다(입력이 날아가지 않게) */
@@ -4621,6 +5248,13 @@
         ssPublishSet('withComment', !!el.checked);
         renderShortsRoom();
       }
+    });
+    root.addEventListener('focusin', function (e) {
+      var a = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-sub');
+      if (a == null) return;
+      shortsState.previewLine = Number(a) || 0;
+      var sub = document.getElementById('ssPrevSub');
+      if (sub) sub.textContent = ssPrevSubLine(ssEditedPackage());
     });
     root.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !ssBusy()) closeShortsRoom();

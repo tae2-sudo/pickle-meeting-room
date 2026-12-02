@@ -4691,6 +4691,30 @@ Deno.serve(async (req: Request) => {
     const sourceUrl = String(body.source_url || "").trim().slice(0, 500);
     const bgm = String(body.bgm || "auto").trim().slice(0, 40);
     const startTime = String(body.start_time || "").trim().slice(0, 12);
+    // ✂️ 컷 구간 · 크롭/확대 · 원본 소리 — 화면(쇼츠 제작실 편집 패널)에서 온 값
+    const cutsIn = Array.isArray(body.cuts) ? body.cuts.slice(0, 20) : [];
+    const cuts = cutsIn.map((c: any) => {
+      const out: { start: string; end?: string; volume?: number } = { start: String(c?.start ?? "").trim().slice(0, 12) };
+      const en = String(c?.end ?? "").trim().slice(0, 12);
+      if (en) out.end = en;
+      if (c?.volume !== undefined && c?.volume !== null && c?.volume !== "") {
+        const v = Number(c.volume);
+        if (Number.isFinite(v)) out.volume = Math.max(0, Math.min(100, v));
+      }
+      return out;
+    }).filter((c: { start: string }) => !!c.start);
+    const cropIn = (body.crop && typeof body.crop === "object") ? body.crop : {};
+    const cropNum = (v: any) => Math.max(0, Math.min(40, Number(v) || 0));
+    const cropObj: Record<string, number> = {
+      top: cropNum(cropIn.top), bottom: cropNum(cropIn.bottom),
+      left: cropNum(cropIn.left), right: cropNum(cropIn.right),
+    };
+    const zoom = Math.max(1, Math.min(1.6, Number(body.zoom) || 1));
+    const origVolume = Math.max(0, Math.min(100, Number(body.orig_volume) || 0));
+    /* 워크플로 입력은 10개 제한이 있어 편집값은 edit 한 칸에 JSON 으로 담아 보낸다 */
+    const editJson = (cuts.length || Object.values(cropObj).some((v) => v > 0) || zoom > 1 || origVolume > 0)
+      ? JSON.stringify({ cuts, crop: cropObj, zoom, orig: Math.round(origVolume) }).slice(0, 1200)
+      : "";
     const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
     const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
     const fx = String(body.fx || "fancy").trim().toLowerCase() === "normal" ? "normal" : "fancy";
@@ -4719,6 +4743,7 @@ Deno.serve(async (req: Request) => {
             source_url: sourceUrl,
             bgm,
             start_time: startTime,
+            edit: editJson,
             bottom_credit: bottomCredit,
             allow_placeholder: allowPlaceholder,
             fx,

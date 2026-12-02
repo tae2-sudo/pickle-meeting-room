@@ -2539,3 +2539,172 @@ body.ss-mode .ssroom { display: flex; }
 }
 .ss-sk-mode:disabled { opacity: .55; cursor: not-allowed; }
 
+
+/* ══════════════════════════════════════════════════════════════
+   ✂️ 쇼츠 제작실 편집 패널 — 컷 구간 · 크롭/확대 · 원본 소리 · 미리보기
+   💬 화면 자막 줄별 편집 · ✍️ 대본 붙여넣기 (2026-12-02)
+   ══════════════════════════════════════════════════════════════ */
+.ssedit-toggle-row {
+  display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+  margin-top: 8px;
+}
+.ss-ep-chip {
+  font-size: 10.5px; font-weight: 800; color: #cbd2e0;
+  padding: 2px 8px; border-radius: 999px;
+  background: rgba(139, 92, 246, .16); border: 1px solid rgba(167, 139, 250, .34);
+}
+
+.ssedit {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background: rgba(10, 12, 20, .55);
+}
+@media (max-width: 760px) {
+  .ssedit { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .ssedit-prevcol { display: flex; justify-content: center; }
+}
+.ssedit-col { min-width: 0; }
+.ssedit-sec + .ssedit-sec { margin-top: 12px; padding-top: 10px; border-top: 1px dashed rgba(255, 255, 255, .10); }
+.ssedit-sec h4 {
+  margin: 0 0 7px; font-size: 12px; font-weight: 900; color: #f4f6fb;
+  display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap;
+}
+.ssedit-sec h4 small { font-size: 10.5px; font-weight: 700; color: #8b93a3; }
+.ssedit-hint { margin-top: 6px; font-size: 10.5px; line-height: 1.5; color: #9aa2b1; }
+
+/* 미리보기 카드 — 1080x1920 비율 그대로 */
+.ssprev-wrap { width: 100%; max-width: 280px; }
+.ssprev {
+  --pw: 260px;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .45);
+  border: 1px solid rgba(255, 255, 255, .12);
+}
+.ssprev-top {
+  position: absolute; left: 0; right: 0; top: 0; height: 16.6667%;
+  background: linear-gradient(180deg, #16141f 0%, #0a0a0e 100%);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4%; padding: 2% 7%; text-align: center; overflow: hidden;
+}
+.ssprev-t1 {
+  font-size: calc(var(--pw) * .046); font-weight: 900; color: #fff;
+  line-height: 1.15; letter-spacing: -.4px;
+  max-height: 46%; overflow: hidden;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .6);
+}
+.ssprev-t2 {
+  font-size: calc(var(--pw) * .046); font-weight: 900; color: #f4ce09;
+  line-height: 1.15; letter-spacing: -.4px;
+  max-height: 46%; overflow: hidden;
+  text-shadow: 0 2px 10px rgba(250, 186, 12, .45);
+}
+.ssprev-media {
+  position: absolute; left: 0; right: 0; top: 16.6667%; bottom: 18.75%;
+  overflow: hidden; background: #05050a;
+}
+.ssprev-img {
+  position: absolute; display: block; max-width: none; height: auto;
+  object-fit: fill;
+  transform-origin: 0 0;
+}
+.ssprev-noimg {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: calc(var(--pw) * .034); line-height: 1.5; color: #7d8698; text-align: center; padding: 10%;
+}
+.ssprev-bot {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 18.75%;
+  background: linear-gradient(180deg, #0b0b0f 0%, #040406 100%);
+  display: flex; align-items: center; justify-content: center;
+  padding: 0 4%;
+}
+.ssprev-sub {
+  display: inline-block;
+  max-width: 88%;
+  padding: 1.6% 3.2%;
+  border-radius: calc(var(--pw) * .018);
+  background: rgba(0, 0, 0, .68);
+  color: #f4ce09;
+  font-size: calc(var(--pw) * .058);
+  font-weight: 900;
+  line-height: 1.22;
+  text-align: center;
+  word-break: keep-all;
+}
+.ssprev-cap { margin-top: 6px; font-size: 10.5px; color: #8b93a3; text-align: center; }
+
+/* 컷 구간 줄 */
+.sscut { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
+.sscut-n {
+  width: 20px; flex: none; text-align: center;
+  font-size: 11px; font-weight: 900; color: #c4b5fd;
+}
+.sscut-t, .sscut-v {
+  padding: 6px 8px; border-radius: 8px; min-width: 0;
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(0, 0, 0, .32); color: inherit; font-size: 12px;
+}
+.sscut-t { width: 84px; flex: 1 1 84px; }
+.sscut-v { width: 62px; flex: 0 1 62px; }
+.sscut-dash { color: #7f8695; font-size: 11px; }
+.sscut-x {
+  flex: none; width: 26px; height: 26px; border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
+  color: #cfd6e4; font-size: 12px; line-height: 1; cursor: pointer;
+}
+.sscut-x:hover { background: rgba(255, 90, 90, .18); border-color: rgba(255, 120, 120, .5); }
+.sscut-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.sscut-empty {
+  font-size: 11px; color: #8b93a3; padding: 6px 0;
+}
+.sscut-sum { margin-top: 6px; font-size: 11px; color: #a8b0bf; }
+.sscut-sum b { color: #ffd79a; }
+.sscut-warn { color: #ffb4b4; }
+
+/* 크롭·확대 */
+.sscrop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 420px) { .sscrop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.sscrop-f { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: #9aa2b1; }
+.sscrop-f input {
+  width: 100%; padding: 6px 6px; border-radius: 8px; font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, .16); background: rgba(0, 0, 0, .32); color: inherit;
+}
+.sscrop-quick { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.sszoom-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; font-size: 11px; color: #a8b0bf; }
+.sszoom-row span { flex: none; width: 34px; }
+.sszoom-row input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: #f0a30a; }
+.sszoom-row b { flex: none; min-width: 44px; text-align: right; color: #ffd79a; font-size: 11.5px; }
+
+/* 화면 자막 줄별 편집 */
+.sssub-list { display: flex; flex-direction: column; gap: 5px; }
+.sssub-row { display: flex; align-items: center; gap: 6px; }
+.sssub-n {
+  width: 20px; flex: none; text-align: center;
+  font-size: 11px; font-weight: 900; color: #c4b5fd;
+}
+.sssub-in {
+  flex: 1 1 auto; min-width: 0;
+  padding: 7px 9px; border-radius: 9px; font-size: 12.5px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(0, 0, 0, .32); color: #f4ce09; font-weight: 800;
+}
+.sssub-in:focus { outline: none; border-color: rgba(240, 163, 10, .7); background: rgba(0, 0, 0, .5); }
+.sssub-paste { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.sssub-paste textarea {
+  width: 100%; padding: 9px 10px; border-radius: 10px; font-size: 12px; line-height: 1.55;
+  border: 1px solid rgba(255, 255, 255, .16); background: rgba(0, 0, 0, .32); color: inherit;
+  resize: vertical; font-family: inherit;
+}
+
+/* 대본 덮어쓰기 방지 / 붙여넣기 카드 */
+.ss-choice { border-color: rgba(240, 163, 10, .45) !important; background: rgba(240, 163, 10, .07) !important; }
+.ss-paste textarea { margin-top: 6px; }

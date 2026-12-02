@@ -494,6 +494,140 @@ def parse_start_time(raw) -> float:
     return round(v, 3)
 
 
+# ── ✂️ 컷 구간 · 크롭/확대 · 원본 소리 (2026-12-02) ─────────────────────────────
+#   쇼츠 제작실 '편집' 패널이 넘기는 값
+#     cuts        [{"start": "0:12", "end": "0:16", "volume": 80}, …] 또는 "0:12-0:16, 0:30-0:35"
+#     crop        {"top": 0, "bottom": 18, "left": 0, "right": 0}   (각 0~40 %)
+#     zoom        1.0 ~ 1.6 배 (가운데 기준 확대)
+#     orig_volume 원본 영상 소리 0(음소거) ~ 100(%)
+CUT_RANGE_RE = re.compile(r"^\s*([0-9:.]+)\s*(?:-|~|–|—|→|to|부터)\s*([0-9:.]*)\s*$", re.I)
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+def _time_or_none(raw) -> float | None:
+    """'0:12' · '1:02:15' · '12.5' → 초. 비었거나 이상하면 None(자동)."""
+    s = str(raw if raw is not None else "").strip().replace("：", ":").replace(" ", "")
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        v = float(s)
+    else:
+        try:
+            nums = [float(p) for p in s.split(":")]
+        except ValueError:
+            return None
+        if len(nums) == 2:
+            v = nums[0] * 60 + nums[1]
+        elif len(nums) == 3:
+            v = nums[0] * 3600 + nums[1] * 60 + nums[2]
+        else:
+            return None
+    if v < 0 or v > 6 * 3600:
+        return None
+    return round(v, 3)
+
+
+def parse_cuts_arg(raw) -> list[dict]:
+    """컷 목록 — dict 리스트 · '시작-끝' 문자열 리스트 · 한 줄 문자열 모두 받는다."""
+    if raw is None or raw == "":
+        return []
+    if isinstance(raw, dict):
+        items: list = [raw]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        items = [p for p in re.split(r"[,;\n|]+", str(raw)) if p.strip()]
+    out: list[dict] = []
+    for it in items:
+        if isinstance(it, dict):
+            st = _time_or_none(it.get("start", it.get("from", "")))
+            en = _time_or_none(it.get("end", it.get("to", "")))
+            vol = it.get("volume", it.get("vol"))
+        else:
+            m = CUT_RANGE_RE.match(str(it))
+            if not m:
+                print(f"[cuts] 무시한 구간: {it!r} (예: 0:12-0:16)", file=sys.stderr)
+                continue
+            st, en = _time_or_none(m.group(1)), _time_or_none(m.group(2))
+            vol = None
+        if st is None:
+            continue
+        try:
+            vol = None if vol in (None, "") else _clamp(float(vol), 0.0, 100.0)
+        except (TypeError, ValueError):
+            vol = None
+        if en is not None and en <= st + 0.05:
+            print(f"[cuts] 끝이 시작보다 빠른 구간을 건너뜁니다: {st:.2f}~{en:.2f}", file=sys.stderr)
+            continue
+        out.append({"start": round(st, 3), "end": round(en, 3) if en is not None else None, "volume": vol})
+    return out
+
+
+def parse_crop(raw) -> dict:
+    """상/하/좌/우 크롭(%) — 로고·박힌 자막을 잘라내는 값. 각 0~40%."""
+    d = raw if isinstance(raw, dict) else {}
+
+    def g(k: str) -> float:
+        try:
+            return _clamp(float(str(d.get(k, 0) or 0).replace("%", "")), 0.0, 40.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    l, r, t, b = g("left"), g("right"), g("top"), g("bottom")
+    if l + r > 80:
+        r = max(0.0, 80.0 - l)
+    if t + b > 80:
+        b = max(0.0, 80.0 - t)
+    return {"left": round(l, 1), "right": round(r, 1), "top": round(t, 1), "bottom": round(b, 1)}
+
+
+def parse_zoom(raw) -> float:
+    try:
+        z = float(str(raw or 1.0).replace("x", "").strip())
+    except (TypeError, ValueError):
+        z = 1.0
+    return round(_clamp(z, 1.0, 2.0), 2)
+
+
+def parse_volume(raw, default: float = 0.0) -> float:
+    """0~100(%) 또는 0~1 배율 → 0~1 배율. 비면 default(기존 렌더처럼 원본 음소거 = 0)."""
+    if raw is None or raw == "":
+        return default
+    try:
+        v = float(str(raw).replace("%", "").strip())
+    except (TypeError, ValueError):
+        return default
+    if v > 1.0:
+        v = v / 100.0
+    return round(_clamp(v, 0.0, 1.0), 3)
+
+
+def cut_media_filter(media_h: int, crop: dict | None = None, zoom: float = 1.0) -> str:
+    """컷 한 구간의 화면 필터 — 크롭(잘라내기) → 확대(cover) 순서.
+
+    크롭은 원본 좌표에서 먼저 잘라내고, 그 다음 확대 배율만큼 키워 1080xmedia_h에
+    꽉 채운 뒤 가운데 기준으로 다시 잘라 낸다(원본 비율 유지).
+    """
+    vf: list[str] = []
+    c = crop or {}
+    l, r = float(c.get("left", 0)) / 100.0, float(c.get("right", 0)) / 100.0
+    t, b = float(c.get("top", 0)) / 100.0, float(c.get("bottom", 0)) / 100.0
+    if l or r or t or b:
+        vf.append(
+            f"crop=w=floor(iw*(1-{l:.4f}-{r:.4f})/2)*2"
+            f":h=floor(ih*(1-{t:.4f}-{b:.4f})/2)*2"
+            f":x=floor(iw*{l:.4f}/2)*2:y=floor(ih*{t:.4f}/2)*2"
+        )
+    z = parse_zoom(zoom)
+    zw, zh = int(round(W * z / 2) * 2), int(round(media_h * z / 2) * 2)
+    vf.append(f"scale={zw}:{zh}:force_original_aspect_ratio=increase,crop={W}:{media_h}")
+    vf.append(f"fps={FPS},setsar=1")
+    return ",".join(vf)
+
+
 def find_audio_highlight_start(src_mp4: Path, src_dur: float, target_dur: float) -> float:
     """원본이 target_dur보다 길 때, 무음이 아닌 반응·발화 에너지가 가장 높은 시작 지점(초)을 자동 탐색."""
     if src_dur <= target_dur + 3.0:
@@ -518,23 +652,61 @@ def find_audio_highlight_start(src_mp4: Path, src_dur: float, target_dur: float)
     return best_t
 
 
-def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path,
-                         start_at: float = 0.0, fancy: bool = False, xfade_dur: float = 0.28) -> None:
-    """여러 소스/구간을 이어 붙인다.
+def plan_segments(sources: list[Path], cut_durs: list[float], cuts: list[dict] | None = None,
+                  start_at: float = 0.0, extra: float = 0.0) -> tuple[list[dict], bool]:
+    """화면에 붙일 구간 계획을 세운다 — (plan, 사용자가 지정한 컷인가?).
 
-    fancy=True 면 컷마다 은은한 줌인/줌아웃 모션 + xfade 전환(줌인·슬라이드·화이트 플래시)을 넣는다.
-    구간 길이에 전환 길이를 더해 뽑아 두어 최종 길이가 오디오(TTS)보다 짧아지지 않게 한다.
+    plan 항목: {"src": 소스 번호, "ss": 시작 초, "dt": 길이(초), "volume": 컷별 원본 소리(0~100|None)}
+    지정 컷이 있으면 그 구간만 정확히 뽑고, 대본(음성)이 더 길면 같은 컷 목록을 반복해 채운다.
+    지정 컷이 없으면 기존처럼 순서대로/하이라이트 기준으로 나눈다(동작 그대로 유지).
     """
     src_durs = [probe_duration(p) for p in sources]
     n_src = len(sources)
-    segs: list[Path] = []
+    trans_total = sum(cut_durs) + extra
+
+    if cuts:
+        base: list[dict] = []
+        for i, c in enumerate(cuts):
+            s_idx = i % n_src
+            sdur = src_durs[s_idx]
+            ss = min(max(0.0, float(c["start"])), max(0.0, sdur - 0.30))
+            en = c.get("end")
+            if en is None:
+                en = ss + max(1.5, (trans_total / max(1, len(cuts))) if cut_durs else 3.0)
+            dt = min(float(en) - ss, max(0.4, sdur - ss))
+            dt = max(0.4, dt)
+            if float(en) > sdur + 0.05:
+                print(f"[cuts] #{i+1} 끝 {float(en):.2f}s 가 원본 길이 {sdur:.2f}s 를 넘어 잘립니다",
+                      file=sys.stderr)
+            # 전환(xfade)이 컷 앞머리를 잡아먹지 않게 전환 길이만큼 더 뽑아 둔다
+            base.append({"src": s_idx, "ss": round(ss, 3), "dt": round(dt + extra, 3),
+                         "volume": c.get("volume")})
+        plan = [dict(b) for b in base]
+        over = extra * max(0, len(plan) - 1)
+        net = sum(b["dt"] for b in plan) - over
+        reps = 1
+        while base and net < trans_total - 0.05 and reps < 12:
+            for b in base:
+                if net >= trans_total - 0.05:
+                    break
+                take = min(b["dt"], max(0.4, trans_total - net))
+                plan.append({**b, "dt": round(take, 3)})
+                net += take
+            over = extra * max(0, len(plan) - 1)
+            net = sum(b["dt"] for b in plan) - over
+            reps += 1
+        # 목표(대본)보다 살짝 짧으면 마지막 구간을 조금 늘려 영상이 먼저 끝나지 않게 한다
+        if base and net < trans_total - 0.02:
+            plan[-1]["dt"] = round(plan[-1]["dt"] + (trans_total - net), 3)
+            net = trans_total
+        print(f"[cuts] 지정 {len(cuts)}컷 → {len(plan)}구간 (합 {net:.2f}s / 대본 {trans_total:.2f}s)")
+        if reps > 1:
+            print(f"[cuts] 지정한 컷 합계가 대본보다 짧아 컷 목록을 {reps}회 반복해 채웠습니다")
+        return plan, True
+
+    plan = []
     cursors = [0.0] * n_src
     taken = 0.0
-    n_cuts = len(cut_durs)
-    extra = xfade_dur if (fancy and n_cuts > 1) else 0.0
-    # 화이트 플래시·거친 슬라이드는 어색하다는 피드백 → 부드러운 줌/원형/크로스페이드만
-    trans = ["zoomin", "circleopen", "smoothleft", "fade", "dissolve"]
-
     for i, dt in enumerate(cut_durs):
         s_idx = i % n_src
         sdur = src_durs[s_idx]
@@ -554,10 +726,31 @@ def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: in
             if ss + seg_dt > sdur:
                 ss = 0.0
             cursors[s_idx] = ss + seg_dt + (2.0 if sdur > seg_dt * 2 else 0.0)
+        plan.append({"src": s_idx, "ss": round(ss, 3), "dt": round(seg_dt, 3), "volume": None})
+    return plan, False
 
+
+def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: int, out_vid: Path,
+                         start_at: float = 0.0, fancy: bool = False, xfade_dur: float = 0.28,
+                         cuts: list[dict] | None = None, crop: dict | None = None,
+                         zoom: float = 1.0) -> list[dict]:
+    """여러 소스/구간을 이어 붙인다(뽑아 쓴 구간 계획을 돌려준다).
+
+    fancy=True 면 컷마다 은은한 줌인/줌아웃 모션 + xfade 전환(줌인·슬라이드·화이트 플래시)을 넣는다.
+    구간 길이에 전환 길이를 더해 뽑아 두어 최종 길이가 오디오(TTS)보다 짧아지지 않게 한다.
+    cuts 를 주면 그 시작~끝 구간만 정확히 뽑고, crop/zoom 으로 로고·박힌 자막을 잘라낸다.
+    """
+    n_cuts = len(cut_durs)
+    extra = xfade_dur if (fancy and n_cuts > 1) else 0.0
+    plan, explicit = plan_segments(sources, cut_durs, cuts=cuts, start_at=start_at, extra=extra)
+    # 화이트 플래시·거친 슬라이드는 어색하다는 피드백 → 부드러운 줌/원형/크로스페이드만
+    trans = ["zoomin", "circleopen", "smoothleft", "fade", "dissolve"]
+    segs: list[Path] = []
+
+    for i, seg in enumerate(plan):
+        s_idx, ss, seg_dt = seg["src"], seg["ss"], seg["dt"]
         seg_path = out_vid.parent / f"seg_{i:02d}.mp4"
-        vf = (f"scale={W}:{media_h}:force_original_aspect_ratio=increase,"
-              f"crop={W}:{media_h},fps={FPS},setsar=1")
+        vf = cut_media_filter(media_h, crop, zoom)
         if fancy:
             nf = max(2, int(seg_dt * FPS))
             z = (f"1.0+0.075*on/{nf}" if i % 2 == 0 else f"1.075-0.075*on/{nf}")
@@ -570,7 +763,11 @@ def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: in
             "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", str(seg_path),
         ], check=True)
         segs.append(seg_path)
-        print(f"[cut #{i+1}] src={s_idx} ss={ss:.2f}s dt={seg_dt:.2f}s{' (motion)' if fancy else ''}")
+        print(f"[cut #{i+1}] src={s_idx} ss={ss:.2f}s dt={seg_dt:.2f}s{' (motion)' if fancy else ''}"
+              f"{' (지정 구간)' if explicit else ''}")
+
+    if not segs:
+        raise RuntimeError("재생할 컷 구간이 없습니다 — 시작/끝 시간을 확인해 주세요.")
 
     # 컷 전환 — xfade 체인(실패하면 기존 이어붙이기로 폴백)
     if fancy and len(segs) > 1:
@@ -582,20 +779,20 @@ def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: in
             for i in range(len(segs)):
                 fc.append(f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p[s{i}]")
             prev = "s0"
-            cum = seg_durs = cut_durs[0] + extra
+            cum = plan[0]["dt"]
             for i in range(1, len(segs)):
                 off = max(0.0, cum - xfade_dur)
                 fc.append(f"[{prev}][s{i}]xfade=transition={trans[(i - 1) % len(trans)]}"
                           f":duration={xfade_dur}:offset={off:.3f}[x{i}]")
                 prev = f"x{i}"
-                cum = off + cut_durs[i] + extra
+                cum = off + plan[i]["dt"]
             subprocess.run([
                 "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", f"[{prev}]",
                 "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart", str(out_vid),
             ], check=True, capture_output=True)
             print(f"[cuts] xfade transitions applied ({len(segs)-1} cuts)")
-            return
+            return plan
         except subprocess.CalledProcessError as e:
             print(f"[cuts] xfade failed, falling back to concat: {e.stderr[:200] if e.stderr else e}",
                   file=sys.stderr)
@@ -606,6 +803,54 @@ def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: in
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_txt),
         "-c", "copy", str(out_vid),
     ], check=True)
+    return plan
+
+
+def build_orig_audio(plan: list[dict], sources: list[Path], base_vol: float, out_wav: Path) -> Path | None:
+    """지정 컷의 원본 소리만 이어 붙인 오디오 트랙을 만든다(0%면 만들지 않음).
+
+    컷별 볼륨(cut volume)이 있으면 그 값을, 없으면 전체 원본 볼륨(base_vol)을 쓴다.
+    소리에 트랙이 없는 원본은 같은 길이의 무음으로 채워 컷 길이를 맞춘다.
+    """
+    parts: list[Path] = []
+    any_audible = False
+    for i, seg in enumerate(plan):
+        vol = seg.get("volume")
+        vol = base_vol if vol is None else parse_volume(vol, base_vol)
+        if vol <= 0.001:
+            continue
+        src = sources[seg["src"]]
+        part = out_wav.parent / f"orig_{i:02d}.wav"
+        if has_audio_stream(src):
+            cmd = [
+                "ffmpeg", "-y", "-ss", f"{seg['ss']:.3f}", "-t", f"{seg['dt']:.3f}", "-i", str(src),
+                "-vn", "-af", f"aresample=48000,aformat=channel_layouts=stereo,volume={vol:.3f}",
+                "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", str(part),
+            ]
+        else:
+            cmd = [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                "-t", f"{seg['dt']:.3f}", "-c:a", "pcm_s16le", str(part),
+            ]
+        r = subprocess.run(cmd, capture_output=True)
+        if r.returncode == 0 and part.exists():
+            parts.append(part)
+            any_audible = any_audible or has_audio_stream(src)
+        else:
+            print(f"[orig] 컷 #{i+1} 원본 소리 추출 실패: {r.stderr[:160] if r.stderr else ''}", file=sys.stderr)
+    if not parts or not any_audible:
+        return None
+    list_txt = out_wav.parent / "orig_concat.txt"
+    list_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in parts), encoding="utf-8")
+    r = subprocess.run([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_txt),
+        "-c:a", "pcm_s16le", str(out_wav),
+    ], capture_output=True)
+    if r.returncode != 0 or not out_wav.exists():
+        print(f"[orig] 원본 소리 합치기 실패: {r.stderr[:200] if r.stderr else ''}", file=sys.stderr)
+        return None
+    print(f"[orig] 원본 소리 {len(parts)}구간 · 기본 볼륨 {int(base_vol*100)}% → {out_wav.name}")
+    return out_wav
 
 
 def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
@@ -1187,8 +1432,8 @@ def _fancy_overlay_graph(media_y: int, bot_y: int, top_i: int, bot_i: int, subs_
 
 
 def _fancy_audio_graph(voice_i: int, sfx_i: int | None, bgm_i: int | None, bgm_vol: float,
-                       total_dur: float) -> tuple[list[str], str]:
-    """TTS가 나오는 구간에만 BGM을 낮추는 오토 덕킹 + 음량/음질 보정."""
+                       total_dur: float, orig_i: int | None = None) -> tuple[list[str], str]:
+    """TTS가 나오는 구간에만 BGM을 낮추는 오토 덕킹 + 원본 소리 + 음량/음질 보정."""
     fc: list[str] = []
     parts: list[str] = []
     if bgm_i is not None:
@@ -1203,6 +1448,10 @@ def _fancy_audio_graph(voice_i: int, sfx_i: int | None, bgm_i: int | None, bgm_v
     if sfx_i is not None:
         fc.append(f"[{sfx_i}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
         parts.append("[sfx]")
+    if orig_i is not None:
+        # 컷별 볼륨은 뽑을 때 이미 입혔다 — 여기서는 이어 붙인 원본 소리를 그대로 섞는다
+        fc.append(f"[{orig_i}:a]aresample=48000,aformat=channel_layouts=stereo[orig]")
+        parts.append("[orig]")
     fc.append(f"{''.join(parts)}amix=inputs={len(parts)}:duration=first:normalize=0,"
               f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
     return fc, "[aout]"
@@ -1243,24 +1492,40 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
         spans.append((txt, t, t + dt))
         t += dt
 
+    # ✂️ 컷 구간 · 크롭/확대 · 원본 소리 (지정이 없으면 기존 동작 그대로)
+    cuts = parse_cuts_arg(job.get("cuts"))
+    crop = parse_crop(job.get("crop"))
+    zoom = parse_zoom(job.get("zoom"))
+    orig_vol = parse_volume(job.get("orig_volume"), 0.0)
+
     concat_vid = work / "multicut.mp4"
-    build_multicut_video(sources, cut_durs, media_h, concat_vid,
-                         parse_start_time(job.get("start_time") or ""), fancy=True)
+    plan = build_multicut_video(sources, cut_durs, media_h, concat_vid,
+                                parse_start_time(job.get("start_time") or ""), fancy=True,
+                                cuts=cuts, crop=crop, zoom=zoom)
+    xfade = 0.28 if (len(plan) > 1) else 0.0
+    video_dur = sum(p["dt"] for p in plan) - xfade * max(0, len(plan) - 1)
+    total_dur = max(dur, video_dur)          # 지정 컷이 대본보다 길면 그만큼 더 보여 준다
+    if total_dur > dur + 0.05:
+        print(f"[edit] 지정 컷 {video_dur:.2f}s 가 대본 {dur:.2f}s 보다 길어 영상 끝까지 재생합니다")
+
+    orig_wav = None
+    if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
+        orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
     subs_mov = FX.render_subtitle_overlay(
-        spans, sub_font, dur, work / "subs.mov", style="safe", band_top=bot_y,
+        spans, sub_font, total_dur, work / "subs.mov", style="safe", band_top=bot_y,
         band_h=H - bot_y, sub_center=SUB_CENTER, px1=SUB_SAFE_PX1, px2=SUB_SAFE_PX2,
         max_w=SUB_SAFE_MAX_W, channel=channel)
     badge_mov = FX.render_badge_overlay(
-        spans, find_top_font(channel), dur, work / "badges.mov", y0=media_y, band_h=300, channel=channel)
+        spans, find_top_font(channel), total_dur, work / "badges.mov", y0=media_y, band_h=300, channel=channel)
     outro_y = bot_y - 260
-    outro_mov = FX.render_outro_overlay(dur, find_top_font(channel), channel,
+    outro_mov = FX.render_outro_overlay(total_dur, find_top_font(channel), channel,
                                         work / "outro.mov", y0=outro_y, band_h=260)
-    sfx_wav = FX.build_sfx(_sfx_events(spans, dur), dur, work / "sfx.wav")
+    sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
 
     inputs = [
         "-i", str(concat_vid),
-        "-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", str(top_png),
+        "-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i", str(top_png),
         "-i", str(bot_png),
         "-i", str(subs_mov),
         "-i", str(badge_mov),
@@ -1272,9 +1537,13 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
     if bgm_pick:
         bgm_i = 8
         inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+    orig_i = None
+    if orig_wav is not None:
+        orig_i = 9 if bgm_i is not None else 8
+        inputs += ["-i", str(orig_wav)]
 
-    fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, dur, media_h)
-    afc, aout = _fancy_audio_graph(6, 7, bgm_i, bgm_pick[3] if bgm_pick else 0.13, dur)
+    fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, total_dur, media_h)
+    afc, aout = _fancy_audio_graph(6, 7, bgm_i, bgm_pick[3] if bgm_pick else 0.13, total_dur, orig_i)
     fc += afc
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
@@ -1284,13 +1553,16 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
         "-map", f"[{vout}]", "-map", aout,
         "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-        "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+        "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ], check=True)
     subprocess.run([
-        "ffmpeg", "-y", "-ss", f"{min(1.5, dur / 2):.2f}", "-i", str(out_mp4),
+        "ffmpeg", "-y", "-ss", f"{min(1.5, total_dur / 2):.2f}", "-i", str(out_mp4),
         "-vframes", "1", str(out_thumb),
     ], check=True)
-    print(f"[fx] fancy preset applied (subs motion · badges · outro · sfx · ducking)")
+    print(f"[fx] fancy preset applied (subs motion · badges · outro · sfx · ducking)"
+          f"{' · 원본소리 ' + str(int(orig_vol * 100)) + '%' if orig_wav else ''}"
+          f"{' · 크롭 ' + str(crop) if any(crop.values()) else ''}"
+          f"{' · 줌 ' + str(zoom) + 'x' if zoom > 1.001 else ''}")
     return out_mp4, out_thumb
 
 
@@ -1359,8 +1631,21 @@ def main() -> None:
         sub_files.append((sp, t, t + dt))
         t += dt
 
+    # ✂️ 컷 구간 · 크롭/확대 · 원본 소리 (지정이 없으면 기존 동작 그대로)
+    cuts = parse_cuts_arg(job.get("cuts"))
+    crop = parse_crop(job.get("crop"))
+    zoom = parse_zoom(job.get("zoom"))
+    orig_vol = parse_volume(job.get("orig_volume"), 0.0)
+
     concat_vid = work / "multicut.mp4"
-    build_multicut_video(sources, cut_durs, media_h, concat_vid, start_at)
+    plan = build_multicut_video(sources, cut_durs, media_h, concat_vid, start_at,
+                                cuts=cuts, crop=crop, zoom=zoom)
+    video_dur = sum(p["dt"] for p in plan)
+    total_dur = max(dur, video_dur)
+
+    orig_wav = None
+    if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
+        orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
     inputs = ["-i", str(concat_vid), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
     for sp, _, _ in sub_files:
@@ -1369,9 +1654,13 @@ def main() -> None:
     if bgm_pick:
         bgm_idx = 4 + len(sub_files)
         inputs.extend(["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])])
+    orig_idx = None
+    if orig_wav is not None:
+        orig_idx = (bgm_idx + 1) if bgm_idx is not None else (4 + len(sub_files))
+        inputs.extend(["-i", str(orig_wav)])
 
     fc = [
-        f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={dur:.3f}[bg]",
+        f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total_dur:.3f}[bg]",
         f"[bg][0:v]overlay=0:{media_y}:shortest=1[v0]",
         f"[v0][2:v]overlay=0:0[v1]",
         f"[v1][3:v]overlay=0:{bot_y}[v2]",
@@ -1383,13 +1672,21 @@ def main() -> None:
         fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
         prev = nxt
 
+    mix = ["[1:a]"]
     if bgm_idx is not None:
         fc.append(f"[{bgm_idx}:a]volume={bgm_pick[3]}[bgm]")
-        fc.append(f"[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
-        audio_map = "[aout]"
+        mix.append("[bgm]")
+    if orig_idx is not None:
+        fc.append(f"[{orig_idx}:a]aresample=48000,aformat=channel_layouts=stereo[orig]")
+        mix.append("[orig]")
+    if len(mix) > 1:
+        fc.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:dropout_transition=2,"
+                  f"loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
     else:
-        fc.append(f"[1:a]loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
-        audio_map = "[aout]"
+        fc.append("[1:a]loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+    audio_map = "[aout]"
+    if orig_wav is not None:
+        print(f"[orig] 원본 소리 {int(orig_vol * 100)}% 믹싱")
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     out_thumb = OUT_DIR / "thumb.png"
@@ -1400,11 +1697,11 @@ def main() -> None:
         "-map", f"[{prev}]", "-map", audio_map,
         "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-        "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+        "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ]
     subprocess.run(cmd, check=True)
     subprocess.run([
-        "ffmpeg", "-y", "-ss", f"{min(1.5, dur / 2):.2f}", "-i", str(out_mp4),
+        "ffmpeg", "-y", "-ss", f"{min(1.5, total_dur / 2):.2f}", "-i", str(out_mp4),
         "-vframes", "1", str(out_thumb),
     ], check=True)
     print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")

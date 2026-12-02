@@ -2,9 +2,9 @@
 """숏츠 렌더 엔진 v3 — 화려한 모션·그래픽(fancy FX) 레이어.
 
 render_shorts.py 가 기본(fx=fancy)으로 쓰는 장식 레이어 모음.
- - make_top_band      : 다층 그라데이션 · 글로우 · 글래스 카드 · 그리드/파티클 · 채널 배지
+ - make_top_band      : 다층 그라데이션 · 글로우 · 글래스 카드 · 그리드/파티클 (채널 배지·SHORTS 마크 없음)
  - make_bottom_band   : 하단 검은 띠 그라데이션 · 상단 소프트 심(seam)
- - render_subtitle_overlay : 자막 팝인/슬라이드 모션 + 핵심어 하이라이트 + 진행률 바
+ - render_subtitle_overlay : 자막 팝인/슬라이드 모션 + 핵심어 하이라이트 (진행률 바 없음)
                         (하단 띠 크기 1080x360/400 의 RGBA 영상으로 미리 렌더 — qtrle)
  - build_sfx          : 컷 전환·자막 강조 타이밍의 짧은 효과음 트랙(whoosh/pop/ding/boom)
 
@@ -275,50 +275,12 @@ def make_top_band(line1: str, line2: str, channel: str, font_path: str, out_png:
     bd = ImageDraw.Draw(border)
     bd.rounded_rectangle(box, radius=radius, outline=(255, 255, 255, 58), width=2)
     bd.line([(box[0] + 34, box[1] + 2), (box[2] - 34, box[1] + 2)], fill=(255, 255, 255, 92), width=2)
-    # 배지 줄 아래 얇은 구분선 (왼쪽에서 오른쪽으로 사라지는 그라데이션)
-    sep = Image.new("RGBA", (W, 2), (0, 0, 0, 0))
-    spd = ImageDraw.Draw(sep)
-    for x in range(box[0] + 26, box[0] + 520):
-        a = int(74 * (1 - (x - box[0] - 26) / 500))
-        spd.line([(x, 0), (x, 1)], fill=(244, 206, 9, max(0, a)))
-    im.alpha_composite(sep, (0, 96))
     im.alpha_composite(border)
 
-    # 7) 채널 배지 + SHORTS 마크 (카드 안 맨 윗줄)
-    label = CHANNEL_LABEL.get((channel or "kr").lower(), "쇼츠")
-    bf = _font(font_path, 22)
-    bw = int(text_width(label, bf, 22)) + 58
-    by0, by1 = 56, 92
-    badge = Image.new("RGBA", (W, 320), (0, 0, 0, 0))
-    bdd = ImageDraw.Draw(badge)
-    bdd.rounded_rectangle([box[0] + 26, by0, box[0] + 26 + bw, by1], radius=18,
-                          fill=(255, 255, 255, 20), outline=(255, 255, 255, 46), width=1)
-    bdd.ellipse([box[0] + 40, by0 + 12, box[0] + 50, by0 + 22], fill=GOLD + (255,))
-    bdd.ellipse([box[0] + 37, by0 + 9, box[0] + 53, by0 + 25], outline=GOLD + (60,), width=2)
-    d = ImageDraw.Draw(badge)
-    # 배지는 낱말 단위로(공백 글리프 회피)
-    bx = box[0] + 60
-    for word in label.split():
-        d.text((bx, (by0 + by1) // 2 + 1), word, font=bf, fill=(255, 255, 255, 232), anchor="lm")
-        bx += int(bf.getlength(word)) + _space_px(22)
-    im.alpha_composite(badge)
-
-    mark = Image.new("RGBA", (W, 320), (0, 0, 0, 0))
-    md = ImageDraw.Draw(mark)
-    mf = _font(font_path, 17)
-    mtext, msp = "SHORTS", 7
-    mw = sum(mf.getlength(ch) for ch in mtext) + msp * (len(mtext) - 1)
-    mx = box[2] - 34 - mw
-    my = (by0 + by1) // 2 + 1
-    cx = mx
-    for ch in mtext:
-        md.text((cx, my), ch, font=mf, fill=(255, 255, 255, 128), anchor="lm")
-        cx += mf.getlength(ch) + msp
-    md.rounded_rectangle([mx - 20, my - 1, mx - 12, my + 7], radius=4, fill=GOLD + (210,))
-    im.alpha_composite(mark)
-
-    # 8) 타이틀 — 그라데이션 글자 + 글로우 + 스큐(기존 캐릭터 유지)
-    area_top, area_bot = 98, 278
+    # 7) 타이틀 — 그라데이션 글자 + 글로우 + 스큐(기존 캐릭터 유지)
+    #    채널명 배지·SHORTS 마크는 넣지 않는다(여러 채널을 같이 돌려도 티가 나지 않게).
+    #    카드 안 전체 높이를 제목에 내주고 가운데 정렬한다.
+    area_top, area_bot = box[1] + 20, 282
     area_h = area_bot - area_top
     items = []
     if line1:
@@ -430,7 +392,7 @@ def make_bottom_band(bot_y: int, out_png: Path) -> None:
     im.save(out_png)
 
 
-# ── 자막 오버레이 영상 (모션 + 하이라이트 + 진행률) ────────────────
+# ── 자막 오버레이 영상 (모션 + 하이라이트) ────────────────────────
 def _ease_out_cubic(p: float) -> float:
     p = max(0.0, min(1.0, p))
     return 1 - (1 - p) ** 3
@@ -550,7 +512,10 @@ def render_subtitle_overlay(spans: list[tuple[str, float, float]], font_path: st
                             max_w: int = 920, sk_pos: tuple[int, int, int] = (1592, 1560, 1668),
                             sk_px: tuple[int, int, int] = (74, 68, 60),
                             channel: str = "kr") -> Path:
-    """자막 전체를 하단 띠 크기의 RGBA 영상으로 미리 렌더링한다(팝인·하이라이트·진행률)."""
+    """자막 전체를 하단 띠 크기의 RGBA 영상으로 미리 렌더링한다(팝인·하이라이트).
+
+    하단 띠 맨 아래 진행률 게이지 바는 넣지 않는다 — 라운드 자막 필과 상단 악센트만 남긴다.
+    """
     deco = _band_deco(band_h, style)
     layers = []
     for text, st, en in spans:
@@ -559,8 +524,6 @@ def render_subtitle_overlay(spans: list[tuple[str, float, float]], font_path: st
 
     total = max(0.2, float(total_dur))
     n = int(round(total * fps)) + 1
-    x0, x1 = 44, W - 44
-    bar_y = band_h - 15
 
     def frames():
         for i in range(n):
@@ -587,8 +550,6 @@ def render_subtitle_overlay(spans: list[tuple[str, float, float]], font_path: st
                 if alpha < 0.999:
                     im2.putalpha(im2.getchannel("A").point(lambda v: int(v * alpha)))
                 frame.alpha_composite(im2, ((W - w) // 2, int(cy + dy - h / 2)))
-            prog = max(0.0, min(1.0, t / total))
-            _draw_progress(frame, x0, x1, bar_y, prog)
             yield frame
 
     return _encode_frames(frames(), (W, band_h), fps, out_path)
@@ -620,20 +581,6 @@ def _band_deco(band_h: int, style: str) -> Image.Image:
     im.alpha_composite(line)
     im.alpha_composite(line.filter(ImageFilter.GaussianBlur(6)))
     return im
-
-
-def _draw_progress(frame: Image.Image, x0: int, x1: int, y: int, prog: float) -> None:
-    d = ImageDraw.Draw(frame)
-    w = x1 - x0
-    d.rounded_rectangle([x0, y, x1, y + 4], radius=2, fill=(255, 255, 255, 34))
-    fw = int(w * prog)
-    if fw > 3:
-        d.rounded_rectangle([x0, y, x0 + fw, y + 4], radius=2, fill=GOLD + (235,))
-    hx = x0 + max(2, fw)
-    glow = Image.new("RGBA", (26, 26), (255, 255, 255, 0))
-    ImageDraw.Draw(glow).ellipse([6, 6, 20, 20], fill=GOLD + (200,))
-    frame.alpha_composite(glow.filter(ImageFilter.GaussianBlur(5)), (hx - 13, y - 11))
-    d.ellipse([hx - 4, y - 2, hx + 4, y + 6], fill=(255, 250, 214, 255))
 
 
 # ── 효과음 트랙 ───────────────────────────────────────────────────
