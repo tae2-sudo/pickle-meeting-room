@@ -5249,6 +5249,7 @@
         renderShortsRoom();
       }
     });
+    window.addEventListener('resize', function () { ssPrevSize(); });
     root.addEventListener('focusin', function (e) {
       var a = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-sub');
       if (a == null) return;
