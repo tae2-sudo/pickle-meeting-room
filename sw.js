@@ -57,20 +57,22 @@
 /* v90: 📱 태블릿 서버 5종 통합 — 자막·음성·스틸컷·터널 자동갱신·예약댓글/떡상 감시·웹 원격제어 (v3.0.0) */
 /* v91: 👑 참모실 사이드바 계정 표시 — '이태희 · 오류동' → 'CEO · LTH' (아바타 글자 포함 이름·동네 노출 제거) (v3.0.1) */
 /* v92: 🛰️ 태블릿 LiteLLM 게이트웨이 1순위 연동 · Gemini 키 4개 로테이션(회의실·TTS) · OpenRouter 무료 폴백 (v3.0.2) */
+/* v94: 🎵 브금대통령 자동 출처 표기 — 고른 BGM(또는 자동 선곡·렌더 로그의 실제 곡)이 브금대통령 곡이면 유튜브 설명란 끝에 공식 표기를 중복 없이 자동 추가 · optgroup 자동 인식 (v3.0.4) */
 /* v93: 📱 태블릿이 직접 쇼츠 FFmpeg 렌더 — tablet-bridge 렌더 중계 · 진행률·Range MP4 · 없으면 GitHub 자동 폴백 (v3.0.3) */
-const CACHE = 'pickle-meeting-room-v93';
+const CACHE = 'pickle-meeting-room-v94';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3.0.3',
-  './shell-v2.css?v=3.0.3',
+  './styles.css?v=3.0.4',
+  './shell-v2.css?v=3.0.4',
   './office.css?v=2.6.0',
-  './studio.css?v=3.0.3',
-  './config.js?v=3.0.3',
+  './studio.css?v=3.0.4',
+  './config.js?v=3.0.4',
   './vendor/supabase.js',
-  './office.js?v=3.0.3',
-  './app.js?v=3.0.3',
-  './manifest.webmanifest?v=3.0.3',
+  './office.js?v=3.0.4',
+  './shorts-bgm-credit.js?v=3.0.4',
+  './app.js?v=3.0.4',
+  './manifest.webmanifest?v=3.0.4',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',

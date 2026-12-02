@@ -4668,6 +4668,11 @@
         shortsState.render.status = d.status || '';
         shortsState.render.progress = Number(d.progress) || 0;
         shortsState.render.stage = String(d.stage || '');
+        /* 렌더 로그에 찍힌 실제 BGM 곡 — 자동 선곡이어도 설명란 출처를 정확히 붙인다 */
+        if (window.SSBgmCredit) {
+          var bgmLabel = window.SSBgmCredit.parseRenderedLabel(d.log_tail || []);
+          if (bgmLabel) shortsState.render.bgmLabel = bgmLabel;
+        }
         if (d.status === 'done') {
           shortsState.render.busy = false;
           shortsState.render.mp4Url = d.videoUrl || d.bridgeVideoUrl || '';
@@ -4773,6 +4778,56 @@
     }
   }
 
+  /* ── 🎵 브금대통령 자동 출처 표기 ─────────────────────────────
+     고른 BGM(또는 렌더 로그에 찍힌 실제 곡)이 브금대통령 곡이면 유튜브 설명란 끝에
+     공식 표기(Music provided by 브금대통령 / Track : 곡명)를 중복 없이 붙인다.
+     곡 목록은 화면의 <optgroup label="브금대통령"> 에서 그때그때 읽으므로, 앞으로
+     추가되는 곡(31-… 등)도 코드를 고치지 않고 자동으로 인식된다.
+     실제 곡은 rnd.bgm(렌더에 쓴 값)을 먼저 본다 — 완성 뒤 선택칸만 바꿔도 영상과 어긋나지 않게. */
+  function ssBgmCreditTracks() {
+    var lib = window.SSBgmCredit;
+    if (!lib) return {};
+    var sel = document.getElementById('ssRenderBgm');
+    var list = [];
+    var kids = (sel && sel.children) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      var tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+      if (tag === 'OPTGROUP') {
+        var group = el.getAttribute('label') || '';
+        var opts = el.children || [];
+        for (var j = 0; j < opts.length; j++) {
+          var o = opts[j];
+          if (o && o.value) list.push({ value: o.value, text: o.textContent || '', group: group });
+        }
+      } else if (tag === 'OPTION' && el.value) {
+        list.push({ value: el.value, text: el.textContent || '', group: '' });
+      }
+    }
+    return lib.tracksFromOptions(list);
+  }
+  function ssBgmCreditTrack(p) {
+    var lib = window.SSBgmCredit;
+    if (!lib) return null;
+    var rnd = shortsState.render || {};
+    var sel = document.getElementById('ssRenderBgm');
+    var bgm = rnd.bgm || (sel ? String(sel.value || '') : '') || 'auto';
+    var channel = (shortsState.result && shortsState.result.channel) || shortsState.channel || 'kr';
+    var label = rnd.bgmLabel || lib.parseRenderedLabel(rnd.logTail || []);
+    return lib.effectiveTrack({
+      bgm: bgm,
+      channel: channel,
+      script: String((p && p.script) || ''),
+      renderedLabel: label || '',
+      tracks: ssBgmCreditTracks()
+    });
+  }
+  function ssDescWithBgmCredit(desc, track) {
+    var text = String(desc || '');
+    if (!window.SSBgmCredit) return text;
+    return window.SSBgmCredit.append(text, track, 4500);
+  }
+
   /* ── 🚀 유튜브 예약 업로드 + 노션 등록 ───────────────────────
      완성 영상(GitHub Release MP4)을 youtube-team-api 로 비공개+예약 업로드하고
      고정 댓글과 노션 업로드 캘린더 기록까지 서버(run-ai-meeting)에서 처리한다.
@@ -4811,9 +4866,10 @@
   function ssPublishSeed(r, p) {
     var st = ssPublishState();
     if (st.seededFor === (rnd0(r) + '|' + (p.title || ''))) return;
+    var bgmTrack = ssBgmCreditTrack(p);
     st.values = {
       title: String(p.title || ''),
-      description: String(p.description || ''),
+      description: ssDescWithBgmCredit(p.description, bgmTrack),
       tags: (p.hashtags || []).join(' '),
       publishAt: ssPublishDefaultAt(),
       mode: 'schedule',
@@ -4832,6 +4888,7 @@
     var chLabel = ssChannelLabel(r.channel || shortsState.channel);
     var inp = 'width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px';
     var mode = ssPublishMode(v);
+    var creditTrack = ssBgmCreditTrack(p);
     var out = '<div class="ss-pubcard" style="margin-top:10px;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04)">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
         '<b>🚀 유튜브 업로드 + 노션 등록</b>' +
@@ -4841,6 +4898,9 @@
         '<input data-ss-field="title" maxlength="100" value="' + esc(v.title || '') + '" style="' + inp + '" /></label>' +
       '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">설명란' +
         '<textarea data-ss-field="description" rows="4" maxlength="4500" style="' + inp + '">' + esc(v.description || '') + '</textarea></label>' +
+      (creditTrack && creditTrack.credit
+        ? '<div style="margin-top:2px;font-size:11px;opacity:.75">🎵 브금대통령 곡 — 올릴 때 설명란 끝에 출처를 자동으로 넣어요 (Track : ' + esc(creditTrack.name) + ')</div>'
+        : '') +
       '<label style="display:block;margin-top:6px;font-size:11px;opacity:.8">태그 (공백·쉼표로 구분)' +
         '<input data-ss-field="tags" value="' + esc(v.tags || '') + '" style="' + inp + '" /></label>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
@@ -4918,7 +4978,8 @@
       runId: rnd.runId || null,
       mp4Url: rnd.mp4Url || '',
       title: String(v.title || '').trim(),
-      description: String(v.description || ''),
+      /* 브금대통령 곡이면 설명란에 출처를 자동으로 — 사용자가 지웠거나 예전 값이면 여기서 다시 채운다 */
+      description: ssDescWithBgmCredit(v.description, ssBgmCreditTrack(ssEditedPackage())),
       tags: String(v.tags || '').split(/[,\s]+/).filter(Boolean),
       /* 바로 공개면 예약 시각을 비우고 public 으로, 예약이면 비공개 + publishAt */
       publishMode: mode,
@@ -5146,7 +5207,8 @@
     if (payload === 'script') { aiCopyText(p.script || '', '대본을 복사했습니다'); return; }
     if (payload === 'comment') { aiCopyText(p.pinnedComment || '', '고정 댓글을 복사했습니다'); return; }
     if (payload === 'desc') {
-      aiCopyText((p.description || '') + ((p.hashtags && p.hashtags.length) ? '\n\n' + p.hashtags.join(' ') : ''), '설명란을 복사했습니다');
+      var descText = ssDescWithBgmCredit(p.description, ssBgmCreditTrack(p));
+      aiCopyText(descText + ((p.hashtags && p.hashtags.length) ? '\n\n' + p.hashtags.join(' ') : ''), '설명란을 복사했습니다');
       return;
     }
     if (payload === 'titles') {
