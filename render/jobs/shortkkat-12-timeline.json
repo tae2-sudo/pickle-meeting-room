@@ -1,0 +1,281 @@
+{
+ "channel": "shortkkatte",
+ "voice": "ko-KR-Chirp3-HD-Enceladus",
+ "top_line1": "유튜브가 뽑은 1위",
+ "top_line2": "아이돌 원이였다",
+ "bgm": "none",
+ "allow_placeholder": "false",
+ "voices": {
+  "n1": "유튜브가 뽑은 이천이십육 년 최고 인기 크리에이터, 일 위가 아이돌이었습니다.",
+  "n2": "미나미가 외친 거제 야호 한마디가, 거제시의 공식 구호가 됐습니다.",
+  "n3": "이 영상 조회수 천육백만. 결산 네 개 부문에 모두 이름을 올린 아이돌, 리센느였습니다."
+ },
+ "timeline": [
+  {
+   "start": 185.4,
+   "dur": 4.2,
+   "crop": [
+    264,
+    0,
+    326,
+    374
+   ],
+   "sub": "야호!",
+   "color": "gold",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11"
+  },
+  {
+   "start": 96.0,
+   "dur": 6.0,
+   "crop": [
+    264,
+    0,
+    326,
+    374
+   ],
+   "sub": "유튜브 크리에이터 1위",
+   "color": "white",
+   "audio": "tts",
+   "vol": 1.0,
+   "af": "",
+   "voice": "n1",
+   "badges": [
+    {
+     "pos": "tl",
+     "t": 0.25,
+     "dur": 5.45,
+     "kicker": "2026 유튜브 연말결산",
+     "value": "1위",
+     "label": "최고 인기 크리에이터",
+     "note": "구독자 247만 명"
+    }
+   ]
+  },
+  {
+   "start": 55.6,
+   "dur": 5.4,
+   "crop": [
+    266,
+    0,
+    320,
+    368
+   ],
+   "sub": "거제 야호를 외친 건 난데",
+   "color": "gold",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11",
+   "badges": [
+    {
+     "pos": "tr",
+     "t": 0.25,
+     "dur": 4.9,
+     "kicker": "시작은 2026. 3.",
+     "label": "유행어가 된 '거제 야호'",
+     "note": "쇼츠 패러디로 확산"
+    }
+   ]
+  },
+  {
+   "start": 645.0,
+   "dur": 5.4,
+   "crop": [
+    264,
+    0,
+    326,
+    374
+   ],
+   "sub": "거제시 공식 구호가 됐다",
+   "color": "white",
+   "audio": "tts",
+   "vol": 1.0,
+   "af": "",
+   "voice": "n2",
+   "badges": [
+    {
+     "pos": "tl",
+     "t": 0.25,
+     "dur": 4.9,
+     "kicker": "2026. 5.",
+     "label": "거제시 공식 구호로",
+     "note": "홍보대사 위촉"
+    }
+   ]
+  },
+  {
+   "start": 805.0,
+   "dur": 5.6,
+   "crop": [
+    264,
+    0,
+    326,
+    374
+   ],
+   "sub": "진짜 이렇게 놀아?",
+   "color": "gold",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11"
+  },
+  {
+   "start": 1042.0,
+   "dur": 3.2,
+   "crop": [
+    256,
+    0,
+    340,
+    392
+   ],
+   "sub": "언니 같이 들어가줘야지",
+   "color": "gold",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11"
+  },
+  {
+   "start": 1049.0,
+   "dur": 5.2,
+   "crop": [
+    256,
+    0,
+    340,
+    392
+   ],
+   "sub": "그대로 바다 입수",
+   "color": "white",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11",
+   "badges": [
+    {
+     "pos": "tr",
+     "t": 0.12,
+     "dur": 1.3,
+     "kicker": "결산 4개 부문",
+     "rows": [
+      "인기 주제"
+     ]
+    },
+    {
+     "pos": "tr",
+     "t": 1.46,
+     "dur": 1.24,
+     "kicker": "결산 4개 부문",
+     "rows": [
+      "인기 주제",
+      "최고 인기 크리에이터 1위"
+     ]
+    },
+    {
+     "pos": "tr",
+     "t": 2.74,
+     "dur": 1.24,
+     "kicker": "결산 4개 부문",
+     "rows": [
+      "인기 주제",
+      "최고 인기 크리에이터 1위",
+      "최고 인기곡 3위"
+     ]
+    },
+    {
+     "pos": "tr",
+     "t": 4.02,
+     "dur": 1.1,
+     "kicker": "결산 4개 부문",
+     "rows": [
+      "인기 주제",
+      "최고 인기 크리에이터 1위",
+      "최고 인기곡 3위",
+      "쇼츠 최고 인기곡 10위"
+     ]
+    }
+   ]
+  },
+  {
+   "start": 1078.0,
+   "dur": 6.1,
+   "crop": [
+    262,
+    0,
+    330,
+    380
+   ],
+   "sub": "조회수 1,600만 결산 4개 부문 전부",
+   "color": "white",
+   "audio": "tts",
+   "vol": 1.0,
+   "af": "",
+   "voice": "n3",
+   "badges": [
+    {
+     "pos": "tl",
+     "t": 0.3,
+     "dur": 5.55,
+     "kicker": "거제 1편 조회수",
+     "value": "1,600만+",
+     "label": "「갸루와 거제에 왔습니다」",
+     "note": "2026. 5. 공개"
+    }
+   ]
+  },
+  {
+   "start": 1088.0,
+   "dur": 2.0,
+   "crop": [
+    258,
+    0,
+    336,
+    386
+   ],
+   "sub": "인기곡 3위",
+   "color": "white",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11",
+   "badges": [
+    {
+     "pos": "tl",
+     "t": 0.12,
+     "dur": 1.8,
+     "kicker": "최고 인기곡",
+     "value": "3위",
+     "label": "LOVE ATTACK"
+    }
+   ]
+  },
+  {
+   "start": 1090.0,
+   "dur": 2.0,
+   "crop": [
+    258,
+    0,
+    336,
+    386
+   ],
+   "sub": "쇼츠 인기곡 10위",
+   "color": "white",
+   "audio": "orig",
+   "vol": 1.0,
+   "af": "loudnorm=I=-15:TP=-1.5:LRA=11",
+   "badges": [
+    {
+     "pos": "tl",
+     "t": 0.12,
+     "dur": 1.8,
+     "kicker": "쇼츠 최고 인기곡",
+     "value": "10위",
+     "label": "Pretty Girl",
+     "note": "TOP10 중 9곡이 여성 아티스트"
+    }
+   ]
+  }
+ ],
+ "source_url": "drive:1tv-9CkfmROil-oMxWz4XFqC-wE22yYca",
+ "voice_tracks": {
+  "n1": "drive:1Q44NCJNTka8M9OQOWLd8VEaWBNTjNGFH",
+  "n2": "drive:19c0Tu7Bp7BLShjdlZuCda9_PB6GOTAtq",
+  "n3": "drive:1JiF6_CmH4aEvk1_UDeb0j7dMqykU0zHt"
+ }
+}
