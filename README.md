@@ -565,6 +565,8 @@ supabase secrets set APP_ACCESS_KEY=<2번에서 넣은 값>
 
 ```bash
 python3 tests/live_check.py
+python3 tests/tablet_dl_check.py                     # 태블릿 다운로드 연동(가짜 서버)
+TABLET_DL_URL=… TABLET_DL_TOKEN=… python3 tests/tablet_dl_check.py --live "https://x.com/…"   # 실제 태블릿 서버까지
 ```
 
 실제 Supabase 프로젝트에 붙어 조회·메시지 전송·초대 생성/검증/수락·비서 메시지·사용량 보고를
