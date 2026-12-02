@@ -74,6 +74,8 @@ jobs:
       - name: Install Python dependencies
         run: |
           pip install pillow gdown
+          # Google Cloud TTS(Chirp3-HD) 서비스 계정 인증용 — 리쎈뉴스 TTS(Enceladus)
+          pip install PyJWT cryptography
           # 유튜브 쪽 변경을 따라가려면 yt-dlp 최신이 가장 중요하다
           pip install -U yt-dlp
 
@@ -138,6 +140,10 @@ jobs:
         env:
           GEMINI_TTS_KEY: ${{ secrets.GEMINI_TTS_KEY }}
           GEMINI_TTS_KEY_2: ${{ secrets.GEMINI_TTS_KEY_2 }}
+          # Google Cloud TTS(Chirp3-HD) 서비스 계정 — 선택.
+          # 없으면 아래 GOOGLE_DRIVE_* 토큰으로 드라이브 🔐 백업 폴더의
+          # gen-lang-client-0972366065-9c00a56ccef7.json 을 내려받아 인증한다(리쎈뉴스 Enceladus).
+          GOOGLE_TTS_SA_JSON: ${{ secrets.GOOGLE_TTS_SA_JSON }}
           GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
           GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
