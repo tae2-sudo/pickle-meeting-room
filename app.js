@@ -450,7 +450,7 @@
 
   /* 지금 보고 있는 화면을 한 번만 새로 읽는다(자동 갱신 없이 사용자가 누를 때만) */
   function manualRefresh() {
-    if (ui.intakeOpen) { radarFetch(true); return; }
+    if (ui.intakeOpen) { radarFetch(true); tabletFetch(true); tabletRadarFetch(true); return; }
     if (ui.guideOpen) { guideFetch(true); return; }
     if (isYoutubeRoom()) { ytFetch(true); return; }
     if (isCalendarRoom()) { calFetch(true); return; }
@@ -5493,6 +5493,288 @@
     }
   }
 
+  /* ── 📱 태블릿 서버 (샤오신 패드 13 프로 · 상태/제어) ──────────
+     · 태블릿 토큰은 브라우저에 없다. Supabase Edge Function tablet-bridge 가
+       태블릿 /health·/radar·/admin/* 를 대신 호출해 결과만 중계한다.
+     · 주소는 태블릿이 자동 보고하며, GitHub 변수·노션 02에 함께 갱신된다. */
+  var tabletState = { data: null, fetchedAt: 0, loading: false, started: false, inFlight: false, error: null, busy: false };
+  var tabletRadarState = { items: [], fetchedAt: 0, loading: false, started: false, inFlight: false, error: null };
+
+  function tabletUrl() {
+    return CFG.tabletFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/tablet-bridge');
+  }
+  function tabletHost(url) {
+    var m = String(url || '').match(/^https?:\/\/([^/]+)/);
+    return m ? m[1] : '';
+  }
+  function tabletNum(n) { return Number(n || 0).toLocaleString('ko-KR'); }
+  function tabletMB(mb) {
+    var n = Number(mb);
+    if (!isFinite(n)) return '—';
+    if (n >= 1024) return (n / 1024).toFixed(1) + 'GB';
+    return Math.round(n) + 'MB';
+  }
+  function tabletViews(n) {
+    n = Number(n) || 0;
+    if (n >= 100000000) return (n / 100000000).toFixed(1) + '억';
+    if (n >= 10000) return (n / 10000).toFixed(n >= 100000 ? 0 : 1) + '만';
+    if (n >= 1000) return (n / 1000).toFixed(1) + '천';
+    return String(n);
+  }
+  function tabletStatusMsg(msg, st) {
+    var el = $('#tabletStatus');
+    if (!el) return;
+    el.textContent = msg || '';
+    if (st) el.setAttribute('data-state', st); else el.removeAttribute('data-state');
+  }
+
+  function tabletFetch(force) {
+    if (tabletState.inFlight) return;
+    tabletState.inFlight = true;
+    tabletState.loading = true;
+    var btn = $('#tabletRefresh');
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    fetch(tabletUrl() + '?action=status' + (force ? '&t=' + Date.now() : ''), { headers: functionHeaders(), cache: 'no-store' })
+      .then(function (res) {
+        return res.json().then(function (j) { return { ok: res.ok, body: j }; })
+          .catch(function () { return { ok: false, body: null }; });
+      })
+      .then(function (r) {
+        var j = r.body || {};
+        if (!r.ok || j.ok === false) throw new Error(j.message || j.error || '태블릿 상태 응답 오류');
+        tabletState.data = j;
+        tabletState.fetchedAt = Date.now();
+        tabletState.error = null;
+        tabletState.started = true;
+      })
+      .catch(function (err) {
+        tabletState.error = (err && err.message) || '태블릿 상태를 읽지 못했습니다.';
+        tabletState.started = true;
+      })
+      .then(function () {
+        tabletState.inFlight = false;
+        tabletState.loading = false;
+        if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+        renderTablet();
+      });
+  }
+
+  function tabletRadarFetch(force) {
+    if (tabletRadarState.inFlight) return;
+    tabletRadarState.inFlight = true;
+    tabletRadarState.loading = true;
+    var btn = $('#tabletRadarRefresh');
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    var sync = $('#tabletRadarSynced');
+    if (sync) sync.textContent = '태블릿에서 유튜브·릴스 후보를 읽는 중…';
+    renderTabletRadar();
+    fetch(tabletUrl() + '?action=radar' + (force ? '&refresh=1&t=' + Date.now() : ''), { headers: functionHeaders(), cache: 'no-store' })
+      .then(function (res) {
+        return res.json().then(function (j) { return { ok: res.ok, body: j }; })
+          .catch(function () { return { ok: false, body: null }; });
+      })
+      .then(function (r) {
+        var j = r.body || {};
+        if (!r.ok || j.ok === false) throw new Error(j.message || j.error || '태블릿 레이더 응답 오류');
+        tabletRadarState.items = (j.items || []).map(function (it, i) {
+          return {
+            id: 't' + i + '_' + String(it.url || '').slice(-11),
+            channel: RADAR_CH[it.channel] ? it.channel : 'kr',
+            title: it.title || '',
+            url: it.url || '',
+            uploader: it.uploader || '',
+            duration: it.duration || 0,
+            views: it.view_count || 0
+          };
+        });
+        tabletRadarState.fetchedAt = Date.parse(j.bridge_at) || Date.now();
+        tabletRadarState.error = null;
+        tabletRadarState.started = true;
+      })
+      .catch(function (err) {
+        tabletRadarState.error = (err && err.message) || '태블릿 레이더를 읽지 못했습니다.';
+        tabletRadarState.started = true;
+      })
+      .then(function () {
+        tabletRadarState.inFlight = false;
+        tabletRadarState.loading = false;
+        if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+        renderTabletRadar();
+      });
+  }
+
+  function renderTablet() {
+    var box = $('#tabletMetrics');
+    var onlineEl = $('#tabletOnline');
+    var sub = $('#tabletSub');
+    var hostEl = $('#tabletHost');
+    if (!box) return;
+    var d = tabletState.data;
+    var h = (d && d.health) || {};
+    var online = !!(d && d.online);
+    if (onlineEl) {
+      var txt = tabletState.error ? '확인 실패' : (tabletState.loading && !d ? '확인 중' : (online ? '온라인' : '오프라인'));
+      onlineEl.textContent = txt;
+      onlineEl.setAttribute('data-state', tabletState.error ? 'off' : (online ? 'on' : (tabletState.loading && !d ? '' : 'off')));
+    }
+    if (hostEl) hostEl.textContent = d && d.url ? tabletHost(d.url) : '';
+    if (sub) {
+      if (tabletState.error && !d) {
+        sub.textContent = '상태를 읽지 못했습니다 · ' + tabletState.error;
+      } else if (!d) {
+        sub.textContent = '샤오신 패드 13 프로의 다운로드 서버 상태를 읽는 중…';
+      } else if (!online) {
+        sub.textContent = '태블릿이 꺼져 있거나 터널이 끊겼습니다. 태블릿에서 6번 스크립트를 다시 실행하면 새 주소가 자동 보고됩니다.' +
+          (d.checked_at ? ' (마지막 확인 ' + relTime(Date.parse(d.checked_at)) + ')' : '');
+      } else {
+        sub.textContent = '다운로드 서버' + (h.version ? ' v' + h.version : '') + ' · 디스크·배터리·임시파일을 태블릿에서 직접 읽었습니다' +
+          (d.checked_at ? ' · ' + relTime(Date.parse(d.checked_at)) : '') + ' · 태블릿 토큰은 브라우저에 없습니다';
+        if (h.free_mb == null && !(h.battery && h.battery.percent != null)) {
+          sub.textContent += ' (6번 올인원으로 업데이트하면 배터리·저장공간이 보입니다)';
+        }
+      }
+    }
+    var b = h.battery || {};
+    var bat = b.percent == null ? '—' : b.percent + '%';
+    var batSub = b.percent == null ? '배터리 정보 없음' : (b.charging ? '충전 중' : '배터리 사용');
+    var freeTxt = h.free_mb != null ? tabletMB(h.free_mb) : (h.free_gb != null ? h.free_gb + 'GB' : '—');
+    var tmpTxt = h.tmp_mb != null ? tabletMB(h.tmp_mb) : '—';
+    var upTxt = h.uptime_text || (h.uptime_sec != null ? Math.round(h.uptime_sec / 60) + '분' : '—');
+    if (!d) {
+      box.innerHTML = '<div class="t-metric"><i class="w40"></i><b class="w60"></b></div>'.repeat(3);
+    } else if (!online && !h.free_mb && !h.battery) {
+      box.innerHTML = '<div class="t-metric"><span>상태</span><b>오프라인</b><small>태블릿을 켜고 6번 스크립트를 실행하세요</small></div>';
+    } else {
+      box.innerHTML =
+        '<div class="t-metric"><span>🔋 배터리</span><b>' + esc(bat) + '</b><small>' + esc(batSub) + '</small></div>' +
+        '<div class="t-metric"><span>💾 저장공간 여유</span><b>' + esc(freeTxt) + '</b><small>' + esc(h.total_gb ? '전체 ' + h.total_gb + 'GB' : '태블릿 내부 저장소') + '</small></div>' +
+        '<div class="t-metric"><span>🗂️ 임시 폴더</span><b>' + esc(tmpTxt) + '</b><small>다운로드 후 자동 삭제</small></div>' +
+        '<div class="t-metric"><span>⏱️ 서버 업타임</span><b>' + esc(upTxt) + '</b><small>' + esc(h.tunnel_url ? '터널 연결됨' : '터널 확인 중') + '</small></div>';
+    }
+    var canCtrl = online && !tabletState.busy;
+    var cl = $('#tabletCleanup');
+    var rs = $('#tabletRestart');
+    if (cl) cl.disabled = !canCtrl;
+    if (rs) rs.disabled = !canCtrl;
+  }
+
+  function tabletAction(kind) {
+    if (tabletState.busy) return;
+    var msg = kind === 'cleanup'
+      ? '태블릿의 임시 폴더(~/tmp_dl)를 비울까요?\n다운로드 중인 파일이 있으면 그 작업은 실패합니다.'
+      : '태블릿 서버를 재시작할까요?\n진행 중인 다운로드가 끊기고 터널 주소가 새로 바뀝니다. 새 주소는 자동으로 보고됩니다.';
+    if (typeof window.confirm === 'function' && !window.confirm(msg)) return;
+    tabletState.busy = true;
+    tabletStatusMsg(kind === 'cleanup' ? '임시파일을 비우는 중…' : '서버를 재시작하는 중…');
+    renderTablet();
+    fetch(tabletUrl(), {
+      method: 'POST',
+      headers: functionHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ action: kind })
+    })
+      .then(function (res) {
+        return res.json().then(function (j) { return { ok: res.ok, body: j }; })
+          .catch(function () { return { ok: false, body: null }; });
+      })
+      .then(function (r) {
+        var j = r.body || {};
+        if (!r.ok || j.ok === false) throw new Error(j.message || j.error || '태블릿 응답 오류');
+        if (kind === 'cleanup') {
+          var freed = j.freed_mb != null ? ' (' + j.freed_mb + 'MB 비움)' : '';
+          toast('🧹 태블릿 임시파일을 비웠습니다' + freed);
+          tabletStatusMsg('임시파일 정리 완료' + freed, 'ok');
+          tabletFetch(true);
+        } else {
+          toast('♻️ 태블릿 서버를 재시작했습니다 — 새 주소를 자동 보고합니다');
+          tabletStatusMsg('재시작 중… 12초 뒤 상태를 다시 읽습니다', 'ok');
+          setTimeout(function () { tabletFetch(true); }, 12000);
+          setTimeout(function () { tabletFetch(true); }, 30000);
+        }
+      })
+      .catch(function (err) {
+        tabletStatusMsg('실행 실패: ' + ((err && err.message) || '알 수 없는 오류'), 'error');
+      })
+      .then(function () {
+        tabletState.busy = false;
+        renderTablet();
+      });
+  }
+
+  function tabletRadarCardHTML(it) {
+    var ch = RADAR_CH[it.channel] || RADAR_CH.kr;
+    var meta = [];
+    if (it.uploader) meta.push('<span>' + esc(it.uploader) + '</span>');
+    if (it.views) meta.push('<span>조회 <b>' + esc(tabletViews(it.views)) + '</b></span>');
+    if (it.duration) meta.push('<span>' + Math.floor(it.duration / 60) + ':' + pad2(it.duration % 60) + '</span>');
+    return '<article class="s-rcard" data-tid="' + esc(it.id) + '">' +
+      '<div class="s-rcard-top">' +
+        '<div class="s-badges">' +
+          '<span class="s-cbadge ' + ch.cls + '">' + ch.flag + ' ' + esc(ch.short) + '</span>' +
+          '<span class="s-sbadge">📱 태블릿</span>' +
+        '</div>' +
+        '<button class="s-send" type="button" data-tsend="' + esc(it.id) + '" title="이 영상을 접수함에 채웁니다">＋ 접수함으로</button>' +
+      '</div>' +
+      '<h4 class="s-rtitle">' + esc(it.title) + '</h4>' +
+      '<div class="s-rmeta">' + meta.join('<span>·</span>') +
+        (it.url ? '<a class="go" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">원본 ↗</a>' : '') +
+      '</div>' +
+    '</article>';
+  }
+
+  function renderTabletRadar() {
+    var grid = $('#tabletRadarGrid');
+    if (!grid) return;
+    var sync = $('#tabletRadarSynced');
+    var count = $('#tabletRadarCount');
+    if (tabletRadarState.loading && !tabletRadarState.items.length) {
+      grid.innerHTML = '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>' +
+        '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>';
+      if (count) count.textContent = '';
+      return;
+    }
+    if (tabletRadarState.error && !tabletRadarState.items.length) {
+      var msg = tabletRadarState.error;
+      if (/not_found|not found/i.test(msg)) msg = '태블릿이 아직 6번 올인원으로 업데이트되지 않았습니다. 드라이브의 「6_태블릿_최종_올인원」을 붙여넣으면 레이더가 켜집니다.';
+      else if (/unauthorized/i.test(msg)) msg = '태블릿 토큰이 맞지 않습니다. 태블릿의 ~/dl_token.txt 와 함수 Secrets 를 확인해 주세요.';
+      else if (/unreachable/i.test(msg)) msg = '태블릿에 닿지 못했습니다. 태블릿이 켜져 있고 터널이 살아 있는지 확인해 주세요.';
+      grid.innerHTML = '<div class="s-empty"><b>태블릿 레이더를 읽지 못했습니다</b>' + esc(msg) +
+        '<br>태블릿 서버가 켜져 있는지 위 카드에서 확인해 주세요.</div>';
+      if (sync) sync.textContent = '태블릿 레이더 읽기 실패 · 태블릿 토큰 0';
+      return;
+    }
+    if (!tabletRadarState.items.length) {
+      grid.innerHTML = '<div class="s-empty"><b>아직 받은 후보가 없습니다</b>「새로고침」을 누르면 태블릿이 유튜브·릴스를 다시 검색합니다.</div>';
+      if (sync) sync.textContent = '태블릿 레이더 · 후보 없음';
+      return;
+    }
+    grid.innerHTML = tabletRadarState.items.slice(0, 12).map(tabletRadarCardHTML).join('');
+    if (count) count.textContent = tabletRadarState.items.length + '건';
+    if (sync) sync.textContent = '태블릿이 유튜브·릴스에서 고른 후보 ' + tabletRadarState.items.length + '건 · ' +
+      relTime(tabletRadarState.fetchedAt) + ' 기준 · 태블릿 토큰 0';
+  }
+
+  function tabletToIntake(id) {
+    var it = tabletRadarState.items.filter(function (x) { return x.id === id; })[0];
+    if (!it) return;
+    ui.intakeOpen = true;
+    ui.guideOpen = false;
+    applyRoomMode();
+    renderTop();
+    var chInput = $('input[name="intakeChannel"][value="' + it.channel + '"]');
+    if (chInput) chInput.checked = true;
+    var urlEl = $('#intakeUrl');
+    if (urlEl) urlEl.value = it.url || '';
+    var noteEl = $('#intakeNote');
+    if (noteEl) noteEl.value = it.title + (it.uploader ? '\n' + it.uploader : '') + (it.views ? ' · 조회 ' + tabletViews(it.views) : '');
+    var panel = $('#intakePanel');
+    if (panel && panel.scrollIntoView) {
+      try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { panel.scrollIntoView(); }
+    }
+    intakeSetStatus('태블릿 레이더에서 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.', 'ok');
+    var focusEl = $('#intakeNote');
+    if (focusEl && focusEl.focus) { try { focusEl.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+  }
+
   /* ── 접수함 ──────────────────────────────────────────────── */
   function intakeRoom() {
     var rooms = state.rooms || [];
@@ -6150,6 +6432,23 @@
       });
     }
 
+    /* 📱 태블릿 서버 카드 · 🎬 태블릿 영상 레이더 */
+    var trf = $('#tabletRefresh');
+    if (trf) trf.addEventListener('click', function () { tabletFetch(true); });
+    var trr = $('#tabletRadarRefresh');
+    if (trr) trr.addEventListener('click', function () { tabletRadarFetch(true); });
+    var tcl = $('#tabletCleanup');
+    if (tcl) tcl.addEventListener('click', function () { tabletAction('cleanup'); });
+    var trs = $('#tabletRestart');
+    if (trs) trs.addEventListener('click', function () { tabletAction('restart'); });
+    var tgrid = $('#tabletRadarGrid');
+    if (tgrid) {
+      tgrid.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-tsend]');
+        if (btn) { tabletToIntake(btn.getAttribute('data-tsend')); return; }
+      });
+    }
+
     var form = $('#intakeForm');
     if (form) form.addEventListener('submit', intakeSubmit);
 
@@ -6602,7 +6901,14 @@
     renderDrawer();
     applyRoomMode();
     pnSync();
-    if (ui.intakeOpen) { renderRadar(); return; }
+    if (ui.intakeOpen) {
+      if (!tabletState.started && !tabletState.loading) tabletFetch(false);
+      if (!tabletRadarState.started && !tabletRadarState.loading) tabletRadarFetch(false);
+      renderTablet();
+      renderTabletRadar();
+      renderRadar();
+      return;
+    }
     if (ui.formulaOpen) { renderFormula(); return; }
     if (ui.guideOpen) { renderGuide(); return; }
     if (ui.shortsOpen) { renderShortsRoom(); return; }

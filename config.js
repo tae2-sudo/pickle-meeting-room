@@ -26,9 +26,13 @@ window.PICKLE_ROOM_CONFIG = {
   /* 📋 4채널 지침서 — 노션 최신 제작 규격을 카드 4장으로 정리하는 Edge Function.
      노션 키(NOTION_API_KEY)는 이 함수의 Secrets 에만 있습니다. */
   guideFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-channel-guide',
+  /* 📱 태블릿 서버 중계 — 태희님 샤오신 패드 13 프로 Termux 다운로드 서버의
+     상태·레이더·임시파일 정리·재시작을 대신 호출한다. 태블릿 토큰은 이 함수의
+     Secrets 에만 있고 브라우저로는 나가지 않는다. */
+  tabletFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/tablet-bridge',
   /* 🔥 대박 공식 분석 — 4채널 유튜브 스튜디오 Top3 지표를 읽고 무료 Gemini 로
      「대박 공식 3 + 다음 소재 3」을 만드는 Edge Function.
      OAuth 토큰·Gemini 키는 이 함수의 Secrets 에만 있습니다(피클 토큰 0). */
   formulaFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-studio-formula',
-  appVersion: '2.9.1'
+  appVersion: '3.0.0'
 };

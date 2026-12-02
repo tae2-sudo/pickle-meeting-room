@@ -431,3 +431,46 @@ body.formula-mode .topbar { background: transparent; }
 }
 .f-send:active { background: rgba(34, 197, 94, .28); }
 
+
+/* ── 📱 태블릿 서버 상태 (v3.0.0) ─────────────────────────────── */
+.s-icon.teal { background: rgba(56, 189, 248, .18); color: #7dd3fc; }
+.t-online {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 800; letter-spacing: .2px;
+  background: rgba(148, 163, 184, .16); color: rgba(248, 250, 252, .7);
+  border: 1px solid rgba(148, 163, 184, .3);
+}
+.t-online[data-state="on"] { background: rgba(34, 197, 94, .16); color: #86efac; border-color: rgba(34, 197, 94, .34); }
+.t-online[data-state="off"] { background: rgba(248, 113, 113, .16); color: #fca5a5; border-color: rgba(248, 113, 113, .34); }
+.t-metrics {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+@media (min-width: 760px) { .t-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.t-metric {
+  display: flex; flex-direction: column; gap: 2px; min-height: 56px;
+  padding: 9px 11px; border-radius: 13px;
+  background: rgba(255, 255, 255, .045); border: 1px solid rgba(255, 255, 255, .08);
+}
+.t-metric span { font-size: 10.5px; font-weight: 700; color: rgba(248, 250, 252, .5); }
+.t-metric b { font-size: 14px; font-weight: 800; letter-spacing: -.2px; color: var(--text, #f8fafc); }
+.t-metric small { font-size: 10px; font-weight: 700; color: rgba(248, 250, 252, .42); }
+.t-metric i, .t-metric b.w60, .t-metric i.w40 {
+  display: block; height: 10px; border-radius: 6px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .16), rgba(255, 255, 255, .08));
+  background-size: 200% 100%; animation: t-skel 1.2s linear infinite;
+}
+.t-metric i.w40 { width: 40%; }
+.t-metric b.w60 { width: 60%; margin-top: 6px; }
+@keyframes t-skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.t-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.t-btn {
+  min-height: 36px; padding: 0 13px; border-radius: 11px;
+  border: 1px solid rgba(125, 211, 252, .34); background: rgba(56, 189, 248, .14); color: #bae6fd;
+  font-size: 12px; font-weight: 800;
+}
+.t-btn:active { background: rgba(56, 189, 248, .26); }
+.t-btn[disabled] { opacity: .45; }
+.t-btn.danger { border-color: rgba(251, 146, 60, .36); background: rgba(251, 146, 60, .13); color: #fdba74; }
+.t-status { font-size: 11px; font-weight: 700; color: rgba(248, 250, 252, .55); }
+.t-status[data-state="ok"] { color: #86efac; }
+.t-status[data-state="error"] { color: #fca5a5; }

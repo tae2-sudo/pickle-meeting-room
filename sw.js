@@ -53,20 +53,21 @@
 /* v86: ✨ 쇼츠 렌더 fancy 엔진 — 자막 팝인·핵심어 하이라이트·컷 전환 줌/원형/슬라이드(화이트플래시 제외)·상단 글래스 카드/하단 필·핵심 숫자 배지·마지막 1.5초 구독 아웃트로(일본어 분기)·SFX·BGM 오토덕킹·색감/선명도 보정 (v2.8.2) */
 /* v87: 🎬 쇼츠 렌더 — 구독 배지를 쇼츠 왼쪽 아래 프로필·구독 버튼 위로 옮기고 바운스 ↓화살표 추가 · 하단 자막 전용 폰트 Pretendard-ExtraBold (v2.9.0) */
 /* v88: ✂️ 쇼츠 제작실 편집 — 컷별 초단위 구간 · 크롭/확대(로고 제거) · 원본 소리 볼륨 · 1080x1920 실시간 미리보기 · 화면 자막 줄별 편집 · 대본 붙여넣기/덮어쓰기 방지 · 상단 채널명·SHORTS 마크 제거 · 하단 진행 게이지 제거 (v2.9.0) */
+/* v90: 📱 태블릿 서버 상태 카드(배터리·저장공간·임시파일·재시작) + 🎬 태블릿 영상 레이더(접수함 연동) (v3.0.0) */
 /* v89: 🎙️ 리쎈뉴스 TTS 복원 — rescenews 기본 목소리를 01~05편과 같은 Google Cloud TTS ko-KR-Chirp3-HD-Enceladus 로 (나머지 채널은 Gemini TTS Puck/Umbriel 그대로) (v2.9.1) */
-const CACHE = 'pickle-meeting-room-v89';
+const CACHE = 'pickle-meeting-room-v90';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2.9.1',
-  './shell-v2.css?v=2.9.1',
+  './styles.css?v=3.0.0',
+  './shell-v2.css?v=3.0.0',
   './office.css?v=2.6.0',
-  './studio.css?v=2.9.1',
-  './config.js?v=2.9.1',
+  './studio.css?v=3.0.0',
+  './config.js?v=3.0.0',
   './vendor/supabase.js',
-  './office.js?v=2.9.1',
-  './app.js?v=2.9.1',
-  './manifest.webmanifest?v=2.9.1',
+  './office.js?v=3.0.0',
+  './app.js?v=3.0.0',
+  './manifest.webmanifest?v=3.0.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',

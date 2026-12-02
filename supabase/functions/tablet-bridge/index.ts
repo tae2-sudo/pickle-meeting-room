@@ -1,0 +1,419 @@
+// ──────────────────────────────────────────────────────────────
+//  Supabase Edge Function · tablet-bridge
+//  태희님 샤오신 패드 13 프로의 Termux 다운로드 서버를 회의실 웹페이지에서
+//  안전하게 조회·제어하고, 태블릿이 새 Cloudflare 터널 주소를 보고하면
+//  GitHub Actions 값과 노션 02 지침서 주소를 자동으로 갱신한다.
+//
+//  · 태블릿 → 서버 (인증: TABLET_DL_TOKEN, 헤더 x-tablet-token 또는 본문 token)
+//      POST { tunnel_url, token }        새 터널 주소 보고 → GitHub + 노션 갱신
+//      POST { action:"heartbeat", ... }  살아 있음 보고(선택)
+//
+//  · 웹페이지 → 서버 (태블릿 토큰은 절대 브라우저로 나가지 않는다)
+//      GET  ?action=status               온라인·배터리·저장공간·업타임 중계
+//      GET  ?action=radar&refresh=1      태블릿 /radar 중계
+//      POST { action:"cleanup" }         태블릿 /admin/cleanup 대신 호출
+//      POST { action:"restart" }         태블릿 /admin/restart 대신 호출
+//
+//  · 저장소: GitHub 저장소 변수 TABLET_DL_URL (평문·워크플로가 읽는다)
+//      + 가능하면 GitHub Secret TABLET_DL_URL 도 갱신(libsodium sealed box)
+//      + 노션 02 페이지의 trycloudflare 주소 문자열 갱신
+//    DB 테이블을 새로 만들 권한이 없는 PAT 라서 저장은 GitHub 변수를 쓴다.
+// ──────────────────────────────────────────────────────────────
+// deno-lint-ignore-file no-explicit-any
+
+type Dict = Record<string, any>;
+
+const VERSION = "1.0.0";
+
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
+const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
+const SERVICE_KEY = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
+
+const TABLET_TOKEN = (Deno.env.get("TABLET_DL_TOKEN") || "").trim();
+const ADMIN_KEY = (Deno.env.get("TABLET_ADMIN_KEY") || "").trim();
+
+const GH_TOKEN = (Deno.env.get("GH_PAT_PICKLE") || Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
+const GH_REPO = (Deno.env.get("TABLET_GH_REPO") || "tae2-sudo/pickle-meeting-room").trim();
+const URL_VAR = (Deno.env.get("TABLET_URL_VAR") || "TABLET_DL_URL").trim();
+
+const NOTION_TOKEN = (Deno.env.get("NOTION_TOKEN") || Deno.env.get("NOTION_API_KEY") || "").trim();
+const NOTION_PAGE = (Deno.env.get("TABLET_NOTION_PAGE_ID") || "42184f0c-8f19-81be-98cc-df39e743cb20").trim();
+
+const HTTP_TIMEOUT = 8_000;
+
+// ── 응답 캐시(웜 인스턴스에서만) ──────────────────────────────
+const MEM: Dict = { url: "", savedAt: "", health: null, healthAt: 0, radar: null, radarAt: 0 };
+
+const ALLOWED_ORIGINS = ["https://tae2-sudo.github.io"];
+const LOCAL_ORIGIN_RE = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/;
+
+function isAllowedOrigin(origin: string): boolean {
+  if (!origin) return true;
+  if (LOCAL_ORIGIN_RE.test(origin)) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  return (Deno.env.get("APP_ALLOWED_ORIGINS") || "")
+    .split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean).includes(origin);
+}
+
+function corsHeaders(origin: string): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": origin || "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-app-key, x-tablet-token",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+}
+
+function json(req: Request, code: number, obj: Dict, cache = "no-store"): Response {
+  const origin = req.headers.get("origin") || "";
+  return new Response(JSON.stringify(obj), {
+    status: code,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cache,
+      ...corsHeaders(origin),
+    },
+  });
+}
+
+function eqSafe(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function cleanUrl(raw: string): string {
+  const s = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(s)) return "";
+  if (s.length > 200) return "";
+  return s;
+}
+
+function appKeyOk(req: Request): boolean {
+  if (!ADMIN_KEY) return true; // 미설정이면 기존 함수들과 같은 동작(공개)
+  return eqSafe((req.headers.get("x-app-key") || "").trim(), ADMIN_KEY);
+}
+
+async function timedFetch(url: string, init: Dict = {}, ms = HTTP_TIMEOUT): Promise<Response> {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// ───────────────────────── GitHub ─────────────────────────
+function ghHeaders(): Dict {
+  return {
+    Authorization: `Bearer ${GH_TOKEN}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json",
+    "User-Agent": "pickle-tablet-bridge",
+  };
+}
+
+async function ghGetVariable(name: string): Promise<{ ok: boolean; value?: string; status: number }> {
+  if (!GH_TOKEN) return { ok: false, status: 0 };
+  const r = await timedFetch(
+    `https://api.github.com/repos/${GH_REPO}/actions/variables/${encodeURIComponent(name)}`,
+    { headers: ghHeaders() },
+  );
+  if (r.status === 404) return { ok: false, status: 404 };
+  if (!r.ok) return { ok: false, status: r.status };
+  const d = await r.json().catch(() => ({}));
+  return { ok: true, value: String(d.value || ""), status: 200 };
+}
+
+async function ghSetVariable(name: string, value: string): Promise<Dict> {
+  if (!GH_TOKEN) return { ok: false, error: "no_github_token" };
+  const body = JSON.stringify({ name, value });
+  const url = `https://api.github.com/repos/${GH_REPO}/actions/variables`;
+  // create → 201, already exists → 409. update → PATCH 204
+  let r = await timedFetch(url, { method: "POST", headers: ghHeaders(), body });
+  if (r.status === 201) return { ok: true, created: true };
+  if (r.status !== 409) {
+    const t = await r.text().catch(() => "");
+    return { ok: false, error: `create_${r.status}`, detail: t.slice(0, 200) };
+  }
+  r = await timedFetch(`${url}/${encodeURIComponent(name)}`, { method: "PATCH", headers: ghHeaders(), body });
+  if (r.status === 204 || r.ok) return { ok: true, created: false };
+  const t = await r.text().catch(() => "");
+  return { ok: false, error: `update_${r.status}`, detail: t.slice(0, 200) };
+}
+
+/** GitHub Secret 도 갱신 시도(libsodium sealed box). npm import 가 막히면 조용히 실패. */
+async function ghSetSecret(name: string, value: string): Promise<Dict> {
+  if (!GH_TOKEN) return { ok: false, error: "no_github_token" };
+  try {
+    const pk = await timedFetch(`https://api.github.com/repos/${GH_REPO}/actions/secrets/public-key`, { headers: ghHeaders() });
+    if (!pk.ok) return { ok: false, error: `pubkey_${pk.status}` };
+    const { key, key_id } = await pk.json();
+    const mod: any = await import("npm:libsodium-wrappers@0.7.15");
+    const sodium: any = mod.default || mod;
+    await sodium.ready;
+    const binKey = sodium.from_base64(key, sodium.base64_variants.ORIGINAL);
+    const enc = sodium.crypto_box_seal(sodium.from_string(value), binKey);
+    const encrypted_value = sodium.to_base64(enc, sodium.base64_variants.ORIGINAL);
+    const r = await timedFetch(`https://api.github.com/repos/${GH_REPO}/actions/secrets/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: ghHeaders(),
+      body: JSON.stringify({ encrypted_value, key_id }),
+    });
+    if (r.status === 201 || r.status === 204 || r.ok) return { ok: true };
+    return { ok: false, error: `put_${r.status}` };
+  } catch (e) {
+    return { ok: false, error: String((e as Error)?.message || e).slice(0, 160) };
+  }
+}
+
+// ───────────────────────── 노션 ─────────────────────────
+function nHeaders(): Dict {
+  return {
+    Authorization: `Bearer ${NOTION_TOKEN}`,
+    "Notion-Version": "2022-06-28",
+    "Content-Type": "application/json",
+  };
+}
+
+function richTextOf(block: Dict): string {
+  const type = block?.type;
+  const rt = (type && block[type]?.rich_text) || [];
+  return rt.map((x: Dict) => x?.plain_text || "").join("");
+}
+
+function replaceHostInRichText(rt: Dict[], newUrl: string): { changed: boolean; rt: Dict[] } {
+  let changed = false;
+  const out = rt.map((seg) => {
+    const content = String(seg?.text?.content ?? seg?.plain_text ?? "");
+    if (!content) return seg;
+    const next = content.replace(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi, newUrl);
+    if (next === content) return seg;
+    changed = true;
+    const href = seg?.text?.link?.url || seg?.href || "";
+    let nextHref = href;
+    if (href && /trycloudflare\.com/i.test(href)) nextHref = href.replace(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi, newUrl);
+    return {
+      ...seg,
+      type: "text",
+      text: { content: next, link: nextHref ? { url: nextHref } : null },
+      plain_text: next,
+      href: nextHref || null,
+    };
+  });
+  return { changed, rt: out };
+}
+
+async function notionUpdateUrl(newUrl: string): Promise<Dict> {
+  if (!NOTION_TOKEN) return { ok: false, error: "no_notion_token" };
+  const updated: string[] = [];
+  let cursor = "";
+  for (let page = 0; page < 3; page++) {
+    const q = new URLSearchParams({ page_size: "100" });
+    if (cursor) q.set("start_cursor", cursor);
+    const r = await timedFetch(`https://api.notion.com/v1/blocks/${NOTION_PAGE}/children?${q}`, { headers: nHeaders() });
+    if (!r.ok) return { ok: false, error: `list_${r.status}`, updated };
+    const d = await r.json();
+    for (const b of d.results || []) {
+      const text = richTextOf(b);
+      if (!/trycloudflare\.com/i.test(text) || !b?.type) continue;
+      const type = b.type;
+      const rt = b[type]?.rich_text || [];
+      const { changed, rt: next } = replaceHostInRichText(rt, newUrl);
+      if (!changed) continue;
+      const body: Dict = {};
+      body[type] = { rich_text: next };
+      const pr = await timedFetch(`https://api.notion.com/v1/blocks/${b.id}`, {
+        method: "PATCH", headers: nHeaders(), body: JSON.stringify(body),
+      });
+      if (pr.ok) updated.push(b.id);
+    }
+    if (!d.has_more) break;
+    cursor = d.next_cursor || "";
+  }
+  return { ok: updated.length > 0, updated };
+}
+
+// ───────────────────────── 태블릿 호출 ─────────────────────────
+async function tabletUrl(): Promise<{ url: string; savedAt: string; source: string }> {
+  if (MEM.url) return { url: MEM.url, savedAt: MEM.savedAt, source: "memory" };
+  const v = await ghGetVariable(URL_VAR);
+  if (v.ok && v.value) {
+    MEM.url = cleanUrl(v.value);
+    if (MEM.url) return { url: MEM.url, savedAt: "", source: "github_variable" };
+  }
+  return { url: "", savedAt: "", source: "none" };
+}
+
+async function tabletHealth(url: string): Promise<Dict> {
+  const now =(Date.now() / 1000);
+  if (MEM.health && now - MEM.healthAt < 5) return { ...MEM.health, cached: true };
+  try {
+    const r = await timedFetch(`${url}/health`, { headers: { "Accept": "application/json" } }, 6000);
+    const text = await r.text();
+    let d: Dict = {};
+    try { d = JSON.parse(text); } catch { d = {}; }
+    const out = { ok: r.ok && d.ok !== false, http: r.status, at: new Date().toISOString(), ...d };
+    MEM.health = out;
+    MEM.healthAt = now;
+    return out;
+  } catch (e) {
+    return { ok: false, error: "unreachable", detail: String((e as Error)?.message || e).slice(0, 160), at: new Date().toISOString() };
+  }
+}
+
+async function tabletAdmin(url: string, action: "cleanup" | "restart"): Promise<Dict> {
+  if (!TABLET_TOKEN) return { ok: false, error: "no_tablet_token" };
+  try {
+    const r = await timedFetch(`${url}/admin/${action}?token=${encodeURIComponent(TABLET_TOKEN)}`, {
+      method: "POST",
+      headers: { "x-tablet-token": TABLET_TOKEN },
+    }, action === "restart" ? 6000 : 15000);
+    const text = await r.text();
+    let d: Dict = {};
+    try { d = JSON.parse(text); } catch { d = { raw: text.slice(0, 200) }; }
+    return { ok: r.ok && d.ok !== false, http: r.status, result: d };
+  } catch (e) {
+    // 재시작은 응답 전에 프로세스가 끊길 수 있다 → 끊김도 '요청 전달됨'으로 본다
+    if (action === "restart") return { ok: true, relayed: true, note: "재시작으로 연결이 끊겼습니다(정상일 수 있음)." };
+    return { ok: false, error: "unreachable", detail: String((e as Error)?.message || e).slice(0, 160) };
+  }
+}
+
+// 제어 남용 방지: 같은 동작 20초에 1회
+const LAST_CTRL: Dict = {};
+function ctrlGate(action: string): boolean {
+  const now = Date.now();
+  if (LAST_CTRL[action] && now - LAST_CTRL[action] < 20_000) return false;
+  LAST_CTRL[action] = now;
+  return true;
+}
+
+// ───────────────────────── 핸들러 ─────────────────────────
+Deno.serve(async (req: Request) => {
+  const origin = req.headers.get("origin") || "";
+  if (req.method === "OPTIONS") {
+    if (!isAllowedOrigin(origin)) return new Response("forbidden", { status: 403 });
+    return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  }
+  if (!isAllowedOrigin(origin)) return json(req, 403, { ok: false, error: "origin_not_allowed" });
+
+  const u = new URL(req.url);
+  let body: Dict = {};
+  if (req.method === "POST") {
+    body = await req.json().catch(() => ({}));
+  }
+  const action = String(body.action || u.searchParams.get("action") || "").trim();
+  const tabletToken = (req.headers.get("x-tablet-token") || String(body.token || "") || u.searchParams.get("token") || "").trim();
+  const isTablet = !!TABLET_TOKEN && eqSafe(tabletToken, TABLET_TOKEN);
+
+  try {
+    // ── 1) 태블릿: 새 터널 주소 보고 ─────────────────────────
+    if (req.method === "POST" && (body.tunnel_url || action === "tunnel")) {
+      if (!isTablet) return json(req, 401, { ok: false, error: "unauthorized" });
+      const newUrl = cleanUrl(String(body.tunnel_url || ""));
+      if (!newUrl) return json(req, 400, { ok: false, error: "invalid_tunnel_url" });
+
+      const prev = await tabletUrl();
+      const same = prev.url === newUrl;
+      const now = new Date().toISOString();
+
+      const [variable, secret, notion] = await Promise.all([
+        ghSetVariable(URL_VAR, newUrl),
+        ghSetSecret(URL_VAR, newUrl),
+        notionUpdateUrl(newUrl),
+      ]);
+
+      if (variable.ok || secret.ok || notion.ok || same) {
+        MEM.url = newUrl;
+        MEM.savedAt = now;
+        MEM.health = null;
+        MEM.healthAt = 0;
+      }
+      return json(req, 200, {
+        ok: !!(variable.ok || secret.ok || same),
+        version: VERSION,
+        url: newUrl,
+        previous_url: prev.url || null,
+        changed: !same,
+        saved_at: now,
+        github: { repo: GH_REPO, variable: variable.ok, secret: secret.ok, variable_error: variable.error || null, secret_error: secret.error || null },
+        notion: { ok: notion.ok, updated_blocks: (notion.updated || []).length, error: notion.error || null },
+      });
+    }
+
+    // ── 2) 웹: 상태 ────────────────────────────────────────
+    if (action === "status" || action === "") {
+      const prev = await tabletUrl();
+      if (!prev.url) {
+        return json(req, 200, {
+          ok: true, version: VERSION, online: false, url: null,
+          message: "아직 태블릿이 주소를 보고하지 않았습니다. 태블릿에서 6번 스크립트를 실행해 주세요.",
+        }, "public, max-age=5");
+      }
+      const health = await tabletHealth(prev.url);
+      return json(req, 200, {
+        ok: true,
+        version: VERSION,
+        online: !!health.ok,
+        url: prev.url,
+        saved_at: prev.savedAt || null,
+        source: prev.source,
+        checked_at: new Date().toISOString(),
+        health,
+      }, "public, max-age=5");
+    }
+
+    // ── 3) 웹: 태블릿 레이더 중계 ───────────────────────────
+    if (action === "radar") {
+      const prev = await tabletUrl();
+      if (!prev.url) return json(req, 200, { ok: false, error: "no_tablet_url", items: [] });
+      const now = Date.now();
+      const refresh = u.searchParams.get("refresh") === "1" || body.refresh === true;
+      if (!refresh && MEM.radar && now - MEM.radarAt < 60_000) {
+        return json(req, 200, { ...MEM.radar, cached: true, source: "bridge" }, "public, max-age=30");
+      }
+      try {
+        const sep = prev.url.includes("?") ? "&" : "?";
+        const r = await timedFetch(`${prev.url}/radar${sep}token=${encodeURIComponent(TABLET_TOKEN)}${refresh ? "&refresh=1" : ""}`, {}, 75_000);
+        const d = await r.json().catch(() => ({}));
+        const out = { ...d, source: "tablet", bridge_at: new Date().toISOString() };
+        if (r.ok && d.ok !== false) { MEM.radar = out; MEM.radarAt = now; }
+        // 브라우저 콘솔에 4xx/5xx 가 찍히지 않도록 실패도 200 + ok:false 로 돌려준다
+        return json(req, 200, { ...out, ok: r.ok && d.ok !== false }, "public, max-age=30");
+      } catch (e) {
+        return json(req, 200, { ok: false, error: "tablet_unreachable", detail: String((e as Error)?.message || e).slice(0, 160), items: [] });
+      }
+    }
+
+    // ── 4) 웹: 임시파일 비우기 / 서버 재시작 ─────────────────
+    if (action === "cleanup" || action === "restart") {
+      if (!appKeyOk(req)) return json(req, 401, { ok: false, error: "unauthorized" });
+      if (!ctrlGate(action)) return json(req, 429, { ok: false, error: "too_frequent", message: "20초에 한 번만 실행할 수 있습니다." });
+      const prev = await tabletUrl();
+      if (!prev.url) return json(req, 409, { ok: false, error: "no_tablet_url" });
+      if (action === "cleanup") {
+        const res = await tabletAdmin(prev.url, "cleanup");
+        MEM.health = null; MEM.healthAt = 0;
+        return json(req, 200, { ok: res.ok, action, at: new Date().toISOString(), ...res });
+      }
+      const res = await tabletAdmin(prev.url, "restart");
+      MEM.health = null; MEM.healthAt = 0;
+      return json(req, 200, { ok: true, action, at: new Date().toISOString(), ...res });
+    }
+
+    // ── 5) 태블릿: 하트비트 ────────────────────────────────
+    if (action === "heartbeat") {
+      if (!isTablet) return json(req, 401, { ok: false, error: "unauthorized" });
+      return json(req, 200, { ok: true, version: VERSION, at: new Date().toISOString() });
+    }
+
+    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel"] });
+  } catch (e) {
+    return json(req, 500, { ok: false, error: "internal", detail: String((e as Error)?.message || e).slice(0, 300) });
+  }
+});
