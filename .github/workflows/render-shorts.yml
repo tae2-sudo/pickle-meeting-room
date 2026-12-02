@@ -140,6 +140,8 @@ jobs:
         env:
           GEMINI_TTS_KEY: ${{ secrets.GEMINI_TTS_KEY }}
           GEMINI_TTS_KEY_2: ${{ secrets.GEMINI_TTS_KEY_2 }}
+          GEMINI_TTS_KEY_3: ${{ secrets.GEMINI_TTS_KEY_3 }}
+          GEMINI_TTS_KEY_4: ${{ secrets.GEMINI_TTS_KEY_4 }}
           # Google Cloud TTS(Chirp3-HD) 서비스 계정 — 선택.
           # 없으면 아래 GOOGLE_DRIVE_* 토큰으로 드라이브 🔐 백업 폴더의
           # gen-lang-client-0972366065-9c00a56ccef7.json 을 내려받아 인증한다(리쎈뉴스 Enceladus).
