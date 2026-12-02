@@ -1458,6 +1458,12 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False) -> tuple[Path, Pat
 
     inputs = ["-stream_loop", "-1", "-i", str(hl_clip), "-i", str(top_png), "-i", str(bot_png)]
     next_idx = 3
+    outro_ov = build_outro_overlay(total_dur, channel, work, bot_y, "outro")
+    outro_ov_idx = None
+    if outro_ov is not None:
+        outro_ov_idx = next_idx
+        inputs.extend(["-i", str(outro_ov[0])])
+        next_idx += 1
     intro_idx = None
     outro_idx = None
     if intro_dur > 0:
@@ -1493,6 +1499,10 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False) -> tuple[Path, Pat
         nxt = f"vs{i}"
         fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
         prev = nxt
+
+    # 마지막 1.5초 구독·좋아요 아웃트로 (일반 모드에서도 항상 붙는다)
+    if outro_ov_idx is not None:
+        prev = _overlay_outro(fc, prev, outro_ov_idx, outro_ov[1])
 
     audio_parts = []
     if src_has_audio:
@@ -1653,6 +1663,42 @@ def _fx_enabled(job: dict) -> bool:
     """fx 프리셋 — 기본 fancy(화려한 모션·그래픽). normal/off 면 기존 렌더."""
     val = str(job.get("fx", os.environ.get("SHORTS_FX", "fancy"))).strip().lower()
     return FX is not None and val not in ("normal", "off", "none", "0", "false", "simple")
+
+
+# ── 마지막 1.5초 '구독 · 좋아요' 아웃트로 — 모든 렌더 모드 공통 기본값 ──────────
+#   태희님 지시(2026-12-02): 일반·숏까뜨·타임라인 어느 모드로 렌더하든 마지막에 붙는다.
+#   하단 자막 띠(bot_y~1920)는 절대 침범하지 않고, 그 바로 위 260px 밴드에만 얹는다.
+OUTRO_BAND_H = 260
+OUTRO_LIFT = 260
+
+
+def build_outro_overlay(total_dur: float, channel: str, work: Path,
+                        bot_y: int = SUB_BAND_TOP,
+                        prefix: str = "outro") -> tuple[Path, int] | None:
+    """구독·좋아요 아웃트로 mov(1080x260, RGBA)를 만들어 (경로, y)를 돌려준다.
+
+    FX(shorts_fx)가 없거나 영상이 1초 미만이면 None — 호출부는 아웃트로 없이 렌더한다.
+    아웃트로 렌더가 실패해도 본편 렌더는 계속되도록 경고만 남기고 None 을 돌려준다.
+    """
+    if FX is None or total_dur < 1.0:
+        return None
+    y = max(0, bot_y - OUTRO_LIFT)
+    try:
+        mov = FX.render_outro_overlay(total_dur, find_top_font(channel), channel,
+                                      work / f"{prefix}.mov", y0=y, band_h=OUTRO_BAND_H)
+    except Exception as e:  # 아웃트로 때문에 본편이 날아가면 안 된다 — 로그는 남긴다
+        print(f"[outro] 아웃트로 생성 실패 — 아웃트로 없이 진행합니다: {e}", file=sys.stderr)
+        return None
+    print(f"[outro] 구독·좋아요 아웃트로 y={y} (마지막 1.5초)")
+    return mov, y
+
+
+def _overlay_outro(fc: list[str], prev: str, outro_idx: int, outro_y: int,
+                   tag: str = "vot") -> str:
+    """아웃트로 mov 를 영상 위에 얹는 필터 2줄. mov 자체가 끝 1.5초 전까지 투명하다."""
+    fc.append(f"[{outro_idx}:v]format=rgba[ot0]")
+    fc.append(f"[{prev}][ot0]overlay=0:{outro_y}:eof_action=pass[{tag}]")
+    return tag
 
 
 def _fancy_media_filters(media_h: int, zoom: bool = False) -> str:
@@ -2311,10 +2357,16 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     badge_base = 4 + len(sub_items)
     for mov, _, _, _, _ in badge_items:
         inputs += ["-i", str(mov)]
+    # 마지막 1.5초 구독·좋아요 아웃트로 — 하단 자막 띠(1560~1920) 바로 위 1300에 얹는다
+    outro = build_outro_overlay(total, channel, work, bot_y, "tl_outro")
+    outro_idx = None
+    if outro is not None:
+        outro_idx = badge_base + len(badge_items)
+        inputs += ["-i", str(outro[0])]
     bgm_pick = pick_bgm(job.get("bgm", "auto"), channel, job_text)
     bgm_idx = None
     if bgm_pick:
-        bgm_idx = badge_base + len(badge_items)
+        bgm_idx = badge_base + len(badge_items) + (1 if outro_idx is not None else 0)
         inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
         print(f"[tl] bgm {bgm_pick[1]} (start={bgm_pick[2]}s)")
 
@@ -2337,6 +2389,10 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         fc.append(f"[{prev}][bd{j}]overlay={bx}:{by}:eof_action=pass:"
                   f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
         prev = nxt
+
+    # 마지막 1.5초 아웃트로(구독·좋아요) — 자막 띠 위, 배지보다 항상 위에 깔린다
+    if outro_idx is not None:
+        prev = _overlay_outro(fc, prev, outro_idx, outro[1])
 
     # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
     if bgm_idx is not None:
@@ -2483,15 +2539,23 @@ def main() -> None:
         orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
     inputs = ["-i", str(concat_vid), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
+    first_sub_idx = 4
+    # 마지막 1.5초 구독·좋아요 아웃트로 — 일반 모드에서도 항상 붙는다
+    outro_ov = build_outro_overlay(total_dur, channel, work, bot_y, "outro")
+    outro_ov_idx = None
+    if outro_ov is not None:
+        outro_ov_idx = first_sub_idx
+        inputs.extend(["-i", str(outro_ov[0])])
+        first_sub_idx += 1
     for sp, _, _ in sub_files:
         inputs.extend(["-i", str(sp)])
     bgm_idx = None
     if bgm_pick:
-        bgm_idx = 4 + len(sub_files)
+        bgm_idx = first_sub_idx + len(sub_files)
         inputs.extend(["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])])
     orig_idx = None
     if orig_wav is not None:
-        orig_idx = (bgm_idx + 1) if bgm_idx is not None else (4 + len(sub_files))
+        orig_idx = (bgm_idx + 1) if bgm_idx is not None else (first_sub_idx + len(sub_files))
         inputs.extend(["-i", str(orig_wav)])
 
     fc = [
@@ -2502,10 +2566,13 @@ def main() -> None:
     ]
     prev = "v2"
     for i, (_, st, en) in enumerate(sub_files):
-        inp_idx = 4 + i
+        inp_idx = first_sub_idx + i
         nxt = f"vs{i}"
         fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
         prev = nxt
+
+    if outro_ov_idx is not None:
+        prev = _overlay_outro(fc, prev, outro_ov_idx, outro_ov[1])
 
     mix = ["[1:a]"]
     if bgm_idx is not None:
