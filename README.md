@@ -592,6 +592,23 @@ GitHub Actions 데이터센터 IP 를 유튜브가 봇으로 막는 문제를 �
 - 조절용 환경변수: `TABLET_DL_QUALITY`(기본 720) · `TABLET_DL_TIMEOUT`(초, 기본 240) · `TABLET_DL_MAX_MB`(기본 600)
 - Cloudflare quick tunnel 이라 패드 Termux 가 재시작되면 주소가 바뀝니다. 그때는 `TABLET_DL_URL` Secret 값만 새 주소로 고치면 됩니다(`secrets/tablet-dl-server.json` 참고).
 
+### 태블릿 서버 애드온 — 한국 IP 중계 · 쿠팡 핫딜 · 미디어 갤러리
+
+같은 `/dl` 규격을 유지하면서 세 가지를 더한 Go 단일 바이너리입니다(표준 라이브러리만, 외부 의존성 0).
+
+- `GET /proxy?url=…&mode=raw|text|json` — 태블릿의 **한국 집 IP**로 페이지·HTML·VOD(Range)를 대신 받아옴 (토큰 필수, 사설망 차단)
+- `💰 핫딜` — 쿠팡 파트너스 Open API(골드박스·상품 검색, 시간당 예산 보호) 또는 스크랩으로 가격 추적, 목표가·급락·역대 최저 알림
+- `🖼 갤러리` — `~/storage/shared/Movies` 등의 완성 MP4·QC 시트를 썸네일 그리드로 재생·원탭 다운로드
+- 회의실 앱의 **📱 태블릿 카드 호환** — `/health`(배터리·저장공간·임시폴더·업타임·tunnel_url·features) + `/admin/cleanup`·`/admin/restart`, 모르는 경로(`/radar` 등)는 `LEGACY_URL` 로 그대로 전달
+
+설치·실행은 [`tablet-server-addon/README.md`](tablet-server-addon/README.md) 한 장으로 끝납니다.
+
+```bash
+cd tablet-server-addon
+TABLET_DL_TOKEN='기존토큰' bash install.sh   # go build → ~/bin/tablet-server-addon
+~/bin/tablet-server-addon/run.sh             # http://<태블릿IP>:8081/?token=…
+```
+
 ## 파일 구성
 
 ```

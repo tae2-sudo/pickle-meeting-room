@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0d13">
+<title>태블릿 서버</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0a0d13;--card:#141a23;--card2:#101620;--line:#222c3a;--text:#e9eff8;--dim:#8b9bb4;
+  --accent:#4f8cff;--good:#3ddc97;--warn:#ffb454;--bad:#ff6b6b;
+  --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg);color:var(--text);
+  font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+  padding-bottom:calc(24px + env(safe-area-inset-bottom));
+}
+a{color:var(--accent);text-decoration:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.top{
+  position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:calc(10px + env(safe-area-inset-top)) 14px 10px;
+  background:rgba(10,13,19,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#1d2b45,#122033);display:grid;place-items:center;font-size:19px;border:1px solid #24344f}
+.brand b{display:block;font-size:15px;letter-spacing:-.2px}
+.brand small{display:block;color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 3px rgba(255,180,84,.12)}
+.dot.ok{background:var(--good);box-shadow:0 0 0 3px rgba(61,220,151,.14)}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 3px rgba(255,107,107,.14)}
+.tabs{position:sticky;top:calc(59px + env(safe-area-inset-top));z-index:19;display:flex;gap:8px;padding:10px 14px;background:rgba(10,13,19,.94);backdrop-filter:blur(12px)}
+.tab{flex:1;padding:11px 8px;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--dim);font-weight:600;font-size:13.5px}
+.tab.on{background:#182642;border-color:#2c4a7a;color:#cfe0ff}
+main{padding:0 14px}
+.view{display:none}
+.view.on{display:block}
+.toolbar{display:flex;flex-direction:column;gap:10px;margin:4px 0 10px}
+input,select,textarea{
+  width:100%;padding:12px 13px;border-radius:12px;border:1px solid var(--line);background:var(--card2);outline:none;
+}
+input:focus,select:focus,textarea:focus{border-color:#33588f;box-shadow:0 0 0 3px rgba(79,140,255,.13)}
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:34px}
+.chips{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card2);color:var(--dim);font-size:12.5px;white-space:nowrap}
+.chip.on{background:#182642;border-color:#2c4a7a;color:#cfe0ff}
+.toolbar2{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.toolbar2 select{flex:1;padding:9px 30px 9px 12px;font-size:13px}
+.btn{padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-size:13px;white-space:nowrap}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:#1e5fd6;border-color:#2f6fdf;color:#fff;font-weight:700}
+.btn.ghost{background:transparent}
+.btn.danger{color:var(--bad);border-color:#3a2730}
+.hint{color:var(--dim);font-size:12px;margin:2px 0 12px}
+.hint b{color:#c7d5ea}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column;text-align:left;padding:0;color:inherit}
+.tile:active{transform:scale(.985)}
+.thumb{position:relative;aspect-ratio:16/9;background:#0e1420;overflow:hidden}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb .badge{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.62);border:1px solid rgba(255,255,255,.12);padding:2px 7px;border-radius:7px;font-size:10.5px;color:#dbe6f7}
+.thumb .kind{position:absolute;left:6px;top:6px;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:7px;font-size:11px}
+.tinfo{padding:8px 9px 9px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.tname{font-size:12.5px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.tmeta{font-size:10.5px;color:var(--dim);display:flex;justify-content:space-between;gap:6px}
+.more{display:flex;justify-content:center;margin:16px 0 4px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.panel label{font-size:12px;color:var(--dim)}
+.panel .row{display:flex;gap:8px}
+.panel .row>*{flex:1}
+.statrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 11px}
+.stat b{display:block;font-size:17px;letter-spacing:-.3px}
+.stat small{color:var(--dim);font-size:10.5px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+h3{font-size:13.5px;margin:20px 2px 9px;color:#c9d7ec;display:flex;justify-content:space-between;align-items:center}
+h3 span{color:var(--dim);font-weight:500;font-size:12px}
+.cards{display:flex;flex-direction:column;gap:9px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 13px}
+.card .head{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.card .name{font-size:13.5px;font-weight:600;line-height:1.35;word-break:break-all}
+.card .x{border:0;background:transparent;color:#5d6c82;font-size:18px;line-height:1;padding:2px 4px}
+.card .priceline{display:flex;align-items:baseline;gap:8px;margin-top:6px;flex-wrap:wrap}
+.card .price{font-size:19px;font-weight:800;letter-spacing:-.4px}
+.card .delta{font-size:12px;padding:2px 7px;border-radius:7px;background:#153227;color:var(--good)}
+.card .delta.up{background:#33222a;color:var(--bad)}
+.card .meta{color:var(--dim);font-size:11.5px;margin-top:5px;display:flex;gap:10px;flex-wrap:wrap}
+.card .foot{display:flex;gap:8px;margin-top:9px;align-items:center;flex-wrap:wrap}
+.spark{width:100%;height:34px;margin-top:8px;display:block}
+.alerts{display:flex;flex-direction:column;gap:7px}
+.alert{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:11px;padding:9px 11px;font-size:12.5px;white-space:pre-line}
+.alert small{display:block;color:var(--dim);font-size:10.5px;margin-top:3px}
+.empty{color:var(--dim);font-size:13px;padding:18px 4px;text-align:center}
+.jobbar{background:#122031;border:1px solid #23405f;border-radius:12px;padding:10px 12px;font-size:12.5px;color:#a9c7ea;margin-bottom:12px}
+.out{background:#0d121b;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;max-height:52vh;overflow:auto}
+.progress{height:6px;background:#0d1622;border-radius:999px;overflow:hidden;margin-top:8px}
+.progress i{display:block;height:100%;background:var(--accent);width:0;transition:width .3s}
+.modal{position:fixed;inset:0;z-index:50;background:rgba(4,7,11,.86);backdrop-filter:blur(6px);display:flex;flex-direction:column;padding:0}
+.modal[hidden]{display:none}
+.mhead{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;border-bottom:1px solid var(--line)}
+.mtitle{flex:1;min-width:0;font-size:13px;line-height:1.3;word-break:break-all}
+.mbody{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px;background:#05080d}
+.mbody video,.mbody img{max-width:100%;max-height:100%;display:block;background:#000;border-radius:8px}
+.mbody pre{width:100%;height:100%;margin:0;overflow:auto;font-size:12px;white-space:pre-wrap;padding:10px}
+.mfoot{display:flex;gap:8px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);overflow-x:auto}
+.mfoot a,.mfoot button{flex:1;text-align:center;padding:12px;border-radius:11px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:13px;white-space:nowrap}
+.mfoot a.primary{background:#1e5fd6;border-color:#2f6fdf;color:#fff;font-weight:700}
+@media (min-width:720px){
+  .grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
+  main{max-width:1100px;margin:0 auto}
+  .toolbar{flex-direction:row;align-items:center}
+  .toolbar .chips{flex:1}
+  .toolbar>input{flex:0 0 320px}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="logo">📱</div>
+    <div><b>태블릿 서버</b><small id="subtitle">한국 집 IP · 원본 다운로드 · 미디어 갤러리</small></div>
+  </div>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">확인 중</span></div>
+</header>
+
+<nav class="tabs">
+  <button class="tab on" data-tab="gallery">🖼 갤러리</button>
+  <button class="tab" data-tab="deals">💰 핫딜</button>
+  <button class="tab" data-tab="proxy">🌐 프록시</button>
+</nav>
+
+<main>
+  <!-- 갤러리 -->
+  <section class="view on" id="view-gallery">
+    <div class="toolbar">
+      <input id="q" type="search" inputmode="search" placeholder="파일 이름 검색" autocomplete="off">
+      <div class="chips" id="rootChips"></div>
+    </div>
+    <div class="toolbar2">
+      <select id="kind">
+        <option value="all">전체 종류</option>
+        <option value="video">영상</option>
+        <option value="image">이미지</option>
+        <option value="doc">문서·QC</option>
+      </select>
+      <select id="sort">
+        <option value="newest">최신순</option>
+        <option value="oldest">오래된순</option>
+        <option value="name">이름순</option>
+        <option value="size">용량순</option>
+      </select>
+      <button class="btn" id="refresh">↻</button>
+    </div>
+    <div class="hint" id="galleryHint">불러오는 중…</div>
+    <div class="grid" id="grid"></div>
+    <div class="more"><button class="btn" id="moreBtn" hidden>더 보기</button></div>
+  </section>
+
+  <!-- 핫딜 -->
+  <section class="view" id="view-deals">
+    <div class="statrow" id="dealStats">
+      <div class="stat"><b id="stWatch">–</b><small>감시 항목</small></div>
+      <div class="stat"><b id="stAlerts">–</b><small>알림</small></div>
+      <div class="stat"><b id="stRun">–</b><small>마지막 검사</small></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="checkNow">지금 검사</button>
+      <button class="btn" id="addToggle">＋ 감시 추가</button>
+      <button class="btn ghost" id="probeToggle">진단</button>
+    </div>
+    <div id="jobbar" class="jobbar" hidden></div>
+    <form class="panel" id="addForm" hidden>
+      <label>종류</label>
+      <select id="addKind">
+        <option value="product">쿠팡 상품 URL</option>
+        <option value="keyword">검색어(핫딜 찾기)</option>
+        <option value="manual">수동 가격(직접 입력)</option>
+      </select>
+      <label>상품 URL</label>
+      <input id="addUrl" placeholder="https://www.coupang.com/vp/products/…">
+      <label>검색어 (검색어 감시일 때)</label>
+      <input id="addKeyword" placeholder="예: 무선 청소기">
+      <label>이름 (비우면 자동)</label>
+      <input id="addName" placeholder="예: 샤오미 무선청소기">
+      <div class="row">
+        <div><label>목표가(원)</label><input id="addTarget" inputmode="numeric" placeholder="예: 39000"></div>
+        <div><label>급락 기준(%)</label><input id="addDrop" inputmode="decimal" placeholder="예: 15"></div>
+        <div><label>현재가(수동)</label><input id="addPrice" inputmode="numeric" placeholder="예: 45000"></div>
+      </div>
+      <div class="row">
+        <button class="btn primary" type="submit">추가</button>
+        <button class="btn" type="button" id="addCancel">닫기</button>
+      </div>
+    </form>
+    <form class="panel" id="probeForm" hidden>
+      <label>차단·가격 인식 진단</label>
+      <input id="probeUrl" placeholder="https://www.coupang.com/vp/products/…">
+      <div class="row"><button class="btn primary" type="submit">진단</button><button class="btn" type="button" id="probeCancel">닫기</button></div>
+      <pre class="out" id="probeOut" hidden></pre>
+    </form>
+
+    <h3>🎯 감시 목록 <span id="watchCount"></span></h3>
+    <div class="cards" id="watchList"></div>
+
+    <h3>🔔 알림 <span id="alertCount"></span></h3>
+    <div class="alerts" id="alertList"></div>
+
+    <h3>🔥 오늘의 핫딜 <span id="findCount"></span></h3>
+    <div class="cards" id="findList"></div>
+  </section>
+
+  <!-- 프록시 -->
+  <section class="view" id="view-proxy">
+    <form class="panel" id="proxyForm">
+      <label>가져올 주소 (태블릿의 한국 집 IP로 나갑니다)</label>
+      <input id="proxyUrl" placeholder="https://example.com/page" autocomplete="off">
+      <div class="row">
+        <select id="proxyMode">
+          <option value="raw">원본 그대로 (raw)</option>
+          <option value="text">텍스트로 (text)</option>
+          <option value="json">JSON으로 (json)</option>
+        </select>
+        <button class="btn primary" type="submit">불러오기</button>
+      </div>
+    </form>
+    <div class="actions">
+      <button class="btn" id="dlFromProxy">⬇ 원본 MP4로 받기 (/dl)</button>
+      <button class="btn ghost" id="openRaw">↗ 새 탭</button>
+    </div>
+    <pre class="out" id="proxyOut" hidden></pre>
+    <p class="hint">
+      프록시는 <b>토큰</b>으로 보호되고, 사설망·내부 주소로는 나가지 않습니다.
+      허용 도메인을 좁히려면 서버 환경변수 <b>PROXY_ALLOW</b>(예: <code>coupang.com,youtube.com</code>)를 쓰세요.
+      VOD 는 Range 요청을 그대로 넘겨 탐색이 됩니다.
+    </p>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="mhead">
+    <div class="mtitle" id="mTitle"></div>
+    <button class="btn" id="mClose">닫기</button>
+  </div>
+  <div class="mbody" id="mBody"></div>
+  <div class="mfoot" id="mFoot"></div>
+</div>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmtBytes = n => !n ? '0B' : n >= 1<<30 ? (n/(1<<30)).toFixed(1)+'GB' : n >= 1<<20 ? Math.round(n/(1<<20))+'MB' : n >= 1<<10 ? Math.round(n/(1<<10))+'KB' : n+'B';
+  const fmtWon = n => (n>0 ? Number(n).toLocaleString('ko-KR')+'원' : '–');
+  const fmtWhen = iso => {
+    if (!iso) return '–';
+    const t = new Date(iso), now = Date.now(), d = (now - t.getTime())/1000;
+    if (isNaN(t)) return '–';
+    if (d < 60) return '방금';
+    if (d < 3600) return Math.floor(d/60)+'분 전';
+    if (d < 86400) return Math.floor(d/3600)+'시간 전';
+    if (d < 86400*7) return Math.floor(d/86400)+'일 전';
+    return t.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'});
+  };
+  const fmtTime = iso => iso ? new Date(iso).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '–';
+
+  let status = {};
+  let gallery = {items:[], offset:0, roots:[], matched:0, total:0, q:'', root:'all', kind:'all', sort:'newest'};
+  let deals = {items:[], alerts:[], finds:[], history:{}, job:{}};
+  let pollJob = null;
+
+  async function api(path, opt = {}) {
+    const res = await fetch(path, {credentials:'same-origin', ...opt, headers:{'Accept':'application/json', ...(opt.headers||{})}});
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error)) || ('HTTP ' + res.status);
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  // ── 탭 ────────────────────────────────────────────────
+  function setTab(name) {
+    $$('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    $$('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + name));
+    if (name === 'deals') loadDeals();
+    if (name === 'gallery' && !gallery.items.length) loadGallery(true);
+  }
+  $$('.tab').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+  // ── 상태 ──────────────────────────────────────────────
+  async function loadStatus() {
+    try {
+      status = await api('/api/status');
+      $('#dot').className = 'dot ok';
+      const bits = [];
+      if (status.gallery_files != null) bits.push(status.gallery_files + '개 파일');
+      if (status.ytdlp) bits.push('yt-dlp ✓');
+      if (status.ffmpeg) bits.push('ffmpeg ✓');
+      $('#statusText').textContent = '정상';
+      $('#subtitle').textContent = bits.join(' · ') || '한국 집 IP · 원본 · 갤러리';
+    } catch (e) {
+      $('#dot').className = 'dot bad';
+      $('#statusText').textContent = '연결 실패';
+    }
+  }
+
+  // ── 갤러리 ────────────────────────────────────────────
+  function renderChips() {
+    const box = $('#rootChips');
+    const roots = [{index:-1, label:'전체'}, ...(gallery.roots||[])];
+    box.innerHTML = roots.map(r => `<button class="chip ${gallery.root===String(r.index===-1?'all':r.index)?'on':''}" data-root="${r.index===-1?'all':r.index}">${esc(r.label)}</button>`).join('');
+    box.querySelectorAll('.chip').forEach(b => b.onclick = () => { gallery.root = b.dataset.root; gallery.offset = 0; loadGallery(true); });
+  }
+
+  function tile(it) {
+    const kindIcon = it.kind === 'video' ? '🎬' : it.kind === 'image' ? '🖼' : '📄';
+    return `<button class="tile" data-p="${esc(it.p)}">
+      <div class="thumb">
+        <img loading="lazy" src="/thumb?w=360&p=${encodeURIComponent(it.p)}" alt="">
+        <span class="kind">${kindIcon}</span>
+        <span class="badge">${esc(it.badge || '')}</span>
+      </div>
+      <div class="tinfo">
+        <div class="tname">${esc(it.name)}</div>
+        <div class="tmeta"><span>${esc(it.root)}</span><span>${fmtWhen(it.mtime)}</span></div>
+      </div>
+    </button>`;
+  }
+
+  async function loadGallery(reset) {
+    if (reset) { gallery.offset = 0; }
+    const params = new URLSearchParams({
+      q: $('#q').value.trim(), root: gallery.root, kind: $('#kind').value, sort: $('#sort').value,
+      limit: '120', offset: String(gallery.offset)
+    });
+    $('#galleryHint').textContent = '불러오는 중…';
+    try {
+      const res = await api('/api/gallery?' + params);
+      gallery.roots = res.roots || [];
+      gallery.total = res.total || 0;
+      gallery.matched = res.matched || 0;
+      if (reset) { gallery.items = []; $('#grid').innerHTML = ''; }
+      gallery.items = gallery.items.concat(res.items || []);
+      const html = (res.items || []).map(tile).join('');
+      $('#grid').insertAdjacentHTML('beforeend', html);
+      gallery.offset = gallery.items.length;
+      renderChips();
+      const roots = (res.roots||[]).map(r => r.label).join(', ');
+      $('#galleryHint').innerHTML = `${gallery.matched}개${res.truncated ? ' (일부만)' : ''} · 폴더: <b>${esc(roots || '지정 없음')}</b>`;
+      $('#moreBtn').hidden = gallery.offset >= gallery.matched;
+      if (!gallery.items.length) {
+        $('#grid').innerHTML = '<div class="empty">표시할 파일이 없습니다.<br>GALLERY_DIRS 폴더에 MP4·JPG·QC 시트를 넣어 주세요.</div>';
+      }
+    } catch (e) {
+      $('#galleryHint').textContent = '불러오기 실패: ' + e.message;
+    }
+  }
+
+  $('#grid').addEventListener('click', e => {
+    const t = e.target.closest('.tile');
+    if (t) openItem(t.dataset.p);
+  });
+  $('#moreBtn').onclick = () => loadGallery(false);
+  $('#refresh').onclick = () => { loadGallery(true); loadStatus(); };
+  let qTimer = null;
+  $('#q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => loadGallery(true), 250); };
+  $('#kind').onchange = () => loadGallery(true);
+  $('#sort').onchange = () => loadGallery(true);
+
+  function findItem(p) { return gallery.items.find(x => x.p === p); }
+
+  function openItem(p) {
+    const it = findItem(p);
+    if (!it) return;
+    $('#mTitle').textContent = it.name;
+    const media = `/media?p=${encodeURIComponent(p)}`;
+    const body = $('#mBody');
+    body.innerHTML = '';
+    if (it.kind === 'video') {
+      const v = document.createElement('video');
+      v.src = media; v.controls = true; v.autoplay = true; v.playsInline = true; v.preload = 'metadata';
+      body.appendChild(v);
+    } else if (it.kind === 'image') {
+      const img = document.createElement('img');
+      img.src = media; img.alt = it.name;
+      body.appendChild(img);
+    } else {
+      const pre = document.createElement('pre');
+      pre.textContent = '불러오는 중…';
+      body.appendChild(pre);
+      fetch(media, {credentials:'same-origin'}).then(r => r.text()).then(t => { pre.textContent = t.slice(0, 200000); }).catch(e => { pre.textContent = '미리보기 실패: ' + e.message; });
+    }
+    $('#mFoot').innerHTML = `
+      <a class="primary" href="${media}&dl=1">⬇ 저장</a>
+      <a href="${media}" target="_blank" rel="noopener">↗ 새 탭</a>
+      <button id="mCopy">링크 복사</button>`;
+    $('#mCopy').onclick = async () => {
+      const url = location.origin + media;
+      try { await navigator.clipboard.writeText(url); $('#mCopy').textContent = '복사됨'; }
+      catch (e) { prompt('링크', url); }
+    };
+    $('#modal').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function closeModal() {
+    $('#modal').hidden = true;
+    $('#mBody').innerHTML = '';
+    document.body.style.overflow = '';
+  }
+  $('#mClose').onclick = closeModal;
+  $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+  // ── 핫딜 ─────────────────────────────────────────────
+  function sparkline(pts) {
+    const vals = (pts || []).filter(p => p.price > 0).slice(-30).map(p => p.price);
+    if (vals.length < 2) return '';
+    const w = 300, h = 34, min = Math.min(...vals), max = Math.max(...vals), span = (max - min) || 1;
+    const d = vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${(i/(vals.length-1)*w).toFixed(1)},${(h-3-((v-min)/span)*(h-6)).toFixed(1)}`).join(' ');
+    const last = vals[vals.length-1], first = vals[0];
+    const color = last <= first ? '#3ddc97' : '#ff8f8f';
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  }
+
+  function watchCard(it) {
+    const hist = (deals.history || {})[it.id] || [];
+    const prices = hist.filter(p => p.price > 0).map(p => p.price);
+    const low = prices.length ? Math.min(...prices) : 0;
+    const prev = prices.length > 1 ? prices[prices.length-2] : 0;
+    const delta = prev > 0 && it.lastPrice > 0 ? ((it.lastPrice - prev) / prev * 100) : 0;
+    const deltaHtml = prev > 0 && it.lastPrice > 0 && Math.abs(delta) >= 0.5
+      ? `<span class="delta ${delta>0?'up':''}">${delta>0?'+':''}${delta.toFixed(1)}%</span>` : '';
+    const targetBits = [];
+    if (it.targetPrice > 0) targetBits.push('목표 ' + fmtWon(it.targetPrice));
+    if (it.targetDropPercent > 0) targetBits.push('급락 ' + it.targetDropPercent + '%');
+    return `<article class="card" data-id="${esc(it.id)}">
+      <div class="head">
+        <div class="name">${esc(it.name || it.keyword || it.url || '이름 없음')}</div>
+        <button class="x" data-del="${esc(it.id)}" title="삭제">×</button>
+      </div>
+      <div class="priceline">
+        <span class="price">${fmtWon(it.lastPrice || it.manualPrice)}</span>${deltaHtml}
+      </div>
+      ${sparkline(hist)}
+      <div class="meta">
+        <span>최저 ${fmtWon(low)}</span>
+        ${targetBits.length ? `<span>${esc(targetBits.join(' · '))}</span>` : ''}
+        <span>${it.lastChecked ? fmtWhen(it.lastChecked) + ' 확인' : '아직 확인 전'}</span>
+        <span>${esc(it.lastSource || '')}</span>
+      </div>
+      ${it.lastError ? `<div class="meta" style="color:#ff9b9b">⚠ ${esc(it.lastError)}</div>` : ''}
+      <div class="foot">
+        ${it.url ? `<a class="btn ghost" href="${esc(it.url)}" target="_blank" rel="noopener">상품 열기</a>` : ''}
+        ${it.kind === 'manual' ? `<button class="btn" data-price="${esc(it.id)}">가격 갱신</button>` : ''}
+      </div>
+    </article>`;
+  }
+
+  function findCard(f) {
+    const drop = f.dropPercent > 0 ? `<span class="delta">↓${f.dropPercent.toFixed(1)}%</span>` : (f.discountPercent > 0 ? `<span class="delta">${f.discountPercent.toFixed(0)}% 할인</span>` : '');
+    return `<article class="card">
+      <div class="head"><div class="name">${esc(f.name || f.productId)}</div></div>
+      <div class="priceline"><span class="price">${fmtWon(f.price)}</span>${drop}</div>
+      <div class="meta"><span>${esc(f.source === 'goldbox' ? '골드박스' : f.keyword ? '검색: ' + f.keyword : '쿠팡')}</span>${f.basePrice ? `<span>정가 ${fmtWon(f.basePrice)}</span>` : ''}<span>${fmtWhen(f.at)}</span></div>
+      <div class="foot">${f.url ? `<a class="btn ghost" href="${esc(f.url)}" target="_blank" rel="noopener">상품 열기</a>` : ''}</div>
+    </article>`;
+  }
+
+  async function loadDeals() {
+    try {
+      deals = await api('/api/deals');
+      renderDeals();
+    } catch (e) {
+      $('#alertList').innerHTML = `<div class="empty">불러오기 실패: ${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderDeals() {
+    const items = deals.items || [];
+    $('#stWatch').textContent = items.length;
+    $('#stAlerts').textContent = (deals.alerts || []).length;
+    $('#stRun').textContent = deals.lastRun ? fmtWhen(deals.lastRun) : '–';
+    $('#watchCount').textContent = items.length + '개';
+    $('#alertCount').textContent = (deals.alerts || []).length + '건';
+    $('#findCount').textContent = (deals.finds || []).length + '개';
+    $('#watchList').innerHTML = items.length ? items.map(watchCard).join('') :
+      `<div class="empty">감시할 상품이나 검색어를 추가해 주세요.<br>${deals.official ? '쿠팡 파트너스 API 키가 연결되어 있습니다.' : 'API 키가 없으면 상품 페이지 스크랩으로 시도합니다(차단될 수 있음).'}</div>`;
+    $('#alertList').innerHTML = (deals.alerts || []).length ? deals.alerts.map(a => `<div class="alert">${esc(a.text)}<small>${fmtTime(a.at)}</small></div>`).join('') :
+      '<div class="empty">아직 알림이 없습니다.</div>';
+    $('#findList').innerHTML = (deals.finds || []).length ? deals.finds.slice(0, 20).map(findCard).join('') :
+      '<div class="empty">공식 API 키가 있으면 골드박스 핫딜이 여기에 채워집니다.</div>';
+    renderJob();
+  }
+
+  function renderJob() {
+    const j = deals.job || {};
+    const bar = $('#jobbar');
+    if (j.running) {
+      bar.hidden = false;
+      const pct = j.total ? Math.round(j.done / j.total * 100) : 10;
+      bar.innerHTML = `검사 중… ${j.done}/${j.total} (성공 ${j.ok}, 실패 ${j.failed})<div class="progress"><i style="width:${pct}%"></i></div>`;
+      if (!pollJob) pollJob = setInterval(loadDeals, 2000);
+    } else {
+      if (pollJob) { clearInterval(pollJob); pollJob = null; }
+      if (j.finishedAt) {
+        bar.hidden = false;
+        bar.textContent = '검사 완료 — ' + (j.note || '');
+      } else {
+        bar.hidden = true;
+      }
+    }
+  }
+
+  $('#watchList').addEventListener('click', async e => {
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      if (!confirm('이 감시 항목을 삭제할까요?')) return;
+      try { await api('/api/deals/unwatch', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: del.dataset.del})}); loadDeals(); }
+      catch (err) { alert(err.message); }
+      return;
+    }
+    const pr = e.target.closest('[data-price]');
+    if (pr) {
+      const v = prompt('현재 가격(원)을 입력하세요', '');
+      if (!v) return;
+      try { await api('/api/deals/price', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: pr.dataset.price, price: Number(v.replace(/[^0-9]/g,''))})}); loadDeals(); }
+      catch (err) { alert(err.message); }
+    }
+  });
+
+  $('#checkNow').onclick = async () => {
+    try {
+      await api('/api/deals/check', {method:'POST'});
+      $('#jobbar').hidden = false;
+      $('#jobbar').textContent = '검사를 시작했습니다…';
+      setTimeout(loadDeals, 800);
+      if (!pollJob) pollJob = setInterval(loadDeals, 2000);
+    } catch (e) { alert(e.message); loadDeals(); }
+  };
+
+  $('#addToggle').onclick = () => { $('#addForm').hidden = !$('#addForm').hidden; };
+  $('#addCancel').onclick = () => { $('#addForm').hidden = true; };
+  $('#addKind').onchange = () => {
+    const k = $('#addKind').value;
+    $('#addUrl').disabled = k !== 'product';
+    $('#addKeyword').disabled = k !== 'keyword';
+    $('#addPrice').disabled = k !== 'manual';
+  };
+  $('#addKind').onchange();
+
+  $('#addForm').onsubmit = async e => {
+    e.preventDefault();
+    const kind = $('#addKind').value;
+    const body = {
+      kind,
+      url: $('#addUrl').value.trim(),
+      keyword: $('#addKeyword').value.trim(),
+      name: $('#addName').value.trim(),
+      targetPrice: Number(($('#addTarget').value || '').replace(/[^0-9]/g,'')) || 0,
+      targetDropPercent: Number($('#addDrop').value) || 0,
+      price: Number(($('#addPrice').value || '').replace(/[^0-9]/g,'')) || 0,
+    };
+    try {
+      await api('/api/deals/watch', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+      $('#addForm').hidden = true;
+      e.target.reset();
+      $('#addKind').onchange();
+      loadDeals();
+      if (body.kind !== 'manual') setTimeout($('#checkNow').click, 300);
+    } catch (err) { alert(err.message); }
+  };
+
+  $('#probeToggle').onclick = () => { $('#probeForm').hidden = !$('#probeForm').hidden; };
+  $('#probeCancel').onclick = () => { $('#probeForm').hidden = true; };
+  $('#probeForm').onsubmit = async e => {
+    e.preventDefault();
+    const out = $('#probeOut');
+    out.hidden = false; out.textContent = '진단 중… (최대 40초)';
+    try {
+      const r = await api('/api/deals/probe?url=' + encodeURIComponent($('#probeUrl').value.trim()));
+      out.textContent = JSON.stringify(r, null, 2);
+    } catch (err) { out.textContent = '실패: ' + err.message; }
+  };
+
+  // ── 프록시 ────────────────────────────────────────────
+  $('#proxyForm').onsubmit = async e => {
+    e.preventDefault();
+    const url = $('#proxyUrl').value.trim();
+    if (!url) return;
+    const mode = $('#proxyMode').value;
+    const out = $('#proxyOut');
+    out.hidden = false;
+    out.textContent = '불러오는 중…';
+    try {
+      if (mode === 'raw') {
+        const r = await fetch('/proxy?mode=raw&url=' + encodeURIComponent(url));
+        const ct = r.headers.get('Content-Type') || '';
+        if (ct.startsWith('text/') || ct.includes('json') || ct.includes('xml')) {
+          out.textContent = (await r.text()).slice(0, 200000);
+        } else {
+          out.textContent = `원본 응답: HTTP ${r.status} · ${ct}\n브라우저에서 보려면 "새 탭"을 쓰세요.`;
+        }
+      } else {
+        const r = await fetch('/proxy?mode=' + mode + '&url=' + encodeURIComponent(url));
+        const data = await r.json();
+        out.textContent = mode === 'json' ? JSON.stringify(data, null, 2) : (data.text || '(본문 없음)');
+      }
+    } catch (err) { out.textContent = '실패: ' + err.message; }
+  };
+  $('#openRaw').onclick = () => {
+    const url = $('#proxyUrl').value.trim();
+    if (url) window.open('/proxy?mode=raw&url=' + encodeURIComponent(url), '_blank');
+  };
+  $('#dlFromProxy').onclick = () => {
+    const url = $('#proxyUrl').value.trim();
+    if (!url) { alert('주소를 먼저 넣어 주세요'); return; }
+    if (!confirm('원본 영상으로 내려받습니다(최대 몇 분 걸릴 수 있음). 계속할까요?')) return;
+    window.location.href = '/dl?q=720&url=' + encodeURIComponent(url);
+  };
+
+  // ── 시작 ──────────────────────────────────────────────
+  // 주소창의 토큰은 쿠키로 옮긴 뒤 지운다.
+  const u = new URL(location.href);
+  if (u.searchParams.get('token')) {
+    u.searchParams.delete('token');
+    history.replaceState({}, '', u.pathname + (u.search ? u.search : '') + u.hash);
+  }
+  loadStatus();
+  loadGallery(true);
+  setInterval(loadStatus, 60000);
+  setInterval(() => { if ($('#view-deals').classList.contains('on') && !(deals.job||{}).running) loadDeals(); }, 30000);
+})();
+</script>
+</body>
+</html>
