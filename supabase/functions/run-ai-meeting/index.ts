@@ -464,13 +464,21 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
       timeoutMs,
     );
   } else {
-    // groq · requesty — OpenAI 호환
+    // groq · requesty · openrouter — OpenAI 호환
     const url = leader.provider === "groq"
       ? "https://api.groq.com/openai/v1/chat/completions"
-      : "https://router.requesty.ai/v1/chat/completions";
+      : leader.provider === "openrouter"
+        ? "https://openrouter.ai/api/v1/chat/completions"
+        : "https://router.requesty.ai/v1/chat/completions";
+    const headers: Dict = { Authorization: "Bearer " + key };
+    if (leader.provider === "openrouter") {
+      // OpenRouter 는 앱 식별 헤더를 권장한다(없어도 동작하지만 무료 한도가 더 빡빡해진다)
+      headers["HTTP-Referer"] = "https://tae2-sudo.github.io";
+      headers["X-Title"] = "pickle-meeting-room";
+    }
     return await postJson(
       url,
-      { Authorization: "Bearer " + key },
+      headers,
       {
         model: leader.model,
         messages: [
@@ -495,6 +503,95 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// ────────────────────────────── 🛰️ 태블릿 LiteLLM 게이트웨이 (선택 · 1순위) ──────────────────────────────
+// 샤오신 패드(Termux)에서 도는 LiteLLM 프록시를 1순위로 부른다.
+//   LITELLM_PROXY_URL + LITELLM_MASTER_KEY 가 **둘 다** 있을 때만 켜진다.
+//   없거나, 태블릿이 꺼져 있거나, 응답이 실패하면 아래 기존 제공자 직접 호출로 자연히 이어진다.
+//   LITELLM_MODEL(선택) → 모든 팀장을 그 모델 하나로 강제(기본은 역할별 별칭).
+const LITELLM_PROXY_URL = (Deno.env.get("LITELLM_PROXY_URL") || "").trim().replace(/\/+$/, "");
+const LITELLM_MASTER_KEY = (Deno.env.get("LITELLM_MASTER_KEY") || "").trim();
+const LITELLM_MODEL_OVERRIDE = (Deno.env.get("LITELLM_MODEL") || "").trim();
+const LITELLM_ENABLED = Boolean(LITELLM_PROXY_URL && LITELLM_MASTER_KEY);
+const LITELLM_TIMEOUT_MS = 15_000; // 터널 왕복까지 포함 — 넘으면 미련 없이 직접 호출로
+
+/** 팀장 역할마다 다른 모델 묶음을 쓴다(다섯 팀장이 한 모델로 뭉개지 않게) */
+function litellmModelFor(provider: string): string {
+  if (LITELLM_MODEL_OVERRIDE) return LITELLM_MODEL_OVERRIDE;
+  if (provider === "gemini") return "gemini-flash";
+  if (provider === "groq") return "smart-llm";
+  return "openrouter-free";
+}
+
+async function postLiteLLM(model: string, system: string, user: string, maxTokens: number, timeoutMs: number): Promise<Probe> {
+  return await postJson(
+    `${LITELLM_PROXY_URL}/v1/chat/completions`,
+    { Authorization: "Bearer " + LITELLM_MASTER_KEY },
+    {
+      model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      temperature: 0.7,
+      max_tokens: maxTokens,
+      stream: false,
+    },
+    timeoutMs,
+  );
+}
+
+/* OpenRouter 무료 모델 — 추론(reasoning) 토큰을 먼저 먹으므로 넉넉히 보낸다 */
+const OPENROUTER_FREE_MODELS = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"];
+
+async function tryOpenRouter(
+  system: string,
+  user: string,
+  maxTokens: number,
+  timeoutMs: number = 15_000,
+): Promise<{ probe: Probe | null; model: string; error?: string }> {
+  const key = (Deno.env.get("OPENROUTER_API_KEY") || "").trim();
+  if (!key) return { probe: null, model: "", error: "OPENROUTER_API_KEY 미설정" };
+  const budget = Math.max(maxTokens, 1_600); // 추론 토큰까지 감안
+  let last: { probe: Probe | null; model: string; error?: string } = { probe: null, model: "", error: "호출 실패" };
+  for (const model of OPENROUTER_FREE_MODELS) {
+    try {
+      const r = await postJson(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          Authorization: "Bearer " + key,
+          "HTTP-Referer": "https://tae2-sudo.github.io",
+          "X-Title": "pickle-meeting-room",
+        },
+        {
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          temperature: 0.7,
+          max_tokens: budget,
+          stream: false,
+        },
+        timeoutMs,
+      );
+      if (r.ok) {
+        const { text } = probeText("openai", r);
+        if (text) return { probe: r, model };
+        last = { probe: r, model, error: "응답 본문이 비어 있음" };
+        continue; // 다음 무료 모델
+      }
+      const note = errorNote(r.json, r.text);
+      last = { probe: r, model, error: `HTTP ${r.status}${note ? " · " + note : ""}` };
+      if (isRetryableStatus(r.status)) continue;
+      break;
+    } catch (exc) {
+      const e = exc as Error & { timeout?: boolean };
+      last = { probe: null, model, error: e?.timeout ? e.message : scrubKeys(e?.message || "네트워크 오류") };
+    }
+  }
+  return last;
+}
+
 /* 이 팀장이 쓸 수 있는 키 목록(첫 번째가 기본). Gemini 는 백업 키까지 이어 쓴다 */
 function leaderKeys(leader: Leader): string[] {
   const out: string[] = [];
@@ -511,7 +608,8 @@ function leaderKeys(leader: Leader): string[] {
   return out;
 }
 
-async function callLeader(leader: Leader, system: string, user: string, maxTokens: number): Promise<LeaderResult> {
+/* 제공자 직접 호출(OpenRouter 폴백 제외) — LiteLLM 이 꺼졌거나 실패했을 때 쓰는 기존 경로 */
+async function callLeaderDirect(leader: Leader, system: string, user: string, maxTokens: number): Promise<LeaderResult> {
   const base: LeaderResult = {
     id: leader.id,
     name: leader.name,
@@ -602,6 +700,72 @@ async function callLeader(leader: Leader, system: string, user: string, maxToken
   return { ...base, ok: true, text: clip(text, MAX_RESULT_CHARS), warning };
 }
 
+/* 회의실 팀장 1명 호출 — ① 태블릿 LiteLLM → ② 제공자 직접 키(4키·백업) → ③ OpenRouter 무료 폴백 */
+async function callLeader(leader: Leader, system: string, user: string, maxTokens: number): Promise<LeaderResult> {
+  const base: LeaderResult = {
+    id: leader.id,
+    name: leader.name,
+    emoji: leader.emoji,
+    role: leader.role,
+    provider: leader.provider,
+    model: leader.model,
+    head: !!leader.head,
+    ok: false,
+    ms: null,
+    text: "",
+  };
+  let note: string | undefined;
+
+  if (LITELLM_ENABLED) {
+    const alias = litellmModelFor(leader.provider);
+    try {
+      const r = await postLiteLLM(alias, system, user, maxTokens, LITELLM_TIMEOUT_MS);
+      if (r.ok) {
+        const { text, warning } = probeText("openai", r);
+        if (text) {
+          return { ...base, provider: `litellm:${alias}`, model: alias, ok: true, ms: r.ms, text: clip(text, MAX_RESULT_CHARS), warning };
+        }
+        note = `LiteLLM(${alias}) 빈 응답`;
+      } else {
+        note = `LiteLLM(${alias}) HTTP ${r.status}`;
+      }
+    } catch (exc) {
+      const e = exc as Error & { timeout?: boolean };
+      note = `LiteLLM(${alias}) ${e?.timeout ? "타임아웃" : "연결 실패"}`;
+    }
+  }
+
+  const direct = await callLeaderDirect(leader, system, user, maxTokens);
+  if (direct.ok) {
+    if (note) direct.warning = [note + " → 직접 호출", direct.warning].filter(Boolean).join(" · ");
+    return direct;
+  }
+
+  // 마지막 그물: OpenRouter 무료 모델 (이미 openrouter 인 팀장은 위에서 시도했다)
+  if (leader.provider !== "openrouter") {
+    const or = await tryOpenRouter(system, user, maxTokens, LITELLM_TIMEOUT_MS);
+    if (or.probe) {
+      const { text, warning } = probeText("openai", or.probe);
+      if (text) {
+        return {
+          ...base,
+          provider: `openrouter:${or.model}`,
+          model: or.model,
+          ok: true,
+          ms: or.probe.ms,
+          text: clip(text, MAX_RESULT_CHARS),
+          warning: [note, `${leader.provider} 직접 호출 실패 → OpenRouter 폴백`, warning]
+            .filter(Boolean)
+            .join(" · "),
+        };
+      }
+    }
+  }
+
+  const reason = [note, direct.error].filter(Boolean).join(" · ");
+  return { ...direct, error: reason || direct.error, errorCode: direct.errorCode || "unknown" };
+}
+
 // ────────────────────────────── 📺 유튜브 채널 분석 (action: "analyze_youtube") ──────────────────────────────
 // 대시보드가 이미 읽어 둔 '실제 최신 수치'(브라우저가 보낸 요약 JSON)만 근거로 분석한다.
 // 유튜브 API 를 다시 부르지 않으므로 한도를 쓰지 않고, 없는 수치는 모델이 지어내지 않도록
@@ -634,8 +798,20 @@ const ANALYSTS: (Leader & { label: string })[] = [
     lens: "", label: "Cohere Command A",
   },
   {
-    id: "analyze-requesty", name: "OpenRouter", emoji: "🤖", role: "채널 분석",
+    id: "analyze-requesty", name: "Requesty", emoji: "🤖", role: "채널 분석",
     provider: "requesty", secret: "REQUESTY_API_KEY", model: "google/gemma-4-31b-it",
+    lens: "", label: "Requesty · Gemma 4 31B",
+  },
+  // OpenRouter 무료 폴백 — 위 다섯 곳이 전부 막혔을 때 마지막 그물.
+  // 두 모델 모두 추론 토큰을 먼저 쓰므로 max_tokens 는 분석 경로에서 1,500 으로 보낸다.
+  {
+    id: "analyze-openrouter-nemotron", name: "OpenRouter", emoji: "🤖", role: "채널 분석",
+    provider: "openrouter", secret: "OPENROUTER_API_KEY", model: "nvidia/nemotron-3.5-lightning:free",
+    lens: "", label: "OpenRouter Nemotron 3.5",
+  },
+  {
+    id: "analyze-openrouter-gemma", name: "OpenRouter", emoji: "🤖", role: "채널 분석",
+    provider: "openrouter", secret: "OPENROUTER_API_KEY", model: "google/gemma-4-31b-it:free",
     lens: "", label: "OpenRouter Gemma 4 31B",
   },
 ];
@@ -825,6 +1001,44 @@ async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
   const system = ANALYZE_SYSTEM;
   const user = analyzeUserPrompt(digest);
   const attempts: AnalyzeAttempt[] = [];
+
+  // 1순위: 태블릿 LiteLLM (설정돼 있을 때만) — 실패하면 아래 5곳+OpenRouter 로 이어진다
+  if (LITELLM_ENABLED) {
+    const alias = litellmModelFor("gemini");
+    try {
+      const r = await postLiteLLM(alias, system, user, ANALYZE_MAX_TOKENS, ANALYZE_TIMEOUT_MS);
+      const { text, warning } = r.ok ? probeText("openai", r) : { text: "", warning: undefined };
+      if (text) {
+        attempts.push({ provider: "litellm", label: `태블릿 LiteLLM ${alias}`, model: alias, ok: true, ms: r.ms });
+        return {
+          ok: true,
+          action: "analyze_youtube",
+          scope,
+          scopeLabel: digest.scopeLabel,
+          dataAt: digest.fetchedAt || null,
+          provider: "litellm",
+          providerLabel: `태블릿 LiteLLM · ${alias}`,
+          model: alias,
+          text: clip(humanizeMetrics(text), ANALYZE_MAX_OUTPUT),
+          warning: warning || null,
+          elapsedMs: Date.now() - t0,
+          attempts,
+        };
+      }
+      attempts.push({
+        provider: "litellm", label: `태블릿 LiteLLM ${alias}`, model: alias, ok: false, ms: r.ms,
+        error: r.ok ? (warning || "응답 본문이 비어 있음") : `HTTP ${r.status}${errorNote(r.json, r.text) ? " · " + errorNote(r.json, r.text) : ""}`,
+        errorCode: r.ok ? "empty" : (r.status === 429 || r.status === 402 ? "limited" : (r.status >= 500 ? "server" : "http")),
+      });
+    } catch (exc) {
+      const e = exc as Error & { timeout?: boolean };
+      attempts.push({
+        provider: "litellm", label: `태블릿 LiteLLM ${alias}`, model: alias, ok: false, ms: 0,
+        error: e?.timeout ? e.message : scrubKeys(e?.message || "연결 실패"),
+        errorCode: e?.timeout ? "timeout" : "network",
+      });
+    }
+  }
 
   for (const analyst of ANALYSTS) {
     const keys = leaderKeys(analyst);
@@ -4481,6 +4695,14 @@ Deno.serve(async (req: Request) => {
       modes: MODES,
       leaders: rosterPayload(),
       modelTimeoutMs: MODEL_TIMEOUT_MS,
+      litellm: {
+        enabled: LITELLM_ENABLED,
+        urlSet: Boolean(LITELLM_PROXY_URL),
+        keySet: Boolean(LITELLM_MASTER_KEY),
+        modelOverride: LITELLM_MODEL_OVERRIDE || null,
+        timeoutMs: LITELLM_TIMEOUT_MS,
+        note: "LITELLM_PROXY_URL + LITELLM_MASTER_KEY 가 둘 다 있으면 회의실·채널 분석을 1순위로 태블릿 LiteLLM 에 보내고, 실패하면 기존 제공자 직접 호출로 자동 폴백합니다.",
+      },
       analytics: {
         action: "analyze_youtube",
         timeoutMs: ANALYZE_TIMEOUT_MS,

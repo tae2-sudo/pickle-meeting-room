@@ -388,10 +388,16 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
             fallback = cloud_voice.rsplit("-", 1)[-1]
             print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
             voice = fallback
-    keys = [os.environ.get("GEMINI_TTS_KEY", "").strip(), os.environ.get("GEMINI_TTS_KEY_2", "").strip()]
+    # Gemini TTS 무료 키 4개를 돌려 쓴다 — 429(한도)·5xx(과부하)면 곧바로 다음 키로 넘어간다 (2026-12-02 확장)
+    keys = [
+        os.environ.get("GEMINI_TTS_KEY", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_2", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_3", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_4", "").strip(),
+    ]
     keys = [k for k in keys if k]
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY가 설정되지 않았습니다.")
+        raise RuntimeError("GEMINI_TTS_KEY(1~4)가 하나도 설정되지 않았습니다.")
 
     if is_sk_channel(channel):
         style = "Read in a calm, warm, natural Korean male YouTube Shorts narrator tone at normal speaking speed."
@@ -436,10 +442,21 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
                     print(f"[tts] key #{idx} succeeded ({voice}, {out_wav.stat().st_size} bytes)")
                     return
             raise RuntimeError("Gemini TTS 응답에 오디오가 없습니다.")
+        except urllib.error.HTTPError as e:
+            # 429=한도 초과, 5xx=과부하·서버 오류, 401/403=키 폐기 — 모두 다음 키로 즉시 넘긴다
+            last_err = e
+            body = ""
+            try:
+                body = e.read().decode("utf-8", "ignore")[:300]
+            except Exception:
+                pass
+            kind = "한도·과부하" if (e.code == 429 or e.code >= 500) else "키 오류"
+            print(f"[tts] key #{idx}/{len(keys)} failed: HTTP {e.code} ({kind}) → 다음 키 {body}",
+                  file=sys.stderr)
         except Exception as e:
             last_err = e
-            print(f"[tts] key #{idx} failed: {e}", file=sys.stderr)
-    raise RuntimeError(f"모든 Gemini TTS 키 실패: {last_err}")
+            print(f"[tts] key #{idx}/{len(keys)} failed: {e} → 다음 키", file=sys.stderr)
+    raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패: {last_err}")
 
 
 def probe_duration(path: Path) -> float:

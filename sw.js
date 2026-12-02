@@ -56,19 +56,20 @@
 /* v89: 🎙️ 리쎈뉴스 TTS 복원 — rescenews 기본 목소리를 01~05편과 같은 Google Cloud TTS ko-KR-Chirp3-HD-Enceladus 로 (나머지 채널은 Gemini TTS Puck/Umbriel 그대로) (v2.9.1) */
 /* v90: 📱 태블릿 서버 5종 통합 — 자막·음성·스틸컷·터널 자동갱신·예약댓글/떡상 감시·웹 원격제어 (v3.0.0) */
 /* v91: 👑 참모실 사이드바 계정 표시 — '이태희 · 오류동' → 'CEO · LTH' (아바타 글자 포함 이름·동네 노출 제거) (v3.0.1) */
-const CACHE = 'pickle-meeting-room-v91';
+/* v92: 🛰️ 태블릿 LiteLLM 게이트웨이 1순위 연동 · Gemini 키 4개 로테이션(회의실·TTS) · OpenRouter 무료 폴백 (v3.0.2) */
+const CACHE = 'pickle-meeting-room-v92';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3.0.1',
-  './shell-v2.css?v=3.0.1',
+  './styles.css?v=3.0.2',
+  './shell-v2.css?v=3.0.2',
   './office.css?v=2.6.0',
-  './studio.css?v=3.0.1',
-  './config.js?v=3.0.1',
+  './studio.css?v=3.0.2',
+  './config.js?v=3.0.2',
   './vendor/supabase.js',
-  './office.js?v=3.0.1',
-  './app.js?v=3.0.1',
-  './manifest.webmanifest?v=3.0.1',
+  './office.js?v=3.0.2',
+  './app.js?v=3.0.2',
+  './manifest.webmanifest?v=3.0.2',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',
