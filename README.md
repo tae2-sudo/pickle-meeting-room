@@ -577,6 +577,19 @@ python3 -m http.server 8080
 # http://localhost:8080
 ```
 
+## 원본 내려받기 — 태희님 태블릿 서버(1순위)
+
+`render/render_shorts.py` 는 원본 영상을 받을 때 **샤오신 패드 13 Pro(Termux + yt-dlp) 다운로드 서버를 먼저** 씁니다.
+GitHub Actions 데이터센터 IP 를 유튜브가 봇으로 막는 문제를 피하려는 경로입니다.
+
+- 저장소 Secret 두 개로만 동작합니다: `TABLET_DL_URL`, `TABLET_DL_TOKEN` (코드·커밋에는 평문 금지)
+- 호출: `${TABLET_DL_URL}/dl?token=${TABLET_DL_TOKEN}&q=720&url=<encoded_url>`
+- 성공 조건: **200 + `Content-Type: video/*` + mp4 박스 확인 + 10KB 초과**. 하나라도 어긋나면(태블릿 꺼짐·터널 주소 변경·토큰 오류·다운로드 실패) 기존 경로로 조용히 폴백합니다.
+  유튜브는 `yt-dlp`(player_client 순회) → 그래도 막히면 드라이브 안내, 그 외 플랫폼(X 등)·직접 MP4 링크는 `urllib` 다운로드.
+- 드라이브(`drive:<파일ID>`, 드라이브 링크)는 그대로 OAuth/gdown 경로를 먼저 씁니다.
+- 조절용 환경변수: `TABLET_DL_QUALITY`(기본 720) · `TABLET_DL_TIMEOUT`(초, 기본 240) · `TABLET_DL_MAX_MB`(기본 600)
+- Cloudflare quick tunnel 이라 패드 Termux 가 재시작되면 주소가 바뀝니다. 그때는 `TABLET_DL_URL` Secret 값만 새 주소로 고치면 됩니다(`secrets/tablet-dl-server.json` 참고).
+
 ## 파일 구성
 
 ```

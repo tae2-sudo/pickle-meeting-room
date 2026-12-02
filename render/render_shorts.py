@@ -482,6 +482,90 @@ def download_from_drive_oauth(file_id: str, dst: Path, min_bytes: int = 10000) -
     return dst.exists() and dst.stat().st_size > min_bytes
 
 
+# ── 태블릿(샤오신 패드) 다운로드 서버 — 원본 1순위 ──────────────
+# 태희님 샤오신 패드 13 Pro(Termux + yt-dlp)가 집 네트워크에서 원본을 받아 mp4 로 넘겨준다.
+# GitHub Actions 데이터센터 IP 를 유튜브가 봇으로 막는 문제를 근본적으로 피하는 경로다.
+# Cloudflare quick tunnel 이라 주소가 바뀌면 저장소 Secret(TABLET_DL_URL)만 갱신하면 된다.
+# 태블릿이 꺼져 있거나 응답이 이상하면 조용히 기존 yt-dlp 경로로 폴백한다.
+TABLET_DL_QUALITY = os.environ.get("TABLET_DL_QUALITY", "720").strip() or "720"
+TABLET_DL_TIMEOUT = float(os.environ.get("TABLET_DL_TIMEOUT", "240"))
+TABLET_DL_MAX_BYTES = int(os.environ.get("TABLET_DL_MAX_MB", "600")) * 1024 * 1024
+
+
+def tablet_server_ready() -> bool:
+    return bool(
+        os.environ.get("TABLET_DL_URL", "").strip()
+        and os.environ.get("TABLET_DL_TOKEN", "").strip()
+    )
+
+
+def looks_like_mp4(path: Path) -> bool:
+    """앞부분 박스가 ftyp/moov/mdat 이면 mp4 로 본다(에러 페이지가 video 로 오는 경우 차단)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+        return len(head) >= 12 and head[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"wide")
+    except OSError:
+        return False
+
+
+def download_from_tablet(url: str, dst: Path) -> bool:
+    """태블릿 서버 /dl 로 먼저 시도. 200 + video/* + 정상 mp4 + 10KB 초과일 때만 성공."""
+    if not tablet_server_ready():
+        return False
+    base = os.environ["TABLET_DL_URL"].strip().rstrip("/")
+    query = urllib.parse.urlencode({
+        "token": os.environ["TABLET_DL_TOKEN"].strip(),
+        "q": TABLET_DL_QUALITY,
+        "url": url,
+    })
+    endpoint = f"{base}/dl?{query}"
+    print(f"[source] tablet server 시도: {base}/dl?q={TABLET_DL_QUALITY}&url={url}")
+    part = dst.with_name(dst.stem + ".part.mp4")
+    try:
+        req = urllib.request.Request(endpoint, headers={"User-Agent": "pickle-meeting-room/render"})
+        with urllib.request.urlopen(req, timeout=TABLET_DL_TIMEOUT) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if resp.status != 200 or not ctype.startswith("video/"):
+                print(
+                    f"[source] tablet server 응답 거절 (status={resp.status}, type={ctype or '?'}) — 기존 경로로 폴백",
+                    file=sys.stderr,
+                )
+                return False
+            total = 0
+            with open(part, "wb") as f:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > TABLET_DL_MAX_BYTES:
+                        raise RuntimeError(f"{TABLET_DL_MAX_BYTES // (1024 * 1024)}MB 초과")
+                    f.write(chunk)
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")[:200]
+        except Exception:  # noqa: BLE001 — 본문을 못 읽어도 폴백은 그대로
+            pass
+        print(f"[source] tablet server 실패 HTTP {e.code} {detail} — 기존 경로로 폴백", file=sys.stderr)
+        part.unlink(missing_ok=True)
+        return False
+    except Exception as e:  # noqa: BLE001 — 태블릿 서버 문제는 렌더링을 막지 않는다
+        print(f"[source] tablet server 실패({type(e).__name__}: {e}) — 기존 경로로 폴백", file=sys.stderr)
+        part.unlink(missing_ok=True)
+        return False
+
+    size = part.stat().st_size if part.exists() else 0
+    if size <= 10000 or not looks_like_mp4(part):
+        print(f"[source] tablet server 응답이 mp4 가 아님/너무 작음({size} bytes) — 기존 경로로 폴백", file=sys.stderr)
+        part.unlink(missing_ok=True)
+        return False
+    part.replace(dst)
+    print(f"[source] tablet server OK ({size} bytes, q={TABLET_DL_QUALITY})")
+    return True
+
+
 # ── 유튜브 다운로드 (yt-dlp 봇 차단 우회 폴백) ──────────────────
 # 유튜브는 데이터센터 IP(GitHub Actions)에서 'sign in to confirm you're not a bot'·403 으로
 # 막는 경우가 많다. android → ios → tv_embedded → 기본(web) 순서로 player_client 를 바꿔가며
@@ -588,6 +672,10 @@ def download_one_source(url: str, dst: Path) -> bool:
             return True
         r = subprocess.run(["gdown", f"https://drive.google.com/uc?id={fid}", "-O", str(dst)], capture_output=True)
         return r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000
+
+    # 1순위: 태희님 태블릿 다운로드 서버 (유튜브·X·기타 플랫폼 공통)
+    if download_from_tablet(url, dst):
+        return True
 
     if "youtube.com" in url or "youtu.be" in url:
         print(f"[source] downloading YouTube via yt-dlp: {url}")
