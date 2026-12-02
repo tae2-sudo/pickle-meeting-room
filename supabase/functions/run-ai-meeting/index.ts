@@ -494,8 +494,8 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
   }
 }
 
-/* 재시도 정책: 한도(429)·서버 혼잡(4xx·5xx)·타임아웃·네트워크 오류는 2.5초 쉬고 한 번만 더 부른다 */
-const RETRY_DELAY_MS = 2_500;
+/* 재시도 정책: 한도(429)·서버 혼잡(4xx·5xx)·타임아웃·네트워크 오류는 다음 키(또는 다음 제공자)로 넘긴다.
+   Gemini 처럼 무료 키가 여러 개면 쉬지 않고 곧바로 다음 키를 쓴다(callLeaderDirect 의 40초 예산 안에서). */
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 409 || status === 429 || status >= 500;
 }
@@ -629,17 +629,20 @@ async function callLeaderDirect(leader: Leader, system: string, user: string, ma
   }
   let r: Probe | null = null;
   let lastError: (Error & { timeout?: boolean }) | null = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const key = keys[Math.min(attempt, keys.length - 1)];
+  // Gemini 는 무료 키를 4개(기본·백업·3호·4호) 돌려 쓴다 — 429/503 이면 쉬지 않고 바로 다음 키로.
+  // 다만 폴백에 시간을 다 쓰지 않도록 전체 시도 예산을 40초로 제한한다.
+  const deadline = Date.now() + 40_000;
+  for (const key of keys) {
+    const remain = deadline - Date.now();
+    if (remain < 3_000) break;
     try {
-      r = await postLeader(leader, key, system, user, maxTokens);
+      r = await postLeader(leader, key, system, user, maxTokens, Math.min(MODEL_TIMEOUT_MS, remain));
       lastError = null;
       if (r.ok || !isRetryableStatus(r.status)) break;   // 성공이거나 다시 불러도 같은 답이면 끝
     } catch (exc) {
       lastError = exc as Error & { timeout?: boolean };
       r = null;
     }
-    if (attempt === 0) await sleepMs(RETRY_DELAY_MS);
   }
   if (!r) {
     const e = lastError as (Error & { timeout?: boolean }) | null;
@@ -1041,6 +1044,7 @@ async function runYoutubeAnalysis(digest: Dict, scope: string): Promise<Dict> {
   }
 
   for (const analyst of ANALYSTS) {
+    if (Date.now() - t0 > 45_000) break; // 8곳 폴백에 시간을 다 쓰지 않는다
     const keys = leaderKeys(analyst);
     if (!keys.length) {
       attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: 0, error: `Secret '${analyst.secret}' 미설정`, errorCode: "secret_missing" });
@@ -1169,6 +1173,7 @@ async function runCommentReplyDraft(input: Dict): Promise<Dict> {
 
   const attempts: AnalyzeAttempt[] = [];
   for (const analyst of ANALYSTS) {
+    if (Date.now() - t0 > 40_000) break; // 답글 초안에 40초를 다 쓰지 않는다
     const keys = leaderKeys(analyst);
     if (!keys.length) {
       attempts.push({ provider: analyst.provider, label: analyst.label, model: analyst.model, ok: false, ms: 0, error: `Secret '${analyst.secret}' 미설정`, errorCode: "secret_missing" });
