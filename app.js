@@ -2328,6 +2328,7 @@
     grid.innerHTML = YS_CHANNELS.map(function (c) {
       var d = ysChData(c.key);
       var t = ysToday(c.key, d);
+      if (c.test && t.unknown) { t.unknown = false; t.empty = true; }
       var st = (d && d.stats) || {};
       var bits = [];
       if (c.test && (!d || !((d.videos || []).length) || st.videos === 0)) {
@@ -8751,22 +8752,22 @@
   /* 탭 안 하위 화면 — 상단 바로가기 줄(pn-subbar)이 이 목록을 그린다 */
   var PN_SUB = {
     office: [
-      { id: 'office', icon: '🏢', label: 'AI 오피스' },
-      { id: 'usage', icon: '📊', label: 'AI-API 사용량' },
-      { id: 'guide', icon: '📋', label: '4채널 지침서' },
-      { id: 'cal', icon: '📅', label: '업로드 캘린더' }
+      { id: 'office', icon: '🏢', label: 'AI 오피스', short: '오피스' },
+      { id: 'usage', icon: '📊', label: 'AI-API 사용량', short: '사용량' },
+      { id: 'guide', icon: '📋', label: '4채널 지침서', short: '지침서' },
+      { id: 'cal', icon: '📅', label: '업로드 캘린더', short: '캘린더' }
     ],
     yt: [
-      { id: 'status', icon: '🆕', label: '우리 채널 현황' },
-      { id: 'dash', icon: '📺', label: '대시보드' },
-      { id: 'cmp', icon: '📈', label: '터진 vs 안 터진' },
-      { id: 'formula', icon: '🔥', label: '대박 공식' },
+      { id: 'status', icon: '🆕', label: '우리 채널 현황', short: '현황' },
+      { id: 'dash', icon: '📺', label: '대시보드', short: '대시보드' },
+      { id: 'cmp', icon: '📈', label: '터진 vs 안 터진', short: '비교' },
+      { id: 'formula', icon: '🔥', label: '대박 공식', short: '공식' },
       { id: 'cal', icon: '📅', label: '캘린더' }
     ],
-    intake: [{ id: 'intake', icon: '📥', label: '오늘의 소재' }, { id: 'cal', icon: '📅', label: '캘린더' }],
-    shorts: [{ id: 'shorts', icon: '🎬', label: '쇼츠 제작실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
-    chat: [{ id: 'chat', icon: '💬', label: '비서실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
-    cal: [{ id: 'office', icon: '🏢', label: '오피스' }, { id: 'yt', icon: '📺', label: '채널 분석' }, { id: 'cal', icon: '📅', label: '업로드 캘린더' }]
+    intake: [{ id: 'intake', icon: '📥', label: '오늘의 소재', short: '오늘의 소재' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    shorts: [{ id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    chat: [{ id: 'chat', icon: '💬', label: '비서실', short: '비서실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    cal: [{ id: 'office', icon: '🏢', label: '오피스', short: '오피스' }, { id: 'yt', icon: '📺', label: '채널 분석', short: '채널 분석' }, { id: 'cal', icon: '📅', label: '업로드 캘린더', short: '캘린더' }]
   };
 
   function pnRoomBySlug(slug) {
@@ -8820,8 +8821,10 @@
     var items = PN_SUB[tab] || PN_SUB.chat;
     var cur = pnSubId();
     el.innerHTML = items.map(function (it) {
-      return '<button type="button" data-pns="' + it.id + '" aria-pressed="' + (it.id === cur ? 'true' : 'false') + '">' +
-        '<span class="pns-i" aria-hidden="true">' + it.icon + '</span><span class="pns-l">' + it.label + '</span></button>';
+      return '<button type="button" data-pns="' + it.id + '" aria-pressed="' + (it.id === cur ? 'true' : 'false') + '" aria-label="' + it.label + '">' +
+        '<span class="pns-i" aria-hidden="true">' + it.icon + '</span>' +
+        '<span class="pns-l">' + it.label + '</span>' +
+        '<span class="pns-s">' + (it.short || it.label) + '</span></button>';
     }).join('');
   }
 
