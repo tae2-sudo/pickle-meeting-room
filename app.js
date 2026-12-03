@@ -3800,6 +3800,9 @@
               '<option value="the_last_message"' + (defBgm === 'the_last_message' ? ' selected' : '') + '>🎻 The Last Message (웅장·영화)</option>' +
               '<option value="beautiful_chaos"' + (defBgm === 'beautiful_chaos' ? ' selected' : '') + '>😂 Beautiful Chaos (코믹·예능)</option>' +
               '<option value="singularity"' + (defBgm === 'singularity' ? ' selected' : '') + '>🛸 Singularity (미스터리·다큐)</option>' +
+              '<option value="nice_try"' + (defBgm === 'nice_try' ? ' selected' : '') + '>🎵 Nice Try (코믹·예능)</option>' +
+              '<option value="starry_winter_night_3"' + (defBgm === 'starry_winter_night_3' ? ' selected' : '') + '>🎵 Starry Winter Night 3 (감성)</option>' +
+              '<option value="little_steps"' + (defBgm === 'little_steps' ? ' selected' : '') + '>🎵 Little Steps (귀여움)</option>' +
             '</optgroup>' +
             '<optgroup label="무료 음원 (Pixabay)">' +
               '<option value="tension_suspense"' + (defBgm === 'tension_suspense' ? ' selected' : '') + '>🎻 Tension Suspense</option>' +
