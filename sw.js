@@ -63,20 +63,21 @@
 /* v98: 🎨 쇼츠 디자인 테마 4종 — 민트 알약(기본)·에디토리얼(코랄)·모던 글래스·방송 뉴스 + 🤖 자동 추천 · 풀블리드 오버레이 (v3.1.1) */
 /* v99: 브금대통령 2026-12-03 3곡 */
 /* v100: 🧩 쇼츠 디자인 부위별 자유 조합 — 제목(title_theme)·배지(stat_theme)·자막(caption_theme)을 따로따로 · theme="mix" · 자동 추천도 필요하면 부위를 섞는다 (v3.1.2) */
-const CACHE = 'pickle-meeting-room-v100';
+/* v101: 🧹 9탭 → 5탭(오피스·소재&접수·쇼츠·채널 분석·비서실) · 🆕 우리 채널 현황(채널별 최신 5건·오늘 목표·자막/고정 배지·스튜디오/드라이브) · 오늘의 소재 통합 · 쿼터 소진 시 저장본+노션 06 보완 (v3.2.0) */
+const CACHE = 'pickle-meeting-room-v101';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3.1.2',
-  './shell-v2.css?v=3.1.2',
+  './styles.css?v=3.2.0',
+  './shell-v2.css?v=3.2.0',
   './office.css?v=2.6.0',
-  './studio.css?v=3.1.2',
-  './config.js?v=3.1.2',
+  './studio.css?v=3.2.0',
+  './config.js?v=3.2.0',
   './vendor/supabase.js',
-  './office.js?v=3.1.2',
-  './shorts-bgm-credit.js?v=3.1.2',
-  './app.js?v=3.1.2',
-  './manifest.webmanifest?v=3.1.2',
+  './office.js?v=3.2.0',
+  './shorts-bgm-credit.js?v=3.2.0',
+  './app.js?v=3.2.0',
+  './manifest.webmanifest?v=3.2.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',

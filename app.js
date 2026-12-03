@@ -1527,8 +1527,10 @@
     rs: { flag: '🎤', name: '리센뉴스' }
   };
   var ytState = {
-    data: null, fetchedAt: 0, lastAttempt: 0, error: null,
-    loading: false, started: false, inFlight: false, filter: 'all', theme: 'light'
+    data: null, fetchedAt: 0, lastAttempt: 0, error: null, snapAt: 0,
+    loading: false, started: false, inFlight: false, filter: 'all', theme: 'light',
+    /* v3.2.0 — 채널 분석 탭 안 하위 화면: status(우리 채널 현황) | dash | cmp */
+    sub: 'status'
   };
   var YT_THEME_KEY = 'pickle.ytTheme';
 
@@ -1618,7 +1620,10 @@
       if (!res.ok || !data || data.ok === false) {
         var msg = (data && (data.message || (data.warnings && data.warnings[0]))) || ('HTTP ' + res.status);
         if (data && data.channels && data.channels.length) {
+          ytMergeSnap(data);
+          ytSnapSave(data);
           ytState.data = data;   // 일부 채널만 실패해도 보여줄 수 있는 건 보여준다
+          ytState.snapAt = data.snapAt || 0;
           ytState.error = msg;
           ytState.fetchedAt = data.fetchedAt ? (Date.parse(data.fetchedAt) || Date.now()) : Date.now();
           if (force) toast('일부 채널을 읽지 못했습니다: ' + msg);
@@ -1626,7 +1631,10 @@
         }
         throw new Error(msg);
       }
+      ytMergeSnap(data);
+      ytSnapSave(data);
       ytState.data = data;
+      ytState.snapAt = data.snapAt || 0;
       ytState.fetchedAt = data.fetchedAt ? (Date.parse(data.fetchedAt) || Date.now()) : Date.now();
       ytState.error = null;
       if (force) {
@@ -1634,8 +1642,14 @@
         toast('유튜브 통계를 새로 읽었습니다 · 구독 ' + ytNum(sm.subscribers) + ' · 미응답 댓글 ' + (sm.unanswered || 0) + '건');
       }
     } catch (err) {
+      var saved = ytSnapLoad();
+      if (saved) {
+        ytState.data = saved.data;
+        ytState.snapAt = saved.at;
+        ytState.fetchedAt = saved.at;
+      }
       ytState.error = (err && err.message) || String(err);
-      if (force) toast('유튜브 통계를 불러오지 못했습니다: ' + ytState.error);
+      if (force) toast('유튜브 통계를 불러오지 못했습니다: ' + ytState.error + (saved ? ' · 저장본으로 보여 줍니다' : ''));
     } finally {
       ytState.inFlight = false;
       ytState.loading = false;
@@ -2060,6 +2074,279 @@
     }
   }
 
+  /* ══════════════════════════════════════════════════════════════
+     🆕 우리 채널 현황 (v3.2.0)
+     · YS_CHANNELS 에 한 줄만 추가하면 5번째 채널 카드가 바로 붙는다
+       (백엔드 get-youtube-dashboard 의 CHANNELS 에도 같은 키를 한 줄 추가하면 통계까지 채워짐)
+     · YouTube 최신 5건 + 노션 06 업로드 캘린더(예약·미제작·자막/고정 배지)를 합쳐 보여준다.
+     · 쿼터 소진·읽기 실패 때는 기기에 저장한 마지막 자료(localStorage)로 그린다.
+     ══════════════════════════════════════════════════════════════ */
+  var YS_CHANNELS = [
+    { key: 'kr', name: '별별해외이슈', flag: '🇰🇷', channelId: 'UCA0fpRtikPT2CsjmiRgJwOQ', keyword: '별별해외이슈', target: 3 },
+    { key: 'jp', name: 'ショッと見て', flag: '🇯🇵', channelId: 'UCQTPE4JD2ER8pSS034VWO-Q', keyword: 'ショッと見て', target: 3 },
+    { key: 'sk', name: '숏까뜨', flag: '🎬', channelId: 'UCfxVHXwRxYGGInnytvCb2FA', keyword: '숏까뜨', target: 3 },
+    { key: 'rs', name: '리센뉴스', flag: '🎤', channelId: 'UC9J24L1HvgClSOSLo_oyLIA', keyword: '리센뉴스', target: 3 }
+    /* 5번째 채널(테스트 중): { key: 'xx', name: '채널 이름', flag: '🆕', channelId: 'UC…', keyword: '검색어', target: 3 }, */
+  ];
+  var YT_SNAP_KEY = 'pickle.ytSnap.v3';
+
+  function ytSnapSave(data) {
+    try { localStorage.setItem(YT_SNAP_KEY, JSON.stringify({ at: Date.now(), data: data })); } catch (e) { /* 사생활 보호 모드 */ }
+  }
+  function ytSnapLoad() {
+    try {
+      var s = JSON.parse(localStorage.getItem(YT_SNAP_KEY) || 'null');
+      if (s && s.data && s.data.channels && s.data.channels.length) return s;
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+  /* 이번 응답에서 비어 버린 채널(쿼터·일시 오류)은 기기에 저장한 마지막 영상으로 메운다 */
+  function ytMergeSnap(data) {
+    var snap = ytSnapLoad();
+    if (!snap || !data || !data.channels) return false;
+    var used = false;
+    data.channels.forEach(function (ch) {
+      if (ch.videos && ch.videos.length) return;
+      var old = (snap.data.channels || []).filter(function (c) { return c.key === ch.key; })[0];
+      if (old && old.videos && old.videos.length) {
+        ch.videos = old.videos;
+        ch.videosFromCache = snap.at;
+        used = true;
+      }
+    });
+    if (used) data.snapAt = snap.at;
+    return used;
+  }
+
+  function ysChData(key) {
+    var list = (ytState.data && ytState.data.channels) || [];
+    return list.filter(function (c) { return c.key === key; })[0] || null;
+  }
+  function ysCalItems(key) {
+    return (calState.items || []).filter(function (i) { return i.channel === key; });
+  }
+  function ysVideoIdOf(it) {
+    if (!it) return '';
+    var u = String(it.url || '');
+    var m = u.match(/(?:shorts\/|youtu\.be\/|[?&]v=)([A-Za-z0-9_-]{11})/);
+    if (m) return m[1];
+    var n = String(it.note || '').match(/videoId\s+([A-Za-z0-9_-]{11})/);
+    return n ? n[1] : '';
+  }
+  function ysNumFrom(s, re) {
+    var m = String(s || '').match(re);
+    return m ? Number(String(m[1]).replace(/,/g, '')) : null;
+  }
+  /* 노션 06 비고에 적힌 제작 실제값 — 자막·고정 댓글·조회수·좋아요·댓글 */
+  function ysNoteInfo(note) {
+    var s = String(note || '');
+    var noSub = /자막\s*미부착|자막\s*없음|자막\s*미등록/.test(s);
+    return {
+      sub: /자막/.test(s) && !noSub,
+      noSub: noSub,
+      pin: /고정\s*댓글|고정댓글|상단\s*고정/.test(s),
+      views: ysNumFrom(s, /조회\s*([\d,]+)/) != null ? ysNumFrom(s, /조회\s*([\d,]+)/) : ysNumFrom(s, /([\d,]{2,})\s*회/),
+      likes: ysNumFrom(s, /좋아요\s*([\d,]+)/),
+      comments: ysNumFrom(s, /댓글\s*([\d,]+)/)
+    };
+  }
+  function ysStamp(it) {
+    if (!it) return 0;
+    var t = it.time ? (it.date + 'T' + it.time + ':00+09:00') : (it.date + 'T00:00:00+09:00');
+    return Date.parse(t) || 0;
+  }
+
+  /* 행 하나 — 유튜브 영상 + 그 영상의 노션 비고 */
+  function ysRowHTML(ch, v, it) {
+    var info = ysNoteInfo(it && it.note);
+    var vid = v.videoId || ysVideoIdOf(it);
+    var isSched = v.privacy === 'scheduled';
+    var whenTs = ytParse(v.scheduleAt || v.publishedAt) || ysStamp(it);
+    var whenTxt = isSched ? '예약 ' + ytWhen(v.scheduleAt || whenTs) : relTime(whenTs);
+    var pillCls = isSched ? 'scheduled' : (v.privacy === 'public' ? 'public' : (v.privacy || 'private'));
+    var views = Number(v.views) || 0;
+    if (!views && info.views) views = info.views;
+    var likes = Number(v.likes) || 0;
+    if (!likes && info.likes) likes = info.likes;
+    var cmts = Number(v.comments) || 0;
+    if (!cmts && info.comments) cmts = info.comments;
+    var url = v.url || (vid ? 'https://www.youtube.com/shorts/' + vid : '');
+    var thumb = v.thumbnail || (vid ? 'https://i.ytimg.com/vi/' + vid + '/mqdefault.jpg' : '');
+    var badges = '';
+    if (info.sub) badges += '<span class="ys-badge on">자막</span>';
+    if (info.noSub) badges += '<span class="ys-badge off">자막 없음</span>';
+    if (info.pin) badges += '<span class="ys-badge on">📌 고정댓글</span>';
+    var studio = vid ? 'https://studio.youtube.com/video/' + vid + '/edit' : '';
+    var drive = 'https://drive.google.com/drive/search?q=' + encodeURIComponent((it && (it.episode || v.title)) || ch.keyword || ch.name);
+    return '<li class="ys-row" data-priv="' + esc(pillCls) + '">' +
+      '<span class="ys-thumb">' + (thumb ? '<img src="' + esc(thumb) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i aria-hidden="true">🎬</i>') +
+        (isSched ? '<span class="ys-thumb-tag">예약</span>' : '') + '</span>' +
+      '<span class="ys-body">' +
+        '<span class="ys-rl">' +
+          (url ? '<a class="ys-rt" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(ytCleanTitle(v.title) || '—') + '</a>'
+               : '<span class="ys-rt">' + esc(v.title || '—') + '</span>') +
+          '<span class="ys-when">' + esc(whenTxt) + '</span>' +
+        '</span>' +
+        '<span class="ys-pills">' +
+          '<span class="ys-pill ' + esc(pillCls) + '">' + (isSched ? '⏳ 예약' : (v.privacy === 'public' ? '공개' : esc(v.privacyLabel || '비공개'))) + '</span>' +
+          badges +
+        '</span>' +
+        '<span class="ys-stats">조회 <b>' + ytNum(views) + '</b> · 👍 <b>' + ytNum(likes) + '</b> · 💬 <b>' + ytNum(cmts) + '</b></span>' +
+      '</span>' +
+      '<span class="ys-links">' +
+        (studio ? '<a href="' + studio + '" target="_blank" rel="noopener noreferrer">스튜디오</a>' : '') +
+        '<a href="' + esc(drive) + '" target="_blank" rel="noopener noreferrer">드라이브</a>' +
+      '</span>' +
+    '</li>';
+  }
+
+  /* 노션 06에는 있는데 유튜브 목록에 아직 없는 행 — 비공개 예약·미제작 */
+  function ysCalRowHTML(ch, it) {
+    var info = ysNoteInfo(it.note);
+    var vid = ysVideoIdOf(it);
+    var missing = it.status === 'missing';
+    var whenTxt = (it.time ? it.time + ' · ' : '') + (missing ? '미제작' : '예약');
+    var url = it.url || (vid ? 'https://www.youtube.com/shorts/' + vid : '');
+    return '<li class="ys-row" data-priv="' + (missing ? 'missing' : 'scheduled') + '">' +
+      '<span class="ys-thumb">' + (vid ? '<img src="https://i.ytimg.com/vi/' + vid + '/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<i aria-hidden="true">' + (missing ? '⚠️' : '🎬') + '</i>') +
+        '<span class="ys-thumb-tag">' + (missing ? '미제작' : '예약') + '</span></span>' +
+      '<span class="ys-body">' +
+        '<span class="ys-rl">' +
+          (url ? '<a class="ys-rt" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(it.title || '(제목 미정)') + '</a>'
+               : '<span class="ys-rt">' + esc(it.title || '(제목 미정)') + '</span>') +
+          '<span class="ys-when">' + esc(whenTxt) + '</span>' +
+        '</span>' +
+        '<span class="ys-pills">' +
+          '<span class="ys-pill ' + (missing ? 'missing' : 'scheduled') + '">' + (missing ? '⚠️ 미제작' : '⏳ 예약') + '</span>' +
+          (info.sub ? '<span class="ys-badge on">자막</span>' : '') +
+          (info.pin ? '<span class="ys-badge on">📌 고정댓글</span>' : '') +
+          (it.episode ? '<span class="ys-badge">' + esc(it.episode) + '</span>' : '') +
+        '</span>' +
+        '<span class="ys-stats">' + (info.views != null ? '조회 <b>' + ytNum(info.views) + '</b>' : (missing ? '원본 클립 없음' : '아직 집계 전')) + '</span>' +
+      '</span>' +
+      '<span class="ys-links">' +
+        (vid ? '<a href="https://studio.youtube.com/video/' + vid + '/edit" target="_blank" rel="noopener noreferrer">스튜디오</a>' : '') +
+        '<a href="https://drive.google.com/drive/search?q=' + encodeURIComponent(it.episode || it.title || ch.keyword) + '" target="_blank" rel="noopener noreferrer">드라이브</a>' +
+      '</span>' +
+    '</li>';
+  }
+
+  function ysRows(ch, data) {
+    var items = ysCalItems(ch.key);
+    var byVid = {};
+    items.forEach(function (it) { var id = ysVideoIdOf(it); if (id && !byVid[id]) byVid[id] = it; });
+    var rows = [];
+    var vids = (data && data.videos) || [];
+    var seen = {};
+    vids.forEach(function (v) {
+      seen[v.videoId] = 1;
+      rows.push({ ts: ytParse(v.scheduleAt || v.publishedAt) || 0, html: ysRowHTML(ch, v, byVid[v.videoId]) });
+    });
+    items.forEach(function (it) {
+      if (it.status !== 'scheduled' && it.status !== 'missing') return;
+      var id = ysVideoIdOf(it);
+      if (id && seen[id]) return;
+      rows.push({ ts: ysStamp(it), html: ysCalRowHTML(ch, it) });
+    });
+    rows.sort(function (a, b) { return b.ts - a.ts; });
+    return rows.slice(0, 5).map(function (r) { return r.html; }).join('');
+  }
+
+  /* 오늘 목표 — 노션 06 오늘 일정 + 오늘 공개된 유튜브 영상(중복 제거) */
+  function ysToday(key, data) {
+    var today = calTodayKey();
+    var items = ysCalItems(key).filter(function (i) { return i.date === today; });
+    var done = {};
+    items.forEach(function (i) {
+      if (i.status !== 'done') return;
+      done[ysVideoIdOf(i) || ('t:' + (i.title || i.episode || i.id))] = 1;
+    });
+    ((data && data.videos) || []).forEach(function (v) {
+      if (v.privacy !== 'public') return;
+      if (ytDayKey(new Date(ytParse(v.publishedAt))) !== today) return;
+      done[v.videoId] = 1;
+    });
+    var n = Object.keys(done).length;
+    var target = items.length || 3;
+    if (n > target) target = n;
+    return { done: n, target: target, planned: items.length, empty: !items.length && !n };
+  }
+
+  function renderYtStatus() {
+    var grid = $('#ytStatusGrid');
+    if (!grid) return;
+    var goals = $('#ytStatusGoals');
+    var meta = $('#ytStatusMeta');
+    var note = $('#ytStatusNote');
+    var data = ytState.data;
+    if (meta) {
+      if (ytState.loading && !data) meta.textContent = '채널별 최근 업로드를 읽는 중…';
+      else if (data) {
+        var bits = ['YouTube <b>' + esc(ytClock(ytState.fetchedAt || Date.now())) + '</b> 기준'];
+        if (ytState.error) bits.push('일부 채널은 읽기 실패 — 저장본·노션 06으로 보완');
+        if (ytState.snapAt) bits.push('저장본 ' + esc(ytClock(ytState.snapAt)) + ' 보완');
+        bits.push('채널당 최신 5건');
+        meta.innerHTML = bits.join(' · ');
+      } else if (ytState.error) meta.textContent = '읽기 실패 · ' + ytState.error;
+      else meta.textContent = '아직 읽은 자료가 없습니다. 새로고침을 눌러 주세요.';
+    }
+    if (!data && !(calState.items || []).length) {
+      grid.innerHTML = '<div class="ys-skel"><i></i><i></i><i></i></div>';
+      if (goals) goals.innerHTML = '';
+      if (note) note.textContent = '';
+      return;
+    }
+    if (goals) {
+      goals.innerHTML = YS_CHANNELS.map(function (c) {
+        var t = ysToday(c.key, ysChData(c.key));
+        var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
+        var txt = t.empty ? '비어 있음' : ('오늘 ' + t.done + '/' + t.target);
+        return '<button type="button" class="ys-goal ' + cls + '" data-goto="' + esc(c.key) + '" title="' + esc(c.name) + ' 카드로 이동">' +
+          '<span class="g-flag" aria-hidden="true">' + c.flag + '</span>' +
+          '<span class="g-name">' + esc(c.name) + '</span><b>' + esc(txt) + '</b></button>';
+      }).join('');
+    }
+    grid.innerHTML = YS_CHANNELS.map(function (c) {
+      var d = ysChData(c.key);
+      var t = ysToday(c.key, d);
+      var st = (d && d.stats) || {};
+      var bits = [];
+      if (st.subscribers != null) bits.push('구독 ' + ytNum(st.subscribers));
+      if (st.videos != null) bits.push('영상 ' + ytNum(st.videos));
+      if (d && d.videosFromCache) bits.push('저장본');
+      if (d && d.error) bits.push('일부 읽기 실패');
+      if (!bits.length) bits.push(d ? '연결됨' : '연결 전');
+      var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
+      var txt = t.empty ? '오늘 비어 있음' : ('오늘 ' + t.done + '/' + t.target + ' 완료');
+      var rows = ysRows(c, d);
+      return '<article class="ys-card" data-chcard="' + esc(c.key) + '">' +
+        '<header class="ys-chead">' +
+          '<span class="ys-flag" aria-hidden="true">' + c.flag + '</span>' +
+          '<span class="ys-cname"><b>' + esc(c.name) + '</b><small>' + esc(bits.join(' · ')) + '</small></span>' +
+          '<span class="ys-cgoal ' + cls + '">' + esc(txt) + '</span>' +
+        '</header>' +
+        '<ol class="ys-rows">' + (rows || '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>') + '</ol>' +
+        '<footer class="ys-cfoot">' +
+          '<a href=' + JSON.stringify('https://studio.youtube.com/channel/' + c.channelId + '/videos') + ' target="_blank" rel="noopener noreferrer">스튜디오 채널 열기</a>' +
+          '<span>최신 5건</span>' +
+        '</footer>' +
+      '</article>';
+    }).join('');
+    if (note) note.innerHTML = '예약·미제작 영상은 노션 <b>06 - 업로드 캘린더</b>에서 합쳐 보여 줍니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
+  }
+
+  function bindYtStatus() {
+    var goals = $('#ytStatusGoals');
+    if (goals) {
+      goals.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-goto]');
+        if (!b) return;
+        var card = document.querySelector('[data-chcard="' + b.getAttribute('data-goto') + '"]');
+        if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }
+
   function renderYoutube() {
     var root = $('#youtubeView');
     if (!root) return;
@@ -2078,6 +2365,7 @@
       x.setAttribute('aria-pressed', x.getAttribute('data-f') === ytState.filter ? 'true' : 'false');
     });
     keepScroll($('#ytScroll'), function () {
+      renderYtStatus();
       renderYtChannels();
       renderYtVideos();
       renderYtComments();
@@ -2087,6 +2375,7 @@
   }
 
   function bindYoutube() {
+    bindYtStatus();
     var filter = $('#ytFilter');
     if (filter) {
       filter.addEventListener('click', function (e) {
@@ -2098,6 +2387,8 @@
     }
     var refresh = $('#ytRefresh');
     if (refresh) refresh.addEventListener('click', function () { ytFetch(true); });
+    var srefresh = $('#ytStatusRefresh');
+    if (srefresh) srefresh.addEventListener('click', function () { ytFetch(true); calFetch(true); });
     var theme = $('#ytTheme');
     if (theme) theme.addEventListener('click', ytToggleTheme);
     var box = $('#youtubeView');
@@ -6594,6 +6885,7 @@
         formulaState.loading = false;
         if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
         renderFormula();
+        renderIntakeRecs();
         renderTop();
         renderDrawer();
       });
@@ -6841,6 +7133,31 @@
   function bindStudio() {
     var rf = $('#radarRefresh');
     if (rf) rf.addEventListener('click', function () { radarFetch(true); });
+    /* 🔥 대박 공식 추천 소재 — 접수함으로 / 다시 분석 / 영역 바로가기 */
+    var rrf = $('#intakeRecsRefresh');
+    if (rrf) rrf.addEventListener('click', function () { formulaFetch(true); });
+    var recs = $('#intakeRecs');
+    if (recs) {
+      recs.addEventListener('click', function (e) {
+        var fb = e.target.closest('[data-frec]');
+        if (fb) {
+          var raw = (fb.getAttribute('data-frec') || '').split(':');
+          formulaToIntake(raw[0], raw[1]);
+          return;
+        }
+        if (e.target.closest('[data-intakerec="fetch"]')) formulaFetch(true);
+      });
+    }
+    var iband = document.querySelector('.today-band');
+    if (iband) {
+      iband.addEventListener('click', function (e) {
+        var a = e.target.closest('[data-jump]');
+        if (!a) return;
+        e.preventDefault();
+        var t = document.getElementById(a.getAttribute('data-jump'));
+        if (t && t.scrollIntoView) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
     var gf = $('#guideRefresh');
     if (gf) gf.addEventListener('click', function () { guideFetch(true); });
 
@@ -6920,6 +7237,10 @@
     document.body.classList.toggle('quota-mode', quota);
     document.body.classList.toggle('calendar-mode', cal);
     document.body.classList.toggle('yt-mode', yt);
+    var ysub = yt ? (ytState.sub || 'status') : 'status';
+    document.body.classList.toggle('ytsub-status', yt && ysub === 'status');
+    document.body.classList.toggle('ytsub-dash', yt && ysub === 'dash');
+    document.body.classList.toggle('ytsub-cmp', yt && ysub === 'cmp');
     document.body.classList.toggle('ai-mode', ss);
     document.body.classList.toggle('ss-mode', ss);
     document.body.classList.toggle('office-mode', office);
@@ -6968,8 +7289,16 @@
     if (yt && !ytState.inFlight && !ytState.started) {
       ytFetch(false);
     }
+    /* 🆕 우리 채널 현황은 노션 06 일정(예약·미제작·배지)과 합쳐 그리므로 캘린더도 함께 읽는다 */
+    if (yt && !calState.inFlight && !calState.started) {
+      calFetch(false);
+    }
     if (intake && !radarState.loading && !radarState.started) {
       radarFetch(false);
+    }
+    /* 🔥 대박 공식 추천 소재도 오늘의 소재 영역에 함께 — 서버 3시간 캐시라 한 번만 읽는다 */
+    if (intake && !formulaState.loading && !formulaState.inFlight && !formulaState.started) {
+      formulaFetch(false);
     }
     if (formula && !formulaState.loading && !formulaState.inFlight && !formulaState.started) {
       formulaFetch(false);
@@ -7316,6 +7645,45 @@
     });
   }
 
+  /* 📥 오늘의 소재 — 대박 공식 추천 소재(채널마다 1개) */
+  function renderIntakeRecs() {
+    var host = $('#intakeRecs');
+    if (!host) return;
+    var cnt = $('#intakeRecsCount');
+    var d = formulaState.data;
+    if (formulaState.loading && !d) {
+      host.innerHTML = '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>' +
+        '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>';
+      if (cnt) cnt.textContent = '';
+      return;
+    }
+    if (!d) {
+      host.innerHTML = '<div class="s-empty"><b>대박 공식 추천을 아직 불러오지 않았습니다</b>' +
+        (formulaState.error ? esc(formulaState.error) + '<br>' : '') +
+        '<button type="button" class="f-send" data-intakerec="fetch">🔥 지금 불러오기 (무료 AI · 3시간 캐시)</button></div>';
+      if (cnt) cnt.textContent = '';
+      return;
+    }
+    var cards = [];
+    (d.channels || []).forEach(function (ch) {
+      var rec = (ch.recommendations || [])[0];
+      if (!rec) return;
+      var meta = FORMULA_CH[ch.key] || { flag: ch.flag || '📺', label: ch.label || ch.key };
+      var fname = rec.formulaName || ((ch.formulas && ch.formulas[(rec.formula || 1) - 1] && ch.formulas[(rec.formula || 1) - 1].name) || '');
+      cards.push('<article class="f-r s-rec">' +
+        '<div class="f-rhead">' +
+          '<span class="f-rno">' + esc(meta.flag) + ' ' + esc(ytName({ key: ch.key, label: ch.label })) + '</span>' +
+          (fname ? '<span class="f-rf">공식 ' + esc(rec.formula || 1) + ' · ' + esc(fname) + '</span>' : '') +
+        '</div>' +
+        '<b class="f-rt">' + esc(rec.title || '') + '</b>' +
+        (rec.hook ? '<p class="f-hook"><span>첫 1~2초</span>' + esc(rec.hook) + '</p>' : '') +
+        '<button class="f-send" type="button" data-frec="' + esc(ch.key) + ':0" title="이 소재를 제작 접수함에 채웁니다">＋ 접수함으로</button>' +
+      '</article>');
+    });
+    host.innerHTML = cards.length ? cards.join('') : '<div class="s-empty"><b>추천 소재가 비어 있습니다</b>「다시 분석」을 눌러 주세요.</div>';
+    if (cnt) cnt.textContent = cards.length ? cards.length + '개' : '';
+  }
+
   function renderAll() {
     renderTop();
     renderDrawer();
@@ -7327,6 +7695,7 @@
       renderTablet();
       renderTabletRadar();
       renderRadar();
+      renderIntakeRecs();
       return;
     }
     if (ui.formulaOpen) { renderFormula(); return; }
@@ -8337,17 +8706,37 @@
      · 기존 화면 전환 함수(openTool·openShortsRoom·goRoom·setDashboard)를 그대로 호출한다.
        화면 렌더·API 호출은 한 줄도 바꾸지 않고, 이동 입구만 새로 만든 것.
      ─────────────────────────────────────────────────────────────── */
+  /* v3.2.0 — 9탭 → 5핵심 탭. 사용량·지침서는 🏢 오피스 안으로, 대박 공식·비교는 📺 채널 분석 안으로,
+     업로드 캘린더는 상단 바로가기(+오피스·채널 분석 안 1클릭)로 옮겼다.
+     기존 주소(?view=intake·formula·guide·cal, ?room=upload-calendar 등)는 그대로 열린다. */
   var PN_NAV = [
-    { id: 'office', icon: '🏢', label: 'AI 오피스', short: '오피스' },
-    { id: 'intake', icon: '📥', label: '제작 접수 & 레이더', short: '제작 접수' },
-    { id: 'formula', icon: '🔥', label: '대박 공식 분석', short: '대박공식' },
-    { id: 'guide', icon: '📋', label: '4채널 지침서', short: '지침서' },
+    { id: 'office', icon: '🏢', label: '오피스', short: '오피스' },
+    { id: 'intake', icon: '📥', label: '소재 & 접수', short: '소재·접수' },
     { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
-    { id: 'yt', icon: '📺', label: '유튜브 대시보드', short: '대시보드' },
-    { id: 'cal', icon: '📅', label: '업로드 캘린더', short: '캘린더' },
-    { id: 'chat', icon: '💬', label: '비서 통합 회의실', short: '비서실' },
-    { id: 'usage', icon: '📊', label: 'AI-API-사용량', short: '사용량' }
+    { id: 'yt', icon: '📺', label: '채널 분석', short: '채널 분석' },
+    { id: 'chat', icon: '💬', label: '비서실', short: '비서실' }
   ];
+
+  /* 탭 안 하위 화면 — 상단 바로가기 줄(pn-subbar)이 이 목록을 그린다 */
+  var PN_SUB = {
+    office: [
+      { id: 'office', icon: '🏢', label: 'AI 오피스' },
+      { id: 'usage', icon: '📊', label: 'AI-API 사용량' },
+      { id: 'guide', icon: '📋', label: '4채널 지침서' },
+      { id: 'cal', icon: '📅', label: '업로드 캘린더' }
+    ],
+    yt: [
+      { id: 'status', icon: '🆕', label: '우리 채널 현황' },
+      { id: 'dash', icon: '📺', label: '대시보드' },
+      { id: 'cmp', icon: '📈', label: '터진 vs 안 터진' },
+      { id: 'formula', icon: '🔥', label: '대박 공식' },
+      { id: 'cal', icon: '📅', label: '캘린더' }
+    ],
+    intake: [{ id: 'intake', icon: '📥', label: '오늘의 소재' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    shorts: [{ id: 'shorts', icon: '🎬', label: '쇼츠 제작실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    chat: [{ id: 'chat', icon: '💬', label: '비서실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    cal: [{ id: 'office', icon: '🏢', label: '오피스' }, { id: 'yt', icon: '📺', label: '채널 분석' }, { id: 'cal', icon: '📅', label: '업로드 캘린더' }]
+  };
 
   function pnRoomBySlug(slug) {
     return state.rooms.filter(function (r) { return r.slug === slug; })[0] || null;
@@ -8357,15 +8746,62 @@
   function pnActiveId() {
     if (ui.officeOpen) return 'office';
     if (ui.intakeOpen) return 'intake';
-    if (ui.formulaOpen) return 'formula';
-    if (ui.guideOpen) return 'guide';
+    if (ui.formulaOpen) return 'yt';      /* 🔥 대박 공식은 📺 채널 분석 안 */
+    if (ui.guideOpen) return 'office';    /* 📋 지침서는 🏢 오피스 안 */
     if (ui.shortsOpen) return 'shorts';
     var room = currentRoom();
     if (!room) return '';
     if (room.slug === YT_SLUG) return 'yt';
-    if (room.slug === CAL_SLUG) return 'cal';
-    if (room.slug === QUOTA_SLUG) return 'usage';
+    if (room.slug === QUOTA_SLUG) return 'office';
+    if (room.slug === CAL_SLUG) return 'cal';   /* 탭 아닌 바로가기 화면 */
     return 'chat';
+  }
+
+  /* 탭 안에서 지금 보고 있는 하위 화면 id */
+  function pnSubId() {
+    if (ui.officeOpen) return 'office';
+    if (ui.guideOpen) return 'guide';
+    if (ui.formulaOpen) return 'formula';
+    if (ui.intakeOpen) return 'intake';
+    if (ui.shortsOpen) return 'shorts';
+    var room = currentRoom();
+    if (!room) return 'chat';
+    if (room.slug === QUOTA_SLUG) return 'usage';
+    if (room.slug === CAL_SLUG) return 'cal';
+    if (room.slug === YT_SLUG) return ytState.sub || 'status';
+    return 'chat';
+  }
+
+  function pnSubTabId() {
+    var room = currentRoom();
+    if (ui.officeOpen || ui.guideOpen) return 'office';
+    if (ui.formulaOpen) return 'yt';
+    if (room && room.slug === QUOTA_SLUG) return 'office';
+    if (room && room.slug === CAL_SLUG) return 'cal';
+    return pnActiveId() || 'chat';
+  }
+
+  /* 상단 바로가기 줄 — 탭마다 다른 하위 화면 + 항상 📅 캘린더 */
+  function pnSubBuild() {
+    var el = $('#pnSubBar');
+    if (!el) return;
+    var tab = pnSubTabId();
+    var items = PN_SUB[tab] || PN_SUB.chat;
+    var cur = pnSubId();
+    el.innerHTML = items.map(function (it) {
+      return '<button type="button" data-pns="' + it.id + '" aria-pressed="' + (it.id === cur ? 'true' : 'false') + '">' +
+        '<span class="pns-i" aria-hidden="true">' + it.icon + '</span><span class="pns-l">' + it.label + '</span></button>';
+    }).join('');
+  }
+
+  function pnGoSub(id) {
+    if (id === 'status' || id === 'dash' || id === 'cmp') {
+      ytState.sub = id;
+      if (isYoutubeRoom()) { applyRoomMode(); renderYoutube(); pnSync(); }
+      else pnGo('yt');
+      return;
+    }
+    pnGo(id);
   }
 
   function pnBuild() {
@@ -8396,6 +8832,7 @@
       b.classList.toggle('active', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    pnSubBuild();
   }
 
   function pnCloseStudios() {
@@ -8424,7 +8861,11 @@
       openShortsRoom();
       return;
     }
+    if (id === 'yt') ytState.sub = ytState.sub || 'status';
     var slug = id === 'yt' ? YT_SLUG : (id === 'cal' ? CAL_SLUG : (id === 'usage' ? QUOTA_SLUG : null));
+    if (!slug) {
+      if (id === 'chat') ytState.sub = ytState.sub || 'status';
+    }
     pnCloseStudios();
     if (!slug) {
       /* 비서 통합 회의실 — 채널방이 아닌 첫 회의실 */
@@ -8534,6 +8975,12 @@
         pnGo(b.getAttribute('data-pn'));
       });
     });
+    var sub = $('#pnSubBar');
+    if (sub) sub.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pns]');
+      if (!b) return;
+      pnGoSub(b.getAttribute('data-pns'));
+    });
     var rooms = $('#pnRooms');
     if (rooms) rooms.addEventListener('click', openDrawer);
     var inv = $('#pnInvite');
@@ -8577,6 +9024,14 @@
     if (viewParam === 'shorts') { shortsState.open = true; ui.shortsOpen = true; }
     if (viewParam === 'office') { ui.officeOpen = true; ui.dashboardOpen = false; }
     pendingSlug = roomParam;
+    /* v3.2.0 — 탭은 5개로 줄었지만 예전 주소는 그대로 열린다 */
+    if (viewParam === 'cal' || viewParam === 'calendar') pendingSlug = CAL_SLUG;
+    if (viewParam === 'yt' || viewParam === 'youtube') { pendingSlug = YT_SLUG; ytState.sub = 'status'; }
+    if (viewParam === 'status') { pendingSlug = YT_SLUG; ytState.sub = 'status'; }
+    if (viewParam === 'dash') { pendingSlug = YT_SLUG; ytState.sub = 'dash'; }
+    if (viewParam === 'cmp' || viewParam === 'compare') { pendingSlug = YT_SLUG; ytState.sub = 'cmp'; }
+    if (viewParam === 'usage') pendingSlug = QUOTA_SLUG;
+    if (viewParam === 'chat') { ui.dashboardOpen = false; }
 
     /* 첫 화면은 무조건 📺 유튜브-대시보드 — 단, ?room=·?invite=·?view= 로 분명히 지정한 때는 그대로 따른다.
        기기에 저장된 '대시보드로 시작'(startDash) 값과 무관하게 항상 유튜브 대시보드로 연다.
