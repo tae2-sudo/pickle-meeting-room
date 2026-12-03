@@ -65,6 +65,14 @@ on:
         options:
           - fancy
           - normal
+      transition:
+        description: "🎬 타임라인 컷 전환 (auto | none | fade | dissolve | smoothleft/right/up/down | circleopen | slideleft… | wiperight | zoomin) — 비우면 auto"
+        required: false
+        default: ""
+      motion:
+        description: "🎬 컷 모션 (auto | none | zoom_in | zoom_out | pan_left | pan_right) — 비우면 auto"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -108,6 +116,8 @@ jobs:
           INPUT_EDIT: ${{ inputs.edit }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_FX: ${{ inputs.fx }}
+          INPUT_TX: ${{ inputs.transition }}
+          INPUT_MOTION: ${{ inputs.motion }}
           INPUT_THEME: ${{ inputs.theme }}
           INPUT_TT: ${{ inputs.title_theme }}
           INPUT_ST: ${{ inputs.stat_theme }}
@@ -158,6 +168,9 @@ jobs:
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": "false",
               "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
+              # 🎬 컷 전환·모션 (MoneyPrinterTurbo 이식) — edit JSON > 워크플로 입력 > auto
+              "transition": edit.get("transition") or os.environ.get("INPUT_TX", "") or "auto",
+              "motion": edit.get("motion") or os.environ.get("INPUT_MOTION", "") or "auto",
               # 🎨 디자인 테마 — edit JSON(화면) > source_url#edit 안의 t > 워크플로 입력 > auto
               "theme": edit.get("theme") or frag_theme or os.environ.get("INPUT_THEME", "") or "auto",
               # 🧩 부위별 자유 조합 — 지정 안 한 부위는 theme 을 따른다
