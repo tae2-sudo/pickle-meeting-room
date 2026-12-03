@@ -1696,9 +1696,11 @@ def _fx_enabled(job: dict) -> bool:
 
 # ── 🎨 디자인 테마 (2026-12-03) ───────────────────────────────────────────
 #   news(방송 뉴스형) · glass(모던 글래스) · coral(에디토리얼) · mint(민트 알약, 기본값)
-#   · job["theme"] = auto | mint | coral | glass | news | classic
+#   · job["theme"] = auto | mix | mint | coral | glass | news | classic
 #   · auto(또는 빈값)면 제목·카테고리·대본 키워드로 render_shorts 가 알아서 고른다.
 #   · classic 은 예전 3단 배치(상단 제목+중앙 영상+하단 검은 띠) 그대로.
+#   · 부위별 자유 조합: job["title_theme"] · job["stat_theme"] · job["caption_theme"]
+#     (없으면 theme 을 따름 · "auto" 면 그 부위만 자동 · "none" 이면 그 부위 생략)
 #   · 테마 모드는 영상이 화면을 꽉 채우고(풀블리드) 그 위에 투명 오버레이를 얹는다.
 THEME_DEFAULT = os.environ.get("SHORTS_THEME", "mint")
 THEME_CHANNEL_LABEL = {"kr": "별별해외이슈", "jp": "ショッと見て", "sk": "숏까뜨",
@@ -1715,6 +1717,29 @@ def _theme_resolve(job: dict, caption: str = "") -> tuple[str, str]:
     text = " ".join(str(job.get(k) or "") for k in ("title", "top_line1", "top_line2", "topic",
                                                      "category", "script", "tag")) + " " + caption
     return TH.resolve_theme(raw, title=text, channel=str(job.get("channel") or ""))
+
+
+def _theme_parts(job: dict, caption: str = ""):
+    """job 의 theme + 부위별 지정(title_theme·stat_theme·caption_theme) → (Parts, 이유).
+
+    · theme="mint" 하나만 주면 예전처럼 세 부위 모두 민트 (하위호환)
+    · theme="mix" → 뉴스 제목 + 민트 배지 + 글래스 자막
+    · 부위별 지정이 있으면 그 부위만 바뀌고, 없으면 theme 을 따른다.
+    """
+    if TH is None:
+        return "classic", "shorts_theme 없음"
+    raw = job.get("theme")
+    if raw in (None, ""):
+        raw = THEME_DEFAULT
+    text = " ".join(str(job.get(k) or "") for k in ("title", "top_line1", "top_line2", "topic",
+                                                     "category", "script", "tag")) + " " + caption
+    spec = _theme_spec(job, caption)
+    title_len = len((str(spec.get("title1") or "") + str(spec.get("title2") or "")).replace(" ", ""))
+    cap_len = len(str(caption or spec.get("caption") or "").replace(" ", ""))
+    # ⚠️ job["stat"]·job["title"]·job["caption"] 은 '내용'이라 테마가 아니다 — _theme 키만 읽는다.
+    overrides = {k: job.get(k + "_theme") for k in ("title", "stat", "caption")}
+    return TH.resolve_parts_full(raw, overrides, text=text, channel=str(job.get("channel") or ""),
+                                 title_len=title_len, caption_len=cap_len)
 
 
 def _theme_spec(job: dict, caption: str = "") -> dict:
@@ -1859,7 +1884,7 @@ def _sfx_events(spans: list[tuple[str, float, float]], total_dur: float) -> list
 
 
 def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, sources: list[Path],
-                        bgm_pick, channel: str, subs: list[str], theme: str) -> tuple[Path, Path]:
+                        bgm_pick, channel: str, subs: list[str], theme) -> tuple[Path, Path]:
     """🎨 테마 모드(일반 채널) — 영상 풀블리드 + 테마 오버레이 + 컷별 테마 자막.
 
     기존 3단 배치(`_render_main_fancy`)는 그대로 두고, theme 이 classic 이 아닐 때만 이 경로로 온다.
@@ -1895,7 +1920,7 @@ def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, source
         orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
     spec = _theme_spec(job, subs[0] if subs else "")
-    ov, _ = TH.render_main_overlay(theme, spec, channel)
+    ov, _ = TH.render_main_overlay(theme, spec, channel)  # theme: 세트 이름 또는 부위 조합(Parts)
     theme_png = work / "theme_main.png"
     ov.save(theme_png)
 
@@ -2411,8 +2436,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         raise RuntimeError("timeline 이 비어 있습니다.")
     voices = job.get("voices") or {}
     tempo = float(job.get("tts_tempo", 1.0) or 1.0)
-    theme, theme_why = _theme_resolve(job)
-    full = TH is not None and theme != "classic"
+    theme, theme_why = _theme_parts(job)
+    full = TH is not None and not theme.is_empty()
     media_y, media_h = (0, H) if full else (320, 1240)
     bot_y = media_y + media_h
     if full:
@@ -2785,8 +2810,8 @@ def main() -> None:
     sub_font = find_sub_font(channel)
 
     if fancy:
-        theme, theme_why = _theme_resolve(job, subs[0] if subs else "")
-        if TH is not None and theme != "classic":
+        theme, theme_why = _theme_parts(job, subs[0] if subs else "")
+        if TH is not None and not theme.is_empty():
             print(f"[theme] {theme} ({theme_why})")
             out_mp4, out_thumb = _render_main_themed(job, work, tts_wav, dur, sources, bgm_pick,
                                                      channel, subs, theme)

@@ -690,6 +690,10 @@ def _decode_edit_fragment(src: str) -> tuple[str, dict]:
                 "zoom": packed.get("z"),
                 "orig": packed.get("o"),
                 "theme": packed.get("t"),
+                # 🧩 부위별 조합 — tt(제목) · st(배지) · ct(자막)
+                "title_theme": packed.get("tt"),
+                "stat_theme": packed.get("st"),
+                "caption_theme": packed.get("ct"),
             }
     except Exception:
         pass
@@ -759,8 +763,12 @@ def build_job(body: dict) -> dict:
         "mode": _cap(merged.get("mode") or "", 30),
         "topic": _cap(merged.get("topic") or "", 200),
         "voice": _cap(merged.get("voice") or "", 40),
-        # 🎨 디자인 테마 — auto | mint | coral | glass | news | classic (+ 중앙 배지·태그 글자)
+        # 🎨 디자인 테마 — auto | mix | mint | coral | glass | news | classic (+ 중앙 배지·태그 글자)
         "theme": _cap(merged.get("theme") or (frag.get("theme") or ""), 20),
+        # 🧩 부위별 자유 조합 — 지정 안 한 부위는 theme 을 따른다
+        "title_theme": _cap(merged.get("title_theme") or (frag.get("title_theme") or ""), 20),
+        "stat_theme": _cap(merged.get("stat_theme") or (frag.get("stat_theme") or ""), 20),
+        "caption_theme": _cap(merged.get("caption_theme") or (frag.get("caption_theme") or ""), 20),
         "stat": _cap(merged.get("stat") or "", 24),
         "stat_label": _cap(merged.get("stat_label") or "", 24),
         "tag": _cap(merged.get("tag") or "", 12),

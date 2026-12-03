@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -80,6 +81,39 @@ THEME_META = {
 
 THEME_ORDER = ("mint", "coral", "glass", "news")
 
+# ══ 부위별 자유 조합 (2026-12-03) ══════════════════════════════════════════
+#   테마 4종은 원래 '제목+배지+자막' 한 세트였다. 이제 부위를 따로따로 고를 수 있다.
+#     · title   : 상단 마크·제목   (news 종이 스트랩 / glass 유리 카드 / mint·coral 마크+제목)
+#     · stat    : 중앙 숫자 배지   (news 통계 블록 / glass KPI 카드 / mint·coral 회전 알약)
+#     · caption : 하단 자막        (news 종이 띠 / glass 유리 카드 / mint·coral 형광펜)
+#   theme="mix" → 뉴스 제목 + 민트 배지 + 글래스 자막 (설계해 둔 기본 믹스)
+#   부위 값 "none"(또는 classic) → 그 부위는 그리지 않는다 (예: stat_theme="none" = 배지 없음)
+PARTS = ("title", "stat", "caption")
+PART_LABEL = {"title": "제목", "stat": "배지", "caption": "자막"}
+MIX_PRESET = {"title": "news", "stat": "mint", "caption": "glass"}
+NO_DRAW = ("none", "classic")
+
+
+class Parts(NamedTuple):
+    """부위별 테마 — title(제목) · stat(배지) · caption(자막)."""
+    title: str = "mint"
+    stat: str = "mint"
+    caption: str = "mint"
+
+    def __str__(self) -> str:
+        return " · ".join(f"{PART_LABEL[k]}={getattr(self, k)}" for k in PARTS)
+
+    def as_dict(self) -> dict:
+        return {k: getattr(self, k) for k in PARTS}
+
+    def is_plain(self) -> bool:
+        """세 부위가 모두 같은 세트인가(기존 단일 theme 과 동일)."""
+        return self.title == self.stat == self.caption
+
+    def is_empty(self) -> bool:
+        """그릴 부위가 하나도 없음(classic 과 같다)."""
+        return all(getattr(self, k) in NO_DRAW for k in PARTS)
+
 _ALIASES = {
     "mint": "mint", "mint-pill": "mint", "mintpill": "mint", "민트": "mint", "민트알약": "mint",
     "mint_pill": "mint", "4": "mint", "opt4": "mint",
@@ -92,6 +126,34 @@ _ALIASES = {
 }
 
 _HL_HINT = re.compile(r"[\[{]([^\]}]{1,14})[\]}]")
+
+
+def _part_key(raw) -> str:
+    """부위 지정값 → 테마 키. 빈값/auto 는 ""(상위 테마 따름), none/classic 은 "none"."""
+    key = str(raw or "").strip().lower().replace(" ", "")
+    if key in ("", "auto", "자동", "ai"):
+        return ""
+    if key in ("none", "없음", "off", "classic", "기본", "legacy", "3band", "normal"):
+        return "none"
+    return _ALIASES.get(key, key)
+
+
+def normalize_parts(value) -> Parts:
+    """str("mint"/"mix") · dict · 3-튜플 · Parts 를 모두 Parts 로 정리한다."""
+    if isinstance(value, Parts):
+        return value
+    if isinstance(value, dict):
+        base_key = _part_key(value.get("theme")) or "mint"
+        base = Parts(**MIX_PRESET) if base_key == "mix" else Parts(base_key, base_key, base_key)
+        return Parts(*[_part_key(value.get(k + "_theme")) or getattr(base, k) for k in PARTS])
+    if isinstance(value, (list, tuple)):
+        vals = list(value) + [None] * (3 - len(value))
+        return Parts(*[(_part_key(v) or "mint") for v in vals[:3]])
+    key = _part_key(value)
+    if key == "mix":
+        return Parts(**MIX_PRESET)
+    key = key or "mint"
+    return Parts(key, key, key)
 
 
 # ══ 폰트 ═══════════════════════════════════════════════════════════════════
@@ -281,6 +343,66 @@ def resolve_theme(raw, title: str = "", category: str = "", channel: str = "",
     return pick_theme_auto(" ".join([title, category, script]), channel)
 
 
+def resolve_parts(raw, text: str = "", channel: str = "",
+                  title_len: int = 0, caption_len: int = 0) -> tuple[Parts, str]:
+    """theme 값을 부위별 (제목, 배지, 자막) 로 푼다.
+
+    · 지정 세트(mint/coral/glass/news) → 세 부위 모두 그 세트 (기존과 100% 동일)
+    · classic → 세 부위 모두 classic(오버레이 없음 → 예전 3단 배치)
+    · mix → 뉴스 제목 + 민트 배지 + 글래스 자막 (설계 프리셋)
+    · auto → 키워드로 세트를 고른 뒤, 제목·자막이 길어 가독성이 떨어질 때만
+             그 부위를 뉴스 스트랩 / 글래스 카드로 바꿔 섞는다.
+    """
+    key = str(raw or "").strip().lower().replace(" ", "")
+    if key in ("mix", "조합", "부위별", "mixparts", "combine"):
+        return Parts(**MIX_PRESET), "믹스 프리셋(뉴스 제목 + 민트 배지 + 글래스 자막)"
+    base, why = resolve_theme(raw, title=text, channel=channel)
+    if base == "classic":
+        return Parts("classic", "classic", "classic"), why
+    if key in ("mint", "coral", "glass", "news"):
+        return Parts(base, base, base), why
+    # ── auto: 키워드 세트 + 부위별 가독성 보정 ──
+    title = base
+    notes: list[str] = []
+    if title in ("mint", "coral") and title_len >= 22:
+        title = "news"
+        notes.append(f"제목 {title_len}자 → 뉴스 스트랩(가독성)")
+    caption = base
+    if caption in ("mint", "coral") and caption_len >= 26:
+        caption = "glass"
+        notes.append(f"자막 {caption_len}자 → 글래스 카드")
+    return Parts(title, base, caption), " · ".join(([why] + notes) if notes else [why] + ["세트 유지"])
+
+
+def resolve_parts_full(raw, overrides: dict | None = None, text: str = "", channel: str = "",
+                       title_len: int = 0, caption_len: int = 0) -> tuple[Parts, str]:
+    """theme + 부위별 지정(title_theme·stat_theme·caption_theme) → 최종 Parts.
+
+    부위 지정이 없으면 그 부위는 상위 theme 을 따른다. "auto" 를 주면 그 부위만 자동 선택.
+    "none"/"classic" 을 주면 그 부위를 그리지 않는다.
+    """
+    parts, why = resolve_parts(raw, text, channel, title_len, caption_len)
+    overrides = overrides or {}
+    out: dict[str, str] = {}
+    picked: list[str] = []
+    for k in PARTS:
+        raw = overrides.get(k)
+        if raw in (None, ""):
+            raw = overrides.get(k + "_theme")
+        key = _part_key(raw)
+        if not key:
+            out[k] = getattr(parts, k)
+        else:
+            out[k] = key
+            if key not in NO_DRAW:
+                picked.append(f"{PART_LABEL[k]}={key}")
+            else:
+                picked.append(f"{PART_LABEL[k]}=없음")
+    if picked:
+        why = " · ".join([why] + ["부위 지정 " + ", ".join(picked)])
+    return Parts(**out), why
+
+
 def pick_theme_auto(text: str, channel: str = "") -> tuple[str, str]:
     """제목·카테고리·대본의 키워드로 4테마 중 어울리는 것을 고른다(기본 mint)."""
     t = str(text or "")
@@ -356,16 +478,21 @@ SHADOW_DARK = [(0, 2, 5, (0, 26, 32, 140)), (0, 10, 28, (0, 26, 32, 107))]
 SHADOW_LG = [(0, 3, 8, (0, 26, 32, 153)), (0, 14, 36, (0, 26, 32, 115))]
 
 
-def _veil(img: Image.Image, theme: str) -> None:
-    """가독성용 그라디언트 베일(박스 아님). mint·coral 만 쓴다."""
-    if theme == "mint":
-        top = linear_gradient((W, 620), [(0.0, (3, 30, 36, 102)), (0.48, (3, 30, 36, 56)), (1.0, (3, 30, 36, 0))], 180)
-        bot = linear_gradient((W, 560), [(0.0, (3, 30, 36, 0)), (0.52, (3, 30, 36, 36)), (1.0, (3, 30, 36, 82))], 180)
-        img.alpha_composite(top, (0, 0))
-        img.alpha_composite(bot, (0, H - 560))
-    elif theme == "coral":
-        # opt3 시안에는 베일이 없다 — 대비는 글자 그림자만으로 잡는다
+def _veil(img: Image.Image, theme: str, where: str = "both") -> None:
+    """가독성용 그라디언트 베일(박스 아님). mint 만 쓴다.
+
+    where="top"|“bottom”|“both” — 부위를 섞을 때는 제목부/자막부 각각 필요한 쪽만 깔아
+    다른 세트(뉴스 스트랩·글래스 카드)의 대비를 깎지 않는다.
+    """
+    if theme != "mint":
+        # opt3(coral) 시안에는 베일이 없다 — 대비는 글자 그림자만으로 잡는다
         return
+    if where in ("top", "both"):
+        top = linear_gradient((W, 620), [(0.0, (3, 30, 36, 102)), (0.48, (3, 30, 36, 56)), (1.0, (3, 30, 36, 0))], 180)
+        img.alpha_composite(top, (0, 0))
+    if where in ("bottom", "both"):
+        bot = linear_gradient((W, 560), [(0.0, (3, 30, 36, 0)), (0.52, (3, 30, 36, 36)), (1.0, (3, 30, 36, 82))], 180)
+        img.alpha_composite(bot, (0, H - 560))
 
 
 def _mark(img, theme: str, tag: str, channel: str = "kr") -> None:
@@ -555,7 +682,8 @@ def _hl_line(img: Image.Image, theme: str, parts: list[tuple[str, bool]], f, top
 
 
 # ══ 테마별 정적 오버레이 ═══════════════════════════════════════════════════
-def _news_overlay(img: Image.Image, spec: dict, channel: str) -> None:
+def _news_title(img: Image.Image, spec: dict, channel: str) -> None:
+    """제목부(뉴스) — 카테고리 탭 + 종이 스트랩 + 채널 블록."""
     tag = str(spec.get("tag") or spec.get("category") or "현장")[:8]
     ch_label = str(spec.get("channel_label") or "")[:12]
     # 카테고리 탭
@@ -581,7 +709,10 @@ def _news_overlay(img: Image.Image, spec: dict, channel: str) -> None:
         f = fit_size(t, 900, 62, 734, channel)
         draw_text(img, (92, y), t, f, col, tracking=-1.86)
         y += int(f.size * 1.12) + 8
-    # 통계 블록
+
+
+def _news_stat(img: Image.Image, spec: dict, channel: str) -> None:
+    """배지부(뉴스) — 종이 상자 + 레드 바 + 큰 숫자·단위."""
     num, unit = parse_stat(spec)
     if num:
         fn = font(900, 152, channel)
@@ -620,7 +751,8 @@ def _glass_card(img: Image.Image, box, radius: int, accent: tuple, channel: str)
     rounded_fill(img, (bx0, by0, bx1, by1), 99, accent, [(0, 0, 18, (*accent, 255))])
 
 
-def _glass_overlay(img: Image.Image, spec: dict, channel: str) -> None:
+def _glass_title(img: Image.Image, spec: dict, channel: str) -> None:
+    """제목부(글래스) — 흰 유리 카드 위 제목 2줄."""
     t1 = strip_marks(spec.get("title1", ""))
     t2 = str(spec.get("title2", "") or "")
     hl = spec.get("hl") or ""
@@ -650,7 +782,10 @@ def _glass_overlay(img: Image.Image, spec: dict, channel: str) -> None:
             cx += text_width(mid, fb, -2.31)
         if after:
             draw_text(img, (cx, y), after, f2, GLASS["t2"], tracking=-2.31)
-    # KPI 카드
+
+
+def _glass_stat(img: Image.Image, spec: dict, channel: str) -> None:
+    """배지부(글래스) — 흰 KPI 카드(라벨 + 숫자 + 그라데이션 헤어라인)."""
     num, unit = parse_stat(spec)
     if num:
         label = str(spec.get("stat_label") or "")[:14]
@@ -712,30 +847,52 @@ def _pill_overlay(img: Image.Image, theme: str, spec: dict, channel: str) -> Non
     img.alpha_composite(card, (x, y))
 
 
-def render_main_overlay(theme: str, spec: dict, channel: str = "kr") -> tuple[Image.Image, int]:
-    """정적 오버레이(마크·제목·통계·베일) — RGBA 1080x1920, y0=0."""
+def render_main_overlay(theme, spec: dict, channel: str = "kr") -> tuple[Image.Image, int]:
+    """정적 오버레이(제목부·배지부·베일) — RGBA 1080x1920, y0=0.
+
+    theme 은 세트 이름("mint") 또는 부위별 조합(Parts / dict / 3-튜플) 이다.
+      · 제목부: news 종이 스트랩 · glass 유리 카드 · mint/coral 마크+제목
+      · 배지부: news 통계 블록 · glass KPI 카드 · mint/coral 회전 알약
+      · 베일(가독성 그라디언트)은 제목부/자막부가 mint 일 때 그 쪽만 깐다.
+    """
+    parts = normalize_parts(theme)
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    if theme == "news":
-        _news_overlay(img, spec, channel)
-    elif theme == "glass":
-        _glass_overlay(img, spec, channel)
-    elif theme in ("coral", "mint"):
-        _veil(img, theme)
-        _mark(img, theme, str(spec.get("tag") or "현장")[:8], channel)
-        _title_block(img, theme, spec, 156, 96, channel)
-        _pill_overlay(img, theme, spec, channel)
-    else:  # classic — 오버레이 없음
-        return img, 0
+    if parts.title == "mint":
+        _veil(img, parts.title, "top")
+    if parts.caption == "mint":
+        _veil(img, parts.caption, "bottom")
+    # ── 제목부 ──
+    t = parts.title
+    if t == "news":
+        _news_title(img, spec, channel)
+    elif t == "glass":
+        _glass_title(img, spec, channel)
+    elif t in ("coral", "mint"):
+        _mark(img, t, str(spec.get("tag") or "현장")[:8], channel)
+        _title_block(img, t, spec, 156, 96, channel)
+    # ── 배지부 ──
+    s = parts.stat
+    if s == "news":
+        _news_stat(img, spec, channel)
+    elif s == "glass":
+        _glass_stat(img, spec, channel)
+    elif s in ("coral", "mint"):
+        _pill_overlay(img, s, spec, channel)
     return img, 0
 
 
-def render_caption(theme: str, text: str, hl: str = "", channel: str = "kr") -> tuple[Image.Image, int]:
-    """컷별 자막 밴드. text 안에 강조어가 있으면 형광펜/색으로 강조한다."""
-    if theme == "classic":
+def render_caption(theme, text: str, hl: str = "", channel: str = "kr") -> tuple[Image.Image, int]:
+    """컷별 자막 밴드. text 안에 강조어가 있으면 형광펜/색으로 강조한다.
+
+    theme 은 세트 이름 또는 부위별 조합 — 조합일 때는 자막(caption) 부위만 쓴다.
+    """
+    parts = normalize_parts(theme)
+    cap = parts.caption
+    if cap in NO_DRAW:
         return Image.new("RGBA", (1, 1), (0, 0, 0, 0)), 0
     if not hl:
         hl = pickup_highlight("", text)
-    return _caption_band(theme, text, hl, channel)
+    return _caption_band(cap, text, hl, channel)
 
 
 def render_preview(theme: str, spec: dict, bg_path: str | Path, out_png: str | Path,
@@ -764,14 +921,19 @@ if __name__ == "__main__":   # 빠른 검수: python3 shorts_theme.py out_dir
     }
     out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "theme_out")
     bgp = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-    for t in THEME_ORDER:
+    combos: list[tuple[str, object]] = [(t, t) for t in THEME_ORDER] + [
+        ("mix", "mix"),
+        ("mix_news_mint_glass", Parts("news", "mint", "glass")),
+        ("mix_mint_news_coral", Parts("mint", "news", "coral")),
+    ]
+    for name, theme in combos:
         if bgp and bgp.exists():
-            p = render_preview(t, demo, bgp, out_dir / f"preview_{t}.png")
+            p = render_preview(theme, demo, bgp, out_dir / f"preview_{name}.png")
         else:
-            ov, _ = render_main_overlay(t, demo)
-            cap, cy = render_caption(t, demo["caption"], demo["cap_hl"])
+            ov, _ = render_main_overlay(theme, demo)
+            cap, cy = render_caption(theme, demo["caption"], demo["cap_hl"])
             ov.alpha_composite(cap, (0, cy))
-            p = out_dir / f"preview_{t}.png"
+            p = out_dir / f"preview_{name}.png"
             p.parent.mkdir(parents=True, exist_ok=True)
             ov.save(p)
-        print(t, p)
+        print(name, "·", normalize_parts(theme), p)

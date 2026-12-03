@@ -44,10 +44,12 @@
 </head>
 <body>
   <div class="wrap">
-  <h1>🎨 쇼츠 디자인 테마 4종</h1>
+  <h1>🎨 쇼츠 디자인 테마 4종 · 🧩 부위별 자유 조합</h1>
   <p class="sub">쇼츠 제작실 「🎬 자동 영상 만들기」에서 테마를 고르면, 영상이 화면을 꽉 채우고 그 위에 이 디자인이 얹힙니다.<br>
+     <b>이제 세트로 묶여 있지 않습니다.</b> 상단 제목 · 중앙 배지 · 하단 자막을 각각 다른 디자인으로 골라 섞을 수 있습니다.<br>
      아래 이미지는 실제 렌더 파이프라인으로 뽑은 프레임입니다(샘플 배경).</p>
 
+  <h2 style="font-size:15px;margin:22px 0 8px">4가지 세트 (한 번에 고르기)</h2>
   <div class="grid">
     <div class="card">
       <img src="theme-preview/mint.jpg" alt="민트 알약형 미리보기" />
@@ -67,21 +69,44 @@
     </div>
   </div>
 
+  <h2 style="font-size:15px;margin:26px 0 8px">🧩 부위별로 따로 골라 섞기 (믹스)</h2>
+  <p class="sub" style="margin:0 0 10px">제목은 뉴스 스트랩으로 또렷하게, 배지는 민트 알약으로 산뜻하게, 자막은 글래스 카드로 깔끔하게 — 이렇게 부위마다 다른 세트를 쓸 수 있습니다.</p>
+  <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+    <div class="card">
+      <img src="theme-preview/mix_news_mint_glass.jpg" alt="뉴스 제목 + 민트 배지 + 글래스 자막" />
+      <div class="meta"><b>📺 제목 + 🌿 배지 + 🧊 자막</b><span>theme="mix" 기본 조합 — 뉴스 스트랩 제목 · 민트 알약 배지 · 글래스 카드 자막</span></div>
+    </div>
+    <div class="card">
+      <img src="theme-preview/mix_glass_coral_news.jpg" alt="글래스 제목 + 코랄 배지 + 뉴스 자막" />
+      <div class="meta"><b>🧊 제목 + 🍊 배지 + 📺 자막</b><span>유리 카드 제목 · 코랄 알약 배지 · 뉴스 종이 띠 자막</span></div>
+    </div>
+  </div>
+
+  <table>
+    <tr><th>부위</th><th>무엇을 그리나</th><th>고르는 값</th></tr>
+    <tr><td>제목 (title_theme)</td><td>맨 위 마크·제목</td><td>news 종이 스트랩 · glass 유리 카드 · mint/coral 마크+제목 · none(안 그림)</td></tr>
+    <tr><td>배지 (stat_theme)</td><td>중앙 숫자</td><td>news 통계 블록 · glass KPI 카드 · mint/coral 회전 알약 · none(배지 없음)</td></tr>
+    <tr><td>자막 (caption_theme)</td><td>하단 자막</td><td>news 종이 띠 · glass 유리 카드 · mint/coral 형광펜 · none(안 그림)</td></tr>
+  </table>
+
   <div class="pick">
-    <h2>고르는 곳</h2>
-    <select class="demo">
+    <h2>고르는 곳 (쇼츠 제작실)</h2>
+    <select class="demo" disabled>
       <option>🤖 자동 추천(AI)</option>
+      <option>🧩 믹스 (뉴스 제목 + 민트 배지 + 글래스 자막)</option>
       <option>🌿 민트 알약 (기본)</option>
       <option>🍊 에디토리얼</option>
       <option>🧊 모던 글래스</option>
       <option>📺 방송 뉴스</option>
       <option>🎬 클래식 3단</option>
     </select>
-    <p class="sub" style="margin:8px 0 0">🎬 클래식 3단을 고르면 예전처럼 상단 제목 + 중앙 영상 + 하단 검은 띠 자막으로 나옵니다.</p>
+    <p class="sub" style="margin:8px 0 0">그 아래 <b>🧩 부위별 따로</b> 줄에서 제목 · 배지 · 자막을 각각 고릅니다. <b>세트 따름</b>(기본)이면 위에서 고른 세트를 그대로 따르고, <b>없음</b>이면 그 부위를 그리지 않습니다.</p>
+    <p class="sub" style="margin:6px 0 0">🎬 클래식 3단을 고르면 예전처럼 상단 제목 + 중앙 영상 + 하단 검은 띠 자막으로 나옵니다.</p>
   </div>
 
   <div class="auto">
     <b>🤖 자동 추천(AI)</b>은 제목·카테고리·대본의 말을 읽고 테마를 고릅니다.<br>
+    제목이 길거나 자막이 길어 가독성이 떨어질 때는 <b>그 부위만</b> 뉴스 스트랩·글래스 카드로 바꿔 섞습니다(예: 민트 세트 + 뉴스 제목 + 글래스 자막).<br>
     · <b>📺 방송 뉴스</b> — 속보·사건·사고·경찰·발표·통계·기업·경제, 그리고 리센뉴스(연예 뉴스)<br>
     · <b>🧊 모던 글래스</b> — AI·테크·제품·출시·리뷰·앱·금융·연구·방법·이유<br>
     · <b>🍊 에디토리얼</b> — 사연·감동·눈물·기적·인물·동물·가족·구조·화제<br>
@@ -97,10 +122,11 @@
       <tr><td>🧊 glass</td><td>테크·제품·정보</td><td>깔끔한 카드형, 설명·비교 편에 신뢰감</td></tr>
       <tr><td>📺 news</td><td>사건·통계·연예 뉴스</td><td>보도 느낌, 숫자·채널명이 또렷</td></tr>
       <tr><td>🎬 classic</td><td>기존 업로드와 같은 형식</td><td>상단 제목 + 중앙 영상 + 하단 검은 띠</td></tr>
+      <tr><td>🧩 mix</td><td>부위별 조합 예시</td><td>뉴스 제목 + 민트 배지 + 글래스 자막</td></tr>
     </table>
   </div>
 
-  <footer>pickle-meeting-room · 쇼츠 제작실 테마 미리보기</footer>
+  <footer>pickle-meeting-room · 쇼츠 제작실 테마 미리보기 (2026-12-03 부위별 조합 추가)</footer>
   </div>
 </body>
 </html>

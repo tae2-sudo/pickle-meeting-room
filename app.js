@@ -3653,6 +3653,22 @@
       '</section>';
   }
 
+  /* 🧩 부위별 자유 조합 — 제목(title)·배지(stat)·자막(caption)을 따로따로 고른다.
+     빈값("") = 위의 🎨 디자인 세트를 그대로 따름. "none" = 그 부위를 그리지 않음. */
+  var SS_PART_OPTS = [
+    ['', '세트 따름'], ['mint', '🌿 민트'], ['coral', '🍊 코랄'],
+    ['glass', '🧊 글래스'], ['news', '📺 뉴스'], ['none', '🚫 없음']
+  ];
+  function ssPartSelectHtml(id, label, val) {
+    return '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;opacity:.95">' + label +
+      '<select id="' + id + '" aria-label="' + label + ' 테마" ' +
+        'style="padding:5px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:11.5px">' +
+        SS_PART_OPTS.map(function (o) {
+          return '<option value="' + o[0] + '"' + ((val || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('') +
+      '</select></label>';
+  }
+
   function ssResultHtml() {
     var r = shortsState.result;
     if (!r) {
@@ -3821,12 +3837,20 @@
           '<select id="ssRenderDesign" aria-label="디자인 테마" title="영상 위 글씨·배지 디자인 4종. 자동 추천이면 제목·분위기로 AI가 골라요" ' +
             'style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
             '<option value="auto"' + (defDesign === 'auto' ? ' selected' : '') + '>🤖 자동 추천(AI)</option>' +
+            '<option value="mix"' + (defDesign === 'mix' ? ' selected' : '') + '>🧩 믹스 (뉴스 제목 + 민트 배지 + 글래스 자막)</option>' +
             '<option value="mint"' + (defDesign === 'mint' ? ' selected' : '') + '>🌿 민트 알약 (기본)</option>' +
             '<option value="coral"' + (defDesign === 'coral' ? ' selected' : '') + '>🍊 에디토리얼</option>' +
             '<option value="glass"' + (defDesign === 'glass' ? ' selected' : '') + '>🧊 모던 글래스</option>' +
             '<option value="news"' + (defDesign === 'news' ? ' selected' : '') + '>📺 방송 뉴스</option>' +
             '<option value="classic"' + (defDesign === 'classic' ? ' selected' : '') + '>🎬 클래식 3단</option>' +
           '</select>' +
+          '<span style="flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px">' +
+            '<b style="font-size:11.5px">🧩 부위별 따로</b>' +
+            ssPartSelectHtml('ssRenderTitleTheme', '제목', (rnd.partsTheme || {}).title) +
+            ssPartSelectHtml('ssRenderStatTheme', '배지', (rnd.partsTheme || {}).stat) +
+            ssPartSelectHtml('ssRenderCaptionTheme', '자막', (rnd.partsTheme || {}).caption) +
+            '<a href="theme-preview.html" target="_blank" rel="noopener" style="font-size:11px;opacity:.75">조합 미리보기 ↗</a>' +
+          '</span>' +
           '<input id="ssRenderStart" type="text" inputmode="numeric" value="' + esc(rnd.startTime || '') + '" ' +
             'placeholder="시작 시간 (예: 02:15)" title="원본에서 이 지점부터 30~45초를 때어 쇼츠로 만듭니다 (MM:SS / HH:MM:SS / 초)" ' +
             'style="width:132px;padding:6px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.28);color:inherit;font-size:12px" />' +
@@ -4565,6 +4589,14 @@
     var sourceUrl = srcEl ? String(srcEl.value || '').trim() : String(rnd.sourceUrl || '');
     var bgm = bgmEl ? String(bgmEl.value || 'auto').trim() : (rnd.bgm || 'auto');
     var theme = designEl ? String(designEl.value || 'auto').trim() : (rnd.theme || 'auto');
+    var titleThemeEl = document.getElementById('ssRenderTitleTheme');
+    var statThemeEl = document.getElementById('ssRenderStatTheme');
+    var captionThemeEl = document.getElementById('ssRenderCaptionTheme');
+    var partsTheme = {
+      title: titleThemeEl ? String(titleThemeEl.value || '').trim() : String((rnd.partsTheme || {}).title || ''),
+      stat: statThemeEl ? String(statThemeEl.value || '').trim() : String((rnd.partsTheme || {}).stat || ''),
+      caption: captionThemeEl ? String(captionThemeEl.value || '').trim() : String((rnd.partsTheme || {}).caption || '')
+    };
     var bottomCredit = credEl ? String(credEl.value || '').trim() : (rnd.bottomCredit || '');
     var startTime = startEl ? String(startEl.value || '').trim() : (rnd.startTime || '');
     if (startTime && !/^\d{1,2}(:\d{1,2}){0,2}$/.test(startTime)) {
@@ -4588,10 +4620,13 @@
        Edge Function 을 아직 새로 배포하지 않았어도 워크플로·태블릿 워커가 읽어 적용한다. */
     var srcForSend = sourceUrl;
     var hasEdit = cutsPayload.length || cropPayload.top || cropPayload.bottom || cropPayload.left ||
-      cropPayload.right || zoomPayload > 1 || origPayload > 0 || (theme && theme !== 'auto');
+      cropPayload.right || zoomPayload > 1 || origPayload > 0 || (theme && theme !== 'auto') ||
+      partsTheme.title || partsTheme.stat || partsTheme.caption;
     if (hasEdit) {
       try {
-        var pack = JSON.stringify({ c: cutsPayload, k: cropPayload, z: zoomPayload, o: origPayload, t: theme });
+        /* tt(제목)·st(배지)·ct(자막) — 부위별 조합도 #edit= 에 실어 보낸다 */
+        var pack = JSON.stringify({ c: cutsPayload, k: cropPayload, z: zoomPayload, o: origPayload, t: theme,
+          tt: partsTheme.title || '', st: partsTheme.stat || '', ct: partsTheme.caption || '' });
         var b64 = btoa(unescape(encodeURIComponent(pack))).replace(/=+$/, '');
         if ((sourceUrl + '#edit=' + b64).length <= 500) srcForSend = sourceUrl + '#edit=' + b64;
       } catch (e) { /* 인코딩 실패하면 그냥 원본 URL */ }
@@ -4621,6 +4656,9 @@
       allow_placeholder: false,
       fx: 'fancy',
       theme: theme,
+      title_theme: partsTheme.title,
+      stat_theme: partsTheme.stat,
+      caption_theme: partsTheme.caption,
       topic: String(shortsState.topic || ''),
       mode: shortsState.channel === 'sk' ? String(shortsState.skMode || '') : ''
     };
@@ -4662,7 +4700,8 @@
       busy: true, mode: 'tablet', jobId: '', progress: 0, stage: '태블릿에 요청 중', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
-      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme
+      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
+      partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     renderShortsRoom();
@@ -4771,7 +4810,8 @@
       busy: true, mode: 'github', jobId: '', progress: 0, stage: '', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
-      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme
+      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
+      partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     renderShortsRoom();
