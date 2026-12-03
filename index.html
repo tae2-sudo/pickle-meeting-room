@@ -972,6 +972,17 @@
       });
     })();
   </script>
+  <!-- 화면 오류 기록 — 라이브 점검 때 window.__pnErr 로 콘솔 오류를 확인한다(사용자에게는 보이지 않음) -->
+  <script>
+    window.__pnErr = [];
+    window.addEventListener('error', function (e) {
+      window.__pnErr.push({ t: 'error', m: (e && e.message) || '', s: (e && e.filename) || '', l: (e && e.lineno) || 0 });
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e && e.reason;
+      window.__pnErr.push({ t: 'rejection', m: (r && (r.message || r)) ? String(r.message || r) : '' });
+    });
+  </script>
   <script src="config.js?v=3.2.1"></script>
   <script src="vendor/supabase.js"></script>
   <script src="office.js?v=3.2.1"></script>
