@@ -192,7 +192,8 @@
     formulaOpen: false,  // 🔥 대박 공식 분석 & 소재 추천 화면
     guideOpen: false,    // 📋 4채널 지침서 화면
     shortsOpen: false,   // 🎬 쇼츠 제작실 화면
-    officeOpen: false    // 🏢 AI 오피스 화면
+    officeOpen: false,   // 🏢 AI 오피스 화면
+    realOpen: false      // 📊 실측 분석 — 2026-12-04 채널 분석에서 떼어낸 독립 탭
   };
   var connState = 'connecting';
   var pendingSlug = null;   // ?room=<slug> 딥링크 (예: ?room=upload-calendar)
@@ -2394,7 +2395,7 @@
      한 줄로 올린다. 이 화면은 그 metadata.data 만 읽어서 그린다(피클 토큰 0). */
   var YT_ROOM_ID = '66666666-6666-4666-8666-666666666666';
   var ytReal = { data: null, loading: false, error: null, at: 0, started: false,
-                 metric: 'stayedPct', channel: 'all', limit: 30 };
+                 metric: 'stayedPct', channel: 'all', limit: 30, autoMetric: false };
   var YT_REAL_METRICS = [
     { id: 'stayedPct', label: '계속 시청%' },
     { id: 'viewsPerDay', label: '조회/일' },
@@ -2433,6 +2434,7 @@
           ytReal.data = payload;
           ytReal.at = row.created_at ? Date.parse(row.created_at) : 0;
           if (!payload) ytReal.error = '분석 데이터 형식이 아닙니다.';
+          else ytRealAutoMetric();
         }
         renderYtReal();
         if (force) toast(ytReal.error ? ('실측 분석: ' + ytReal.error) : '실측 분석을 새로 읽었습니다');
@@ -2441,6 +2443,25 @@
         ytReal.error = (err && err.message) || '읽기 실패';
         renderYtReal();
       });
+  }
+
+  /* 계속 시청%가 아직 0편이면 자동으로 '조회/일' 기준으로 먼저 그린다.
+     태블릿이 구글 로그인 후 계속 시청%를 채우면 다시 계속 시청% 기준으로 돌아간다. */
+  function ytRealAutoMetric() {
+    if (ytReal.autoMetric && yrAvail('stayedPct')) {
+      ytReal.metric = 'stayedPct';
+      ytReal.autoMetric = false;
+      return;
+    }
+    if (yrAvail(ytReal.metric)) return;
+    var fb = ['stayedPct', 'viewsPerDay', 'avgViewPct', 'likeRate', 'commentRate'];
+    for (var i = 0; i < fb.length; i++) {
+      if (yrAvail(fb[i])) {
+        ytReal.metric = fb[i];
+        ytReal.autoMetric = fb[i] !== 'stayedPct';
+        return;
+      }
+    }
   }
 
   function ytRealVideos() {
@@ -2499,31 +2520,21 @@
     return parts.join('');
   }
 
-  function ytRealCards() {
+  /* 채널 카드 대신 한 줄 요약 — 그래프가 첫 화면에 바로 보이게(2026-12-04) */
+  function ytRealOverallLine() {
     var d = ytReal.data;
     if (!d) return '';
-    var cards = (d.channels || []).map(function (c) {
-      var k = c.kpi || {};
-      return '<article class="yr-card" data-ch="' + esc(c.key) + '">' +
-        '<header><b>' + flagHTML(c.flag) + ' ' + esc(c.name) + '</b>' +
-        '<span class="yr-sub">' + esc(c.subs == null ? '—' : ytNum(c.subs)) + '명 · ' + (c.collected || 0) + '편</span></header>' +
-        '<div class="yr-kpi">' +
-        '<div><span>계속 시청</span><b>' + ytRealPct(k.medianStayedPct) + '<i>%</i></b></div>' +
-        '<div><span>조회/일</span><b>' + ytNum(k.medianViewsPerDay == null ? null : Math.round(k.medianViewsPerDay)) + '</b></div>' +
-        '<div><span>평균 조회율</span><b>' + ytRealPct(k.medianAvgViewPct) + '<i>%</i></b></div>' +
-        '<div><span>좋아요율</span><b>' + ytRealPct(k.medianLikeRate, 2) + '<i>%</i></b></div>' +
-        '</div></article>';
-    }).join('');
     var o = (d.analysis && d.analysis.overall) || {};
-    var all = '<article class="yr-card all">' +
-      '<header><b>전체 중앙값</b><span class="yr-sub">' + (o.videos || 0) + '편</span></header>' +
-      '<div class="yr-kpi">' +
-      '<div><span>계속 시청</span><b>' + ytRealPct(o.medianStayedPct) + '<i>%</i></b></div>' +
-      '<div><span>조회/일</span><b>' + ytNum(o.medianViewsPerDay == null ? null : Math.round(o.medianViewsPerDay)) + '</b></div>' +
-      '<div><span>평균 조회율</span><b>' + ytRealPct(o.medianAvgViewPct) + '<i>%</i></b></div>' +
-      '<div><span>좋아요율</span><b>' + ytRealPct(o.medianLikeRate, 2) + '<i>%</i></b></div>' +
-      '</div></article>';
-    return '<div class="yr-cards">' + cards + all + '</div>';
+    function cell(label, val, unit) {
+      return '<span class="rv-ov-cell"><i>' + label + '</i><b>' + val + (unit || '') + '</b></span>';
+    }
+    return '<div class="rv-ov" aria-label="전체 중앙값">' +
+      '<span class="rv-ov-lab">전체 중앙값 · ' + (o.videos || 0) + '편</span>' +
+      cell('계속 시청', ytRealPct(o.medianStayedPct), '%') +
+      cell('조회/일', ytNum(o.medianViewsPerDay == null ? null : Math.round(o.medianViewsPerDay)), '') +
+      cell('평균 조회율', ytRealPct(o.medianAvgViewPct), '%') +
+      cell('좋아요율', ytRealPct(o.medianLikeRate, 2), '%') +
+      '</div>';
   }
 
   function ytRealPatterns() {
@@ -2549,20 +2560,301 @@
       }).join('') + '</div></section>';
   }
 
+  /* ── 📊 실측 그래프 — CSS 막대(글자가 375px·840px 어디서도 안 깨진다) ──────
+     reports/kr-shorts-formula-20261204.png 의 스타일을 화면으로 옮겼다:
+     초록=살아남은 영상, 빨강=버려진 영상, 노란 점선=채널 평균. */
+  function yrMetric(id) {
+    for (var i = 0; i < YT_REAL_METRICS.length; i++) {
+      if (YT_REAL_METRICS[i].id === id) return YT_REAL_METRICS[i];
+    }
+    return YT_REAL_METRICS[0];
+  }
+  function yrMedian(arr) {
+    var a = (arr || []).filter(function (v) { return v != null && v !== '' && !isNaN(Number(v)); })
+      .map(Number).sort(function (x, y) { return x - y; });
+    if (!a.length) return null;
+    var m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  }
+  function yrAvail(key) {
+    var list = (ytReal.data && ytReal.data.videos) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i][key] != null && list[i][key] !== '') return true;
+    }
+    return false;
+  }
+  function yrShort(s, n) {
+    s = String(s == null ? '' : s);
+    return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  }
+  /* 지표별 축·표기 설정 — 퍼센트 지표는 0~100 고정(비교가 쉬움), 나머지는 최대값 기준 */
+  function yrMetricCfg(id) {
+    if (id === 'stayedPct' || id === 'avgViewPct') {
+      return { max: 100, fmt: function (v) { return ytRealPct(v) + '%'; },
+               tick: function (v) { return String(Math.round(v)); },
+               avg: function (v) { return '평균 ' + ytRealPct(v) + '%'; } };
+    }
+    if (id === 'viewsPerDay') {
+      return { max: null, fmt: function (v) { return v < 10 ? (Math.round(v * 10) / 10).toString() : ytNum(Math.round(v)); },
+               tick: function (v) { return v >= 1000 ? (Math.round(v / 100) / 10) + '천' : String(Math.round(v)); },
+               avg: function (v) { return '평균 ' + ytNum(Math.round(v)) + '/일'; } };
+    }
+    return { max: null, fmt: function (v) { return ytRealPct(v, 2) + '%'; },
+             tick: function (v) { return v >= 10 ? String(Math.round(v)) : (Math.round(v * 100) / 100).toString(); },
+             avg: function (v) { return '평균 ' + ytRealPct(v, 2) + '%'; } };
+  }
+
+  function yrChart(cfg) {
+    var rows = cfg.rows || [];
+    if (!rows.length) return '';
+    var max = cfg.max || 0;
+    if (!max) {
+      rows.forEach(function (r) { if (r.value != null && Number(r.value) > max) max = Number(r.value); });
+      max = max * 1.06;
+    }
+    if (!max) max = 1;
+    var body = rows.map(function (r) {
+      if (r.divider) {
+        return '<div class="rv-div"><span>' + esc(r.divider) + '</span></div>';
+      }
+      var p = 0;
+      if (r.value != null && Number(r.value) > 0) {
+        p = Math.min(100, Math.max(1.5, (Number(r.value) / max) * 100));
+      }
+      var inside = p > 72;
+      return '<div class="rv-row ' + (r.tone || 'mid') + '">' +
+        '<span class="rv-lab" title="' + esc(r.label) + '">' + esc(r.label) + '</span>' +
+        '<span class="rv-trk">' +
+          '<i style="width:' + p.toFixed(1) + '%"></i>' +
+          (r.disp ? '<b class="rv-val' + (inside ? ' in' : '') + '" style="left:' + p.toFixed(1) + '%">' + esc(r.disp) + '</b>' : '') +
+        '</span></div>';
+    }).join('');
+    var ticks = [0, 0.25, 0.5, 0.75, 1];
+    var grid = ticks.map(function (t) { return '<i style="left:' + (t * 100) + '%"></i>'; }).join('');
+    var axis = ticks.map(function (t) { return '<span>' + esc(cfg.tick ? cfg.tick(max * t) : Math.round(max * t)) + '</span>'; }).join('');
+    var avgP = (cfg.avg != null && cfg.avg > 0) ? Math.min(100, (cfg.avg / max) * 100) : null;
+    var avgInPlot = avgP != null && avgP >= 9 && avgP <= 88;
+    var showAvg = avgP != null && avgP >= 4;
+    return '<figure class="rv-chart" role="img" aria-label="' + esc(cfg.aria || cfg.title) + '">' +
+      '<figcaption><b class="rv-ch-t">' + cfg.title + '</b>' +
+      (cfg.note ? '<span class="rv-ch-n">' + cfg.note + '</span>' : '') + '</figcaption>' +
+      '<div class="rv-plot">' +
+        '<div class="rv-grid" aria-hidden="true">' + grid + '</div>' +
+        (!showAvg ? '' :
+          '<div class="rv-avg' + (avgP > 58 ? ' right' : '') + '" style="--p:' + (avgP / 100).toFixed(4) + '">' +
+          (avgInPlot ? '<span>' + esc(cfg.avgLabel || '평균') + '</span>' : '') + '</div>') +
+        '<div class="rv-rows">' + body + '</div>' +
+      '</div>' +
+      '<div class="rv-axis" aria-hidden="true">' + axis + '</div>' +
+      '</figure>';
+  }
+
+  /* 선택 칩 — 채널·지표를 한 줄에서 바꾼다(그래프·표가 같이 따라온다) */
+  function ytRealControls() {
+    var d = ytReal.data;
+    if (!d) return '';
+    var chs = '<div class="rv-chips" role="group" aria-label="채널 선택"><span class="rv-chips-lab">채널</span>' +
+      '<button type="button" data-yrc="all" aria-pressed="' + (ytReal.channel === 'all' ? 'true' : 'false') + '">전체</button>' +
+      (d.channels || []).map(function (c) {
+        return '<button type="button" data-yrc="' + esc(c.key) + '" aria-pressed="' + (ytReal.channel === c.key ? 'true' : 'false') + '">' +
+          flagHTML(c.flag) + ' ' + esc(c.name) + '</button>';
+      }).join('') + '</div>';
+    var ms = '<div class="rv-chips" role="group" aria-label="그래프 기준"><span class="rv-chips-lab">기준</span>' +
+      YT_REAL_METRICS.map(function (m) {
+        var off = !yrAvail(m.id);
+        return '<button type="button" data-yrm="' + m.id + '" aria-pressed="' + (ytReal.metric === m.id ? 'true' : 'false') + '"' +
+          (off ? ' class="off" title="아직 수집된 값이 없습니다"' : '') + '>' + m.label + '</button>';
+      }).join('') + '</div>';
+    return '<div class="rv-controls">' + chs + ms + '</div>';
+  }
+
+  /* ① 끝까지 본 영상 vs 스와이프로 버린 영상 — 위 초록 / 아래 빨강 + 노란 평균선 */
+  function ytRealSplitChart() {
+    var d = ytReal.data;
+    if (!d) return '';
+    var m = yrMetric(ytReal.metric);
+    var cfg = yrMetricCfg(m.id);
+    var pool = ytRealVideos().filter(function (v) { return v[m.id] != null && v[m.id] !== ''; });
+    var zeros = 0;
+    var list = pool;
+    if (m.id === 'viewsPerDay') {
+      /* 조회/일 0은 '바닥'이 아니라 '올린 지 얼마 안 됨'인 경우가 많아 그래프에서만 뺀다(표에는 남는다) */
+      list = pool.filter(function (v) { return Number(v[m.id]) > 0; });
+      zeros = pool.length - list.length;
+      if (list.length < 2) list = pool;
+    }
+    var title = m.id === 'stayedPct'
+      ? '① 끝까지 본 영상 vs 스와이프로 버린 영상'
+      : '① 상위 6편 vs 하위 6편 — ' + m.label;
+    if (list.length < 2) {
+      return '<figure class="rv-chart rv-empty"><figcaption><b class="rv-ch-t">' + title + '</b></figcaption>' +
+        '<p><b>' + esc(m.label) + '</b> 값이 아직 없습니다. 태블릿이 다음 수집에서 채우면 이 자리에 그래프가 그려집니다. ' +
+        '지금은 <b>조회/일</b> 기준으로 보고 계세요.</p></figure>';
+    }
+    var n = Math.min(6, Math.max(1, Math.floor(list.length / 2)));
+    var top = list.slice(0, n);
+    var bottom = list.slice(list.length - n).reverse();
+    var avg = yrMedian(list.map(function (v) { return v[m.id]; }));
+    var rows = [];
+    top.forEach(function (v) {
+      rows.push({ label: v.title, value: v[m.id], disp: cfg.fmt(v[m.id]), tone: 'up' });
+    });
+    rows.push({ divider: '스와이프로 버린 영상 · 하위 ' + n + '편' });
+    bottom.forEach(function (v) {
+      rows.push({ label: v.title, value: v[m.id], disp: cfg.fmt(v[m.id]), tone: 'down' });
+    });
+    /* 평균선이 막대에 비해 너무 작으면(4% 미만) 선은 그리지 않고 숫자로만 알린다 */
+    var mxAll = cfg.max || Math.max.apply(null, list.map(function (v) { return Number(v[m.id]); })) * 1.06;
+    var lineShown = avg != null && mxAll > 0 && (avg / mxAll) * 100 >= 4;
+    var avgTxt = m.id === 'stayedPct' ? '채널 평균 ' + ytRealPct(avg) + '%'
+      : '평균 ' + cfg.avg(avg).replace('평균 ', '');
+    var noteTxt = m.id === 'stayedPct'
+      ? '위 ' + n + '편 / 아래 ' + n + '편 · ' + (lineShown ? '노란 점선 = ' : '') + '<span class="nw">' + avgTxt + '</span>'
+      : '계속 시청%는 아직 수집 전 — ' + esc(m.label) + '로 대신 비교 중 · ' +
+        (lineShown ? '점선 = ' : '') + '<span class="nw">' + esc(avgTxt) + '</span>' +
+        (zeros ? ' · <span class="nw">조회/일 0인 ' + zeros + '편은 뺌</span>' : '');
+    return yrChart({
+      title: title,
+      note: noteTxt,
+      aria: title + ' 상위 ' + n + '편과 하위 ' + n + '편 비교',
+      rows: rows, max: cfg.max, tick: cfg.tick,
+      avg: avg, avgLabel: m.id === 'stayedPct' ? '채널 평균 ' + ytRealPct(avg) + '%' : cfg.avg(avg)
+    });
+  }
+
+  /* ② 유형별 — 어떤 유형이 터지나 */
+  function ytRealTagChart() {
+    var d = ytReal.data;
+    var tags = (d && d.analysis && d.analysis.tagStats) || [];
+    if (!tags.length) return '';
+    var all = tags.filter(function (t) { return t.medianViewsPerDay != null && t.medianViewsPerDay > 0; })
+      .sort(function (a, b) { return b.medianViewsPerDay - a.medianViewsPerDay; });
+    /* 1편짜리 유형이 1등으로 보이면 오해한다 — 2편 이상만, 그것도 4개 미만이면 전체 */
+    var list = all.filter(function (t) { return (t.videos || 0) >= 2; });
+    if (list.length < 4) list = all;
+    list = list.slice(0, 9);
+    if (list.length < 2) return '';
+    /* 유형별 평균 조회율%는 영상 목록에서 직접 중앙값을 구한다(스냅샷 tagStats 에는 계속 시청만 있음) */
+    var byTag = {};
+    ((d && d.videos) || []).forEach(function (v) {
+      if (!v.tag) return;
+      (byTag[v.tag] = byTag[v.tag] || []).push(v.avgViewPct);
+    });
+    var max = list[0].medianViewsPerDay;
+    var rows = list.map(function (t) {
+      var stayed = t.medianStayedPct;
+      var avgv = yrMedian(byTag[t.tag]);
+      var extra = '';
+      if (stayed != null) extra = ' · 시청 ' + ytRealPct(stayed) + '%';
+      else if (avgv != null) extra = ' · 조회율 ' + ytRealPct(avgv) + '%';
+      var tone = t.medianViewsPerDay >= max * 0.3 ? 'up' : (t.medianViewsPerDay >= max * 0.06 ? 'mid' : 'down');
+      return {
+        label: t.tag + ' (' + (t.videos || 0) + '편)', tone: tone,
+        value: t.medianViewsPerDay,
+        disp: ytNum(Math.round(t.medianViewsPerDay)) + '/일' + extra
+      };
+    });
+    return yrChart({
+      title: '② 어떤 유형이 터지나 — 등록·국뽕은 초록, 정보형·문화는 바닥',
+      note: '유형별 중앙값 · 조회/일',
+      aria: '유형별 하루 조회수 중앙값 막대 그래프',
+      rows: rows, tick: yrMetricCfg('viewsPerDay').tick
+    });
+  }
+
+  /* ③ 조회수 배분 — 대박은 소수에 몰린다 */
+  function ytRealDistChart() {
+    var list = ((ytReal.data && ytReal.data.videos) || [])
+      .filter(function (v) { return v.views != null && Number(v.views) > 0; })
+      .sort(function (a, b) { return Number(b.views) - Number(a.views); });
+    if (list.length < 4) return '';
+    var total = list.reduce(function (s, v) { return s + Number(v.views); }, 0);
+    if (!total) return '';
+    var bands = [
+      { label: '1위', from: 0, to: 1, color: '#34d399' },
+      { label: '2~3위', from: 1, to: 3, color: '#22d3ee' },
+      { label: '4~10위', from: 3, to: 10, color: '#fbbf24' },
+      { label: '11~30위', from: 10, to: 30, color: '#fb923c' },
+      { label: '31위~', from: 30, to: list.length, color: '#f87171' }
+    ].map(function (b) {
+      var slice = list.slice(b.from, Math.min(b.to, list.length));
+      var views = slice.reduce(function (s, v) { return s + Number(v.views); }, 0);
+      return { label: b.label, color: b.color, n: slice.length, views: views, share: total ? (views / total) * 100 : 0 };
+    }).filter(function (b) { return b.n > 0; });
+    var top10 = list.slice(0, 10).reduce(function (s, v) { return s + Number(v.views); }, 0);
+    var top10p = (top10 / total) * 100;
+    var bar = bands.map(function (b) {
+      return '<i style="width:' + Math.max(1.5, b.share).toFixed(1) + '%;background:' + b.color + '" ' +
+        'title="' + esc(b.label + ' ' + Math.round(b.share) + '%') + '"></i>';
+    }).join('');
+    var legend = bands.map(function (b) {
+      return '<div class="rv-leg"><i style="background:' + b.color + '"></i><span>' +
+        '<b>' + Math.round(b.share) + '%</b>' + esc(b.label) + ' · ' + b.n + '편<br>' +
+        ytNum(b.views) + '회</span></div>';
+    }).join('');
+    return '<figure class="rv-chart" role="img" aria-label="조회수 배분 막대">' +
+      '<figcaption><b class="rv-ch-t">③ 조회수 배분 — 대박은 소수에 몰린다</b>' +
+      '<span class="rv-ch-n">최근 ' + list.length + '편 · 합계 ' + ytNum(total) + '회</span></figcaption>' +
+      '<p class="rv-lead">상위 <b>10편</b>이 전체 조회의 <b>' + Math.round(top10p) + '%</b> — ' +
+      '1위 한 편이 <b>' + Math.round(bands[0].share) + '%</b>를 혼자 가져갑니다.</p>' +
+      '<div class="rv-dist">' + bar + '</div>' +
+      '<div class="rv-legend">' + legend + '</div>' +
+      '</figure>';
+  }
+
+  /* ④ 채널별 비교 — 4지표를 채널 5줄에 한눈에(누를 필요 없음) */
+  function ytRealChannelChart() {
+    var chs = (ytReal.data && ytReal.data.channels) || [];
+    if (!chs.length) return '';
+    var cols = [
+      { id: 'medianStayedPct', short: '계속%', full: '계속 시청%', fmt: function (v) { return ytRealPct(v); } },
+      { id: 'medianViewsPerDay', short: '조회/일', full: '조회/일', fmt: function (v) { return ytNum(Math.round(v)); } },
+      { id: 'medianAvgViewPct', short: '조회율%', full: '평균 조회율%', fmt: function (v) { return ytRealPct(v); } },
+      { id: 'medianLikeRate', short: '좋아요%', full: '좋아요율%', fmt: function (v) { return ytRealPct(v, 2); } }
+    ].filter(function (c) {
+      /* 값이 하나도 없는 지표 열은 통째로 뺀다(계속 시청% 미수집 때 '-'만 네 칸 차지) */
+      if (!yrAvail('stayedPct') && c.id === 'medianStayedPct') return false;
+      for (var i = 0; i < chs.length; i++) {
+        var v = (chs[i].kpi || {})[c.id];
+        if (v != null) return true;
+      }
+      return false;
+    });
+    if (!cols.length) return '';
+    var mxStyle = ' style="grid-template-columns:minmax(76px,1.4fr) repeat(' + cols.length + ',minmax(0,1fr))"';
+    var maxes = {};
+    cols.forEach(function (c) {
+      var m = 0;
+      chs.forEach(function (ch) { var v = (ch.kpi || {})[c.id]; if (v != null && v > m) m = v; });
+      maxes[c.id] = m || 1;
+    });
+    var head = '<div class="rv-mx-row head"' + mxStyle + '><span>채널</span>' +
+      cols.map(function (c) { return '<span title="' + esc(c.full) + '">' + c.short + '</span>'; }).join('') + '</div>';
+    var body = chs.map(function (ch) {
+      var k = ch.kpi || {};
+      var cells = cols.map(function (c) {
+        var v = k[c.id];
+        if (v == null) return '<span class="rv-cell na" title="' + esc(c.full + ' 미수집') + '">—</span>';
+        var p = Math.min(100, (v / maxes[c.id]) * 100);
+        var tone = p >= 66 ? 'hi' : (p >= 33 ? 'md' : 'lo');
+        return '<span class="rv-cell ' + tone + '" title="' + esc(c.full + ' ' + c.fmt(v)) + '">' +
+          '<i style="width:' + p.toFixed(1) + '%"></i><b>' + esc(c.fmt(v)) + '</b></span>';
+      }).join('');
+      return '<div class="rv-mx-row"' + mxStyle + '><span class="rv-mx-ch">' + flagHTML(ch.flag) + ' ' + esc(ch.name) + '</span>' + cells + '</div>';
+    }).join('');
+    return '<figure class="rv-chart" role="img" aria-label="채널별 지표 비교">' +
+      '<figcaption><b class="rv-ch-t">④ 채널별 비교 — 네 지표를 한 표에</b>' +
+      '<span class="rv-ch-n">칸 안 막대는 그 지표 1등 대비 비율</span></figcaption>' +
+      '<div class="rv-mx">' + head + body + '</div>' +
+      '</figure>';
+  }
+
   function ytRealTable() {
     var d = ytReal.data;
     if (!d) return '';
     var list = ytRealVideos();
     var shown = list.slice(0, ytReal.limit);
-    var chips = '<div class="yr-chips" role="group" aria-label="정렬 기준">' +
-      YT_REAL_METRICS.map(function (m) {
-        return '<button type="button" data-yrm="' + m.id + '" aria-pressed="' + (ytReal.metric === m.id ? 'true' : 'false') + '">' + m.label + '</button>';
-      }).join('') + '</div>';
-    var chs = '<div class="yr-chips" role="group" aria-label="채널">' +
-      '<button type="button" data-yrc="all" aria-pressed="' + (ytReal.channel === 'all' ? 'true' : 'false') + '">전체</button>' +
-      (d.channels || []).map(function (c) {
-        return '<button type="button" data-yrc="' + esc(c.key) + '" aria-pressed="' + (ytReal.channel === c.key ? 'true' : 'false') + '">' + flagHTML(c.flag) + ' ' + esc(c.name) + '</button>';
-      }).join('') + '</div>';
+    var m = yrMetric(ytReal.metric);
     var rows = shown.map(function (v, i) {
       var pub = v.publishedAt ? new Date(v.publishedAt) : null;
       var stamp = pub ? ((pub.getMonth() + 1) + '/' + pub.getDate()) : '—';
@@ -2578,12 +2870,12 @@
         '<td>' + (v.comments == null ? '—' : ytNum(v.comments)) + '</td>' +
         '</tr>';
     }).join('');
+    var noStay = !yrAvail('stayedPct');
     var more = list.length > shown.length
       ? '<button type="button" class="yr-more" data-yrmore="1">더 보기 (' + shown.length + '/' + list.length + ')</button>'
       : '';
-    return '<section class="yr-block"><h4>📄 영상별 실측 <small>계속 시청%는 스튜디오 28일 창 값 · 절대값보다 순위로 보세요</small></h4>' +
-      chips + chs +
-      '<div class="yr-tablewrap"><table class="yr-table"><thead><tr>' +
+    return '<section class="yr-block"><h4>📄 영상별 실측 <small>' + esc(m.label) + ' 높은 순 · 계속 시청%는 스튜디오 28일 창 값</small></h4>' +
+      '<div class="yr-tablewrap"><table class="yr-table' + (noStay ? ' no-stay' : '') + '"><thead><tr>' +
       '<th>#</th><th>제목</th><th>계속<br>시청%</th><th>조회수</th><th>조회<br>/일</th><th>조회율<br>%</th><th>좋아요<br>%</th><th>댓글</th>' +
       '</tr></thead><tbody>' + (rows || '<tr><td colspan="8" class="yr-empty">표시할 영상이 없습니다.</td></tr>') + '</tbody></table></div>' +
       more + '</section>';
@@ -2595,11 +2887,13 @@
     if (!ytReal.started && !ytReal.loading && !ytReal.data && !ytReal.error) {
       ytRealFetch(false);
     }
-    box.innerHTML = '<div class="yr-head"><div><h3>🧪 실측 분석 <span class="yr-auto">태블릿 자동</span></h3>' +
+    box.innerHTML = '<div class="yr-head"><div><h3>📊 실측 분석 <span class="yr-auto">태블릿 자동</span></h3>' +
       '<p class="yr-sub" id="ytRealMeta">' + esc(ytRealHeadMeta()) + '</p></div>' +
       '<button type="button" class="yr-refresh" id="ytRealRefresh"' + (ytReal.loading ? ' disabled' : '') + '>' +
       (ytReal.loading ? '읽는 중…' : '새로고침') + '</button></div>' +
-      ytRealBanner() + ytRealCards() + ytRealPatterns() + ytRealTags() + ytRealTable() +
+      ytRealBanner() + ytRealOverallLine() + ytRealControls() +
+      ytRealSplitChart() + ytRealTagChart() + ytRealDistChart() + ytRealChannelChart() +
+      ytRealPatterns() + ytRealTable() +
       '<p class="yr-foot">이 화면은 태블릿(샤오신 패드 Termux)이 유튜브 API로 모은 실측값입니다 · 피클 토큰 0 · ' +
       '계속 시청%는 로그인된 크로미움 프로필에서만 수집됩니다.</p>';
   }
@@ -7509,11 +7803,12 @@
     var formula = !intake && !!ui.formulaOpen;
     var guide = !intake && !formula && !!ui.guideOpen;
     var ss = !intake && !formula && !guide && !!ui.shortsOpen;
-    var office = !intake && !formula && !guide && !ss && !!ui.officeOpen;
-    var quota = !intake && !formula && !guide && !ss && !office && isQuotaRoom();
-    var cal = !intake && !formula && !guide && !ss && !office && isCalendarRoom();
-    var yt = !intake && !formula && !guide && !ss && !office && isYoutubeRoom();
-    var channel = quota || cal || yt || intake || formula || guide || ss || office;
+    var real = !intake && !formula && !guide && !ss && !!ui.realOpen;
+    var office = !intake && !formula && !guide && !ss && !real && !!ui.officeOpen;
+    var quota = !intake && !formula && !guide && !ss && !office && !real && isQuotaRoom();
+    var cal = !intake && !formula && !guide && !ss && !office && !real && isCalendarRoom();
+    var yt = !intake && !formula && !guide && !ss && !office && !real && isYoutubeRoom();
+    var channel = quota || cal || yt || intake || formula || guide || ss || office || real;
     document.body.classList.toggle('quota-mode', quota);
     document.body.classList.toggle('calendar-mode', cal);
     document.body.classList.toggle('yt-mode', yt);
@@ -7528,6 +7823,7 @@
     document.body.classList.toggle('intake-mode', intake);
     document.body.classList.toggle('formula-mode', formula);
     document.body.classList.toggle('guide-mode', guide);
+    document.body.classList.toggle('real-mode', real);
     var iv = $('#intakeView');
     if (iv) iv.hidden = !intake;
     var fv = $('#formulaView');
@@ -7544,6 +7840,9 @@
     if (cv) cv.hidden = !cal;
     var yv = $('#youtubeView');
     if (yv) yv.hidden = !yt;
+    var rv = $('#realView');
+    if (rv) rv.hidden = !real;
+    if (real) { renderYtReal(); bindYtReal(); }
     var sum = $('#summaryBar');
     if (sum) sum.hidden = channel;
     var comp = $('#composer');
@@ -8995,6 +9294,7 @@
     { id: 'intake', icon: '📥', label: '소재 & 접수', short: '소재·접수' },
     { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
     { id: 'yt', icon: '📺', label: '채널 분석', short: '채널 분석' },
+    { id: 'real', icon: '📊', label: '실측 분석', short: '실측 분석' },
     { id: 'chat', icon: '💬', label: '비서실', short: '비서실' }
   ];
 
@@ -9010,9 +9310,12 @@
       { id: 'status', icon: '🆕', label: '우리 채널 현황', short: '현황' },
       { id: 'dash', icon: '📺', label: '대시보드', short: '대시보드' },
       { id: 'cmp', icon: '📈', label: '터진 vs 안 터진', short: '비교' },
-      { id: 'real', icon: '🧪', label: '실측 분석', short: '실측' },
       { id: 'formula', icon: '🔥', label: '대박 공식', short: '공식' },
       { id: 'cal', icon: '📅', label: '캘린더' }
+    ],
+    real: [
+      { id: 'real', icon: '📊', label: '실측 그래프', short: '그래프' },
+      { id: 'cal', icon: '📅', label: '캘린더', short: '캘린더' }
     ],
     intake: [{ id: 'intake', icon: '📥', label: '오늘의 소재', short: '오늘의 소재' }, { id: 'cal', icon: '📅', label: '캘린더' }],
     shorts: [{ id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' }, { id: 'cal', icon: '📅', label: '캘린더' }],
@@ -9030,6 +9333,7 @@
     if (ui.intakeOpen) return 'intake';
     if (ui.formulaOpen) return 'yt';      /* 🔥 대박 공식은 📺 채널 분석 안 */
     if (ui.guideOpen) return 'office';    /* 📋 지침서는 🏢 오피스 안 */
+    if (ui.realOpen) return 'real';       /* 📊 실측 분석은 독립 탭 */
     if (ui.shortsOpen) return 'shorts';
     var room = currentRoom();
     if (!room) return '';
@@ -9043,6 +9347,7 @@
   function pnSubId() {
     if (ui.officeOpen) return 'office';
     if (ui.guideOpen) return 'guide';
+    if (ui.realOpen) return 'real';
     if (ui.formulaOpen) return 'formula';
     if (ui.intakeOpen) return 'intake';
     if (ui.shortsOpen) return 'shorts';
@@ -9057,6 +9362,7 @@
   function pnSubTabId() {
     var room = currentRoom();
     if (ui.officeOpen || ui.guideOpen) return 'office';
+    if (ui.realOpen) return 'real';
     if (ui.formulaOpen) return 'yt';
     if (room && room.slug === QUOTA_SLUG) return 'office';
     if (room && room.slug === CAL_SLUG) return 'cal';
@@ -9079,7 +9385,8 @@
   }
 
   function pnGoSub(id) {
-    if (id === 'status' || id === 'dash' || id === 'cmp' || id === 'real') {
+    if (id === 'real') { pnGo('real'); return; }
+    if (id === 'status' || id === 'dash' || id === 'cmp') {
       ytState.sub = id;
       if (isYoutubeRoom()) { applyRoomMode(); renderYoutube(); pnSync(); }
       else pnGo('yt');
@@ -9124,6 +9431,7 @@
     ui.intakeOpen = false;
     ui.formulaOpen = false;
     ui.guideOpen = false;
+    ui.realOpen = false;
     if (ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
   }
 
@@ -9131,6 +9439,10 @@
   function pnGo(id) {
     if (id === 'office') {
       openOffice();
+      return;
+    }
+    if (id === 'real') {
+      openReal();
       return;
     }
     if (id === 'intake' || id === 'guide' || id === 'formula') {
@@ -9192,6 +9504,21 @@
   function closeOffice() {
     if (!ui.officeOpen) return;
     ui.officeOpen = false;
+  }
+
+  /* 📊 실측 분석 — 태블릿이 올린 스냅샷만 읽는 독립 탭(피클 토큰 0) */
+  function openReal() {
+    pnCloseStudios();
+    ui.realOpen = true;
+    if (ui.dashboardOpen) ui.dashboardOpen = false;
+    closeDrawer();
+    renderAll();
+    renderYtReal();
+    bindYtReal();
+  }
+  function closeReal() {
+    if (!ui.realOpen) return;
+    ui.realOpen = false;
   }
 
   function officeModel() {
@@ -9314,7 +9641,7 @@
     if (viewParam === 'status') { pendingSlug = YT_SLUG; ytState.sub = 'status'; }
     if (viewParam === 'dash') { pendingSlug = YT_SLUG; ytState.sub = 'dash'; }
     if (viewParam === 'cmp' || viewParam === 'compare') { pendingSlug = YT_SLUG; ytState.sub = 'cmp'; }
-    if (viewParam === 'real' || viewParam === 'analytics') { pendingSlug = YT_SLUG; ytState.sub = 'real'; }
+    if (viewParam === 'real' || viewParam === 'analytics') { ui.realOpen = true; pendingSlug = null; }
     if (viewParam === 'usage') pendingSlug = QUOTA_SLUG;
     if (viewParam === 'chat') { ui.dashboardOpen = false; }
 
