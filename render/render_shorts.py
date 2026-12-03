@@ -106,6 +106,9 @@ BGM_TRACKS = {
     "the_last_message": ("18-the-last-message.mp3", "브금대통령 - The Last Message", 4.0, 0.13),
     "beautiful_chaos": ("19-beautiful-chaos.mp3", "브금대통령 - Beautiful Chaos", 2.0, 0.13),
     "singularity": ("20-singularity.mp3", "브금대통령 - Singularity", 4.0, 0.13),
+    "nice_try": ("31-nice-try.mp3", "브금대통령 - Nice Try", 4.0, 0.13),
+    "starry_winter_night_3": ("32-starry-winter-night-3.mp3", "브금대통령 - Starry Winter Night 3", 4.0, 0.13),
+    "little_steps": ("33-little-steps.mp3", "브금대통령 - Little Steps", 4.0, 0.13),
     # 긴장
     "tension_suspense": ("21-tension-suspense.mp3", "Pixabay - Tension Suspense", 0.0, 0.13),
     "suspense_tense": ("22-suspense-tense.mp3", "Pixabay - Suspenseful Tense", 0.0, 0.13),
@@ -126,11 +129,11 @@ BGM_TRACKS = {
 # 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.
 BGM_MOODS = {
     "tension": ["tension_suspense", "suspense_tense", "singularity", "lucky7"],
-    "comic": ["beautiful_chaos", "comedy_cartoon", "comedy_quirky"],
-    "emotional": ["emotional_piano", "emotional_epic", "the_last_message", "sunrise"],
+    "comic": ["beautiful_chaos", "comedy_cartoon", "comedy_quirky", "nice_try", "little_steps"],
+    "emotional": ["emotional_piano", "emotional_epic", "the_last_message", "sunrise", "starry_winter_night_3"],
     "trendy": ["trendy_upbeat_pop", "trendy_fashion_house", "lucky7"],
-    "calm": ["calm_white_clouds", "calm_soft_piano", "modern_times"],
-    "food": ["ready_to_eat", "trendy_upbeat_pop"],
+    "calm": ["calm_white_clouds", "calm_soft_piano", "modern_times", "starry_winter_night_3"],
+    "food": ["ready_to_eat", "trendy_upbeat_pop", "little_steps"],
     "news": ["singularity", "lucky7", "tension_suspense", "modern_times"],
     "default": ["modern_times", "trendy_upbeat_pop", "calm_soft_piano"],
 }
