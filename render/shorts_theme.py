@@ -1763,7 +1763,8 @@ def _cover_bg(bg_path: str | Path | None) -> Image.Image:
     else:
         cv = Image.new("RGBA", (W, H), (8, 9, 12, 255))
     cv.alpha_composite(Image.new("RGBA", (W, H), (0, 0, 0, 55)))
-    top = linear_gradient((W, int(H * 0.42)), [(0.0, (0, 0, 0, 215)), (1.0, (0, 0, 0, 0))], 180)
+    top = linear_gradient((W, int(H * 0.60)), [(0.0, (0, 0, 0, 225)), (0.55, (0, 0, 0, 120)),
+                                               (1.0, (0, 0, 0, 0))], 180)
     cv.alpha_composite(top, (0, 0))
     bh = int(H * 0.55)
     bot = linear_gradient((W, bh), [(0.0, (0, 0, 0, 0)), (1.0, (0, 0, 0, 235))], 180)
