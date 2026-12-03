@@ -169,5 +169,8 @@
     "n4": "1_4FWFyzlbXWQWT_jIotF7MEtaeSyws-e",
     "n5": "1FwI6cQD84JDPT32Vo2U62zpY2c6B95Ak",
     "n6": "1fukhg5C68a-Xlw-K-wYcl0rtDV09Klu0"
-  }
+  },
+  "source_drive": "drive:1m7q0wxl9lbA6Ty8yCBK3zI_ucKAzHb27",
+  "render_note": "2026-12-03 태블릿 렌더 워커(8788) 실행분. 태블릿에 Drive OAuth/gdown/Cloud TTS 자격증명이 없어 원본은 컷 구간 H.264 세그먼트 6개, 나레이션은 검수 통과 TTS wav 6개를 /admin/update_file 로 올려 로컬 경로로 넘겼다. GitHub Actions 로 다시 돌릴 때는 source_url 을 source_drive 로, voice_tracks 를 voice_tracks_drive(drive:<id>) 로 바꾸면 된다.",
+  "render_job": "20261203-104327-bcc54c"
 }
