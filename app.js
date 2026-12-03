@@ -3733,6 +3733,7 @@
       ? rnd.bottomCredit
       : ((r.sourceVideo && r.sourceVideo.channel) ? ('출처: ' + r.sourceVideo.channel) : '');
     var defBgm = rnd.bgm || 'auto';
+    var defDesign = rnd.theme || 'auto';
     var driveChips = '';
     if (dl.open) {
       if (dl.busy) {
@@ -3813,6 +3814,15 @@
               '<option value="calm_soft_piano"' + (defBgm === 'calm_soft_piano' ? ' selected' : '') + '>🕊️ Soft Piano</option>' +
             '</optgroup>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
+          '</select>' +
+          '<select id="ssRenderDesign" aria-label="디자인 테마" title="영상 위 글씨·배지 디자인 4종. 자동 추천이면 제목·분위기로 AI가 골라요" ' +
+            'style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
+            '<option value="auto"' + (defDesign === 'auto' ? ' selected' : '') + '>🤖 자동 추천(AI)</option>' +
+            '<option value="mint"' + (defDesign === 'mint' ? ' selected' : '') + '>🌿 민트 알약 (기본)</option>' +
+            '<option value="coral"' + (defDesign === 'coral' ? ' selected' : '') + '>🍊 에디토리얼</option>' +
+            '<option value="glass"' + (defDesign === 'glass' ? ' selected' : '') + '>🧊 모던 글래스</option>' +
+            '<option value="news"' + (defDesign === 'news' ? ' selected' : '') + '>📺 방송 뉴스</option>' +
+            '<option value="classic"' + (defDesign === 'classic' ? ' selected' : '') + '>🎬 클래식 3단</option>' +
           '</select>' +
           '<input id="ssRenderStart" type="text" inputmode="numeric" value="' + esc(rnd.startTime || '') + '" ' +
             'placeholder="시작 시간 (예: 02:15)" title="원본에서 이 지점부터 30~45초를 때어 쇼츠로 만듭니다 (MM:SS / HH:MM:SS / 초)" ' +
@@ -4546,10 +4556,12 @@
     if (script.length < 10) { toast('대본이 비어 있습니다.'); return null; }
     var srcEl = document.getElementById('ssRenderSrc');
     var bgmEl = document.getElementById('ssRenderBgm');
+    var designEl = document.getElementById('ssRenderDesign');
     var credEl = document.getElementById('ssRenderCredit');
     var startEl = document.getElementById('ssRenderStart');
     var sourceUrl = srcEl ? String(srcEl.value || '').trim() : String(rnd.sourceUrl || '');
     var bgm = bgmEl ? String(bgmEl.value || 'auto').trim() : (rnd.bgm || 'auto');
+    var theme = designEl ? String(designEl.value || 'auto').trim() : (rnd.theme || 'auto');
     var bottomCredit = credEl ? String(credEl.value || '').trim() : (rnd.bottomCredit || '');
     var startTime = startEl ? String(startEl.value || '').trim() : (rnd.startTime || '');
     if (startTime && !/^\d{1,2}(:\d{1,2}){0,2}$/.test(startTime)) {
@@ -4573,10 +4585,10 @@
        Edge Function 을 아직 새로 배포하지 않았어도 워크플로·태블릿 워커가 읽어 적용한다. */
     var srcForSend = sourceUrl;
     var hasEdit = cutsPayload.length || cropPayload.top || cropPayload.bottom || cropPayload.left ||
-      cropPayload.right || zoomPayload > 1 || origPayload > 0;
+      cropPayload.right || zoomPayload > 1 || origPayload > 0 || (theme && theme !== 'auto');
     if (hasEdit) {
       try {
-        var pack = JSON.stringify({ c: cutsPayload, k: cropPayload, z: zoomPayload, o: origPayload });
+        var pack = JSON.stringify({ c: cutsPayload, k: cropPayload, z: zoomPayload, o: origPayload, t: theme });
         var b64 = btoa(unescape(encodeURIComponent(pack))).replace(/=+$/, '');
         if ((sourceUrl + '#edit=' + b64).length <= 500) srcForSend = sourceUrl + '#edit=' + b64;
       } catch (e) { /* 인코딩 실패하면 그냥 원본 URL */ }
@@ -4605,6 +4617,7 @@
       orig_volume: origPayload,
       allow_placeholder: false,
       fx: 'fancy',
+      theme: theme,
       topic: String(shortsState.topic || ''),
       mode: shortsState.channel === 'sk' ? String(shortsState.skMode || '') : ''
     };
@@ -4646,7 +4659,7 @@
       busy: true, mode: 'tablet', jobId: '', progress: 0, stage: '태블릿에 요청 중', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
-      bgm: payload.bgm, bottomCredit: payload.bottom_credit
+      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     renderShortsRoom();
@@ -4755,7 +4768,7 @@
       busy: true, mode: 'github', jobId: '', progress: 0, stage: '', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
-      bgm: payload.bgm, bottomCredit: payload.bottom_credit
+      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
     renderShortsRoom();

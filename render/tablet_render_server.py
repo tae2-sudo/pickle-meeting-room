@@ -689,6 +689,7 @@ def _decode_edit_fragment(src: str) -> tuple[str, dict]:
                 "crop": packed.get("k"),
                 "zoom": packed.get("z"),
                 "orig": packed.get("o"),
+                "theme": packed.get("t"),
             }
     except Exception:
         pass
@@ -758,6 +759,12 @@ def build_job(body: dict) -> dict:
         "mode": _cap(merged.get("mode") or "", 30),
         "topic": _cap(merged.get("topic") or "", 200),
         "voice": _cap(merged.get("voice") or "", 40),
+        # 🎨 디자인 테마 — auto | mint | coral | glass | news | classic (+ 중앙 배지·태그 글자)
+        "theme": _cap(merged.get("theme") or (frag.get("theme") or ""), 20),
+        "stat": _cap(merged.get("stat") or "", 24),
+        "stat_label": _cap(merged.get("stat_label") or "", 24),
+        "tag": _cap(merged.get("tag") or "", 12),
+        "hl": _cap(merged.get("hl") or "", 24),
         "engine": "tablet",
     }
     if isinstance(merged.get("timeline"), list):

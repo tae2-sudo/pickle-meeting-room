@@ -4946,11 +4946,14 @@ Deno.serve(async (req: Request) => {
     const origVolume = Math.max(0, Math.min(100, Number(body.orig_volume) || 0));
     /* 워크플로 입력은 10개 제한이 있어 편집값은 edit 한 칸에 JSON 으로 담아 보낸다 */
     const editJson = (cuts.length || Object.values(cropObj).some((v) => v > 0) || zoom > 1 || origVolume > 0)
-      ? JSON.stringify({ cuts, crop: cropObj, zoom, orig: Math.round(origVolume) }).slice(0, 1200)
+      ? JSON.stringify({ cuts, crop: cropObj, zoom, orig: Math.round(origVolume), theme: designTheme }).slice(0, 1200)
       : "";
     const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
     const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
     const fx = String(body.fx || "fancy").trim().toLowerCase() === "normal" ? "normal" : "fancy";
+    /* 🎨 디자인 테마 — auto | mint | coral | glass | news | classic (화면 쇼츠 제작실 선택값) */
+    const designRaw = String(body.theme || body.design || "auto").trim().toLowerCase();
+    const designTheme = ["mint", "coral", "glass", "news", "classic"].includes(designRaw) ? designRaw : "auto";
     if (!script) {
       return jsonResponse(req, { ok: false, error: "script_required", message: "대본이 비어 있습니다." }, 400);
     }
@@ -4980,6 +4983,7 @@ Deno.serve(async (req: Request) => {
             bottom_credit: bottomCredit,
             allow_placeholder: allowPlaceholder,
             fx,
+            design: designTheme,
           },
         }),
       },

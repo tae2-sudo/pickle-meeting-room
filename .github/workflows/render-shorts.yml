@@ -49,6 +49,18 @@ on:
         options:
           - fancy
           - normal
+      design:
+        description: "🎨 디자인 테마 (auto: 제목·분위기로 자동 추천 / mint·coral·glass·news / classic: 예전 3단 배치)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - mint
+          - coral
+          - glass
+          - news
+          - classic
 
 permissions:
   contents: write
@@ -92,6 +104,7 @@ jobs:
           INPUT_EDIT: ${{ inputs.edit }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_FX: ${{ inputs.fx }}
+          INPUT_DESIGN: ${{ inputs.design }}
         run: |
           python3 -c '
           import base64, json, os
@@ -104,17 +117,19 @@ jobs:
               edit = {}
           # 화면이 source_url 끝(#edit=base64)에 실어 보낸 편집값 호환 — Edge Function 재배포 전에도 동작
           source_url = os.environ["INPUT_SOURCE_URL"]
+          frag_theme = ""
           if "#edit=" in source_url:
               base, frag = source_url.split("#edit=", 1)
               source_url = base
-              if not edit:
-                  try:
-                      pad = "=" * (-len(frag) % 4)
-                      packed = json.loads(base64.urlsafe_b64decode(frag + pad).decode("utf-8"))
+              try:
+                  pad = "=" * (-len(frag) % 4)
+                  packed = json.loads(base64.urlsafe_b64decode(frag + pad).decode("utf-8"))
+                  if not edit:
                       edit = {"cuts": packed.get("c"), "crop": packed.get("k"),
                               "zoom": packed.get("z"), "orig": packed.get("o")}
-                  except Exception:
-                      pass
+                  frag_theme = str(packed.get("t") or "")
+              except Exception:
+                  pass
           job = {
               "channel": os.environ["INPUT_CHANNEL"],
               "top_line1": os.environ["INPUT_TOP1"],
@@ -131,6 +146,13 @@ jobs:
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": "false",
               "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
+              # 🎨 디자인 테마 — 입력칸(design) > source_url#edit 안의 t > edit JSON > auto
+              "theme": ("" if os.environ.get("INPUT_DESIGN", "") in ("", "auto") else os.environ.get("INPUT_DESIGN", ""))
+                       or edit.get("theme") or frag_theme or "auto",
+              "stat": edit.get("stat") or "",
+              "stat_label": edit.get("label") or "",
+              "hl": edit.get("hl") or "",
+              "tag": edit.get("tag") or "",
           }
           with open("job.json", "w", encoding="utf-8") as f:
               json.dump(job, f, ensure_ascii=False, indent=2)

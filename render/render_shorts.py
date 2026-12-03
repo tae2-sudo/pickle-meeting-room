@@ -36,6 +36,12 @@ except Exception as _fx_exc:  # pragma: no cover
     FX = None
     print(f"[fx] shorts_fx import failed: {_fx_exc}", file=sys.stderr)
 
+try:  # 🎨 디자인 테마 4종(news·glass·coral·mint) — 없으면 클래식 3단으로 자동 폴백
+    import shorts_theme as TH
+except Exception as _th_exc:  # pragma: no cover
+    TH = None
+    print(f"[theme] shorts_theme import failed: {_th_exc}", file=sys.stderr)
+
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
 BGM_DIR = ROOT / "bgm"
@@ -1685,6 +1691,65 @@ def _fx_enabled(job: dict) -> bool:
     return FX is not None and val not in ("normal", "off", "none", "0", "false", "simple")
 
 
+# ── 🎨 디자인 테마 (2026-12-03) ───────────────────────────────────────────
+#   news(방송 뉴스형) · glass(모던 글래스) · coral(에디토리얼) · mint(민트 알약, 기본값)
+#   · job["theme"] = auto | mint | coral | glass | news | classic
+#   · auto(또는 빈값)면 제목·카테고리·대본 키워드로 render_shorts 가 알아서 고른다.
+#   · classic 은 예전 3단 배치(상단 제목+중앙 영상+하단 검은 띠) 그대로.
+#   · 테마 모드는 영상이 화면을 꽉 채우고(풀블리드) 그 위에 투명 오버레이를 얹는다.
+THEME_DEFAULT = os.environ.get("SHORTS_THEME", "mint")
+THEME_CHANNEL_LABEL = {"kr": "별별해외이슈", "jp": "ショッと見て", "sk": "숏까뜨",
+                       "shortkkatte": "숏까뜨", "rescenews": "리센뉴스"}
+
+
+def _theme_resolve(job: dict, caption: str = "") -> tuple[str, str]:
+    """job 의 theme 값을 (테마, 이유)로. auto면 분위기로 고른다."""
+    if TH is None:
+        return "classic", "shorts_theme 없음"
+    raw = job.get("theme")
+    if raw in (None, ""):
+        raw = THEME_DEFAULT
+    text = " ".join(str(job.get(k) or "") for k in ("title", "top_line1", "top_line2", "topic",
+                                                     "category", "script", "tag")) + " " + caption
+    return TH.resolve_theme(raw, title=text, channel=str(job.get("channel") or ""))
+
+
+def _theme_spec(job: dict, caption: str = "") -> dict:
+    """렌더 job → 테마 오버레이 스펙(제목·강조어·태그·통계·채널명)."""
+    channel = str(job.get("channel") or "kr")
+    t1 = str(job.get("top_line1") or "")
+    t2 = str(job.get("top_line2") or "")
+    hl = str(job.get("hl") or job.get("highlight") or "")
+    if not hl:
+        hl = TH.pickup_highlight(t2, t2) if TH else ""
+    cap = str(job.get("caption") or caption or "")
+    if not cap and TH:
+        cap = TH.pickup_highlight("", t2)
+    spec = {
+        "title1": t1, "title2": t2, "hl": hl,
+        "tag": str(job.get("tag") or job.get("category") or "현장")[:8],
+        "category": str(job.get("category") or "")[:8],
+        "channel_label": str(job.get("channel_label") or THEME_CHANNEL_LABEL.get(channel, ""))[:12],
+        "stat_num": str(job.get("stat_num") or job.get("stat") or ""),
+        "stat_unit": str(job.get("stat_unit") or ""),
+        "stat_label": str(job.get("stat_label") or ""),
+        "caption": cap,
+        "cap_hl": TH.pickup_highlight(cap, cap) if (TH and cap) else "",
+        "script": str(job.get("script") or "")[:400],
+    }
+    return spec
+
+
+def _cap_hl(job: dict, text: str) -> str:
+    """컷 자막 강조어 — job["hl"] 가 자막에 있으면 그것, 없으면 자동."""
+    if TH is None:
+        return ""
+    hl = str(job.get("hl") or job.get("highlight") or "")
+    if hl and hl in text:
+        return hl
+    return TH.pickup_highlight("", text)
+
+
 # ── 마지막 1.5초 '구독 · 좋아요' 아웃트로 — 모든 렌더 모드 공통 기본값 ──────────
 #   태희님 지시(2026-12-02): 일반·숏까뜨·타임라인 어느 모드로 렌더하든 마지막에 붙는다.
 #   하단 자막 띠(bot_y~1920)는 절대 침범하지 않고, 그 바로 위 260px 밴드에만 얹는다.
@@ -1788,6 +1853,116 @@ def _sfx_events(spans: list[tuple[str, float, float]], total_dur: float) -> list
         if FX and FX.badge_token(text):
             events.append((st + 0.10, "ding", 0.20))
     return events
+
+
+def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, sources: list[Path],
+                        bgm_pick, channel: str, subs: list[str], theme: str) -> tuple[Path, Path]:
+    """🎨 테마 모드(일반 채널) — 영상 풀블리드 + 테마 오버레이 + 컷별 테마 자막.
+
+    기존 3단 배치(`_render_main_fancy`)는 그대로 두고, theme 이 classic 이 아닐 때만 이 경로로 온다.
+    """
+    media_h = H
+
+    weights = [max(1, len(x)) for x in subs]
+    total_w = sum(weights)
+    spans: list[tuple[str, float, float]] = []
+    cut_durs: list[float] = []
+    t = 0.0
+    for txt, w in zip(subs, weights):
+        dt = dur * (w / total_w)
+        cut_durs.append(dt)
+        spans.append((txt, t, t + dt))
+        t += dt
+
+    cuts = parse_cuts_arg(job.get("cuts"))
+    crop = parse_crop(job.get("crop"))
+    zoom = parse_zoom(job.get("zoom"))
+    orig_vol = parse_volume(job.get("orig_volume"), 0.0)
+
+    concat_vid = work / "multicut.mp4"
+    plan = build_multicut_video(sources, cut_durs, media_h, concat_vid,
+                                parse_start_time(job.get("start_time") or ""), fancy=True,
+                                cuts=cuts, crop=crop, zoom=zoom)
+    xfade = 0.28 if (len(plan) > 1) else 0.0
+    video_dur = sum(p["dt"] for p in plan) - xfade * max(0, len(plan) - 1)
+    total_dur = max(dur, video_dur)
+
+    orig_wav = None
+    if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
+        orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
+
+    spec = _theme_spec(job, subs[0] if subs else "")
+    ov, _ = TH.render_main_overlay(theme, spec, channel)
+    theme_png = work / "theme_main.png"
+    ov.save(theme_png)
+
+    cap_items = []
+    for i, (txt, st, en) in enumerate(spans):
+        cap, cy = TH.render_caption(theme, txt, _cap_hl(job, txt), channel)
+        p = work / f"cap_{i:02d}.png"
+        cap.save(p)
+        cap_items.append((p, st, en, cy))
+
+    outro = build_outro_overlay(total_dur, channel, work, 1540, "outro")
+
+    inputs = ["-i", str(concat_vid), "-i", str(tts_wav),
+              "-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i", str(theme_png)]
+    n_in = 3
+    cap_base = n_in
+    for p, _, _, _ in cap_items:
+        inputs += ["-i", str(p)]
+        n_in += 1
+    outro_idx = None
+    if outro is not None:
+        outro_idx = n_in
+        inputs += ["-i", str(outro[0])]
+        n_in += 1
+    bgm_idx = None
+    if bgm_pick:
+        bgm_idx = n_in
+        inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+        n_in += 1
+    orig_idx = None
+    if orig_wav is not None:
+        orig_idx = n_in
+        inputs += ["-i", str(orig_wav)]
+        n_in += 1
+
+    fc = [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total_dur:.3f}[bg]",
+          f"[0:v]{_fancy_media_filters(media_h)}[vid]",
+          "[bg][vid]overlay=0:0:shortest=1[v0]",
+          "[2:v]format=rgba,fade=t=in:st=0:d=0.30:alpha=1[thf]",
+          "[v0][thf]overlay=0:0[v1]"]
+    prev = "v1"
+    for i, (_, st, en, sy) in enumerate(cap_items):
+        nxt = f"vc{i}"
+        fc.append(f"[{prev}][{cap_base + i}:v]overlay=0:{sy}:"
+                  f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
+        prev = nxt
+    if outro_idx is not None:
+        prev = _overlay_outro(fc, prev, outro_idx, outro[1])
+    afc, aout = _fancy_audio_graph(1, None, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
+                                   total_dur, orig_idx)
+    fc += afc
+
+    out_mp4 = OUT_DIR / "shorts_final.mp4"
+    out_thumb = OUT_DIR / "thumb.png"
+    r = subprocess.run([
+        "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
+        "-map", f"[{prev}]", "-map", aout,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+    ], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("[theme] final ffmpeg stderr:\n" + (r.stderr or "")[-3000:], file=sys.stderr)
+        raise RuntimeError("테마 렌더 최종 합성 실패")
+    subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{min(1.5, total_dur / 2):.2f}", "-i", str(out_mp4),
+        "-vframes", "1", str(out_thumb),
+    ], check=True)
+    print(f"[theme] {theme} 적용 (풀블리드 · 테마 자막 {len(cap_items)}개 · 아웃트로)")
+    return out_mp4, out_thumb
 
 
 def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources: list[Path],
@@ -2233,8 +2408,12 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         raise RuntimeError("timeline 이 비어 있습니다.")
     voices = job.get("voices") or {}
     tempo = float(job.get("tts_tempo", 1.0) or 1.0)
-    media_y, media_h = 320, 1240
+    theme, theme_why = _theme_resolve(job)
+    full = TH is not None and theme != "classic"
+    media_y, media_h = (0, H) if full else (320, 1240)
     bot_y = media_y + media_h
+    if full:
+        print(f"[theme] {theme} ({theme_why}) — 풀블리드 오버레이")
 
     entries = []
     for i, e in enumerate(timeline):
@@ -2392,59 +2571,93 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
                     "-c", "copy", str(voice_wav)], check=True)
 
-    # ── 상·하단 띠·자막 ─────────────────────────────────────────
+    # ── 상·하단 띠·자막 (테마 모드: 정적 오버레이 1장 + 컷별 자막 밴드) ─────
     job_text = job.get("script") or " ".join(voices.get(k, "") for k in voices)
     top1 = job.get("top_line1", "")
     top2 = job.get("top_line2", "")
     top_png, bot_png = work / "tl_top.png", work / "tl_bot.png"
-    make_top_band(top1, top2, channel, top_png)
-    make_bottom_band(bot_y, bot_png)
+    theme_png = work / "tl_theme.png"
+    if full:
+        ov, _ = TH.render_main_overlay(theme, _theme_spec(job, entries[0]["sub"] if entries else ""), channel)
+        ov.save(theme_png)
+    else:
+        make_top_band(top1, top2, channel, top_png)
+        make_bottom_band(bot_y, bot_png)
 
     sub_font = find_sub_font(channel)
-    sub_items, t = [], 0.0
+    sub_items, t = [], 0.0          # (png, 시작, 끝, y)
     for e in entries:
         if e["sub"]:
-            sp = work / f"tl_sub_{e['i']:02d}.png"
-            make_subtitle_png(e["sub"], sub_font, sp,
-                              "sk" if is_sk_channel(channel) else "safe",
-                              color=GOLD if e["color"] == "gold" else WHITE)
-            # 자막 띠만 잘라 작은 PNG 로 — 1080x1920 풀프레임 24장을 얹으면 메모리가 터진다
-            small = work / f"tl_sub_{e['i']:02d}_c.png"
-            with Image.open(sp) as im:
-                im.crop((0, TL_SUB_Y, W, TL_SUB_Y + TL_SUB_H)).save(small)
-            sub_items.append((small, t, t + e["dur"]))
+            if full:
+                cap, cy = TH.render_caption(theme, e["sub"], _cap_hl(job, e["sub"]), channel)
+                sp = work / f"tl_cap_{e['i']:02d}.png"
+                cap.save(sp)
+                sub_items.append((sp, t, t + e["dur"], cy))
+            else:
+                sp = work / f"tl_sub_{e['i']:02d}.png"
+                make_subtitle_png(e["sub"], sub_font, sp,
+                                  "sk" if is_sk_channel(channel) else "safe",
+                                  color=GOLD if e["color"] == "gold" else WHITE)
+                # 자막 띠만 잘라 작은 PNG 로 — 1080x1920 풀프레임 24장을 얹으면 메모리가 터진다
+                small = work / f"tl_sub_{e['i']:02d}_c.png"
+                with Image.open(sp) as im:
+                    im.crop((0, TL_SUB_Y, W, TL_SUB_Y + TL_SUB_H)).save(small)
+                sub_items.append((small, t, t + e["dur"], TL_SUB_Y))
         t += e["dur"]
 
     badge_items = render_tl_badges(entries, sub_font if channel == "jp" else find_top_font(channel),
                                    media_y, media_h, work)
 
-    inputs = ["-i", str(concat_vid), "-i", str(voice_wav), "-i", str(top_png), "-i", str(bot_png)]
-    for sp, _, _ in sub_items:
+    inputs = ["-i", str(concat_vid), "-i", str(voice_wav)]
+    n_in = 2
+    theme_idx = None
+    if full:
+        theme_idx = n_in
+        # 정지 PNG 를 영상 스트림으로 넣어야 fade(투명도 애니메이션)가 먹는다
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{total:.3f}", "-i", str(theme_png)]
+        n_in += 1
+    else:
+        inputs += ["-i", str(top_png), "-i", str(bot_png)]
+        top_idx, bot_idx = n_in, n_in + 1
+        n_in += 2
+    sub_base = n_in
+    for sp, _, _, _ in sub_items:
         inputs += ["-i", str(sp)]
-    badge_base = 4 + len(sub_items)
+        n_in += 1
+    badge_base = n_in
     for mov, _, _, _, _ in badge_items:
         inputs += ["-i", str(mov)]
-    # 마지막 1.5초 구독·좋아요 아웃트로 — 하단 자막 띠(1560~1920) 바로 위 1300에 얹는다
-    outro = build_outro_overlay(total, channel, work, bot_y, "tl_outro")
+        n_in += 1
+    # 마지막 1.5초 구독·좋아요 아웃트로 — 자막 띠 바로 위에 얹는다
+    outro = build_outro_overlay(total, channel, work, 1540 if full else bot_y, "tl_outro")
     outro_idx = None
     if outro is not None:
-        outro_idx = badge_base + len(badge_items)
+        outro_idx = n_in
         inputs += ["-i", str(outro[0])]
+        n_in += 1
     bgm_pick = pick_bgm(job.get("bgm", "auto"), channel, job_text)
     bgm_idx = None
     if bgm_pick:
-        bgm_idx = badge_base + len(badge_items) + (1 if outro_idx is not None else 0)
+        bgm_idx = n_in
         inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+        n_in += 1
         print(f"[tl] bgm {bgm_pick[1]} (start={bgm_pick[2]}s)")
 
-    fc = [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
-          f"[bg][0:v]overlay=0:{media_y}:shortest=1[v0]",
-          "[v0][2:v]overlay=0:0[v1]",
-          f"[v1][3:v]overlay=0:{bot_y}[v2]"]
-    prev = "v2"
-    for i, (_, st, en) in enumerate(sub_items):
+    if full:
+        fc = [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
+              f"[bg][0:v]overlay=0:0:shortest=1[v0]",
+              f"[{theme_idx}:v]format=rgba,fade=t=in:st=0:d=0.30:alpha=1[thf]",
+              "[v0][thf]overlay=0:0[v1]"]
+        prev = "v1"
+    else:
+        fc = [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
+              f"[bg][0:v]overlay=0:{media_y}:shortest=1[v0]",
+              f"[v0][{top_idx}:v]overlay=0:0[v1]",
+              f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
+        prev = "v2"
+    for i, (_, st, en, sy) in enumerate(sub_items):
         nxt = f"vs{i}"
-        fc.append(f"[{prev}][{4 + i}:v]overlay=0:{TL_SUB_Y}:"
+        fc.append(f"[{prev}][{sub_base + i}:v]overlay=0:{sy}:"
                   f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
         prev = nxt
 
@@ -2474,6 +2687,9 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                   "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
+    if os.environ.get("SHORTS_DEBUG_FILTER"):
+        print("[debug] inputs:", " ".join(inputs))
+        print("[debug] filter:", ";".join(fc))
     r = subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
                         "-map", f"[{prev}]", "-map", "[aout]",
                         "-c:v", "libx264", "-preset", "medium", "-crf", "21",
@@ -2566,6 +2782,13 @@ def main() -> None:
     sub_font = find_sub_font(channel)
 
     if fancy:
+        theme, theme_why = _theme_resolve(job, subs[0] if subs else "")
+        if TH is not None and theme != "classic":
+            print(f"[theme] {theme} ({theme_why})")
+            out_mp4, out_thumb = _render_main_themed(job, work, tts_wav, dur, sources, bgm_pick,
+                                                     channel, subs, theme)
+            print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
+            return
         out_mp4, out_thumb = _render_main_fancy(job, work, tts_wav, dur, sources, bgm_pick,
                                                 channel, subs, sub_font)
         print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")

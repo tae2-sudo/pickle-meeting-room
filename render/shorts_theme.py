@@ -1,0 +1,777 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""🎨 쇼츠 디자인 테마 4종 — news / glass / coral / mint (+classic)
+
+`work/design-lab/html/opt1~4.html` 시안을 Pillow 로 그대로 옮긴 오버레이 렌더러.
+· 캔버스 1080x1920(9:16) · 투명 오버레이 → 원본 영상(풀블리드) 위에 ffmpeg overlay
+· 폰트: Pretendard(Black 900 / ExtraBold 800 / Bold 700 / SemiBold 600) · 일본어는 ZenKaku
+· 외부 의존성 없음(Pillow 만) → GitHub Actions · 태블릿 워커 양쪽에서 동일 결과
+
+테마
+  news  📺 방송 뉴스형    종이 스트랩 + 시그널 레드 + 네이비 채널 블록 (사건·사고·통계·연예 뉴스)
+  glass 🧊 모던 글래스형  흰 유리 카드 3장 + 민트/스카이 액센트 (테크·정보·제품·설명)
+  coral 🍊 에디토리얼형   크림 + 코랄 · 회전 알약 · 형광펜 (감동·사연·인물·동물)
+  mint  🌿 민트 알약형    민트→스카이 그라데이션 알약 · 민트 형광펜 (트렌디·반전·기본값)
+
+공개 함수
+  resolve_theme(raw, ...)            → ("mint", "이유") — auto/별칭/오타까지 정리
+  render_main_overlay(theme, spec)   → (RGBA 1080x1920, y0)  정적 레이어(마크·제목·통계·베일)
+  render_caption(theme, text, hl)    → (RGBA 밴드, y)        컷별 자막 밴드
+  render_preview(theme, spec, bg)    → 합성 미리보기 PNG
+"""
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+W, H = 1080, 1920
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+
+# ── 팔레트 (opt1~4.html :root) ────────────────────────────────────────────
+NEWS = {"paper": (244, 241, 232), "ink": (18, 20, 23), "red": (227, 6, 19), "navy": (18, 38, 79)}
+GLASS = {"ink": (14, 26, 31), "mint": (47, 224, 176), "sky": (52, 207, 240),
+         "blue": (41, 151, 255), "t2": (18, 58, 68), "b": (10, 126, 98), "label": (61, 107, 117)}
+CORAL = {"cream": (242, 232, 210), "ink": (27, 27, 47), "coral": (255, 79, 0), "warm": (255, 246, 236)}
+MINT = {"mint": (16, 185, 129), "mint_soft": (47, 224, 176), "sky": (52, 207, 240),
+        "sky_deep": (14, 165, 233), "paper": (228, 255, 246), "ink": (4, 35, 28)}
+
+THEME_META = {
+    "news": {
+        "label": "방송 뉴스형", "emoji": "📺",
+        "desc": "종이 스트랩 · 시그널 레드 · 네이비 채널 블록",
+        "best_for": "사건·사고·속보·통계·연예 뉴스(리센뉴스)처럼 '보도' 느낌이 필요한 편",
+        "keywords": ["속보", "사건", "사고", "경찰", "검찰", "법원", "정부", "발표", "조사", "논란",
+                     "통계", "기업", "경제", "주가", "선거", "정치", "단독", "공개", "체포", "재판",
+                     "인터뷰", "브리핑", "당국", "규모", "기록"],
+    },
+    "glass": {
+        "label": "모던 글래스형", "emoji": "🧊",
+        "desc": "흰 유리 카드 3장 · 민트/스카이 액센트",
+        "best_for": "테크·AI·제품·앱·금융·과학처럼 '설명·정보'가 중심인 편",
+        "keywords": ["AI", "인공지능", "테크", "기술", "제품", "출시", "리뷰", "앱", "서비스",
+                     "스마트폰", "반도체", "로봇", "우주", "연구", "발명", "금융", "투자", "요금",
+                     "비교", "방법", "이유", "원리", "정리"],
+    },
+    "coral": {
+        "label": "에디토리얼형", "emoji": "🍊",
+        "desc": "크림+코랄 · 회전 알약 · 형광펜 밑줄",
+        "best_for": "감동·사연·인물·동물·기적처럼 '이야기'가 중심인 편",
+        "keywords": ["사연", "감동", "눈물", "기적", "인물", "동물", "강아지", "고양이", "가족",
+                     "엄마", "아빠", "할머니", "할아버지", "구조", "화제", "훈훈", "선행", "기부",
+                     "역사", "여행", "풍경", "일상"],
+    },
+    "mint": {
+        "label": "민트 알약형", "emoji": "🌿",
+        "desc": "민트→스카이 그라데이션 알약 · 민트 형광펜",
+        "best_for": "트렌디·반전·충격·해외 이슈 등 기본값(가장 무난한 숏폼 룩)",
+        "keywords": ["충격", "반전", "실화", "역대급", "해외", "화제", "폭로", "경악", "황당",
+                     "신기", "놀라운", "이슈", "트렌드", "챌린지", "밈"],
+    },
+    "classic": {
+        "label": "클래식 3단", "emoji": "🎬",
+        "desc": "기존 상단 제목 + 중앙 영상 + 하단 검은 띠 자막",
+        "best_for": "기존 업로드 영상과 똑같은 3단 배치가 필요할 때(수동 선택용)",
+        "keywords": [],
+    },
+}
+
+THEME_ORDER = ("mint", "coral", "glass", "news")
+
+_ALIASES = {
+    "mint": "mint", "mint-pill": "mint", "mintpill": "mint", "민트": "mint", "민트알약": "mint",
+    "mint_pill": "mint", "4": "mint", "opt4": "mint",
+    "coral": "coral", "orange": "coral", "opt3": "coral", "3": "coral", "코랄": "coral",
+    "에디토리얼": "coral", "editorial": "coral",
+    "glass": "glass", "opt2": "glass", "2": "glass", "글래스": "glass", "glassmorphism": "glass",
+    "news": "news", "opt1": "news", "1": "news", "뉴스": "news", "broadcast": "news",
+    "classic": "classic", "기본": "classic", "legacy": "classic", "3band": "classic", "normal": "classic",
+    "auto": "auto", "자동": "auto", "ai": "auto", "": "auto", "none": "auto",
+}
+
+_HL_HINT = re.compile(r"[\[{]([^\]}]{1,14})[\]}]")
+
+
+# ══ 폰트 ═══════════════════════════════════════════════════════════════════
+_FONTS: dict[tuple[str, int, str], ImageFont.FreeTypeFont] = {}
+_FILES = {
+    ("kr", 900): ["Pretendard-Black.otf", "Pretendard-ExtraBold.otf"],
+    ("kr", 800): ["Pretendard-ExtraBold.otf", "Pretendard-Black.otf"],
+    ("kr", 700): ["Pretendard-Bold.otf", "Pretendard-ExtraBold.otf"],
+    ("kr", 600): ["Pretendard-SemiBold.otf", "Pretendard-Bold.otf"],
+    ("jp", 900): ["ZenKakuGothicNew-Black.ttf", "Pretendard-Black.otf"],
+    ("jp", 800): ["ZenKakuGothicNew-Black.ttf", "Pretendard-ExtraBold.otf"],
+    ("jp", 700): ["ZenKakuGothicNew-Black.ttf", "Pretendard-Bold.otf"],
+    ("jp", 600): ["ZenKakuGothicNew-Black.ttf", "Pretendard-SemiBold.otf"],
+}
+
+
+def font(weight: int, size: int, channel: str = "kr") -> ImageFont.FreeTypeFont:
+    key = (channel if channel == "jp" else "kr", weight, size)
+    if key in _FONTS:
+        return _FONTS[key]
+    names = _FILES.get((key[0], weight)) or _FILES[("kr", 800)]
+    for name in names:
+        p = FONT_DIR / name
+        if p.exists():
+            f = ImageFont.truetype(str(p), size)
+            _FONTS[key] = f
+            return f
+    f = ImageFont.load_default(size)
+    _FONTS[key] = f
+    return f
+
+
+# ══ CSS 재현 헬퍼 ══════════════════════════════════════════════════════════
+def _mix(c1, c2, t: float):
+    t = max(0.0, min(1.0, t))
+    return tuple(int(round(a + (b - a) * t)) for a, b in zip(c1, c2))
+
+
+def linear_gradient(size: tuple[int, int], stops, angle: float = 90.0) -> Image.Image:
+    """CSS linear-gradient(stops, angle). angle 은 CSS 규격(0=위, 90=오른쪽, 115=오른아래)."""
+    w, h = size
+    if len(stops) < 2:
+        stops = [(0.0, stops[0][1]), (1.0, stops[0][1])]
+    stops = sorted(stops, key=lambda s: s[0])
+    n = int(math.hypot(w, h)) + 2
+    strip = Image.new("RGBA", (n, 1))
+    px = strip.load()
+    for i in range(n):
+        pos = i / (n - 1)
+        # 구간 찾기
+        col = stops[0][1]
+        for j in range(len(stops) - 1):
+            p1, c1 = stops[j]
+            p2, c2 = stops[j + 1]
+            if p1 <= pos <= p2:
+                col = _mix(c1, c2, (pos - p1) / (p2 - p1) if p2 > p1 else 0.0)
+                break
+        else:
+            col = stops[-1][1] if pos > stops[-1][0] else stops[0][1]
+        if len(col) == 3:
+            col = (*col, 255)
+        px[i, 0] = col
+    big = strip.resize((n, n), Image.NEAREST)
+    rot = big.rotate(90.0 - angle, resample=Image.BICUBIC, expand=False)
+    left = (n - w) // 2
+    top = (n - h) // 2
+    return rot.crop((left, top, left + w, top + h))
+
+
+def _alpha_mask(size, draw_fn) -> Image.Image:
+    m = Image.new("L", size, 0)
+    draw_fn(ImageDraw.Draw(m))
+    return m
+
+
+def _shadow_under(img: Image.Image, mask: Image.Image, dx: float, dy: float, blur: float, color):
+    """CSS box-shadow 근사 — mask 를 (dx,dy) 옮기고 blur 한 뒤 color 로 깔아 준다."""
+    if len(color) == 3:
+        color = (*color, 255)
+    if color[3] <= 0:
+        return
+    m = Image.new("L", img.size, 0)
+    if abs(dx) >= 0.5 or abs(dy) >= 0.5:
+        m.paste(mask, (int(round(dx)), int(round(dy))))
+    else:
+        m.paste(mask, (0, 0))
+    if blur and blur > 0.2:
+        # CSS blur 반지름 ≈ 가우시안 sigma*2.2
+        m = m.filter(ImageFilter.GaussianBlur(blur * 0.5))
+    layer = Image.new("RGBA", img.size, color[:3] + (0,))
+    if color[3] < 255:
+        m = m.point(lambda v, a=color[3]: int(v * a / 255))
+    layer.putalpha(m)
+    img.alpha_composite(layer)
+
+
+def rounded_fill(img: Image.Image, box, radius: int, fill, shadows=(), border=None):
+    """둥근 사각형(단색 또는 그라데이션) + CSS box-shadow 목록."""
+    x0, y0, x1, y1 = [int(round(v)) for v in box]
+    w, h = max(1, x1 - x0), max(1, y1 - y0)
+    r = int(min(radius, w / 2, h / 2))
+    mask = _alpha_mask(img.size, lambda d: d.rounded_rectangle((x0, y0, x0 + w - 1, y0 + h - 1), r, fill=255))
+    for sh in shadows:
+        _shadow_under(img, mask, *sh)
+    if isinstance(fill, Image.Image):
+        layer = fill.resize((w, h), Image.BICUBIC)
+    else:
+        layer = Image.new("RGBA", (w, h), fill if len(fill) == 4 else (*fill, 255))
+    cut = mask.crop((x0, y0, x0 + w, y0 + h))
+    layer.putalpha(cut)
+    img.alpha_composite(layer, (x0, y0))
+    if border:
+        bc = border[0] if len(border[0]) == 4 else (*border[0], 255)
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((x0, y0, x0 + w - 1, y0 + h - 1), r, outline=bc, width=int(border[1]))
+
+
+def text_width(text: str, f: ImageFont.FreeTypeFont, tracking: float = 0.0) -> float:
+    if not text:
+        return 0.0
+    if tracking:
+        return sum(f.getlength(ch) for ch in text) + tracking * (len(text) - 1)
+    return f.getlength(text)
+
+
+def draw_text(img: Image.Image, xy, text: str, f: ImageFont.FreeTypeFont, fill,
+              tracking: float = 0.0, shadows=(), anchor_baseline: bool = False) -> float:
+    """자간·그림자 지원 텍스트. 반환값 = 그려진 폭. xy 는 좌상단(또는 baseline 왼쪽)."""
+    if not text:
+        return 0.0
+    if len(fill) == 3:
+        fill = (*fill, 255)
+    tw = text_width(text, f, tracking)
+    asc, desc = f.getmetrics()
+    x, y = float(xy[0]), float(xy[1])
+    if shadows:
+        for dx, dy, blur, color in shadows:
+            layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            d = ImageDraw.Draw(layer)
+            if tracking:
+                cx = x
+                for ch in text:
+                    d.text((cx, y), ch, font=f, fill=(*color[:3], 255))
+                    cx += f.getlength(ch) + tracking
+            else:
+                d.text((x, y), text, font=f, fill=(*color[:3], 255))
+            a = layer.getchannel("A")
+            if blur:
+                a = a.filter(ImageFilter.GaussianBlur(blur * 0.5))
+            if color[3] < 255:
+                a = a.point(lambda v, al=color[3]: int(v * al / 255))
+            layer.putalpha(a)
+            img.alpha_composite(layer, (int(round(dx)), int(round(dy))))
+    d = ImageDraw.Draw(img)
+    if tracking:
+        cx = x
+        for ch in text:
+            d.text((cx, y), ch, font=f, fill=fill)
+            cx += f.getlength(ch) + tracking
+    else:
+        d.text((x, y), text, font=f, fill=fill)
+    return tw
+
+
+def fit_size(text: str, weight: int, size: int, max_w: float, channel: str = "kr",
+             min_size: int = 34) -> ImageFont.FreeTypeFont:
+    """폭에 맞게 폰트 크기를 줄인다(최대 1px 단위)."""
+    s = int(size)
+    while s > min_size:
+        f = font(weight, s, channel)
+        if text_width(text, f, -s * 0.03) <= max_w:
+            return f
+        s -= 2
+    return font(weight, min_size, channel)
+
+
+# ══ 테마 해석 / 자동 추천 ═══════════════════════════════════════════════════
+def resolve_theme(raw, title: str = "", category: str = "", channel: str = "",
+                  script: str = "") -> tuple[str, str]:
+    """job 의 theme 값을 (테마, 이유) 로 정리한다. auto/빈값이면 분위기로 고른다."""
+    key = str(raw or "").strip().lower().replace(" ", "")
+    if key in _ALIASES:
+        t = _ALIASES[key]
+        if t == "auto":
+            return pick_theme_auto(" ".join([title, category, script]), channel)
+        return t, f"지정값 '{raw}'"
+    return pick_theme_auto(" ".join([title, category, script]), channel)
+
+
+def pick_theme_auto(text: str, channel: str = "") -> tuple[str, str]:
+    """제목·카테고리·대본의 키워드로 4테마 중 어울리는 것을 고른다(기본 mint)."""
+    t = str(text or "")
+    low = t.lower()
+    scores = {k: 0.0 for k in THEME_ORDER}
+    hits: dict[str, list[str]] = {k: [] for k in THEME_ORDER}
+    for theme in THEME_ORDER:
+        for kw in THEME_META[theme]["keywords"]:
+            if kw and kw.lower() in low:
+                scores[theme] += 2.0 if len(kw) > 1 else 0.6
+                hits[theme].append(kw)
+    # 채널 보정 — 리센뉴스(연예 뉴스)는 보도형이 기본, 숏까뜨는 민트
+    ch = (channel or "").lower()
+    if ch == "rescenews":
+        scores["news"] += 1.2
+    if ch in ("sk", "shortkkatte"):
+        scores["mint"] += 0.8
+    if ch == "jp":
+        scores["mint"] += 0.3
+    # 숫자+단위가 제목에 있으면 통계 강조 테마가 잘 맞는다
+    if re.search(r"\d[\d,.]*\s*(%|퍼센트|배|억|만|위|년|일|개월|명|개)", t):
+        scores["news"] += 0.8
+        scores["mint"] += 0.4
+    best = max(THEME_ORDER, key=lambda k: (scores[k], -THEME_ORDER.index(k)))
+    if scores[best] <= 0:
+        return "mint", "특별한 신호가 없어 기본값(민트)"
+    why = ", ".join(dict.fromkeys(hits[best]))[:60]
+    return best, f"키워드 {why}"
+
+
+# ══ 텍스트 정리 ════════════════════════════════════════════════════════════
+def strip_marks(text: str) -> str:
+    """제목에 쓴 [강조] 표시를 없앤다."""
+    return _HL_HINT.sub(r"\1", str(text or "")).strip()
+
+
+def pickup_highlight(text: str, fallback_text: str = "") -> str:
+    """[강조] 표시 → 그 단어. 없으면 핵심어(숫자·단위, 감정어) 자동 선택."""
+    m = _HL_HINT.search(str(text or ""))
+    if m:
+        return m.group(1)
+    src = strip_marks(fallback_text or text)
+    m = re.search(r"\d[\d,.]*\s*(?:일|년|개월|%|퍼센트|배|억|만|위|명|개|곳|초|분|시간|원|달러)", src)
+    if m:
+        return m.group(0)
+    for kw in ("펜치", "충격", "반전", "실화", "기적", "논란", "사고", "역대급", "폭로", "경악"):
+        if kw in src:
+            return kw
+    # 마지막 어절
+    words = [w for w in re.split(r"\s+", src) if w]
+    return words[-1] if words else ""
+
+
+def parse_stat(spec: dict) -> tuple[str, str]:
+    """'435일' · '435'/'일' → (숫자, 단위). 지정이 없으면 제목·자막에서 뽑는다."""
+    num = str(spec.get("stat_num") or spec.get("stat") or "").strip()
+    unit = str(spec.get("stat_unit") or "").strip()
+    if num and not unit:
+        m = re.match(r"^([\d,.]+)\s*(.*)$", num)
+        if m:
+            num, unit = m.group(1), (m.group(2) or "").strip()
+    if num:
+        return num, unit
+    src = " ".join(str(spec.get(k) or "") for k in ("title1", "title2", "caption", "script"))
+    m = re.search(r"(\d[\d,.]*)\s*(일|년|개월|%|퍼센트|배|억|만|위|명|개|곳|초|분|시간|원|달러|엔)", src)
+    if m:
+        return m.group(1), m.group(2)
+    return "", ""
+
+
+# ══ 공통 요소 ══════════════════════════════════════════════════════════════
+SHADOW_DARK = [(0, 2, 5, (0, 26, 32, 140)), (0, 10, 28, (0, 26, 32, 107))]
+SHADOW_LG = [(0, 3, 8, (0, 26, 32, 153)), (0, 14, 36, (0, 26, 32, 115))]
+
+
+def _veil(img: Image.Image, theme: str) -> None:
+    """가독성용 그라디언트 베일(박스 아님). mint·coral 만 쓴다."""
+    if theme == "mint":
+        top = linear_gradient((W, 620), [(0.0, (3, 30, 36, 102)), (0.48, (3, 30, 36, 56)), (1.0, (3, 30, 36, 0))], 180)
+        bot = linear_gradient((W, 560), [(0.0, (3, 30, 36, 0)), (0.52, (3, 30, 36, 36)), (1.0, (3, 30, 36, 82))], 180)
+        img.alpha_composite(top, (0, 0))
+        img.alpha_composite(bot, (0, H - 560))
+    elif theme == "coral":
+        # opt3 시안에는 베일이 없다 — 대비는 글자 그림자만으로 잡는다
+        return
+
+
+def _mark(img, theme: str, tag: str, channel: str = "kr") -> None:
+    """상단 마크: 사각 + 룰 + 알약 태그 (coral·mint 공통 구조)."""
+    if not tag:
+        return
+    pal = CORAL if theme == "coral" else MINT
+    accent = pal["coral"] if theme == "coral" else pal["mint"]
+    line_col = pal["cream"] if theme == "coral" else pal["paper"]
+    if theme == "coral":
+        sh = [(0, 4, 22, (12, 10, 20, 140))]
+        square_sh = sh
+    else:
+        square_sh = [(0, 0, 18, (*MINT["mint"], 191)), (0, 2, 8, (0, 26, 32, 128))]
+        sh = [(0, 2, 5, (0, 26, 32, 140))]
+    # 사각
+    rounded_fill(img, (56, 74, 76, 94), 0, accent, square_sh)
+    # 룰
+    rounded_fill(img, (94, 82.5, 226, 85.5), 0, line_col, sh)
+    # 알약 태그
+    f = font(800, 24, channel)
+    tw = text_width(tag, f, 1.44)
+    pw, ph = tw + 44, 41
+    x0, y0 = 244, 64
+    if theme == "coral":
+        fill = CORAL["coral"]
+        shadows = [(0, 8, 22, (110, 26, 0, 89))]
+        fg = CORAL["warm"]
+    else:
+        fill = linear_gradient((int(pw) + 2, int(ph) + 2),
+                               [(0.0, MINT["mint_soft"]), (1.0, MINT["sky"])], 120)
+        shadows = [(0, 8, 24, (4, 40, 45, 97))]
+        fg = MINT["ink"]
+    rounded_fill(img, (x0, y0, x0 + pw, y0 + ph), 999, fill, shadows)
+    draw_text(img, (x0 + 22, y0 + 7), tag, f, fg, tracking=1.44)
+
+
+def _title_block(img, theme: str, spec: dict, top: int = 166, size: int = 96,
+                 channel: str = "kr") -> None:
+    """제목 2줄 — 2줄 안의 강조 단어만 테마 색으로."""
+    t1 = strip_marks(spec.get("title1", ""))
+    t2raw = str(spec.get("title2", "") or "")
+    t2 = strip_marks(t2raw)
+    hl = spec.get("hl") or ""
+    pal = MINT if theme == "mint" else CORAL
+    col_a = (255, 255, 255)
+    col_b = pal["paper"] if theme == "mint" else pal["cream"]
+    col_hl = MINT["mint"] if theme == "mint" else CORAL["coral"]
+    if theme == "mint":
+        hl_sh = [(0, 2, 5, (0, 40, 36, 191)), (0, 0, 26, (16, 185, 129, 140)), (0, 12, 32, (0, 26, 32, 128))]
+        sh = SHADOW_LG
+    else:
+        hl_sh = [(0, 5, 24, (10, 8, 16, 150))]
+        sh = [(0, 6, 26, (10, 8, 16, 153))]
+    lh = 1.02
+    y = top
+    max_w = W - 112
+    if t1:
+        f1 = fit_size(t1, 900, size, max_w, channel)
+        draw_text(img, (56, y), t1, f1, col_a, tracking=-size * 0.045, shadows=sh)
+        y += int(f1.size * lh) + 10
+    if t2:
+        f2 = fit_size(t2, 900, size, max_w, channel)
+        # 강조 단어 분해 (앞/강조/뒤)
+        before, mid, after = t2, "", ""
+        if hl and hl in t2:
+            i = t2.index(hl)
+            before, mid, after = t2[:i], hl, t2[i + len(hl):]
+        elif hl:
+            mid, after = "", ""
+        cx = 56.0
+        tr = -size * 0.045
+        if before:
+            cx += draw_text(img, (cx, y), before, f2, col_b, tracking=tr, shadows=sh)
+        if mid:
+            draw_text(img, (cx, y), mid, f2, col_hl, tracking=tr, shadows=hl_sh)
+            cx += text_width(mid, f2, tr)
+        if after:
+            draw_text(img, (cx, y), after, f2, col_b, tracking=tr, shadows=sh)
+
+
+def _caption_band(theme: str, text: str, hl: str, channel: str = "kr") -> tuple[Image.Image, int]:
+    """하단 자막 밴드(테마별) — (RGBA 이미지, 화면 y)."""
+    text = strip_marks(text).replace("\n", " ")
+    if not text:
+        text = " "
+    canvas = Image.new("RGBA", (W, 320), (0, 0, 0, 0))
+    if theme == "news":
+        f = fit_size(text, 800, 56, 900, channel)
+        tw = text_width(text, f, -1.7)
+        bh, bx, by = 132, 40, 40
+        bw = max(640, min(1000, int(tw) + 52 + 60))
+        rounded_fill(canvas, (bx, by, bx + bw, by + bh), 0, NEWS["paper"], [(8, 8, 0, (18, 20, 23, 77))])
+        rounded_fill(canvas, (bx, by, bx + 14, by + bh), 0, NEWS["red"], [])
+        rounded_fill(canvas, (bx, by, bx + bw, by + 5), 0, (227, 6, 19, 229), [])
+        draw_text(canvas, (bx + 52, by + (132 - f.size * 1.2) / 2 + 6), text, f, NEWS["ink"], tracking=-1.7)
+        return canvas.crop((0, by - 12, W, by + bh + 16)), by - 12 + 1588 - 40
+    if theme == "glass":
+        f = fit_size(text, 700, 56, 880, channel)
+        parts = _split_hl(text, hl)
+        tw = sum(text_width(p, f, -1.7) for p, _ in parts)
+        bx, by, bh = 60, 40, 126
+        bw = max(560, min(960, int(tw) + 58 + 52))
+        grad = linear_gradient((bw + 2, bh + 2), [(0.0, (255, 255, 255, 240)), (1.0, (255, 255, 255, 204))], 135)
+        rounded_fill(canvas, (bx, by, bx + bw, by + bh), 30, grad,
+                     [(0, 20, 56, (9, 30, 40, 71)), (0, 2, 8, (9, 30, 40, 36))],
+                     border=((255, 255, 255, 235), 1))
+        # sheen + accent
+        sheen = linear_gradient((bw, int(bh * 0.46)), [(0.0, (255, 255, 255, 168)), (1.0, (255, 255, 255, 0))], 180)
+        mask = _alpha_mask((bw, bh), lambda d: d.rounded_rectangle((0, 0, bw - 1, bh - 1), 30, fill=255))
+        sheen.putalpha(Image.composite(sheen.getchannel("A"), Image.new("L", sheen.size, 0),
+                                       mask.crop((0, 0, bw, sheen.height))))
+        canvas.alpha_composite(sheen, (bx, by))
+        rounded_fill(canvas, (bx, by + int(bh * 0.18), bx + 6, by + int(bh * 0.82)), 99, GLASS["mint"],
+                     [(0, 0, 18, (*GLASS["mint"], 255))])
+        cx = bx + 58.0
+        cy = by + (bh - f.size * 1.15) / 2 + 4
+        for p, is_hl in parts:
+            col = GLASS["b"] if is_hl else GLASS["ink"]
+            fnt = font(800, f.size, channel) if is_hl else f
+            draw_text(canvas, (cx, cy), p, fnt, col, tracking=-1.7)
+            cx += text_width(p, fnt, -1.7)
+        return canvas.crop((0, by - 20, W, by + bh + 24)), by - 20 + 1572 - 40
+    # coral / mint — 크림/민트 룰 + 형광펜 밑줄 (설계 시안처럼 1·2줄)
+    pal = MINT if theme == "mint" else CORAL
+    rule_col = (228, 255, 246, 140) if theme == "mint" else (242, 232, 210, 140)
+    rounded_fill(canvas, (56, 0, 1056, 3), 0, rule_col, [(0, 2, 5, (0, 26, 32, 140))])
+    tr = -2.56
+    # 시안의 2줄 구성: 앞 문장(58/800) + 뒤 문장(64/900, 형광펜)
+    head, tail = text, ""
+    for sep in (",", "，", "·"):
+        if sep in text:
+            i = text.rindex(sep)
+            head, tail = text[:i + 1].strip(), text[i + 1:].strip()
+            break
+    if tail:
+        f1 = fit_size(head, 800, 58, 960, channel)
+        draw_text(canvas, (56, 29), head, f1, (255, 255, 255), tracking=-2.03,
+                  shadows=[(0, 3, 8, (0, 26, 32, 153)), (0, 14, 36, (0, 26, 32, 115))])
+        f2 = fit_size(tail, 900, 64, 960, channel)
+        _hl_line(canvas, theme, [(tail, True)], f2, 112, tr)
+    else:
+        f1 = fit_size(text, 900, 64, 960, channel)
+        _hl_line(canvas, theme, _split_hl(text, hl), f1, 34, tr)
+    return canvas.crop((0, 0, W, 210)), 1552
+
+
+def _split_hl(text: str, hl: str) -> list[tuple[str, bool]]:
+    """본문을 (일반, 강조) 조각으로 나눈다. 강조어가 없으면 쉼표 뒤 문장/마지막 어절."""
+    if hl and hl in text:
+        i = text.index(hl)
+        return [(text[:i], False), (hl, True), (text[i + len(hl):], False)]
+    if "," in text:
+        i = text.rindex(",")
+        if text[i + 1:].strip():
+            return [(text[:i + 1] + " ", False), (text[i + 1:].strip(), True)]
+    words = text.split(" ")
+    if len(words) >= 2:
+        return [(" ".join(words[:-1]) + " ", False), (words[-1], True)]
+    return [(text, False)]
+
+
+def _hl_line(img: Image.Image, theme: str, parts: list[tuple[str, bool]], f, top: float,
+             tr: float) -> None:
+    """형광펜 밑줄이 있는 한 줄(coral·mint 자막)을 그린다."""
+    pal = MINT if theme == "mint" else CORAL
+    body = pal["paper"] if theme == "mint" else pal["cream"]
+    cx = 56.0
+    # 형광펜 바를 먼저 깔고 글씨를 그 위에
+    for p, is_hl in parts:
+        wds = text_width(p, f, tr)
+        if is_hl and p.strip():
+            if theme == "mint":
+                bar = linear_gradient((max(2, int(wds) + 26), 34),
+                                      [(0.0, (16, 185, 129, 255)), (0.62, (15, 184, 166, 255)),
+                                       (1.0, (14, 165, 233, 255))], 90)
+            else:
+                bar = (255, 79, 0, 242)
+            rounded_fill(img, (cx - 10, top + 26, cx + wds + 16, top + 26 + 34), 0, bar,
+                         [(0, 10, 26, (2, 40, 48, 89))] if theme == "mint" else [])
+        cx += wds
+    cx = 56.0
+    for p, is_hl in parts:
+        draw_text(img, (cx, top), p, f, body, tracking=tr,
+                  shadows=[(0, 2, 6, (0, 40, 48, 115))])
+        cx += text_width(p, f, tr)
+
+
+# ══ 테마별 정적 오버레이 ═══════════════════════════════════════════════════
+def _news_overlay(img: Image.Image, spec: dict, channel: str) -> None:
+    tag = str(spec.get("tag") or spec.get("category") or "현장")[:8]
+    ch_label = str(spec.get("channel_label") or "")[:12]
+    # 카테고리 탭
+    ft = font(800, 26, channel)
+    tw = text_width(tag, ft, 2.6)
+    rounded_fill(img, (40, 136, 40 + tw + 52, 184), 0, NEWS["red"], [])
+    draw_text(img, (40 + 26, 136 + 9), tag, ft, (255, 255, 255), tracking=2.6)
+    # 스트랩
+    rounded_fill(img, (40, 184, 1040, 416), 0, NEWS["paper"], [(8, 8, 0, (18, 20, 23, 77))])
+    rounded_fill(img, (40, 184, 54, 416), 0, NEWS["red"], [])
+    if ch_label:
+        rounded_fill(img, (840, 184, 1040, 416), 0, NEWS["navy"], [])
+        rounded_fill(img, (840, 184, 1040, 190), 0, NEWS["red"], [])
+        fc = fit_size(ch_label, 800, 23, 176, channel)
+        draw_text(img, (840 + (200 - text_width(ch_label, fc)) / 2, 184 + (232 - fc.size * 1.2) / 2 + 6),
+                  ch_label, fc, NEWS["paper"], tracking=0.23)
+    # 제목 2줄 (스트랩 안)
+    y = 218
+    for key, col in (("title1", NEWS["ink"]), ("title2", NEWS["navy"])):
+        t = strip_marks(spec.get(key, ""))
+        if not t:
+            continue
+        f = fit_size(t, 900, 62, 734, channel)
+        draw_text(img, (92, y), t, f, col, tracking=-1.86)
+        y += int(f.size * 1.12) + 8
+    # 통계 블록
+    num, unit = parse_stat(spec)
+    if num:
+        fn = font(900, 152, channel)
+        fu = font(900, 76, channel)
+        nw = text_width(num, fn, -6.0)
+        uw = text_width(unit, fu, -1.5) + (8 if unit else 0)
+        bw = 44 + nw + uw + 40
+        bw = max(bw, 288)
+        box = (64, 1140, 64 + bw, 1140 + 26 + 152 + 16 + 9 + 30)
+        rounded_fill(img, box, 0, NEWS["paper"], [(6, 6, 0, (18, 20, 23, 56))])
+        rounded_fill(img, (64, 1140, 76, box[3]), 0, NEWS["red"], [])
+        base = 1140 + 26
+        draw_text(img, (108, base), num, fn, NEWS["ink"], tracking=-6.0)
+        if unit:
+            draw_text(img, (108 + nw + 8, base + 152 - 84), unit, fu, NEWS["red"], tracking=-1.5)
+        rounded_fill(img, (108, base + 152 + 16, 108 + 200, base + 152 + 25), 4.5, NEWS["red"], [])
+
+
+def _glass_card(img: Image.Image, box, radius: int, accent: tuple, channel: str) -> None:
+    x0, y0, x1, y1 = box
+    w, h = int(x1 - x0), int(y1 - y0)
+    grad = linear_gradient((w + 2, h + 2), [(0.0, (255, 255, 255, 240)), (1.0, (255, 255, 255, 204))], 135)
+    # 바깥 글로우(민트 라디얼)는 카드 뒤에 살짝
+    rounded_fill(img, box, radius, grad,
+                 [(0, 20, 56, (9, 30, 40, 71)), (0, 2, 8, (9, 30, 40, 36))],
+                 border=((255, 255, 255, 235), 1))
+    mask = _alpha_mask((w, h), lambda d: d.rounded_rectangle((0, 0, w - 1, h - 1), radius, fill=255))
+    sheen_h = int(h * 0.46)
+    sheen = linear_gradient((w, sheen_h), [(0.0, (255, 255, 255, 168)), (1.0, (255, 255, 255, 0))], 180)
+    sheen.putalpha(Image.composite(sheen.getchannel("A"), Image.new("L", sheen.size, 0),
+                                   mask.crop((0, 0, w, sheen_h))))
+    img.alpha_composite(sheen, (int(x0), int(y0)))
+    # 좌측 액센트 바 + 글로우
+    bx0, bx1 = int(x0), int(x0) + 6
+    by0, by1 = int(y0 + h * 0.18), int(y0 + h * 0.82)
+    rounded_fill(img, (bx0, by0, bx1, by1), 99, accent, [(0, 0, 18, (*accent, 255))])
+
+
+def _glass_overlay(img: Image.Image, spec: dict, channel: str) -> None:
+    t1 = strip_marks(spec.get("title1", ""))
+    t2 = str(spec.get("title2", "") or "")
+    hl = spec.get("hl") or ""
+    # 상단 타이틀 카드
+    f1 = fit_size(t1, 800, 66, 880, channel) if t1 else font(800, 66, channel)
+    f2 = fit_size(strip_marks(t2), 800, 66, 880, channel) if t2 else font(800, 66, channel)
+    tw = max(text_width(t1, f1, -2.31), text_width(strip_marks(t2), f2, -2.31))
+    w = max(560, min(960, int(tw) + 60 + 54))
+    h = 36 + int(f1.size * 1.16) + 6 + int(f2.size * 1.16) + 42
+    _glass_card(img, (60, 104, 60 + w, 104 + h), 32, GLASS["mint"], channel)
+    y = 140
+    if t1:
+        draw_text(img, (120, y), t1, f1, GLASS["ink"], tracking=-2.31)
+        y += int(f1.size * 1.16) + 6
+    if t2:
+        before, mid, after = (strip_marks(t2), "", "")
+        if hl and hl in strip_marks(t2):
+            s = strip_marks(t2)
+            i = s.index(hl)
+            before, mid, after = s[:i], hl, s[i + len(hl):]
+        cx = 120.0
+        if before:
+            cx += draw_text(img, (cx, y), before, f2, GLASS["t2"], tracking=-2.31)
+        if mid:
+            fb = font(800, f2.size, channel)
+            draw_text(img, (cx, y), mid, fb, GLASS["b"], tracking=-2.31)
+            cx += text_width(mid, fb, -2.31)
+        if after:
+            draw_text(img, (cx, y), after, f2, GLASS["t2"], tracking=-2.31)
+    # KPI 카드
+    num, unit = parse_stat(spec)
+    if num:
+        label = str(spec.get("stat_label") or "")[:14]
+        fn = font(900, 128, channel)
+        fu = font(800, 54, channel)
+        nw = text_width(num, fn, -5.76)
+        uw = (text_width(unit, fu) + 10) if unit else 0
+        bw = 44 + max(nw + uw, 200) + 40
+        bh = 26 + (25 if label else 0) + 12 + 128 + 18 + 3 + 32
+        _glass_card(img, (60, 1128, 60 + bw, 1128 + bh), 28, GLASS["sky"], channel)
+        y = 1128 + 26
+        if label:
+            rounded_fill(img, (104, y + 8, 115, y + 19), 3, GLASS["mint"], [(0, 0, 12, (*GLASS["mint"], 255))])
+            fl = font(700, 25, channel)
+            draw_text(img, (127, y), label, fl, GLASS["label"], tracking=0.5)
+            y += 25 + 12
+        draw_text(img, (104, y), num, fn, GLASS["ink"], tracking=-5.76)
+        if unit:
+            draw_text(img, (104 + nw + 10, y + 128 - 60), unit, fu, GLASS["sky"],
+                      shadows=[(0, 0, 22, (*GLASS["sky"], 140))])
+        hy = y + 128 + 18
+        hair = linear_gradient((186, 3), [(0.0, (*GLASS["mint"], 255)), (0.55, (*GLASS["sky"], 255)),
+                                          (1.0, (*GLASS["blue"], 0))], 90)
+        rounded_fill(img, (104, hy, 104 + 186, hy + 3), 2, hair, [])
+
+
+def _pill_overlay(img: Image.Image, theme: str, spec: dict, channel: str) -> None:
+    """중앙 알약 배지 — coral·mint 공통(회전 -3도, 오프셋 고스트)."""
+    num, unit = parse_stat(spec)
+    if not num:
+        return
+    pal = MINT if theme == "mint" else CORAL
+    fn = font(900, 96, channel)
+    fu = font(800, 50, channel)
+    pad_l, pad_r, pad_t, pad_b = 42, 46, 16, 24
+    nw = text_width(num, fn, -4.8)
+    uw = (text_width(unit, fu) + 10) if unit else 0
+    pw = int(pad_l + nw + uw + pad_r)
+    ph = int(pad_t + 96 + pad_b)
+    # 회전 여유 캔버스
+    pad = 40
+    card = Image.new("RGBA", (pw + pad * 2, ph + pad * 2 + 40), (0, 0, 0, 0))
+    if theme == "mint":
+        fill = linear_gradient((pw, ph), [(0.0, (15, 191, 154, 255)), (1.0, (14, 165, 233, 255))], 115)
+        ghost = (228, 255, 246, 140)
+        shadows = [(10, 10, 0, ghost), (0, 18, 42, (2, 40, 48, 115))]
+    else:
+        fill = CORAL["coral"]
+        shadows = [(10, 10, 0, (242, 232, 210, 140)), (0, 18, 40, (110, 26, 0, 115))]
+    rounded_fill(card, (pad, pad, pad + pw, pad + ph), 999, fill, shadows)
+    draw_text(card, (pad + pad_l, pad + pad_t + 2), num, fn, (255, 255, 255), tracking=-4.8,
+              shadows=[(0, 2, 6, (0, 40, 48, 89))])
+    if unit:
+        draw_text(card, (pad + pad_l + nw + 10, pad + pad_t + 96 - 54), unit, fu, (255, 255, 255),
+                  shadows=[(0, 2, 6, (0, 40, 48, 89))])
+    card = card.rotate(-3.0, resample=Image.BICUBIC, expand=False)   # CSS rotate(-3deg)
+    x = int(60 - pad)
+    y = int(1148 - pad)
+    img.alpha_composite(card, (x, y))
+
+
+def render_main_overlay(theme: str, spec: dict, channel: str = "kr") -> tuple[Image.Image, int]:
+    """정적 오버레이(마크·제목·통계·베일) — RGBA 1080x1920, y0=0."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if theme == "news":
+        _news_overlay(img, spec, channel)
+    elif theme == "glass":
+        _glass_overlay(img, spec, channel)
+    elif theme in ("coral", "mint"):
+        _veil(img, theme)
+        _mark(img, theme, str(spec.get("tag") or "현장")[:8], channel)
+        _title_block(img, theme, spec, 156, 96, channel)
+        _pill_overlay(img, theme, spec, channel)
+    else:  # classic — 오버레이 없음
+        return img, 0
+    return img, 0
+
+
+def render_caption(theme: str, text: str, hl: str = "", channel: str = "kr") -> tuple[Image.Image, int]:
+    """컷별 자막 밴드. text 안에 강조어가 있으면 형광펜/색으로 강조한다."""
+    if theme == "classic":
+        return Image.new("RGBA", (1, 1), (0, 0, 0, 0)), 0
+    if not hl:
+        hl = pickup_highlight("", text)
+    return _caption_band(theme, text, hl, channel)
+
+
+def render_preview(theme: str, spec: dict, bg_path: str | Path, out_png: str | Path,
+                   channel: str = "kr") -> Path:
+    """배경 프레임 위에 오버레이+자막을 합성한 미리보기 PNG(검수용)."""
+    bg = Image.open(bg_path).convert("RGBA").resize((W, H), Image.LANCZOS)
+    ov, _ = render_main_overlay(theme, spec, channel)
+    bg.alpha_composite(ov)
+    cap, cy = render_caption(theme, spec.get("caption") or "", spec.get("cap_hl") or "", channel)
+    if cap.width > 1:
+        bg.alpha_composite(cap, (0, cy))
+    out = Path(out_png)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    bg.convert("RGB").save(out, quality=95)
+    return out
+
+
+if __name__ == "__main__":   # 빠른 검수: python3 shorts_theme.py out_dir
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    demo = {
+        "title1": "해변에 떠밀려온 상어", "title2": "남자가 꺼낸 건 펜치였다", "hl": "펜치",
+        "tag": "현장", "channel_label": "별별해외이슈", "stat_label": "경과 일수",
+        "caption": "435일 만에 밀어냈다, 줄만 잘라라", "cap_hl": "줄만 잘라라",
+    }
+    out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else "theme_out")
+    bgp = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+    for t in THEME_ORDER:
+        if bgp and bgp.exists():
+            p = render_preview(t, demo, bgp, out_dir / f"preview_{t}.png")
+        else:
+            ov, _ = render_main_overlay(t, demo)
+            cap, cy = render_caption(t, demo["caption"], demo["cap_hl"])
+            ov.alpha_composite(cap, (0, cy))
+            p = out_dir / f"preview_{t}.png"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            ov.save(p)
+        print(t, p)
