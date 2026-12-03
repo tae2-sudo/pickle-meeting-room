@@ -4983,7 +4983,6 @@ Deno.serve(async (req: Request) => {
             bottom_credit: bottomCredit,
             allow_placeholder: allowPlaceholder,
             fx,
-            design: designTheme,
           },
         }),
       },
