@@ -668,8 +668,8 @@
       return;
     }
     if (ui.intakeOpen) {
-      $('#roomTitle').textContent = '📥 제작 접수 & 레이더';
-      document.title = '# 📥 제작 접수 & 레이더';
+      $('#roomTitle').textContent = '📥 소재 & 접수';
+      document.title = '# 📥 소재 & 접수';
       $('#roomMeta').textContent = radarState.items.length
         ? radarState.items.length + '건 · ' + (radarState.loading ? '새로 읽는 중' : relTime(radarState.fetchedAt))
         : (radarState.loading ? '불러오는 중…' : (radarState.error ? '읽기 실패' : '레이더'));
@@ -1747,7 +1747,7 @@
     var body = ch.pending
       ? '<div class="y-empty"><b>통계 연결 전</b><span>채널은 등록됐고, 통계 연동이 끝나면 숫자가 채워집니다.</span></div>'
       : ch.error
-      ? '<div class="y-empty err"><b>채널을 읽지 못했습니다</b><span>' + esc(ch.error) + '</span></div>'
+      ? '<div class="y-empty err"><b>채널을 읽지 못했습니다</b><span>' + esc(ytErrText(ch.error)) + '</span></div>'
       : '<div class="y-stats">' +
           '<div class="y-stat"><b>' + ytNum(st.subscribers) + '</b><span>구독자</span></div>' +
           '<div class="y-stat"><b>' + (an.ok ? ytNum(an.views7d) : '—') + '</b><span>최근 7일 조회수' + change + '</span></div>' +
@@ -1790,6 +1790,13 @@
       return;
     }
     el.innerHTML = list.map(ytCardHTML).join('');
+  }
+
+  /* 유튜브 API 오류 문구를 화면용으로 — quota 는 리셋 시각을 알려 준다 */
+  function ytErrText(raw) {
+    var t = String(raw || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    if (/quotaExceeded|exceeded your/i.test(t)) return '오늘 YouTube API 쿼터가 소진됐습니다 · 17:00(KST) 이후 자동으로 복구됩니다.';
+    return t;
   }
 
   function ytCleanTitle(t) {
