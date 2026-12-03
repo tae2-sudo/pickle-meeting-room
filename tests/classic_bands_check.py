@@ -75,8 +75,13 @@ def check_entry_points() -> None:
           'if layout == "3tier"' in sk_src
           and sk_src.index('if layout == "3tier"') < sk_src.index("_render_sk_3tier("))
     tl_src = inspect.getsource(R.run_timeline_render)
-    for bad in ("render_main_overlay(", "render_top_band(", "render_tier_caption("):
-        check(f"run_timeline_render() 에 {bad} 없음", bad not in tl_src)
+    check("run_timeline_render() 에 렌더 경로 없음(_render_main_overlay)",
+          "render_main_overlay(" not in tl_src)
+    # 2026-12-03 저녁 — 프리셋 이름을 고른 타임라인만 프리셋 룩(그 밖은 클래식 고정)
+    check("run_timeline_render() 프리셋 분기는 preset 조건 안",
+          "if preset:" in tl_src and tl_src.index("if preset:") < tl_src.index("render_top_band("))
+    check("run_timeline_render() 프리셋 없으면 클래식 밴드",
+          "make_top_band(top1, top2, channel, top_png)" in tl_src)
     # 프리셋 이름을 안 주면 예전과 똑같이 클래식
     check("layout=3tier 만으로는 클래식", R._layout_mode({"layout": "3tier"}) == "classic")
     check("theme=news 도 클래식", R._layout_mode({"theme": "news"}) == "classic")

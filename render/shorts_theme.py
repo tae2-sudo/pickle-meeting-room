@@ -1878,7 +1878,8 @@ def render_full_cover(kind: str, spec: dict, bg_path: str | Path | None,
             d.rectangle([48, 84, 62, 106], fill=HOOK["orange"] + (255,))
             draw_text(cv, (76, 82), label, font(700, 26, channel), (255, 255, 255, 235), 1.4)
         fk = font(700, 24, channel)
-        kw = _ctext(cv, 292, "해 외 이 슈", fk, HOOK["gold"] + (245,), 8)
+        kicker = str(spec.get("kicker") or "해 외 이 슈")
+        kw = _ctext(cv, 292, kicker, fk, HOOK["gold"] + (245,), 8)
         d.line([((W / 2 - kw / 2 - 104), 306), ((W / 2 - kw / 2 - 26), 306)],
                fill=HOOK["gold"] + (140,), width=2)
         d.line([((W / 2 + kw / 2 + 26), 306), ((W / 2 + kw / 2 + 104), 306)],

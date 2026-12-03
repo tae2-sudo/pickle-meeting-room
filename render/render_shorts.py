@@ -2866,10 +2866,15 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         raise RuntimeError("timeline 이 비어 있습니다.")
     voices = job.get("voices") or {}
     tempo = float(job.get("tts_tempo", 1.0) or 1.0)
-    # 2026-12-03 사용자 확정 — 타임라인도 상단 320 / 영상 1240 / 하단 360 클래식 고정.
-    #   theme·layout 이 와도 밴드·자막은 바꾸지 않는다(테마 분기는 엔진에서 제거).
+    # 2026-12-03 사용자 확정 — 타임라인 기본은 상단 320 / 영상 1240 / 하단 360 클래식 고정.
+    #   단, theme 에 3단 프리셋 이름(hook_3tier 등)을 **명시**한 경우만 프리셋 룩으로 그린다
+    #   (프리셋은 상단 320 / 영상 1200 / 하단 400 — 프리셋 밴드 좌표와 맞춘다).
+    preset = _preset_key(job, quiet=True)
     media_y, media_h = MEDIA_Y, min(MEDIA_MAX_H, SUB_BAND_TOP - MEDIA_Y)
     bot_y = media_y + media_h
+    if preset and TH is not None:
+        media_y, media_h, bot_y = TH.TIER_MEDIA_Y, TH.TIER_MEDIA_H, TH.TIER_SUB_TOP
+        print(f"[tl:preset] {preset} — 타임라인도 프리셋 룩(상단 320 · 영상 1200 · 하단 400)")
 
     entries = []
     for i, e in enumerate(timeline):
@@ -3067,13 +3072,31 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
                     "-c", "copy", str(voice_wav)], check=True)
 
-    # ── 상·하단 띠·자막 (클래식 고정: 검은 띠 + 흰/노랑 제목·자막) ────────────
+    # ── 상·하단 띠·자막 (기본 클래식 · 프리셋을 고른 타임라인은 프리셋 룩) ──────
     job_text = job.get("script") or " ".join(voices.get(k, "") for k in voices)
     top1 = job.get("top_line1", "")
     top2 = job.get("top_line2", "")
     top_png, bot_png = work / "tl_top.png", work / "tl_bot.png"
-    make_top_band(top1, top2, channel, top_png)
-    make_bottom_band(bot_y, bot_png)
+    parts = _spec = None
+    stat_png = stat_img = None
+    if preset:
+        # 🎞️ 프리셋 타임라인 — 상·하단 밴드·자막·POINT 카드를 시안 룩으로
+        seed = entries[0]["sub"] if entries else ""
+        parts, why = _theme_parts(job, seed)
+        _spec = _theme_spec(job, seed)
+        if not job.get("time_label"):
+            job["time_label"] = f"{int(total // 60):02d}:{int(round(total % 60)):02d}"
+            _spec["time_label"] = job["time_label"]
+        TH.render_top_band(parts.title, _spec, channel).save(top_png)
+        TH.render_sub_band(parts.caption, channel, _spec).save(bot_png)
+        stat_img = TH.render_stat_block(parts.stat, _spec, channel)
+        if stat_img is not None:
+            stat_png = work / "tl_stat.png"
+            stat_img.save(stat_png)
+        print(f"[tl:preset] 밴드 {parts} ({why}) · POINT 카드 {'있음' if stat_png else '없음'}")
+    else:
+        make_top_band(top1, top2, channel, top_png)
+        make_bottom_band(bot_y, bot_png)
 
     sub_font = find_sub_font(channel)
     sub_style = "sk" if is_sk_channel(channel) else "safe"
@@ -3088,7 +3111,15 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
 
     subs_mov = None
     sub_items: list[tuple[Path, float, float, int]] = []   # (png, 시작, 끝, y) — FX 없는 경우의 옛 경로
-    if FX is not None and span_items:
+    if preset and span_items:
+        # 프리셋 자막 — 하단 밴드 안 고대비 박스(훅·게이지 등 프리셋 좌표 그대로)
+        for i, (txt, st, en) in enumerate(span_items):
+            cap, cy = TH.render_tier_caption(parts.caption, txt, _cap_hl(job, txt), channel)
+            cp = work / f"tl_cap_{i:02d}.png"
+            cap.save(cp)
+            sub_items.append((cp, st, en, cy))
+        print(f"[tl:preset] 프리셋 자막 {len(sub_items)}장 (y={sub_items[0][3] if sub_items else 0})")
+    elif FX is not None and span_items:
         # 클래식 하단 검은 띠 그대로 위에, 말풍선 유리 필 + 팝인 모션 + 핵심어 하이라이트
         subs_mov = FX.render_subtitle_overlay(
             span_items, sub_font, total, work / "tl_subs.mov", style=sub_style,
@@ -3119,6 +3150,11 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     inputs += ["-i", str(top_png), "-i", str(bot_png)]
     top_idx, bot_idx = n_in, n_in + 1
     n_in += 2
+    stat_idx = None
+    if stat_png is not None:
+        stat_idx = n_in
+        inputs += ["-i", str(stat_png)]
+        n_in += 1
     sub_base = n_in
     if subs_mov is not None:
         inputs += ["-i", str(subs_mov)]
@@ -3160,6 +3196,14 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
           f"[v0][{top_idx}:v]overlay=0:0[v1]",
           f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
     prev = "v2"
+    if stat_idx is not None and stat_img is not None:
+        # POINT 카드 — 첫 컷(훅)에서만. 이후 컷의 유리 배지와 자리가 겹치지 않게 한다.
+        sx, sy = TH.preset_stat_xy(parts.stat, stat_img, _spec)
+        first_badge = next((b[3] for b in badge_items if b[3] > 0.3), None)
+        stat_end = min(total, first_badge if first_badge else total)
+        fc.append(f"[{prev}][{stat_idx}:v]overlay={sx}:{sy}:enable='lt(t,{stat_end:.3f})'[vst]")
+        print(f"[tl:preset] POINT 카드 xy=({sx},{sy}) · 0~{stat_end:.2f}s")
+        prev = "vst"
     if subs_mov is not None:
         # 자막 mov 하나를 전체 구간에 얹는다 — 팝인·페이드아웃은 mov 안에 이미 들어 있다
         fc.append(f"[{prev}][{sub_base}:v]overlay=0:{TL_SUB_Y}:eof_action=pass[vsub]")
@@ -3224,6 +3268,10 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.05", "-i", str(out_mp4),
                     "-frames:v", "1", str(thumb_src)], check=True)
     shutil.copy(thumb_src, out_thumb)
+    if preset:
+        # 🖼️ 풀화면 커버 — 밴드·자막이 박히지 않은 컷 영상에서 프레임을 뽑아 글씨 겹침을 막는다
+        _emit_cover(job, work, channel, out_mp4, out_thumb,
+                    [entries[0]["sub"] if entries else ""], frame_src=concat_vid)
     print(f"[tl] done {out_mp4} ({out_mp4.stat().st_size} bytes)")
     return out_mp4, out_thumb
 
@@ -3275,11 +3323,13 @@ def _prepend_cover(mp4: Path, cover: Path, secs: float = 0.18) -> None:
 
 
 def _emit_cover(job: dict, work: Path, channel: str, mp4: Path, thumb: Path,
-                subs: list[str]) -> Path:
+                subs: list[str], frame_src: Path | None = None) -> Path:
     """🎨 풀화면 썸네일/커버 PNG — cover=off 면 안 만들고, cover_prepend 면 영상 앞에 붙인다.
 
     job["cover"]      = auto(기본) | off | hook_full | news_full | cine_full
     job["thumb_style"]= 커버 종류 강제 지정(선택)  ·  job["cover_prepend"] = 1/true
+    frame_src        = 배경 프레임을 뺄 영상(기본: 완성 MP4). 타임라인처럼 밴드가 이미
+                       박힌 MP4 대신 밴드 없는 컷 영상을 주면 커버에 글씨가 겹치지 않는다.
     """
     if TH is None or not hasattr(TH, "render_full_cover"):
         return thumb
@@ -3292,8 +3342,9 @@ def _emit_cover(job: dict, work: Path, channel: str, mp4: Path, thumb: Path,
                      str(job.get("tag") or ""), str(job.get("script") or "")[:200]])
     kind = TH.resolve_cover_kind(job.get("thumb_style") or mode, text)
     frame = work / "cover_src.png"
-    subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(mp4), "-vframes", "1", str(frame)],
-                   capture_output=True)
+    src = frame_src if (frame_src is not None and Path(frame_src).exists()) else mp4
+    subprocess.run(["ffmpeg", "-y", "-ss", "1.2" if src is not mp4 else "0.4", "-i", str(src),
+                    "-vframes", "1", str(frame)], capture_output=True)
     if not frame.exists():
         frame = thumb
     out = OUT_DIR / "cover.png"
