@@ -3085,7 +3085,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         parts, why = _theme_parts(job, seed)
         _spec = _theme_spec(job, seed)
         if not job.get("time_label"):
-            job["time_label"] = f"{int(total // 60):02d}:{int(round(total % 60)):02d}"
+            job["time_label"] = f"{int(total) // 60:02d}:{int(total) % 60:02d}"
             _spec["time_label"] = job["time_label"]
         TH.render_top_band(parts.title, _spec, channel).save(top_png)
         TH.render_sub_band(parts.caption, channel, _spec).save(bot_png)
