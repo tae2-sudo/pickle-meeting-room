@@ -42,11 +42,9 @@ except Exception as _th_exc:  # pragma: no cover
     TH = None
     print(f"[theme] shorts_theme import failed: {_th_exc}", file=sys.stderr)
 
-try:  # 🎬 컷 전환·모션(MoneyPrinterTurbo 이식) — 없으면 무전환 concat 으로 자동 폴백
-    import shorts_tx as TX
-except Exception as _tx_exc:  # pragma: no cover
-    TX = None
-    print(f"[tx] shorts_tx import failed: {_tx_exc}", file=sys.stderr)
+# 🎬 컷 전환·모션 엔진(MoneyPrinterTurbo 이식 shorts_tx)은 2026-12-04 사용자 지시로 전면 폐기.
+#    컷은 원본 타임스탬프 그대로 연속 재생하고 전환·줌패닝을 쓰지 않는다.
+TX = None
 
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
@@ -2859,8 +2857,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             "freeze": bool(e.get("freeze", False)),
             "badges": [b for b in (e.get("badges") or []) if isinstance(b, dict)],
             # 🎬 컷별 전환·모션 지정(선택) — 없으면 job 전체 설정을 따른다
-            "transition": e.get("transition"),
-            "motion": e.get("motion"),
+            # transition·motion 은 2026-12-04 폐기 — 받아도 쓰지 않는다
         })
 
     sources = download_sources(job.get("source_url", ""), work,
@@ -2913,38 +2910,22 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     total = round(sum(e["dur"] for e in entries), 3)
     print(f"[tl] 컷 {len(entries)}개 · 총 {total:.2f}s · 소스 {len(sources)}개")
 
-    # ── 🎬 전환·모션 계획 (MoneyPrinterTurbo 이식) ─────────────────
-    #   job["transition"] = auto|none|fade|dissolve|smoothleft|slideup|... / job["motion"] = auto|none|zoom_in|...
-    #   전환은 컷 경계 '앞'에서 시작해 경계에서 끝나므로 총 길이(Σdur)가 그대로 유지된다.
+    # ── 🎬 전환·모션 없음 (2026-12-04 사용자 지시: 효과 엔진 전면 폐기) ──
+    #   job 에 transition/motion 값이 남아 있어도 무시한다. 컷은 잘라 붙일 뿐
+    #   원본 타임스탬프를 그대로 이어 재생하고, 전환·줌패닝은 쓰지 않는다.
     tx_plan = None
-    if TX is not None:
-        try:
-            xd = job.get("transition_dur")
-            tx_plan = TX.plan(entries, job.get("transition", "auto"), job.get("motion", "auto"),
-                              seed=str(job.get("title") or job.get("top_line1") or "") + f"/{len(entries)}",
-                              xfade_dur=float(xd) if xd not in (None, "") else None)
-            if not any(p["into"] or p["motion"] != "none" for p in tx_plan):
-                tx_plan = None
-            elif not any(p["into"] for p in tx_plan):
-                print("[tx] 전환 없이 모션만 적용합니다")
-            else:
-                print(f"[tx] {TX.describe(tx_plan)}")
-        except Exception as _e:  # 효과 때문에 본편이 날아가면 안 된다
-            print(f"[tx] 계획 실패 — 무전환으로 진행: {_e}", file=sys.stderr)
-            tx_plan = None
+    if job.get("transition") not in (None, "", "none") or job.get("motion") not in (None, "", "none"):
+        print("[tx] transition/motion 요청은 폐기됨 — 무전환으로 렌더합니다", file=sys.stderr)
 
     # ── 컷 영상·오디오 만들기 ──────────────────────────────────
     video_parts, audio_parts = [], []
     for e in entries:
         src = sources[e["src"] % len(sources)]
         vout = work / f"tl_v_{e['i']:02d}.mp4"
-        tp = tx_plan[e["i"]] if tx_plan else None
-        # 전환 프리롤: 이 컷으로 들어오는 전환 x 초를 컷 '앞'에서 당겨 온다(부족하면 정지 프레임)
-        xt = float(tp["x"]) if tp and e["i"] > 0 else 0.0
-        pre = min(xt, max(0.0, e["start"]))
+        tp = None
+        xt = 0.0
+        pre = 0.0
         mv = ""
-        if tp and not e["freeze"] and tp["motion"] != "none":
-            mv = TX.motion_filter(media_h, tp["motion"], tp["amount"], e["dur"])
         vf = _tl_media_vf(media_h, e["crop"], e["punch"], e["dur"], motion=mv)
         if xt - pre > 0.001:        # 원본 앞부분이 모자라면 첫 프레임을 복제해 채운다
             vf += f",tpad=start_mode=clone:start_duration={xt - pre:.3f}"

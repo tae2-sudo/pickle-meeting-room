@@ -760,9 +760,7 @@ def build_job(body: dict) -> dict:
         "bottom_credit": _cap(merged.get("bottom_credit") or "", 100),
         "allow_placeholder": str(merged.get("allow_placeholder") or "false").lower() == "true",
         "fx": "fancy" if str(merged.get("fx") or "fancy").lower() != "normal" else "normal",
-        # 🎬 컷 전환·모션 (MoneyPrinterTurbo 이식) — auto|none|이름
-        "transition": _cap(merged.get("transition") or (frag.get("transition") or ""), 24),
-        "motion": _cap(merged.get("motion") or (frag.get("motion") or ""), 16),
+        # 🎬 컷 전환·모션은 2026-12-04 폐기 — 받지도 넘기지도 않는다
         "mode": _cap(merged.get("mode") or "", 30),
         "topic": _cap(merged.get("topic") or "", 200),
         "voice": _cap(merged.get("voice") or "", 40),
