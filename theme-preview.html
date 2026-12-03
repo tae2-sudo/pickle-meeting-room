@@ -44,10 +44,48 @@
 </head>
 <body>
   <div class="wrap">
-  <h1>🎨 쇼츠 배지 테마 미리보기 (옛 밴드 디자인 실험)</h1>
-  <p class="auto"><b>2026-12-03 변경 —</b> 엔진은 이제 <b>상·하단 띠를 항상 클래식 검은 띠(흰·노랑 제목/자막)로 고정</b>합니다.
-     이 페이지의 풀화면·테마 밴드 디자인은 옛 실험용 미리보기이고, 실제 렌더에서는 테마가 <b>가운데 영상 숫자 배지 룩</b>에만 쓰입니다.</p>
-  <p class="sub">아래 이미지는 실제 렌더 파이프라인으로 뽑은 옛 프레임입니다(샘플 배경).</p>
+  <h1>🎞️ 3단 프리셋 4종 · 🖼️ 풀화면 썸네일 커버 · 🎨 배지 테마</h1>
+  <p class="auto"><b>2026-12-03 추가 —</b> 본 영상은 <b>상단 320 · 가운데 영상 1200 · 하단 400</b> 3단 그대로 두고,
+     <b>3단 프리셋(1·2·3·5번)</b>을 이름으로 고르면 <b>상·하단 검은 띠 안까지 시안 디자인</b>(배지·태그·게이지·자막·워드마크)으로 그립니다.
+     <b>풀화면 커버</b>는 3·4·5번 시안 그대로 1080×1920 썸네일 PNG로 뽑혀 릴리스에 함께 올라갑니다(원하면 영상 맨 앞 0.18초에 붙임).
+     아래로 내려가면 옛 배지 테마 실험 그림도 있습니다.</p>
+  <p class="sub">아래 이미지는 실제 렌더 파이프라인(ffmpeg)으로 뽑은 프레임입니다.</p>
+
+  <h2 style="font-size:15px;margin:20px 0 8px">🎞️ 3단 프리셋 4종 (본 영상용)</h2>
+  <div class="grid">
+    <div class="card">
+      <img src="theme-preview/preset_idol.jpg" alt="1번 예능·아이돌 3단" />
+      <div class="meta"><b>🎤 1번 예능·아이돌 (idol_3tier)</b><span>기울어진 주황 배지 · (ㅋㅋㅋ) 팝업 · 보라 화자 알약 자막 · 하단 워드마크+주황 게이지</span></div>
+    </div>
+    <div class="card">
+      <img src="theme-preview/preset_gauge.jpg" alt="2번 이슈·복원 게이지 3단" />
+      <div class="meta"><b>🔧 2번 이슈·복원 게이지 (gauge_3tier)</b><span>빨강 태그+노랑 박스 · 골드 화자 배지 · 노란 외곽선 자막 · 복원 진행도 게이지</span></div>
+    </div>
+    <div class="card">
+      <img src="theme-preview/preset_hook.jpg" alt="3번 지식·이슈 훅 3단" />
+      <div class="meta"><b>📌 3번 지식·이슈 훅 (hook_3tier)</b><span>골드 키커+룰선 · 노란 형광 마커 제목 · POINT 카드 · 고대비 박스 자막 · 핸들/타임</span></div>
+    </div>
+    <div class="card">
+      <img src="theme-preview/preset_cine.jpg" alt="5번 시네마틱 3단" />
+      <div class="meta"><b>🎞️ 5번 시네마틱 (cine_3tier)</b><span>골드 키커 + 세리프 제목 · 연도/부제 · 인용 자막 · 채널명·EP·실화 고지</span></div>
+    </div>
+  </div>
+
+  <h2 style="font-size:15px;margin:26px 0 8px">🖼️ 풀화면 썸네일/커버 (1080×1920 · 스튜디오 업로드용)</h2>
+  <div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+    <div class="card">
+      <img src="theme-preview/cover_hook.jpg" alt="지식·이슈 훅 커버" />
+      <div class="meta"><b>📌 hook_full — 지식·이슈 훅</b><span>3번 시안 풀화면 · 형광 마커 제목 · POINT 카드 · 박스 자막</span></div>
+    </div>
+    <div class="card">
+      <img src="theme-preview/cover_news.jpg" alt="속보·다큐 커버" />
+      <div class="meta"><b>📺 news_full — 속보·다큐</b><span>4번 시안 풀화면 · 레드 태그 · 대형 헤드라인 · 하단 정보 바</span></div>
+    </div>
+    <div class="card">
+      <img src="theme-preview/cover_cine.jpg" alt="시네마틱 커버" />
+      <div class="meta"><b>🎞️ cine_full — 시네마틱</b><span>5번 시안 풀화면 · 레터박스 · 세리프 제목 · 인용 자막</span></div>
+    </div>
+  </div>
 
   <h2 style="font-size:15px;margin:22px 0 8px">4가지 세트 (한 번에 고르기)</h2>
   <div class="grid">
@@ -92,16 +130,19 @@
   <div class="pick">
     <h2>고르는 곳 (쇼츠 제작실)</h2>
     <select class="demo" disabled>
-      <option>🤖 자동 추천(AI)</option>
-      <option>🧩 믹스 (뉴스 제목 + 민트 배지 + 글래스 자막)</option>
-      <option>🌿 민트 알약 (기본)</option>
-      <option>🍊 에디토리얼</option>
-      <option>🧊 모던 글래스</option>
-      <option>📺 방송 뉴스</option>
-      <option>🎬 클래식 3단</option>
+      <option>🎬 클래식 — 배지 없음 (기본)</option>
+      <option>🤖 3단 자동 — 제목·대본 보고 고르기 (auto3tier)</option>
+      <option>🎤 1번 예능·아이돌 3단 (idol_3tier)</option>
+      <option>🔧 2번 이슈·복원 게이지 3단 (gauge_3tier)</option>
+      <option>📌 3번 지식·이슈 훅 3단 (hook_3tier)</option>
+      <option>🎞️ 5번 시네마틱 3단 (cine_3tier)</option>
+      <option>🧊 유리 KPI 배지</option>
+      <option>📺 통계 상자 배지</option>
+      <option>🍊 코랄 알약 배지</option>
+      <option>🌿 민트 알약 배지</option>
     </select>
-    <p class="sub" style="margin:8px 0 0">그 아래 <b>🧩 부위별 따로</b> 줄에서 제목 · 배지 · 자막을 각각 고릅니다. <b>세트 따름</b>(기본)이면 위에서 고른 세트를 그대로 따르고, <b>없음</b>이면 그 부위를 그리지 않습니다.</p>
-    <p class="sub" style="margin:6px 0 0">🎬 클래식 3단을 고르면 예전처럼 상단 제목 + 중앙 영상 + 하단 검은 띠 자막으로 나옵니다.</p>
+    <p class="sub" style="margin:8px 0 0">3단 프리셋을 고르면 상·하단 띠까지 시안 디자인으로 바뀝니다. 나머지(클래식·배지 스타일)는 지금처럼 위아래 검은 띠 고정입니다.</p>
+    <p class="sub" style="margin:6px 0 0">🖼️ 커버는 <b>cover=auto</b>면 제목·대본 키워드로 hook_full·news_full·cine_full 중 하나를 골라 만들고, <b>cover=off</b>면 만들지 않습니다.</p>
   </div>
 
   <div class="auto">
@@ -126,7 +167,7 @@
     </table>
   </div>
 
-  <footer>pickle-meeting-room · 쇼츠 제작실 테마 미리보기 (2026-12-03 부위별 조합 추가)</footer>
+  <footer>pickle-meeting-room · 쇼츠 제작실 테마 미리보기 (2026-12-03 3단 프리셋 4종 + 풀화면 커버 추가)</footer>
   </div>
 </body>
 </html>

@@ -61,16 +61,26 @@ def check_stat_theme() -> None:
 
 
 def check_entry_points() -> None:
-    """엔진 진입점에 풀블리드·테마 밴드 호출이 되살아나지 않았는지 소스로 확인."""
+    """엔진 진입점 점검 — 3단 디자인 경로는 **프리셋을 골랐을 때만** 들어간다.
+
+    2026-12-03: 프리셋(idol/gauge/hook/cine_3tier)을 이름으로 고른 경우에만 3단 밴드
+    디자인으로 렌더한다. 그 밖(layout=3tier·theme=auto·classic)은 클래식 3단 고정.
+    """
     main_src = inspect.getsource(R.main)
-    for bad in ("_render_main_themed(", "_render_main_3tier("):
-        check(f"main() 에 {bad} 없음", bad not in main_src)
+    check("main() 에 풀블리드 테마 경로 없음", "_render_main_themed(" not in main_src)
+    check("main() 3단 경로는 preset 조건 안", "if preset:" in main_src
+          and main_src.index("if preset:") < main_src.index("_render_main_3tier("))
     sk_src = inspect.getsource(R.run_sk_render)
-    for bad in ("_render_sk_3tier(",):
-        check(f"run_sk_render() 에 {bad} 없음", bad not in sk_src)
+    check("run_sk_render() 3단 경로는 layout=3tier 조건 안",
+          'if layout == "3tier"' in sk_src
+          and sk_src.index('if layout == "3tier"') < sk_src.index("_render_sk_3tier("))
     tl_src = inspect.getsource(R.run_timeline_render)
     for bad in ("render_main_overlay(", "render_top_band(", "render_tier_caption("):
         check(f"run_timeline_render() 에 {bad} 없음", bad not in tl_src)
+    # 프리셋 이름을 안 주면 예전과 똑같이 클래식
+    check("layout=3tier 만으로는 클래식", R._layout_mode({"layout": "3tier"}) == "classic")
+    check("theme=news 도 클래식", R._layout_mode({"theme": "news"}) == "classic")
+    check("theme=idol_3tier 는 3단", R._layout_mode({"theme": "idol_3tier"}) == "3tier")
 
 
 def check_overlay_graph() -> None:

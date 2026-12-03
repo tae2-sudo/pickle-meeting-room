@@ -1486,8 +1486,14 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
             str(hl_clip),
         ], check=True)
 
-    # 2026-12-03 사용자 확정 — 숏까뜨도 상단 320 / 영상 1200 / 하단 400 클래식 고정.
-    #   3단 테마 밴드 경로(_render_sk_3tier)는 엔진 진입점에서 호출하지 않는다(실험용으로만 남김).
+    # 2026-12-03 — 3단 프리셋(idol/gauge/hook/cine_3tier)을 이름으로 고른 경우만
+    #   3단 디자인 경로(_render_sk_3tier)로 간다. layout 값만으로는 클래식 고정 유지.
+    if layout == "3tier" and TH is not None:
+        parts, parts_why = _theme_parts(job, subs[0] if subs else "")
+        if not parts.is_empty():
+            print(f"[theme] {parts} ({parts_why}) · 3단 프리셋")
+            return _render_sk_3tier(job, work, channel, hl_clip, total_dur, intro_wav, intro_dur,
+                                    outro_wav, outro_dur, src_has_audio, spans, subs, bgm_pick, main_dur)
     if fancy:
         return _render_sk_fancy(job, work, channel, hl_clip, total_dur, media_y, media_h, bot_y,
                                 intro_wav, intro_dur, outro_wav, outro_dur, src_has_audio,
@@ -1641,7 +1647,13 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     """숏까뜨 3단 + 테마 — v4 구도(320/1200/400)를 지키고 밴드만 테마 룩으로 칠한다."""
     parts, _spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
     cap_items = _tier3_captions(job, work, channel, parts, spans)
-    stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl") if stat_img is not None else (0, 0)
+    stat_xy = (0, 0)
+    if stat_img is not None:
+        cap_y = cap_items[0][3] if cap_items else None
+        try:
+            stat_xy = TH.preset_stat_xy(parts.stat, stat_img, _spec, cap_y)
+        except Exception:
+            stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl")
     outro = build_outro_overlay(total_dur, channel, work, TH.TIER_SUB_TOP, "outro")
     sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
 
@@ -1681,7 +1693,8 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
         inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
 
     fc, vout = _tier3_video_graph(total_dur, TH.TIER_MEDIA_H, idx, cap_items, stat_xy,
-                                  outro_idx, outro[1] if outro else 0, zoom=True)
+                                  outro_idx, outro[1] if outro else 0, zoom=True,
+                                  top_fade=0.0 if _is_preset_parts(parts) else 0.30)
     aout = _sk_audio_graph(fc, src_has_audio, intro_idx, intro_dur, outro_a_idx, outro_dur,
                            main_dur, total_dur, bgm_idx, bgm_pick, sfx_idx)
 
@@ -1815,15 +1828,48 @@ TIER3_LAYOUTS = ("3tier", "3-tier", "tier3", "triple", "3단")
 
 
 def _layout_mode(job: dict) -> str:
-    """밴드 레이아웃 — 2026-12-03 사용자 확정: **항상 클래식 3단**.
+    """밴드 레이아웃 — 기본은 **클래스 3단 고정**(2026-12-03 사용자 확정).
 
-    layout("full"·"3tier"·"3단" …)이 job/환경변수로 와도 위아래 띠는 바꾸지 않는다.
-    가운데 영상의 액션(펀치 줌·컷 전환·배지·아웃트로)만 옵션으로 바뀐다.
+    layout("full"·"3tier"·"3단" …)만으로는 바뀌지 않는다. 다만 3단 프리셋
+    (idol_3tier·gauge_3tier·hook_3tier·cine_3tier)을 이름으로 고르면 그 프리셋의
+    상·하단 띠 디자인을 쓰기 위해 "3tier" 를 돌려준다.
     """
+    if _preset_key(job, quiet=True):
+        return "3tier"
     raw = str(job.get("layout") or os.environ.get("SHORTS_LAYOUT", "")).strip().lower()
     if raw and raw not in ("classic", "band", "3band", "기본"):
         print(f"[layout] layout={raw!r} 요청 — 밴드는 클래식 3단 고정, 가운데 액션만 적용")
     return "classic"
+
+
+def _is_preset_parts(parts) -> bool:
+    """Parts 가 3단 프리셋인가 — 상단 띠 페이드인을 끕지 판단한다."""
+    t = str(getattr(parts, "title", parts)).strip().lower()
+    return t in getattr(TH, "PRESET_META", {}) if TH is not None else False
+
+
+def _preset_key(job: dict, quiet: bool = False) -> str:
+    """job 의 theme/preset → 3단 프리셋 키(없으면 "").
+
+    · theme="idol_3tier" 처럼 이름으로 고른 경우
+    · theme="auto3tier" → 제목·대본 키워드로 4종 중 하나(pick_preset_auto)
+    · 그 밖(mint·news·auto·classic …)은 프리셋 아님
+    """
+    if TH is None or not hasattr(TH, "resolve_preset"):
+        return ""
+    raw = job.get("preset") or job.get("theme")
+    if raw in (None, ""):
+        raw = THEME_DEFAULT
+    text = " ".join(str(job.get(k) or "") for k in (
+        "title", "top_line1", "top_line2", "topic", "category", "script", "tag", "caption"))
+    try:
+        key, why = TH.resolve_preset(raw, text, str(job.get("channel") or ""))
+    except Exception as e:
+        print(f"[preset] 해석 실패({raw!r}) — 클래식으로 진행: {e}", file=sys.stderr)
+        return ""
+    if key and not quiet:
+        print(f"[preset] {key} ({why})")
+    return key
 
 def _theme_resolve(job: dict, caption: str = "") -> tuple[str, str]:
     """job 의 theme 값을 (테마, 이유)로. auto면 분위기로 고른다."""
@@ -1882,6 +1928,18 @@ def _theme_spec(job: dict, caption: str = "") -> dict:
         "caption": cap,
         "cap_hl": TH.pickup_highlight(cap, cap) if (TH and cap) else "",
         "script": str(job.get("script") or "")[:400],
+        # ── 3단 프리셋용 추가 정보 (없으면 프리셋이 알아서 기본값을 쓴다) ──
+        "credit": str(job.get("credit") or job.get("bottom_credit") or ""),
+        "speaker": str(job.get("speaker") or ""),
+        "point_title": str(job.get("point_title") or ""),
+        "point_sub": str(job.get("point_sub") or ""),
+        "gauge_label": str(job.get("gauge_label") or ""),
+        "progress": job.get("progress"),
+        "year": str(job.get("year") or ""),
+        "episode": str(job.get("episode") or ""),
+        "time_label": str(job.get("time_label") or ""),
+        "kicker": str(job.get("kicker") or ""),
+        "stat_pos": str(job.get("stat_pos") or ""),
     }
     return spec
 
@@ -2177,7 +2235,7 @@ def _tier3_assets(job: dict, work: Path, channel: str, subs: list[str]):
     top_png = work / "tier_top.png"
     TH.render_top_band(parts.title, spec, channel).save(top_png)
     band_png = work / "tier_sub.png"
-    TH.render_sub_band(parts.caption, channel).save(band_png)
+    TH.render_sub_band(parts.caption, channel, spec).save(band_png)
     stat_img = TH.render_stat_block(parts.stat, spec, channel)
     stat_png = None
     if stat_img is not None:
@@ -2199,7 +2257,8 @@ def _tier3_captions(job: dict, work: Path, channel: str, parts, spans) -> list[t
 
 def _tier3_video_graph(total_dur: float, media_h: int, idx: dict, cap_items: list[tuple],
                        stat_xy: tuple[int, int], outro_idx: int | None = None,
-                       outro_y: int = 0, zoom: bool = False) -> tuple[list[str], str]:
+                       outro_y: int = 0, zoom: bool = False,
+                       top_fade: float = 0.30) -> tuple[list[str], str]:
     """영상(320~1520) → 배지 → 상단 밴드 → 하단 밴드 → 자막 → 아웃트로 순서 합성."""
     media_y, sub_top = TH.TIER_MEDIA_Y, TH.TIER_SUB_TOP
     fc = [
@@ -2211,7 +2270,8 @@ def _tier3_video_graph(total_dur: float, media_h: int, idx: dict, cap_items: lis
     if idx.get("stat") is not None:
         fc.append(f"[{prev}][{idx['stat']}:v]overlay={stat_xy[0]}:{stat_xy[1]}[vs]")
         prev = "vs"
-    fc.append(f"[{idx['top']}:v]format=rgba,fade=t=in:st=0:d=0.30:alpha=1[topf]")
+    tf = f",fade=t=in:st=0:d={top_fade:.2f}:alpha=1" if top_fade > 0 else ""
+    fc.append(f"[{idx['top']}:v]format=rgba{tf}[topf]")
     fc.append(f"[{prev}][topf]overlay=0:0[vt]")
     fc.append(f"[vt][{idx['band']}:v]overlay=0:{sub_top}[vb]")
     prev = "vb"
@@ -2258,9 +2318,15 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
     if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
         orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
-    _parts, _spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
+    _parts, spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
     cap_items = _tier3_captions(job, work, channel, parts, spans)
-    stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl") if stat_img is not None else (0, 0)
+    stat_xy = (0, 0)
+    if stat_img is not None:
+        cap_y = cap_items[0][3] if cap_items else None
+        try:
+            stat_xy = TH.preset_stat_xy(parts.stat, stat_img, spec, cap_y)
+        except Exception:
+            stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl")
     outro = build_outro_overlay(total_dur, channel, work, TH.TIER_SUB_TOP, "outro")
 
     still = ["-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i"]
@@ -2291,7 +2357,8 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
         inputs += ["-i", str(orig_wav)]
 
     fc, vout = _tier3_video_graph(total_dur, media_h, idx, cap_items, stat_xy,
-                                  outro_idx, outro[1] if outro else 0)
+                                  outro_idx, outro[1] if outro else 0,
+                                  top_fade=0.0 if _is_preset_parts(parts) else 0.30)
     afc, aout = _fancy_audio_graph(1, None, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
                                    total_dur, orig_idx)
     fc += afc
@@ -3186,6 +3253,62 @@ def _job_from_script(job: dict) -> dict:
     return merged
 
 
+def _prepend_cover(mp4: Path, cover: Path, secs: float = 0.18) -> None:
+    """영상 맨 앞에 썸네일 커버 프레임 0.18초를 붙인다(소리는 0.18초 무음 패딩)."""
+    tmp = mp4.with_name(mp4.stem + "_cover.mp4")
+    fc = (f"[1:v]fps={FPS},scale={W}:{H},setsar=1,format=yuv420p[c];"
+          f"[0:v]fps={FPS},setsar=1,format=yuv420p[v0];"
+          f"[c][v0]concat=n=2:v=1:a=0[v];"
+          f"[2:a][0:a]concat=n=2:v=0:a=1[a]")
+    r = subprocess.run([
+        "ffmpeg", "-y", "-i", str(mp4), "-loop", "1", "-t", f"{secs:.3f}", "-i", str(cover),
+        "-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+        "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(tmp),
+    ], capture_output=True, text=True)
+    if r.returncode == 0 and tmp.exists():
+        tmp.replace(mp4)
+        print(f"[cover] 첫 {secs:.2f}초 썸네일 커버 프레임 삽입")
+    else:
+        print("[cover] prepend 실패 — 원본 유지:\n" + (r.stderr or "")[-1200:], file=sys.stderr)
+
+
+def _emit_cover(job: dict, work: Path, channel: str, mp4: Path, thumb: Path,
+                subs: list[str]) -> Path:
+    """🎨 풀화면 썸네일/커버 PNG — cover=off 면 안 만들고, cover_prepend 면 영상 앞에 붙인다.
+
+    job["cover"]      = auto(기본) | off | hook_full | news_full | cine_full
+    job["thumb_style"]= 커버 종류 강제 지정(선택)  ·  job["cover_prepend"] = 1/true
+    """
+    if TH is None or not hasattr(TH, "render_full_cover"):
+        return thumb
+    mode = str(job.get("cover") if job.get("cover") is not None
+               else os.environ.get("SHORTS_COVER", "auto")).strip().lower()
+    if mode in ("off", "none", "no", "0", "false"):
+        return thumb
+    spec = _theme_spec(job, subs[0] if subs else "")
+    text = " ".join([str(job.get("top_line1") or ""), str(job.get("top_line2") or ""),
+                     str(job.get("tag") or ""), str(job.get("script") or "")[:200]])
+    kind = TH.resolve_cover_kind(job.get("thumb_style") or mode, text)
+    frame = work / "cover_src.png"
+    subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(mp4), "-vframes", "1", str(frame)],
+                   capture_output=True)
+    if not frame.exists():
+        frame = thumb
+    out = OUT_DIR / "cover.png"
+    try:
+        TH.render_full_cover(kind, spec, frame, out, channel)
+        print(f"[cover] {kind} → {out}")
+    except Exception as e:              # 커버 때문에 본편이 날아가면 안 된다
+        print(f"[cover] 커버 생성 실패 — 건너뜀: {e}", file=sys.stderr)
+        return thumb
+    prepend = str(job.get("cover_prepend") or os.environ.get("SHORTS_COVER_PREPEND", ""))
+    if prepend.strip().lower() in ("1", "true", "yes", "on"):
+        _prepend_cover(mp4, out)
+    return thumb
+
+
 def main() -> None:
     job_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("job.json")
     job = _job_from_script(json.loads(job_path.read_text(encoding="utf-8")))
@@ -3193,10 +3316,13 @@ def main() -> None:
     channel = job.get("channel", "kr")
     work = OUT_DIR / "_work"
     work.mkdir(parents=True, exist_ok=True)
-    layout = _layout_mode(job)              # 항상 classic — 상·하단 띠는 클래식 고정
+    layout = _layout_mode(job)              # 프리셋이면 3tier, 아니면 클래식 3단 고정
     fancy = _fx_enabled(job)                # 가운데 영상 효과만 옵션
     stat_theme = _center_stat_part(job)     # 테마는 가운데 숫자 배지 룩에만
-    if job.get("title_theme") or job.get("caption_theme"):
+    preset = _preset_key(job)               # 🎞️ 3단 프리셋(상·하단 띠 디자인까지)
+    if preset:
+        print(f"[preset] 3단 프리셋 렌더 — {preset} (top 320 · video 1200 · sub 400)")
+    elif job.get("title_theme") or job.get("caption_theme"):
         print("[theme] title_theme·caption_theme 은 무시 — 상·하단 띠는 클래식 고정", file=sys.stderr)
 
     if job.get("timeline"):
@@ -3235,11 +3361,25 @@ def main() -> None:
 
     subs = split_subs(script, job.get("subs", ""))
     sub_font = find_sub_font(channel)
+    if not job.get("time_label"):
+        job["time_label"] = f"{int(dur // 60):02d}:{int(round(dur % 60)):02d}"
+
+    if preset:
+        # 🎞️ 3단 프리셋 — 상단 밴드·하단 밴드·자막·배지를 시안 디자인으로
+        parts, why = _theme_parts(job, subs[0] if subs else "")
+        if not parts.is_empty():
+            print(f"[theme] {parts} ({why}) · 3단 프리셋")
+            out_mp4, out_thumb = _render_main_3tier(job, work, tts_wav, dur, sources, bgm_pick,
+                                                    channel, subs, parts)
+            out_thumb = _emit_cover(job, work, channel, out_mp4, out_thumb, subs)
+            print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
+            return
 
     if fancy:
         # 풀블리드·테마 밴드 경로(_render_main_themed·_render_main_3tier)는 쓰지 않는다.
         out_mp4, out_thumb = _render_main_fancy(job, work, tts_wav, dur, sources, bgm_pick,
                                                 channel, subs, sub_font, stat_theme=stat_theme)
+        out_thumb = _emit_cover(job, work, channel, out_mp4, out_thumb, subs)
         print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
         return
 

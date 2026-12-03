@@ -766,8 +766,19 @@ def build_job(body: dict) -> dict:
         "mode": _cap(merged.get("mode") or "", 30),
         "topic": _cap(merged.get("topic") or "", 200),
         "voice": _cap(merged.get("voice") or "", 40),
-        # 🎨 디자인 테마 — auto | mix | mint | coral | glass | news | classic (+ 중앙 배지·태그 글자)
+        # 🎨 디자인 테마 — auto | auto3tier | idol_3tier | gauge_3tier | hook_3tier | cine_3tier | mix | mint | coral | glass | news | classic
         "theme": _cap(merged.get("theme") or (frag.get("theme") or ""), 20),
+        # 🖼️ 풀화면 썸네일/커버 — auto | off | hook_full | news_full | cine_full (+ 앞 0.18초 붙이기)
+        "cover": _cap(merged.get("cover") or "auto", 16),
+        "cover_prepend": _cap(merged.get("cover_prepend") or "no", 8),
+        # 🎞️ 3단 프리셋 추가 정보 (없으면 프리셋 기본값)
+        "speaker": _cap(merged.get("speaker") or "", 20),
+        "point_title": _cap(merged.get("point_title") or "", 40),
+        "point_sub": _cap(merged.get("point_sub") or "", 60),
+        "gauge_label": _cap(merged.get("gauge_label") or "", 20),
+        "progress": _cap(merged.get("progress") or "", 8),
+        "year": _cap(merged.get("year") or "", 24),
+        "episode": _cap(merged.get("episode") or "", 16),
         # 🧩 부위별 자유 조합 — 지정 안 한 부위는 theme 을 따른다
         "title_theme": _cap(merged.get("title_theme") or (frag.get("title_theme") or ""), 20),
         "stat_theme": _cap(merged.get("stat_theme") or (frag.get("stat_theme") or ""), 20),

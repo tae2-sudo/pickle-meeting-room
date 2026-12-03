@@ -136,6 +136,17 @@ _ALIASES = {
     "news": "news", "opt1": "news", "1": "news", "뉴스": "news", "broadcast": "news",
     "classic": "classic", "기본": "classic", "legacy": "classic", "3band": "classic", "normal": "classic",
     "auto": "auto", "자동": "auto", "ai": "auto", "": "auto", "none": "auto",
+    # ── 🎞️ 3단 프리셋 4종 (2026-12-03) — 시안 1·2·3·5번 ──
+    "idol_3tier": "idol_3tier", "idol3tier": "idol_3tier", "idol": "idol_3tier",
+    "아이돌": "idol_3tier", "예능": "idol_3tier", "연예": "idol_3tier", "1번": "idol_3tier",
+    "gauge_3tier": "gauge_3tier", "gauge3tier": "gauge_3tier", "gauge": "gauge_3tier",
+    "복원": "gauge_3tier", "게이지": "gauge_3tier", "2번": "gauge_3tier",
+    "hook_3tier": "hook_3tier", "hook3tier": "hook_3tier", "hook": "hook_3tier",
+    "훅": "hook_3tier", "지식": "hook_3tier", "3번": "hook_3tier",
+    "cine_3tier": "cine_3tier", "cine3tier": "cine_3tier", "cine": "cine_3tier",
+    "시네마틱": "cine_3tier", "시네마": "cine_3tier", "5번": "cine_3tier",
+    "auto3tier": "auto3tier", "auto_3tier": "auto3tier", "3단자동": "auto3tier",
+    "자동3단": "auto3tier",
 }
 
 _HL_HINT = re.compile(r"[\[{]([^\]}]{1,14})[\]}]")
@@ -352,6 +363,8 @@ def resolve_theme(raw, title: str = "", category: str = "", channel: str = "",
         t = _ALIASES[key]
         if t == "auto":
             return pick_theme_auto(" ".join([title, category, script]), channel)
+        if t == "auto3tier":
+            return pick_preset_auto(" ".join([title, category, script]), channel)
         return t, f"지정값 '{raw}'"
     return pick_theme_auto(" ".join([title, category, script]), channel)
 
@@ -372,6 +385,8 @@ def resolve_parts(raw, text: str = "", channel: str = "",
     base, why = resolve_theme(raw, title=text, channel=channel)
     if base == "classic":
         return Parts("classic", "classic", "classic"), why
+    if base in PRESET_META:
+        return Parts(base, base, base), why
     if key in ("mint", "coral", "glass", "news"):
         return Parts(base, base, base), why
     # ── auto: 키워드 세트 + 부위별 가독성 보정 ──
@@ -885,6 +900,12 @@ def _tier_top_mint(spec: dict, channel: str) -> Image.Image:
 def render_top_band(part, spec: dict, channel: str = "kr") -> Image.Image:
     """3단 모드 상단 밴드(1080x320, 불투명) — part 는 title 부위 테마."""
     key = str(part or "").strip().lower()
+    key = _ALIASES.get(key, key)
+    if key in PRESET_META:
+        img = _preset_top(key, spec, channel)
+        if img.getchannel("A").getextrema()[0] < 255:
+            img = img.convert("RGB").convert("RGBA")
+        return img
     if key == "news":
         img = _tier_top_news(spec, channel)
     elif key == "coral":
@@ -901,10 +922,20 @@ def render_top_band(part, spec: dict, channel: str = "kr") -> Image.Image:
     return img
 
 
-def render_sub_band(part, channel: str = "kr") -> Image.Image:
-    """3단 모드 하단 배경(1080x400, 불투명) — 위쪽에 테마 액센트 라인만 얹는다."""
+def render_sub_band(part, channel: str = "kr", spec: dict | None = None) -> Image.Image:
+    """3단 모드 하단 배경(1080x400, 불투명).
+
+    기존 테마는 위쪽 액센트 라인만, 3단 프리셋은 워드마크·게이지·채널정보 카드까지 그린다.
+    """
+    key0 = str(part or "").strip().lower()
+    key0 = _ALIASES.get(key0, key0)
+    if key0 in PRESET_META:
+        img = _preset_sub(key0, spec or {}, channel)
+        if img.size != (W, TIER_SUB_H):
+            img = img.resize((W, TIER_SUB_H), Image.LANCZOS)
+        return img.convert("RGB").convert("RGBA")
     img = _band_bg((W, TIER_SUB_H), [(0.0, (18, 18, 18)), (1.0, (8, 8, 8))], 180)
-    key = str(part or "").strip().lower()
+    key = key0
     if key == "news":
         rounded_fill(img, (0, 0, W, 7), 0, NEWS["red"], [])
     elif key == "coral":
@@ -926,8 +957,11 @@ def render_stat_block(part, spec: dict, channel: str = "kr") -> Image.Image | No
     카드 · coral/mint 회전 알약)이 기존 영상과 똑같이 나온다. 숫자가 없으면 None.
     """
     key = str(part or "").strip().lower()
+    key = _ALIASES.get(key, key)
     if key in NO_DRAW:
         return None
+    if key in PRESET_META:
+        return _stat_preset(key, spec, channel)
     num, _unit = parse_stat(spec)
     if not num:
         return None
@@ -969,8 +1003,11 @@ def render_tier_caption(part, text: str, hl: str = "", channel: str = "kr",
                         ) -> tuple[Image.Image, int]:
     """3단 모드 컷 자막 — 하단 400px 밴드 안 중앙 정렬. (이미지, 붙일 y)."""
     key = str(part or "").strip().lower()
+    key = _ALIASES.get(key, key)
     if key in NO_DRAW or not str(text or "").strip():
         return Image.new("RGBA", (1, 1), (0, 0, 0, 0)), 0
+    if key in PRESET_META:
+        return render_tier_caption_preset(key, text, hl, channel)
     if not hl:
         hl = pickup_highlight("", text)
     img, _ = _caption_band(key, text, hl, channel)
@@ -994,18 +1031,889 @@ def render_tier3_preview(parts, spec: dict, bg_path: str | Path, out_png: str | 
     vid = vid.crop((left, top, left + W, top + TIER_MEDIA_H))
     frame = Image.new("RGBA", (W, H), (12, 12, 12, 255))
     frame.alpha_composite(vid, (0, TIER_MEDIA_Y))
-    band = render_sub_band(parts.caption, channel)
+    band = render_sub_band(parts.caption, channel, spec)
     frame.alpha_composite(band, (0, TIER_SUB_TOP))
+    cap, cy = render_tier_caption(parts.caption, spec.get("caption") or "", spec.get("cap_hl") or "", channel)
     stat = render_stat_block(parts.stat, spec, channel)
     if stat is not None:
-        frame.alpha_composite(stat, tier_stat_xy(stat, stat_pos))
+        key0 = _ALIASES.get(str(parts.stat).strip().lower(), str(parts.stat).strip().lower())
+        if key0 in PRESET_META:
+            xy = preset_stat_xy(key0, stat, spec, cy if cy else None)
+        else:
+            pos = stat_pos if stat_pos != "tl" else "tl"
+            xy = tier_stat_xy(stat, pos)
+        frame.alpha_composite(stat, xy)
     frame.alpha_composite(render_top_band(parts.title, spec, channel), (0, 0))
-    cap, cy = render_tier_caption(parts.caption, spec.get("caption") or "", spec.get("cap_hl") or "", channel)
     if cap.width > 1:
         frame.alpha_composite(cap, (0, cy))
     out = Path(out_png)
     out.parent.mkdir(parents=True, exist_ok=True)
     frame.convert("RGB").save(out, quality=95)
+    return out
+
+
+# ══ 3단 프리셋 4종 (2026-12-03) ═════════════════════════════════════════════
+#   인기 쇼츠 시안 1·2·3·5번을 '상단 검은 띠(320) / 중앙 영상(1200) / 하단 검은 띠(400)'
+#   3단 구도로 옮긴 것. 밴드 배경은 검정 그대로 두고, 그 안의 배지·태그·게이지·자막만
+#   시안 룩으로 그린다(가운데 영상 악션은 render_shorts 가 그대로 담당).
+#
+#     idol_3tier  🎤 1번 예능·아이돌 — 기울어진 주황 배지 · (ㅋㅋㅋ) 팝업 · 보라 화자 알약+자막
+#                                     · 하단 워드마크 + 주황 진행 게이지
+#     gauge_3tier 🔧 2번 이슈·복원 게이지 — 빨강 태그+노랑 박스 · 골드 화자 배지
+#                                     · 노란 외곽선 자막 · 하단 복원 진행도 게이지
+#     hook_3tier  📌 3번 지식·이슈 훅 — 골드 키커+룰선 · 노란 형광 마커 제목 · POINT 카드
+#                                     · 고대비 박스 자막 · 하단 핸들·타임
+#     cine_3tier  🎞️ 5번 시네마틱 — 골드 키커 + 세리프 제목 · 연도/부제 · 인용 자막
+#                                     · 하단 채널명·EP·실화 고지
+#
+#   기존 테마(news·glass·coral·mint)는 그대로 두고, 이 4종은 이름으로 골랐을 때만 쓴다.
+#   theme="auto3tier" 면 제목·대본 키워드로 4종 중 하나를 고른다.
+PRESET_META = {
+    "idol_3tier": {
+        "label": "예능·아이돌 3단", "emoji": "🎤",
+        "desc": "기울어진 주황 배지 · 화자 컬러 · (ㅋㅋㅋ) 팝업 · 보라 화자 알약 자막 · 하단 워드마크+진행 게이지",
+        "best_for": "연예·아이돌·예능·인터뷰·리액션 편",
+        "keywords": ["아이돌", "데뷔", "무대", "연예", "예능", "인터뷰", "리액션", "컴백",
+                     "콘서트", "앨범", "멤버", "가수", "배우", "직캠", "팬", "걸그룹",
+                     "보이그룹", "레전드", "웃음", "예능감"],
+    },
+    "gauge_3tier": {
+        "label": "이슈·복원 게이지 3단", "emoji": "🔧",
+        "desc": "빨강 태그 + 노랑 박스 · 골드 화자 배지 · 노란 외곽선 자막 · 복원 진행도 게이지",
+        "best_for": "실제 사례·수리·복원·진행형 이슈 편",
+        "keywords": ["복원", "수리", "실제 사례", "사례", "고장", "냉장고", "공사", "재건",
+                     "발굴", "복구", "수리 기사", "전문가", "12년", "고쳤", "버리려다",
+                     "진행도", "작업"],
+    },
+    "hook_3tier": {
+        "label": "지식·이슈 훅 3단", "emoji": "📌",
+        "desc": "골드 키커 + 룰선 · 노란 형광 마커 제목 · POINT 콜아웃 · 고대비 박스 자막 · 채널·타임",
+        "best_for": "지식·통계·이슈 훅·설명형 편",
+        "keywords": ["하루", "통행", "개통", "통계", "지식", "원리", "분석", "포인트",
+                     "데이터", "증가", "만 명", "차로", "다리", "몰려든", "이유"],
+    },
+    "cine_3tier": {
+        "label": "시네마틱 3단", "emoji": "🎞️",
+        "desc": "골드 키커 + 세리프 제목 · 연도·부제 · 인용 자막 · 채널명·EP·실화 고지",
+        "best_for": "실화·다큐·사연·역사·미스터리 편",
+        "keywords": ["실화", "그날", "그때", "1987", "기록", "잊혀", "다큐", "미스터리",
+                     "세월", "진실", "아무도", "믿지", "밤에", "이야기"],
+    },
+}
+PRESET_ORDER = ("idol_3tier", "gauge_3tier", "hook_3tier", "cine_3tier")
+
+IDOL = {"bg": (7, 7, 10), "line": (255, 77, 0), "hl": (255, 226, 61), "dim": (139, 139, 147),
+        "pill": (142, 107, 226), "box": (156, 130, 228), "mark": (255, 90, 18)}
+GAUGE = {"bg": (8, 8, 10), "line": (255, 196, 0), "tag": (228, 43, 33), "box": (255, 212, 0),
+         "dim": (124, 124, 132), "ink": (16, 16, 20)}
+HOOK = {"bg": (5, 7, 12), "gold": (255, 194, 75), "orange": (255, 90, 18),
+        "marker": (255, 216, 74), "dim": (154, 154, 164)}
+CINES = {"bg": (4, 5, 10), "gold": (201, 164, 76), "paper": (250, 248, 243),
+         "dim": (142, 139, 132)}
+
+CHANNEL_HANDLE = {"kr": "@별별해외이슈", "jp": "@ショッと見て", "sk": "@숏까뜨",
+                  "shortkkatte": "@숏까뜨", "rescenews": "@리쎈뉴스"}
+CHANNEL_WORDMARK = {"kr": "별별해외이슈", "jp": "ショッと見て", "sk": "숏까뜨",
+                    "shortkkatte": "숏까뜨", "rescenews": "리센뉴스"}
+CHANNEL_NOTE = {"kr": "매일 저녁 7시 · 해외 이슈", "jp": "毎日 19時 · 世界のニュース",
+                "sk": "매일 저녁 7시 · 연예", "shortkkatte": "매일 저녁 7시 · 연예",
+                "rescenews": "매일 저녁 7시 · 리센느 소식"}
+_SERIF_PATHS = [FONT_DIR / "NotoSerifCJKkr-Regular.otf",
+                Path("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc"),
+                Path("/usr/share/fonts/truetype/noto/NotoSerifCJK-Regular.ttc"),
+                Path("/usr/share/fonts/pickle-hwp/NotoSerifCJKkr-Regular.otf")]
+_serif_cache: dict[int, ImageFont.FreeTypeFont] = {}
+
+
+def serif_font(size: int, channel: str = "kr") -> ImageFont.FreeTypeFont:
+    """시네마틱 제목용 세리프 — 없으면 GmarketSans 로 대체(렌더는 계속)."""
+    if size in _serif_cache:
+        return _serif_cache[size]
+    for p in _SERIF_PATHS:
+        try:
+            if p.exists():
+                f = ImageFont.truetype(str(p), size, index=0)
+                _serif_cache[size] = f
+                return f
+        except Exception:
+            continue
+    f = ImageFont.truetype(str(FONT_DIR / "GmarketSansBold.otf"), size)
+    _serif_cache[size] = f
+    return f
+
+
+def _ctext(img, y: float, text: str, f, fill, tracking: float = 0.0, shadows=()) -> float:
+    """가로 가운데 정렬 텍스트 — 그린 폭을 돌려준다."""
+    if not text:
+        return 0.0
+    tw = text_width(text, f, tracking)
+    draw_text(img, ((W - tw) / 2, y), text, f, fill, tracking, shadows)
+    return tw
+
+
+def _fit_serif(text: str, size: int, max_w: float, channel: str = "kr",
+               min_size: int = 26) -> ImageFont.FreeTypeFont:
+    """세리프 제목용 폭 맞춤 — 자간 6 을 포함해 잰다."""
+    s = int(size)
+    while s > min_size:
+        f = serif_font(s, channel)
+        if text_width(text, f, 6) <= max_w:
+            return f
+        s -= 2
+    return serif_font(min_size, channel)
+
+
+def _grad_rot_badge(img, cx: float, cy: float, parts, f, deg: float = -3.0,
+                    padx: int = 38, pady: int = 14, radius: int = 5, stops=None) -> None:
+    """기울어진 그라데이션 배지 — 글자를 레이어에 그린 뒤 통째로 회전한다."""
+    tr = -1.2
+    tw = sum(text_width(t, f, tr) for t, _ in parts)
+    asc, desc = f.getmetrics()
+    w, h = int(tw + padx * 2), int(asc + desc + pady * 2)
+    mask = _alpha_mask((w, h), lambda d: d.rounded_rectangle((0, 0, w - 1, h - 1), radius, fill=255))
+    grad = linear_gradient((w, h), stops or [(0.0, (255, 155, 33)), (0.5, (255, 90, 18)),
+                                             (1.0, (240, 53, 10))], 100)
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    layer.paste(grad, (0, 0), mask)
+    x = float(padx)
+    for t, col in parts:
+        draw_text(layer, (x, pady), t, f, col, tr)
+        x += text_width(t, f, tr)
+    layer = layer.rotate(deg, resample=Image.BICUBIC, expand=True)
+    pos = (int(cx - layer.width / 2), int(cy - layer.height / 2))
+    sh = Image.new("L", img.size, 0)
+    sh.paste(layer.getchannel("A"), (pos[0], pos[1] + 9))
+    sh = sh.filter(ImageFilter.GaussianBlur(7))
+    dark = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    dark.putalpha(sh.point(lambda v: int(v * 0.55)))
+    img.alpha_composite(dark)
+    img.alpha_composite(layer, pos)
+
+
+def _marker_line(img, y: float, text: str, f, hl: str, body_col, hl_col,
+                 tracking: float = -1.6, mark_col=(255, 216, 74), pad: int = 14) -> None:
+    """노란 형광 마커가 깔린 한 줄 — 강조어 뒤에 마커를 먼저 깔고 글자를 얹는다."""
+    tw = text_width(text, f, tracking)
+    x0 = (W - tw) / 2
+    if hl and hl in text:
+        before = text[:text.index(hl)]
+        mx0 = x0 + text_width(before, f, tracking) - pad * 0.5
+        mx1 = mx0 + text_width(hl, f, tracking) + pad
+        asc, desc = f.getmetrics()
+        rounded_fill(img, (mx0, y + 2, mx1, y + asc + desc * 0.4), 8, mark_col, [])
+    if hl and hl in text:
+        i = text.index(hl)
+        x = x0
+        if text[:i]:
+            x += draw_text(img, (x, y), text[:i], f, body_col, tracking)
+        x += draw_text(img, (x, y), hl, f, hl_col, tracking)
+        if text[i + len(hl):]:
+            draw_text(img, (x, y), text[i + len(hl):], f, body_col, tracking)
+    else:
+        draw_text(img, (x0, y), text, f, body_col, tracking)
+
+
+def _preset_pct(spec: dict, default: float = 0.45) -> float:
+    """진행 게이지 % — spec.progress(0~1 또는 0~100) → 제목·자막의 '45%' → 기본값."""
+    raw = spec.get("progress")
+    if raw not in (None, ""):
+        try:
+            v = float(str(raw).strip().rstrip("%"))
+            return max(0.0, min(1.0, v / 100.0 if v > 1 else v))
+        except ValueError:
+            pass
+    m = re.search(r"(\d+(?:\.\d+)?)\s*%", " ".join(
+        str(spec.get(k) or "") for k in ("caption", "title2", "title1")))
+    if m:
+        return max(0.0, min(1.0, float(m.group(1)) / 100.0))
+    return default
+
+
+def _progress_bar(img, x0: float, y0: float, x1: float, y1: float, pct: float,
+                  stops, radius: int, track=(255, 255, 255, 28)) -> None:
+    rounded_fill(img, (x0, y0, x1, y1), radius, track, [])
+    xf = x0 + (x1 - x0) * max(0.0, min(1.0, pct))
+    if xf - x0 > 3:
+        grad = linear_gradient((int(xf - x0), int(y1 - y0)), stops, 90)
+        rounded_fill(img, (x0, y0, xf, y1), radius, grad, [])
+
+
+def _credit_text(spec: dict, channel: str) -> str:
+    credit = str(spec.get("credit") or spec.get("bottom_credit") or "").strip()
+    if credit:
+        return credit if credit.startswith("출처") else f"출처: {credit}"
+    label = str(spec.get("channel_label") or CHANNEL_WORDMARK.get(channel, ""))
+    return f"출처: {label}" if label else ""
+
+
+def _wrap_lines(text: str, f, max_w: float, max_lines: int = 2) -> list[str]:
+    """폭에 맞춰 어절 단위로 줄바꿈(최대 max_lines)."""
+    text = str(text or "").strip()
+    if not text:
+        return []
+    words = text.split(" ")
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        nxt = (cur + " " + w).strip()
+        if not cur or text_width(nxt, f, -1.2) <= max_w:
+            cur = nxt
+        else:
+            lines.append(cur)
+            cur = w
+            if len(lines) >= max_lines - 1:
+                break
+    rest = " ".join(words[sum(len(x.split()) for x in lines):]) if lines else cur
+    if rest:
+        lines.append(rest)
+    return lines[:max_lines]
+
+
+# ── 상단 밴드 (1080x320) ────────────────────────────────────────────────────
+def _preset_top_idol(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_TOP_H), IDOL["bg"] + (255,))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, 6], fill=IDOL["line"] + (255,))
+
+    t1 = strip_marks(spec.get("title1", ""))
+    if t1:
+        f1 = fit_size(t1, 800, 62, 980, channel, min_size=34)
+        _ctext(img, 42, t1, f1, (255, 255, 255, 246), -1.8)
+
+    t2 = strip_marks(spec.get("title2", ""))
+    if t2:
+        f2 = fit_size(t2, 900, 58, 840, channel, min_size=30)
+        hl = str(spec.get("hl") or "")
+        parts: list[tuple[str, tuple]] = []
+        if hl and hl in t2:
+            i = t2.index(hl)
+            if t2[:i]:
+                parts.append((t2[:i], (255, 255, 255, 255)))
+            parts.append((hl, IDOL["hl"] + (255,)))
+            if t2[i + len(hl):]:
+                parts.append((t2[i + len(hl):], (255, 255, 255, 255)))
+        else:
+            parts = [(t2, (255, 255, 255, 255))]
+        _grad_rot_badge(img, W / 2, 182, parts, f2)
+    elif t1:
+        pass
+
+    credit = _credit_text(spec, channel)
+    if credit:
+        _ctext(img, 268, credit, font(600, 21, channel), IDOL["dim"] + (255,), 0.2)
+    return img
+
+
+def _preset_top_gauge(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_TOP_H), GAUGE["bg"] + (255,))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, 6], fill=GAUGE["line"] + (255,))
+
+    tag = str(spec.get("tag") or spec.get("category") or "실제 사례")[:8]
+    ft = font(800, 25, channel)
+    tw = text_width(tag, ft, 0.6)
+    rounded_fill(img, (48, 44, 48 + tw + 40, 88), 6, GAUGE["tag"], [])
+    draw_text(img, (68, 52), tag, ft, (255, 255, 255, 255), 0.6)
+
+    t1 = strip_marks(spec.get("title1", ""))
+    tx = 48 + tw + 56
+    if t1:
+        f1 = fit_size(t1, 800, 46, W - 48 - tx, channel, min_size=24)
+        draw_text(img, (tx, 48), t1, f1, (255, 255, 255, 246), -1.2)
+
+    t2 = strip_marks(spec.get("title2", ""))
+    if t2:
+        f2 = fit_size(t2, 900, 54, W - 96 - 56, channel, min_size=28)
+        bw = text_width(t2, f2, -1.8) + 52
+        rounded_fill(img, (48, 112, 48 + bw, 200), 4, GAUGE["box"], [(5, 8, 14, (0, 0, 0, 130))])
+        draw_text(img, (74, 126), t2, f2, GAUGE["ink"] + (255,), -1.8)
+
+    credit = _credit_text(spec, channel)
+    if credit:
+        draw_text(img, (48, 236), credit, font(600, 22, channel), GAUGE["dim"] + (255,), 0.2)
+    return img
+
+
+def _preset_top_hook(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_TOP_H), HOOK["bg"] + (255,))
+    d = ImageDraw.Draw(img)
+    label = str(spec.get("channel_label") or CHANNEL_WORDMARK.get(channel, ""))[:12]
+    if label:
+        d.rectangle([48, 34, 62, 56], fill=HOOK["orange"] + (255,))
+        draw_text(img, (74, 32), label, font(700, 22, channel), (255, 255, 255, 235), 1.4)
+
+    kicker = str(spec.get("kicker") or "해 외 이 슈")
+    fk = font(700, 20, channel)
+    kw = _ctext(img, 80, kicker, fk, HOOK["gold"] + (245,), 8)
+    cy = 92
+    d.line([((W / 2 - kw / 2 - 104), cy), ((W / 2 - kw / 2 - 26), cy)], fill=HOOK["gold"] + (140,), width=2)
+    d.line([((W / 2 + kw / 2 + 26), cy), ((W / 2 + kw / 2 + 104), cy)], fill=HOOK["gold"] + (140,), width=2)
+
+    t1 = strip_marks(spec.get("title1", ""))
+    hl = str(spec.get("hl") or "")
+    if t1:
+        f1 = fit_size(t1, 900, 54, 960, channel, min_size=28)
+        _marker_line(img, 112, t1, f1, hl, (255, 255, 255, 252), (20, 20, 20, 255))
+    t2 = strip_marks(spec.get("title2", ""))
+    if t2:
+        f2 = fit_size(t2, 900, 54, 960, channel, min_size=28)
+        _marker_line(img, 190, t2, f2, hl if (hl and hl not in t1) else "",
+                     (255, 255, 255, 252), (20, 20, 20, 255))
+
+    credit = str(spec.get("credit") or spec.get("bottom_credit") or "").strip()
+    if credit:
+        _ctext(img, 278, credit if credit.startswith("출처") else f"출처: {credit}",
+               font(600, 21, channel), HOOK["dim"] + (255,), 0.2)
+    return img
+
+
+def _preset_top_cine(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_TOP_H), CINES["bg"] + (255,))
+    d = ImageDraw.Draw(img)
+    kicker = str(spec.get("kicker") or "A  T R U E  S T O R Y")
+    fk = font(700, 18, channel)
+    kw = _ctext(img, 34, kicker, fk, CINES["gold"] + (240,), 5)
+    d.line([((W / 2 - kw / 2 - 150), 56), ((W / 2 - kw / 2 - 100), 56)],
+           fill=CINES["gold"] + (130,), width=2)
+    d.line([((W / 2 + kw / 2 + 100), 56), ((W / 2 + kw / 2 + 150), 56)],
+           fill=CINES["gold"] + (130,), width=2)
+
+    t1 = strip_marks(spec.get("title1", ""))
+    t2 = strip_marks(spec.get("title2", ""))
+    asc, desc = serif_font(68, channel).getmetrics()
+    y = 70
+    for t in (t1, t2):
+        if not t:
+            continue
+        ft = _fit_serif(t, 68, 960, channel)
+        tw = text_width(t, ft, 5)
+        draw_text(img, ((W - tw) / 2, y), t, ft, CINES["paper"] + (255,), 5)
+        y += int(asc * 0.95) + 2
+
+    sub = str(spec.get("year") or spec.get("eyebrow") or "").strip()
+    if not sub:
+        m = re.search(r"(19\d{2}|20\d{2})", t1 + " " + t2)
+        if m:
+            sub = "  ".join(m.group(1)) + "  ·  잊 혀 진 기 록"
+    if sub:
+        _ctext(img, 258, sub, font(600, 21, channel), (220, 211, 193, 240), 3)
+    return img
+
+
+def _preset_top(key: str, spec: dict, channel: str) -> Image.Image:
+    if key == "idol_3tier":
+        return _preset_top_idol(spec, channel)
+    if key == "gauge_3tier":
+        return _preset_top_gauge(spec, channel)
+    if key == "hook_3tier":
+        return _preset_top_hook(spec, channel)
+    return _preset_top_cine(spec, channel)
+
+
+# ── 하단 밴드 (1080x400) ────────────────────────────────────────────────────
+def _preset_sub_idol(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_SUB_H), IDOL["bg"] + (255,))
+    wordmark = str(spec.get("wordmark") or CHANNEL_WORDMARK.get(channel, ""))
+    if wordmark:
+        f = font(800, 54, channel)
+        _ctext(img, 34, wordmark, f, IDOL["mark"] + (255,), -1.2)
+    handle = str(spec.get("handle") or CHANNEL_HANDLE.get(channel, ""))
+    if handle:
+        _ctext(img, 106, f"YOUTUBE  ·  {handle}", font(600, 21, channel),
+               (110, 110, 118, 255), 3)
+    d = ImageDraw.Draw(img)
+    d.line([((W / 2 - 120), 152), ((W / 2 + 120), 152)], fill=(255, 255, 255, 26), width=2)
+    note = str(spec.get("sub_note") or CHANNEL_NOTE.get(channel, ""))
+    if note:
+        _ctext(img, 172, note, font(600, 21, channel), IDOL["dim"] + (240,), 1.2)
+    pct = _preset_pct(spec, 0.46)
+    d.rectangle([0, 378, W, TIER_SUB_H], fill=(27, 27, 32, 255))
+    d.rectangle([0, 378, int(W * pct), TIER_SUB_H], fill=IDOL["line"] + (255,))
+    return img
+
+
+def _preset_sub_gauge(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_SUB_H), GAUGE["bg"] + (255,))
+    pct = _preset_pct(spec, 0.45)
+    label = str(spec.get("gauge_label") or "복원 진행도")[:16]
+    draw_text(img, (48, 30), label, font(700, 34, channel), (255, 255, 255, 240))
+    pct_txt = f"{int(round(pct * 100))}%"
+    fp = font(900, 38, channel)
+    draw_text(img, (W - 48 - text_width(pct_txt, fp), 26), pct_txt, fp, GAUGE["line"] + (255,))
+    _progress_bar(img, 48, 92, W - 48, 116, pct,
+                  [(0.0, (255, 224, 122)), (1.0, (255, 122, 18))], 12)
+    note = str(spec.get("sub_note") or "실제 사례 재구성")
+    draw_text(img, (48, 140), note, font(600, 22, channel), GAUGE["dim"] + (255,), 0.2)
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 378, W, TIER_SUB_H], fill=(23, 23, 27, 255))
+    d.rectangle([0, 378, int(W * pct), TIER_SUB_H], fill=GAUGE["line"] + (255,))
+    return img
+
+
+def _preset_sub_hook(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_SUB_H), HOOK["bg"] + (255,))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, 4], fill=HOOK["gold"] + (60,))
+    handle = str(spec.get("handle") or CHANNEL_HANDLE.get(channel, ""))
+    if handle:
+        draw_text(img, (48, 300), handle, font(600, 22, channel), HOOK["dim"] + (235,), 1.2)
+    tlabel = str(spec.get("time_label") or "")
+    if tlabel:
+        ft = font(600, 22, channel)
+        draw_text(img, (W - 48 - text_width(tlabel, ft, 1.2), 300), tlabel, ft,
+                  HOOK["dim"] + (235,), 1.2)
+    return img
+
+
+def _preset_sub_cine(spec: dict, channel: str) -> Image.Image:
+    img = Image.new("RGBA", (W, TIER_SUB_H), CINES["bg"] + (255,))
+    d = ImageDraw.Draw(img)
+    d.line([(48, 44), (W - 48, 44)], fill=(255, 255, 255, 28), width=2)
+    label = str(spec.get("wordmark") or CHANNEL_WORDMARK.get(channel, ""))
+    if label:
+        draw_text(img, (48, 70), label, font(700, 30, channel), (255, 255, 255, 232), 5)
+    ep = str(spec.get("episode") or "")
+    if ep:
+        fe = font(700, 26, channel)
+        draw_text(img, (W - 48 - text_width(ep, fe, 3), 74), ep, fe, CINES["gold"] + (230,), 3)
+    note = str(spec.get("sub_note") or "실화를 바탕으로 재구성한 이야기입니다")
+    _ctext(img, 140, note, font(600, 20, channel), CINES["dim"] + (220,), 0.6)
+    d.line([(0, TIER_SUB_H - 4), (W, TIER_SUB_H - 4)], fill=CINES["gold"] + (110,), width=2)
+    return img
+
+
+def _preset_sub(key: str, spec: dict, channel: str) -> Image.Image:
+    if key == "idol_3tier":
+        return _preset_sub_idol(spec, channel)
+    if key == "gauge_3tier":
+        return _preset_sub_gauge(spec, channel)
+    if key == "hook_3tier":
+        return _preset_sub_hook(spec, channel)
+    return _preset_sub_cine(spec, channel)
+
+
+# ── 자막 (영상 아래쪽 / 하단 밴드) ─────────────────────────────────────────
+def _caption_idol(text: str, channel: str) -> Image.Image:
+    f = fit_size(text, 800, 56, 900, channel, min_size=32)
+    tw = text_width(text, f, -1.2)
+    bw, bh = tw + 70, int(f.size * 1.6) + 8
+    cv = Image.new("RGBA", (W, int(bh) + 30), (0, 0, 0, 0))
+    rounded_fill(cv, ((W - bw) / 2, 10, (W + bw) / 2, 10 + bh), 8, IDOL["box"] + (214,), [])
+    ImageDraw.Draw(cv).text((W / 2, 10 + bh / 2 + f.size * 0.34), text, font=f,
+                            fill=(255, 255, 255, 255), anchor="mm",
+                            stroke_width=2, stroke_fill=(90, 62, 160, 255))
+    return cv
+
+
+def _caption_gauge(text: str, channel: str) -> Image.Image:
+    lines = _wrap_lines(text, font(900, 56, channel), 940, 2)
+    f = font(900, 56, channel)
+    if len(lines) == 2:
+        f = font(900, 50, channel)
+    asc, desc = f.getmetrics()
+    lh = int((asc + desc) * 1.04)
+    h = lh * max(1, len(lines)) + 34
+    cv = Image.new("RGBA", (W, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(cv)
+    y = 17
+    for ln in lines:
+        d.text((W / 2, y), ln, font=f, fill=(255, 255, 255, 255), anchor="ma",
+               stroke_width=8, stroke_fill=GAUGE["line"] + (255,))
+        y += lh
+    return cv
+
+
+def _caption_hook(text: str, channel: str) -> Image.Image:
+    f = font(800, 48, channel)
+    lines = _wrap_lines(text, f, 900, 2)
+    asc, desc = f.getmetrics()
+    lh = int((asc + desc) * 1.06)
+    bh = lh * max(1, len(lines)) + 40
+    cv = Image.new("RGBA", (W, bh + 16), (0, 0, 0, 0))
+    bw = max(text_width(ln, f, -1.2) for ln in lines) + 80
+    rounded_fill(cv, ((W - bw) / 2, 8, (W + bw) / 2, 8 + bh), 10, (6, 8, 12, 218),
+                 [(0, 6, 18, (0, 0, 0, 120))], border=((255, 255, 255, 34), 1))
+    y = 26
+    for ln in lines:
+        tw = text_width(ln, f, -1.2)
+        draw_text(cv, ((W - tw) / 2, y), ln, f, (255, 255, 255, 252), -1.2)
+        y += lh
+    return cv
+
+
+def _caption_cine(text: str, channel: str) -> Image.Image:
+    f = font(600, 44, channel)
+    lines = _wrap_lines(text, f, 860, 2)
+    asc, desc = f.getmetrics()
+    lh = int((asc + desc) * 1.15)
+    h = lh * max(1, len(lines)) + 20
+    cv = Image.new("RGBA", (W, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(cv)
+    y = 10
+    for ln in lines:
+        tw = text_width(ln, f, 1.5)
+        d.text(((W - tw) / 2, y), ln, font=f, fill=(242, 238, 228, 240),
+               stroke_width=5, stroke_fill=(0, 0, 0, 130))
+        y += lh
+    return cv
+
+
+def _preset_caption(key: str, text: str, channel: str) -> Image.Image:
+    if key == "idol_3tier":
+        return _caption_idol(text, channel)
+    if key == "gauge_3tier":
+        return _caption_gauge(text, channel)
+    if key == "hook_3tier":
+        return _caption_hook(text, channel)
+    return _caption_cine(text, channel)
+
+
+def preset_caption_xy(key: str, cap: Image.Image) -> int:
+    """프리셋 자막을 붙일 화면 y — idol/gauge/cine 은 영상 아래, hook 은 하단 밴드."""
+    if key == "hook_3tier":
+        return TIER_SUB_TOP + 18
+    if key == "cine_3tier":
+        return TIER_MEDIA_Y + TIER_MEDIA_H - cap.height - 150
+    return TIER_MEDIA_Y + TIER_MEDIA_H - 120 - cap.height
+
+
+def render_tier_caption_preset(key: str, text: str, hl: str = "", channel: str = "kr"):
+    """프리셋 컷 자막 — (이미지, 화면 y)."""
+    text = strip_marks(text).replace("\n", " ").strip()
+    if not text:
+        return Image.new("RGBA", (1, 1), (0, 0, 0, 0)), 0
+    cap = _preset_caption(key, text, channel)
+    return cap, preset_caption_xy(key, cap)
+
+
+# ── 배지 (영상 위 화자 알약 / POINT 카드) ─────────────────────────────────
+def _stat_idol(spec: dict, channel: str) -> Image.Image | None:
+    label = str(spec.get("speaker") or spec.get("tag") or "화자")[:10]
+    if not label:
+        return None
+    f = font(700, 30, channel)
+    w = text_width(label, f, 1) + 56
+    h = 54
+    cv = Image.new("RGBA", (int(w) + 40, h + 46), (0, 0, 0, 0))
+    x0 = 20
+    rounded_fill(cv, (x0, 6, x0 + w, 6 + h), 9, IDOL["pill"] + (238,), [])
+    ImageDraw.Draw(cv).polygon([(x0 + w / 2 - 11, 6 + h - 2), (x0 + w / 2 + 11, 6 + h - 2),
+                                (x0 + w / 2, 6 + h + 14)], fill=IDOL["pill"] + (238,))
+    ImageDraw.Draw(cv).text((x0 + w / 2, 6 + h / 2 + 1), label, font=f, anchor="mm",
+                            fill=(255, 255, 255, 255))
+    bb = cv.getbbox()
+    return cv.crop(bb) if bb else None
+
+
+def _stat_gauge(spec: dict, channel: str) -> Image.Image | None:
+    label = str(spec.get("speaker") or spec.get("tag") or "전문가")[:10]
+    f = font(700, 30, channel)
+    w = text_width(label, f, 1) + 56
+    h = 54
+    cv = Image.new("RGBA", (int(w) + 40, h + 30), (0, 0, 0, 0))
+    x0 = 20
+    _grad_badge = linear_gradient((int(w), h), [(0.0, (255, 232, 166)), (0.5, (255, 204, 92)),
+                                                (1.0, (231, 160, 43))], 100)
+    rounded_fill(cv, (x0, 6, x0 + w, 6 + h), 9, _grad_badge, [(0, 5, 9, (0, 0, 0, 140))])
+    ImageDraw.Draw(cv).text((x0 + w / 2, 6 + h / 2 + 1), label, font=f, anchor="mm",
+                            fill=(36, 24, 2, 255))
+    bb = cv.getbbox()
+    return cv.crop(bb) if bb else None
+
+
+def _stat_hook(spec: dict, channel: str) -> Image.Image | None:
+    title = str(spec.get("point_title") or strip_marks(spec.get("title2") or "")
+                or spec.get("stat_label") or "").strip()
+    sub = str(spec.get("point_sub") or "").strip()
+    if not title and not sub:
+        return None
+    title = title[:16]
+    sub = sub[:22]
+    w, h = 430, 138
+    cv = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    rounded_fill(cv, (2, 6, w - 2, h - 2), 10, (12, 14, 20, 226),
+                 [(0, 8, 18, (0, 0, 0, 120))], border=((255, 255, 255, 40), 1))
+    d = ImageDraw.Draw(cv)
+    d.rectangle([16, 28, 22, h - 28], fill=HOOK["orange"] + (255,))
+    draw_text(cv, (34, 18), "POINT", font(700, 18, channel), HOOK["gold"] + (255,), 4)
+    if title:
+        ft = fit_size(title, 700, 30, w - 70, channel, min_size=20)
+        draw_text(cv, (34, 48), title, ft, (255, 255, 255, 240), -0.6)
+    if sub:
+        fs = fit_size(sub, 600, 22, w - 70, channel, min_size=16)
+        draw_text(cv, (34, 92), sub, fs, (169, 173, 184, 255), -0.4)
+    return cv
+
+
+def _stat_preset(key: str, spec: dict, channel: str) -> Image.Image | None:
+    if key == "idol_3tier":
+        return _stat_idol(spec, channel)
+    if key == "gauge_3tier":
+        return _stat_gauge(spec, channel)
+    if key == "hook_3tier":
+        return _stat_hook(spec, channel)
+    return None
+
+
+def preset_stat_pos(key: str, spec: dict) -> str:
+    """프리셋 기본 배지 자리 — hook 은 영상 좌상단, 나머지는 자막 위 가운데."""
+    raw = str(spec.get("stat_pos") or "").strip().lower()
+    if raw in TIER_STAT_POS:
+        return raw
+    return "tl" if key == "hook_3tier" else "bc"
+
+
+def preset_stat_xy(key: str, block: Image.Image, spec: dict,
+                   cap_y: int | None = None) -> tuple[int, int]:
+    """프리셋 배지 좌표 — 화자 알약은 자막 바로 위, POINT 카드는 영상 좌상단."""
+    raw = str(spec.get("stat_pos") or "").strip().lower()
+    if raw in TIER_STAT_POS:
+        return tier_stat_xy(block, raw)
+    if key == "hook_3tier":
+        return tier_stat_xy(block, "tl")
+    x = (W - block.width) // 2
+    if cap_y is None:
+        y = TIER_MEDIA_Y + TIER_MEDIA_H - 400
+    else:
+        y = max(TIER_MEDIA_Y + 24, cap_y - block.height - 10)
+    return x, y
+
+
+def resolve_preset(raw, text: str = "", channel: str = "") -> tuple[str, str]:
+    """theme/preset 값 → (프리셋 키, 이유). 프리셋이 아니면 ("", "")."""
+    key = str(raw or "").strip().lower().replace(" ", "")
+    if not key:
+        return "", ""
+    if key in _ALIASES:
+        key = _ALIASES[key]
+    if key in PRESET_META:
+        return key, f"지정값 '{raw}'"
+    if key in ("auto3tier", "auto_3tier", "auto3", "3단자동", "자동3단"):
+        return pick_preset_auto(text, channel)
+    return "", ""
+
+
+def pick_preset_auto(text: str, channel: str = "") -> tuple[str, str]:
+    """제목·대본 키워드로 3단 프리셋 4종 중 하나를 고른다(신호 없으면 hook)."""
+    t = str(text or "")
+    low = t.lower()
+    scores = {k: 0.0 for k in PRESET_ORDER}
+    hits: dict[str, list[str]] = {k: [] for k in PRESET_ORDER}
+    for k in PRESET_ORDER:
+        for kw in PRESET_META[k]["keywords"]:
+            if kw and kw.lower() in low:
+                scores[k] += 2.0 if len(kw) > 1 else 0.6
+                hits[k].append(kw)
+    ch = (channel or "").lower()
+    if ch == "rescenews":
+        scores["idol_3tier"] += 1.0
+    if re.search(r"\d[\d,.]*\s*(%|퍼센트|배|억|만|위|년|명|개|차로)", t):
+        scores["hook_3tier"] += 0.6
+    best = max(PRESET_ORDER, key=lambda k: (scores[k], -PRESET_ORDER.index(k)))
+    if scores[best] <= 0:
+        return "hook_3tier", "신호가 없어 기본 3단(지식·이슈 훅)"
+    return best, "키워드 " + ", ".join(dict.fromkeys(hits[best]))[:60]
+
+
+# ══ 풀화면 썸네일/커버 (2026-12-03) ══════════════════════════════════════════
+#   본 영상은 3단이지만, 썸네일·첫 프레임 커버는 시안 3·4·5번의 **풀화면** 룩을 쓴다.
+#     hook_full  📌 3번 지식·이슈 훅 (골드 키커 · 형광 마커 · POINT 카드)
+#     news_full  📺 4번 속보·다큐 (레드 태그 · 대형 헤드라인 · 하단 정보 바)
+#     cine_full  🎞️ 5번 시네마틱 (레터박스 · 세리프 · 인용)
+COVER_META = {
+    "hook_full": {"label": "지식·이슈 훅 커버", "emoji": "📌",
+                  "keywords": ["하루", "통행", "개통", "통계", "지식", "원리", "분석", "포인트",
+                               "데이터", "증가", "만 명", "다리", "이유"]},
+    "news_full": {"label": "속보·다큐 커버", "emoji": "📺",
+                  "keywords": ["속보", "사건", "사고", "경찰", "발표", "단독", "체포", "재판",
+                               "긴급", "논란", "당국", "브리핑"]},
+    "cine_full": {"label": "시네마틱 커버", "emoji": "🎞️",
+                  "keywords": ["실화", "그날", "그때", "1987", "기록", "잊혀", "다큐",
+                               "미스터리", "진실", "아무도", "믿지", "밤"]},
+}
+COVER_ORDER = ("hook_full", "news_full", "cine_full")
+
+
+def resolve_cover_kind(raw, text: str = "") -> str:
+    """커버 종류 — 지정값 또는 키워드 자동(기본 hook_full)."""
+    key = str(raw or "").strip().lower().replace(" ", "")
+    alias = {"hook": "hook_full", "h": "hook_full", "3": "hook_full", "knowledge": "hook_full",
+             "news": "news_full", "n": "news_full", "4": "news_full", "breaking": "news_full",
+             "cine": "cine_full", "c": "cine_full", "5": "cine_full", "cinematic": "cine_full"}
+    key = alias.get(key, key)
+    if key in COVER_META:
+        return key
+    low = str(text or "").lower()
+    best, score = "hook_full", 0
+    for k in COVER_ORDER:
+        s = sum(2 if len(kw) > 1 else 1 for kw in COVER_META[k]["keywords"] if kw.lower() in low)
+        if s > score:
+            best, score = k, s
+    return best
+
+
+def _cover_bg(bg_path: str | Path | None) -> Image.Image:
+    """커버 배경 — 영상 프레임을 1080x1920 로 채우고 위아래 베일을 깐다(없으면 검정)."""
+    if bg_path and Path(bg_path).exists():
+        src = Image.open(bg_path).convert("RGB")
+        k = max(W / src.width, H / src.height)
+        im = src.resize((max(W, int(src.width * k)), max(H, int(src.height * k))), Image.LANCZOS)
+        left, top = (im.width - W) // 2, (im.height - H) // 2
+        cv = im.crop((left, top, left + W, top + H)).convert("RGBA")
+    else:
+        cv = Image.new("RGBA", (W, H), (8, 9, 12, 255))
+    cv.alpha_composite(Image.new("RGBA", (W, H), (0, 0, 0, 55)))
+    top = linear_gradient((W, int(H * 0.42)), [(0.0, (0, 0, 0, 215)), (1.0, (0, 0, 0, 0))], 180)
+    cv.alpha_composite(top, (0, 0))
+    bh = int(H * 0.55)
+    bot = linear_gradient((W, bh), [(0.0, (0, 0, 0, 0)), (1.0, (0, 0, 0, 235))], 180)
+    cv.alpha_composite(bot, (0, H - bh))
+    return cv
+
+
+def _cover_footer(img, handle: str, right: str, channel: str) -> None:
+    d = ImageDraw.Draw(img)
+    d.line([(48, 1800), (W - 48, 1800)], fill=(255, 255, 255, 28), width=2)
+    if handle:
+        draw_text(img, (48, 1832), handle, font(600, 24, channel), (154, 154, 164, 235), 1.2)
+    if right:
+        fr = font(600, 24, channel)
+        draw_text(img, (W - 48 - text_width(right, fr, 1.2), 1832), right, fr,
+                  (154, 154, 164, 235), 1.2)
+
+
+def _cover_caption_box(img, text: str, channel: str, top: int = 1372, max_w: int = 960) -> None:
+    text = strip_marks(text).replace("\n", " ").strip()
+    if not text:
+        return
+    f = font(800, 52, channel)
+    lines = _wrap_lines(text, f, max_w - 70, 2)
+    asc, desc = f.getmetrics()
+    lh = int((asc + desc) * 1.06)
+    bh = lh * max(1, len(lines)) + 44
+    bw = max(text_width(ln, f, -1.2) for ln in lines) + 84
+    rounded_fill(img, ((W - bw) / 2, top, (W + bw) / 2, top + bh), 12, (6, 8, 12, 220),
+                 [(0, 8, 20, (0, 0, 0, 130))], border=((255, 255, 255, 36), 1))
+    y = top + 22
+    for ln in lines:
+        tw = text_width(ln, f, -1.2)
+        draw_text(img, ((W - tw) / 2, y), ln, f, (255, 255, 255, 250), -1.2)
+        y += lh
+
+
+def render_full_cover(kind: str, spec: dict, bg_path: str | Path | None,
+                      out_png: str | Path, channel: str = "kr") -> Path:
+    """풀화면 쇼츠 썸네일/커버 PNG(1080x1920) — 시안 3·4·5번 룩."""
+    kind = kind if kind in COVER_META else resolve_cover_kind(kind, str(spec.get("title2") or ""))
+    cv = _cover_bg(bg_path)
+    d = ImageDraw.Draw(cv)
+    t1 = strip_marks(spec.get("title1", ""))
+    t2 = strip_marks(spec.get("title2", ""))
+    hl = str(spec.get("hl") or "")
+    cap = str(spec.get("caption") or "")
+    label = str(spec.get("channel_label") or CHANNEL_WORDMARK.get(channel, ""))[:12]
+    handle = str(spec.get("handle") or CHANNEL_HANDLE.get(channel, ""))
+    tlabel = str(spec.get("time_label") or "")
+
+    if kind == "news_full":
+        d.rectangle([0, 0, W, 8], fill=(227, 6, 19, 255))
+        tag = str(spec.get("tag") or spec.get("category") or "속보")[:8]
+        ft = font(800, 34, channel)
+        tw = text_width(tag, ft, 3)
+        rounded_fill(cv, (48, 96, 48 + tw + 84, 96 + 62), 6, (224, 30, 20, 255), [])
+        d.ellipse([70, 118, 82, 130], fill=(255, 255, 255, 245))
+        draw_text(cv, (94, 110), tag, ft, (255, 255, 255, 255), 3)
+        fh = fit_size(t1, 900, 76, 960, channel, min_size=40)
+        yy = 190
+        if t1:
+            draw_text(cv, (48, yy), t1, fh, (255, 255, 255, 250), -2)
+            yy += int(fh.size * 1.12) + 6
+        fh2 = fit_size(t2, 900, 80, 960, channel, min_size=40)
+        if t2:
+            draw_text(cv, (48, yy), t2, fh2, (255, 255, 255, 250), -2)
+        if cap:
+            _cover_caption_box(cv, cap, channel, top=1600)
+        _cover_footer(cv, handle, "현장 영상", channel)
+        d.rectangle([0, 1892, W, H], fill=(22, 22, 26, 255))
+        d.rectangle([0, 1892, int(W * 0.3), H], fill=(224, 30, 20, 255))
+    elif kind == "cine_full":
+        d.rectangle([0, 0, W, 104], fill=(4, 5, 10, 255))
+        d.rectangle([0, H - 104, W, H], fill=(4, 5, 10, 255))
+        fk = font(700, 23, channel)
+        kw = _ctext(cv, 420, "A  T R U E  S T O R Y", fk, CINES["gold"] + (240,), 5.5)
+        d.line([((W / 2 - kw / 2 - 150), 462), ((W / 2 - kw / 2 - 100), 462)],
+               fill=CINES["gold"] + (130,), width=2)
+        d.line([((W / 2 + kw / 2 + 100), 462), ((W / 2 + kw / 2 + 150), 462)],
+               fill=CINES["gold"] + (130,), width=2)
+        yy = 560
+        for t in (t1, t2):
+            if not t:
+                continue
+            ft = _fit_serif(t, 84, 940, channel, 40)
+            tw2 = text_width(t, ft, 10)
+            draw_text(cv, ((W - tw2) / 2, yy), t, ft, CINES["paper"] + (255,), 10)
+            yy += int(ft.getmetrics()[0] * 0.96) + 8
+        d.line([((W / 2 - 45), 900), ((W / 2 + 45), 900)], fill=CINES["gold"] + (210,), width=2)
+        year = str(spec.get("year") or "")
+        if not year:
+            m = re.search(r"(19\d{2}|20\d{2})", t1 + " " + t2)
+            year = "  ".join(m.group(1)) + "  ·  잊 혀 진 기 록" if m else ""
+        if year:
+            _ctext(cv, 940, year, font(600, 29, channel), (220, 211, 193, 240), 4)
+        if cap:
+            _ctext(cv, 1230, f"\u201c{cap}\u201d", font(600, 40, channel), (228, 224, 214, 236), 1.5,
+                   shadows=[(0, 3, 10, (0, 0, 0, 160))])
+        d.line([(48, 1700), (W - 48, 1700)], fill=(255, 255, 255, 28), width=2)
+        if label:
+            draw_text(cv, (48, 1730), label, font(700, 30, channel), (255, 255, 255, 232), 5)
+        ep = str(spec.get("episode") or "")
+        if ep:
+            fe = font(700, 28, channel)
+            draw_text(cv, (W - 48 - text_width(ep, fe, 3), 1732), ep, fe, CINES["gold"] + (230,), 3)
+        _ctext(cv, 1790, "실화를 바탕으로 재구성한 이야기입니다", font(600, 22, channel),
+               CINES["dim"] + (220,), 0.6)
+    else:  # hook_full
+        d.rectangle([0, 0, W, 6], fill=HOOK["orange"] + (255,))
+        if label:
+            d.rectangle([48, 84, 62, 106], fill=HOOK["orange"] + (255,))
+            draw_text(cv, (76, 82), label, font(700, 26, channel), (255, 255, 255, 235), 1.4)
+        fk = font(700, 24, channel)
+        kw = _ctext(cv, 292, "해 외 이 슈", fk, HOOK["gold"] + (245,), 8)
+        d.line([((W / 2 - kw / 2 - 104), 306), ((W / 2 - kw / 2 - 26), 306)],
+               fill=HOOK["gold"] + (140,), width=2)
+        d.line([((W / 2 + kw / 2 + 26), 306), ((W / 2 + kw / 2 + 104), 306)],
+               fill=HOOK["gold"] + (140,), width=2)
+        yy = 400
+        for t in (t1, t2):
+            if not t:
+                continue
+            ft = fit_size(t, 900, 86, 980, channel, min_size=40)
+            _marker_line(cv, yy, t, ft, hl, (255, 255, 255, 252), (20, 20, 20, 255))
+            yy += int(ft.size * 1.14) + 8
+        pt = str(spec.get("point_title") or (t2 and t2[:16]) or "")
+        ps = str(spec.get("point_sub") or "")
+        if pt:
+            card = Image.new("RGBA", (470, 160), (0, 0, 0, 0))
+            rounded_fill(card, (2, 6, 468, 158), 10, (12, 14, 20, 226),
+                         [(0, 8, 18, (0, 0, 0, 120))], border=((255, 255, 255, 40), 1))
+            dc = ImageDraw.Draw(card)
+            dc.rectangle([18, 30, 24, 132], fill=HOOK["orange"] + (255,))
+            draw_text(card, (38, 20), "POINT", font(700, 19, channel), HOOK["gold"] + (255,), 4)
+            draw_text(card, (38, 52), pt[:16], fit_size(pt[:16], 700, 33, 380, channel, 22),
+                      (255, 255, 255, 240), -0.6)
+            if ps:
+                draw_text(card, (38, 100), ps[:24], fit_size(ps[:24], 600, 24, 380, channel, 16),
+                          (169, 173, 184, 255), -0.4)
+            cv.alpha_composite(card, (48, 1010))
+        if cap:
+            _cover_caption_box(cv, cap, channel, top=1330)
+        _cover_footer(cv, handle, tlabel, channel)
+        d.rectangle([0, 1892, W, H], fill=(23, 23, 27, 255))
+        d.rectangle([0, 1892, int(W * _preset_pct(spec, 0.4)), H], fill=HOOK["gold"] + (255,))
+
+    out = Path(out_png)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cv.convert("RGB").save(out, quality=95)
     return out
 
 

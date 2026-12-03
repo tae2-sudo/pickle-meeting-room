@@ -4166,18 +4166,27 @@
             '</optgroup>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
           '</select>' +
-          '<select id="ssRenderDesign" aria-label="가운데 배지 스타일" title="가운데 영상 안 숫자 배지(stat) 룩만 바꿉니다. 숫자 배지가 없는 렌더에는 나오지 않고, 위아래 띠는 항상 클래식 검은 띠(흰/노랑 제목·자막) 고정입니다." ' +
+          '<select id="ssRenderDesign" aria-label="디자인 세트 / 3단 프리셋" title="🎞️ 3단 프리셋을 고르면 상·하단 띠까지 시안 디자인으로 바뀝니다. 클래식·배지 스타일은 지금처럼 위아래 검은 띠 고정입니다." ' +
             'style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
             '<option value="classic"' + (defDesign === 'classic' ? ' selected' : '') + '>🎬 클래식 — 배지 없음 (기본)</option>' +
-            '<option value="glass"' + (defDesign === 'glass' ? ' selected' : '') + '>🧊 유리 KPI 배지</option>' +
-            '<option value="news"' + (defDesign === 'news' ? ' selected' : '') + '>📺 통계 상자 배지</option>' +
-            '<option value="coral"' + (defDesign === 'coral' ? ' selected' : '') + '>🍊 코랄 알약 배지</option>' +
-            '<option value="mint"' + (defDesign === 'mint' ? ' selected' : '') + '>🌿 민트 알약 배지</option>' +
+            '<optgroup label="🎞️ 3단 프리셋 (상·하단 띠까지)">' +
+              '<option value="auto3tier"' + (defDesign === 'auto3tier' ? ' selected' : '') + '>🤖 3단 자동 — 제목·대본 보고 고르기</option>' +
+              '<option value="idol_3tier"' + (defDesign === 'idol_3tier' ? ' selected' : '') + '>🎤 1번 예능·아이돌 3단</option>' +
+              '<option value="gauge_3tier"' + (defDesign === 'gauge_3tier' ? ' selected' : '') + '>🔧 2번 이슈·복원 게이지 3단</option>' +
+              '<option value="hook_3tier"' + (defDesign === 'hook_3tier' ? ' selected' : '') + '>📌 3번 지식·이슈 훅 3단</option>' +
+              '<option value="cine_3tier"' + (defDesign === 'cine_3tier' ? ' selected' : '') + '>🎞️ 5번 시네마틱 3단</option>' +
+            '</optgroup>' +
+            '<optgroup label="가운데 배지 스타일만">' +
+              '<option value="glass"' + (defDesign === 'glass' ? ' selected' : '') + '>🧊 유리 KPI 배지</option>' +
+              '<option value="news"' + (defDesign === 'news' ? ' selected' : '') + '>📺 통계 상자 배지</option>' +
+              '<option value="coral"' + (defDesign === 'coral' ? ' selected' : '') + '>🍊 코랄 알약 배지</option>' +
+              '<option value="mint"' + (defDesign === 'mint' ? ' selected' : '') + '>🌿 민트 알약 배지</option>' +
+            '</optgroup>' +
           '</select>' +
           '<span style="flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px">' +
             '<b style="font-size:11.5px">🧩 가운데 배지</b>' +
             ssPartSelectHtml('ssRenderStatTheme', '배지', (rnd.partsTheme || {}).stat) +
-            '<span style="font-size:11px;opacity:.65">위아래 띠는 항상 클래식 검은 띠 고정 — 테마는 가운데 배지에만 적용</span>' +
+            '<span style="font-size:11px;opacity:.65">🎞️ 3단 프리셋을 고르면 상·하단 띠까지 시안 디자인 · 나머지는 클래식 검은 띠 고정</span>' +
           '</span>' +
           '<input id="ssRenderStart" type="text" inputmode="numeric" value="' + esc(rnd.startTime || '') + '" ' +
             'placeholder="시작 시간 (예: 02:15)" title="원본에서 이 지점부터 30~45초를 때어 쇼츠로 만듭니다 (MM:SS / HH:MM:SS / 초)" ' +
