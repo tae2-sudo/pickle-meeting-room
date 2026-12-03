@@ -34,7 +34,23 @@ on:
         required: false
         default: ""
       edit:
-        description: "✂️ 편집(JSON) — {\"cuts\":[{\"start\":\"0:12\",\"end\":\"0:16\",\"volume\":80}],\"crop\":{\"top\":0,\"bottom\":18},\"zoom\":1.2,\"orig\":65}"
+        description: "✂️ 편집(JSON) — {\"cuts\":[{\"start\":\"0:12\",\"end\":\"0:16\",\"volume\":80}],\"crop\":{\"top\":0,\"bottom\":18},\"zoom\":1.2,\"orig\":65,\"theme\":\"mix\",\"title_theme\":\"news\",\"stat_theme\":\"mint\",\"caption_theme\":\"glass\"}"
+        required: false
+        default: ""
+      theme:
+        description: "🎨 디자인 세트 (auto | mix | mint | coral | glass | news | classic) — 비우면 auto"
+        required: false
+        default: ""
+      title_theme:
+        description: "🧩 제목부만 (비우면 theme 따름 · news/glass/mint/coral/none)"
+        required: false
+        default: ""
+      stat_theme:
+        description: "🧩 배지부만 (비우면 theme 따름 · news/glass/mint/coral/none)"
+        required: false
+        default: ""
+      caption_theme:
+        description: "🧩 자막부만 (비우면 theme 따름 · news/glass/mint/coral/none)"
         required: false
         default: ""
       bottom_credit:
@@ -92,6 +108,10 @@ jobs:
           INPUT_EDIT: ${{ inputs.edit }}
           INPUT_CREDIT: ${{ inputs.bottom_credit }}
           INPUT_FX: ${{ inputs.fx }}
+          INPUT_THEME: ${{ inputs.theme }}
+          INPUT_TT: ${{ inputs.title_theme }}
+          INPUT_ST: ${{ inputs.stat_theme }}
+          INPUT_CT: ${{ inputs.caption_theme }}
         run: |
           python3 -c '
           import base64, json, os
@@ -105,6 +125,7 @@ jobs:
           # 화면이 source_url 끝(#edit=base64)에 실어 보낸 편집값 호환 — Edge Function 재배포 전에도 동작
           source_url = os.environ["INPUT_SOURCE_URL"]
           frag_theme = ""
+          frag_parts = {"title_theme": "", "stat_theme": "", "caption_theme": ""}
           if "#edit=" in source_url:
               base, frag = source_url.split("#edit=", 1)
               source_url = base
@@ -115,6 +136,10 @@ jobs:
                       edit = {"cuts": packed.get("c"), "crop": packed.get("k"),
                               "zoom": packed.get("z"), "orig": packed.get("o")}
                   frag_theme = str(packed.get("t") or "")
+                  # 🧩 부위별 조합 — tt(제목) · st(배지) · ct(자막)
+                  frag_parts = {"title_theme": str(packed.get("tt") or ""),
+                                "stat_theme": str(packed.get("st") or ""),
+                                "caption_theme": str(packed.get("ct") or "")}
               except Exception:
                   pass
           job = {
@@ -133,8 +158,12 @@ jobs:
               "bottom_credit": os.environ["INPUT_CREDIT"],
               "allow_placeholder": "false",
               "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
-              # 🎨 디자인 테마 — edit JSON(화면) > source_url#edit 안의 t > auto
-              "theme": edit.get("theme") or frag_theme or "auto",
+              # 🎨 디자인 테마 — edit JSON(화면) > source_url#edit 안의 t > 워크플로 입력 > auto
+              "theme": edit.get("theme") or frag_theme or os.environ.get("INPUT_THEME", "") or "auto",
+              # 🧩 부위별 자유 조합 — 지정 안 한 부위는 theme 을 따른다
+              "title_theme": edit.get("title_theme") or frag_parts["title_theme"] or os.environ.get("INPUT_TT", ""),
+              "stat_theme": edit.get("stat_theme") or frag_parts["stat_theme"] or os.environ.get("INPUT_ST", ""),
+              "caption_theme": edit.get("caption_theme") or frag_parts["caption_theme"] or os.environ.get("INPUT_CT", ""),
               "stat": edit.get("stat") or "",
               "stat_label": edit.get("label") or "",
               "hl": edit.get("hl") or "",
