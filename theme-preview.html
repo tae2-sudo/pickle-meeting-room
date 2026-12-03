@@ -15,8 +15,9 @@
   }
   h1 { font-size: 21px; margin: 6px 0 4px; letter-spacing: -0.02em; }
   .sub { font-size: 12.5px; opacity: .68; margin: 0 0 18px; line-height: 1.5; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  @media (max-width: 420px) { .grid { grid-template-columns: 1fr; } }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .card {
     background: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.03));
     border: 1px solid rgba(255,255,255,.10); border-radius: 18px; overflow: hidden;
@@ -42,6 +43,7 @@
 </style>
 </head>
 <body>
+  <div class="wrap">
   <h1>🎨 쇼츠 디자인 테마 4종</h1>
   <p class="sub">쇼츠 제작실 「🎬 자동 영상 만들기」에서 테마를 고르면, 영상이 화면을 꽉 채우고 그 위에 이 디자인이 얹힙니다.<br>
      아래 이미지는 실제 렌더 파이프라인으로 뽑은 프레임입니다(샘플 배경).</p>
@@ -99,5 +101,6 @@
   </div>
 
   <footer>pickle-meeting-room · 쇼츠 제작실 테마 미리보기</footer>
+  </div>
 </body>
 </html>
