@@ -1111,6 +1111,9 @@ a.ys-rt:active { color: #c4b5fd; }
 body.yt-dark .y-status { background: linear-gradient(180deg, rgba(124, 92, 255, .2), rgba(255, 255, 255, .03)); }
 
 /* 넓은 화면(사이드바 248 + 카드 2단이 들어가는 폭)만 채널 카드 2단 */
+@media (min-width: 760px) {
+  .ys-goals { flex-wrap: wrap; overflow-x: visible; }
+}
 @media (min-width: 1100px) {
   .ys-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
