@@ -1304,6 +1304,8 @@
       calState.loading = false;
       calState.started = true;
       renderCalendar();
+      /* 유튜브방의 '우리 채널 현황'은 노션 06 을 합쳐 그린다 — 캘린더가 늦게 도착하면 다시 그린다 */
+      if (isYoutubeRoom()) renderYoutube();
       renderTop();
       renderDrawer();
     }
