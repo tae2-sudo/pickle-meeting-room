@@ -99,7 +99,7 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
   const raw = String(body.channel ?? body.ch ?? "kr").trim().toLowerCase();
   const meta = CHANNELS.find((c) => c.key === raw || c.channelId === raw) || null;
   if (!meta) {
-    return json(req, { ok: false, error: "unknown_channel", message: "channel 은 kr | jp | sk | rs 중 하나입니다." }, 400);
+    return json(req, { ok: false, error: "unknown_channel", message: "channel 은 kr | jp | sk | rs | gt 중 하나입니다." }, 400);
   }
   const commentId = String(body.commentId ?? body.comment_id ?? "").trim();
   const text = String(body.text ?? body.reply ?? "").trim();
@@ -222,7 +222,25 @@ const CHANNELS: Dict[] = [
     publicEnv: "YT_REFRESH_TOKEN_KR",   // 공개 데이터(구독·영상·댓글)를 읽을 때 빌려 쓰는 토큰
     url: "https://www.youtube.com/@리센뉴스",
   },
+  {
+    // 🕰️ 그때시네 — 2026-12-03 태희님이 테스트 중인 5번째 채널.
+    // 전용 토큰(YT_REFRESH_TOKEN_GT)이 아직 없어도 kr 토큰으로 '공개 정보'만 읽어 카드가 비지 않는다.
+    // 토큰을 Secrets 에 넣기만 하면 분석(7일 조회수)까지 자동으로 채워진다.
+    key: "gt",
+    label: "그때시네",
+    flag: "🕰️",
+    channelId: "UCWcC6Acggc8xgf17RqcVEHQ",
+    env: "YT_REFRESH_TOKEN_GT",
+    publicEnv: "YT_REFRESH_TOKEN_KR",
+    url: "https://www.youtube.com/@그때시네",
+    // 아직 테스트 중인 채널 — 읽기 실패를 경고로 올리지 않는다(기존 4채널 화면을 방해하지 않게)
+    optional: true,
+  },
 ];
+
+// 채널별 마지막 성공 영상 목록 — 쿼터(quotaExceeded)·일시 오류 때 저장본을 대신 돌려준다.
+// (Edge Function 인스턴스가 살아 있는 동안 유지 · 프론트의 localStorage 저장본과 2중 방어)
+const staleByChannel: Dict = {};
 
 let cache: { at: number; payload: Dict } | null = null;
 const tokenCache: Dict = {}; // key → { token, exp }
@@ -503,12 +521,19 @@ async function buildChannel(meta: Dict, refreshToken: string, debug: boolean): P
         .forEach((r) => { r.hot = true; });
 
       out.videos = rows;
+      staleByChannel[meta.key] = { at: Date.now(), videos: rows };
       out.avgViews = Math.round(avg);
       out.hotCount = rows.filter((r) => r.hot).length;
       rows.forEach((r) => { videoTitles[r.videoId] = r.title; });
     }
   } catch (err) {
     out.videosError = (err as Error).message;
+    const old = staleByChannel[meta.key];
+    if (old && old.videos && old.videos.length) {
+      out.videos = old.videos;
+      out.videosFromCache = old.at;
+      out.videosError = `${out.videosError} · 직전 성공 목록으로 대체`;
+    }
   }
 
   // 3) 최근 댓글 25건 → 채널 주인 답글이 없는 미응답 댓글
@@ -727,7 +752,9 @@ Deno.serve(async (req: Request) => {
   );
 
   const warnings: string[] = [];
+  const optionalKeys = new Set(CHANNELS.filter((c) => c.optional).map((c) => c.key));
   for (const ch of results) {
+    if (optionalKeys.has(ch.key)) continue;   // 테스트 중인 5번째 채널은 조용히 넘어간다
     if (ch.error) warnings.push(`${ch.label}: ${ch.error}`);
     else {
       if (ch.videosError) warnings.push(`${ch.label} 영상 목록: ${ch.videosError}`);

@@ -2085,8 +2085,10 @@
     { key: 'kr', name: '별별해외이슈', flag: '🇰🇷', channelId: 'UCA0fpRtikPT2CsjmiRgJwOQ', keyword: '별별해외이슈', target: 3 },
     { key: 'jp', name: 'ショッと見て', flag: '🇯🇵', channelId: 'UCQTPE4JD2ER8pSS034VWO-Q', keyword: 'ショッと見て', target: 3 },
     { key: 'sk', name: '숏까뜨', flag: '🎬', channelId: 'UCfxVHXwRxYGGInnytvCb2FA', keyword: '숏까뜨', target: 3 },
-    { key: 'rs', name: '리센뉴스', flag: '🎤', channelId: 'UC9J24L1HvgClSOSLo_oyLIA', keyword: '리센뉴스', target: 3 }
-    /* 5번째 채널(테스트 중): { key: 'xx', name: '채널 이름', flag: '🆕', channelId: 'UC…', keyword: '검색어', target: 3 }, */
+    { key: 'rs', name: '리센뉴스', flag: '🎤', channelId: 'UC9J24L1HvgClSOSLo_oyLIA', keyword: '리센뉴스', target: 3 },
+    /* 5번째 채널(테스트 중) — 전용 리프레시 토큰이 없어도 카드·스튜디오 바로가기는 보인다.
+       토큰(YT_REFRESH_TOKEN_GT)을 넣으면 다음 새로고침부터 통계·영상이 자동으로 채워진다. */
+    { key: 'gt', name: '그때시네', flag: '🕰️', channelId: 'UCWcC6Acggc8xgf17RqcVEHQ', keyword: '그때시네', target: 1, test: true }
   ];
   var YT_SNAP_KEY = 'pickle.ytSnap.v3';
 
@@ -2300,7 +2302,7 @@
       goals.innerHTML = YS_CHANNELS.map(function (c) {
         var t = ysToday(c.key, ysChData(c.key));
         var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
-        var txt = t.empty ? '비어 있음' : ('오늘 ' + t.done + '/' + t.target);
+        var txt = t.empty ? (c.test ? '테스트 중' : '비어 있음') : ('오늘 ' + t.done + '/' + t.target);
         return '<button type="button" class="ys-goal ' + cls + '" data-goto="' + esc(c.key) + '" title="' + esc(c.name) + ' 카드로 이동">' +
           '<span class="g-flag" aria-hidden="true">' + c.flag + '</span>' +
           '<span class="g-name">' + esc(c.name) + '</span><b>' + esc(txt) + '</b></button>';
@@ -2311,21 +2313,30 @@
       var t = ysToday(c.key, d);
       var st = (d && d.stats) || {};
       var bits = [];
-      if (st.subscribers != null) bits.push('구독 ' + ytNum(st.subscribers));
-      if (st.videos != null) bits.push('영상 ' + ytNum(st.videos));
-      if (d && d.videosFromCache) bits.push('저장본');
-      if (d && d.error) bits.push('일부 읽기 실패');
-      if (!bits.length) bits.push(d ? '연결됨' : '연결 전');
+      if (c.test && (!d || !((d.videos || []).length) || st.videos === 0)) {
+        bits.push('테스트 중 · 전용 토큰 연결 전');
+      } else {
+        if (st.subscribers != null) bits.push('구독 ' + ytNum(st.subscribers));
+        if (st.videos != null) bits.push('영상 ' + ytNum(st.videos));
+        if (d && d.videosFromCache) bits.push('저장본');
+        if (d && d.error && !c.test) bits.push('일부 읽기 실패');
+        if (!bits.length) bits.push(d ? '연결됨' : '연결 전');
+        if (c.test && d && d.error) bits.push('공개 정보만');
+      }
       var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
-      var txt = t.empty ? '오늘 비어 있음' : ('오늘 ' + t.done + '/' + t.target + ' 완료');
+      var txt = t.empty ? (c.test ? '테스트 중' : '오늘 비어 있음') : ('오늘 ' + t.done + '/' + t.target + ' 완료');
       var rows = ysRows(c, d);
+      var emptyHTML = c.test
+        ? '<li class="ys-empty">🕰️ 테스트 중인 채널입니다 · 전용 토큰을 넣으면 최근 업로드·조회수가 자동으로 채워집니다.<br>' +
+          '<a class="ys-studio" href="https://studio.youtube.com/channel/' + esc(c.channelId) + '/videos" target="_blank" rel="noopener noreferrer">유튜브 스튜디오 열기 ↗</a></li>'
+        : '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>';
       return '<article class="ys-card" data-chcard="' + esc(c.key) + '">' +
         '<header class="ys-chead">' +
           '<span class="ys-flag" aria-hidden="true">' + c.flag + '</span>' +
           '<span class="ys-cname"><b>' + esc(c.name) + '</b><small>' + esc(bits.join(' · ')) + '</small></span>' +
           '<span class="ys-cgoal ' + cls + '">' + esc(txt) + '</span>' +
         '</header>' +
-        '<ol class="ys-rows">' + (rows || '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>') + '</ol>' +
+        '<ol class="ys-rows">' + (rows || emptyHTML) + '</ol>' +
         '<footer class="ys-cfoot">' +
           '<a href=' + JSON.stringify('https://studio.youtube.com/channel/' + c.channelId + '/videos') + ' target="_blank" rel="noopener noreferrer">스튜디오 채널 열기</a>' +
           '<span>최신 5건</span>' +
