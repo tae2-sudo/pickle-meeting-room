@@ -2318,6 +2318,7 @@
     if (goals) {
       goals.innerHTML = YS_CHANNELS.map(function (c) {
         var t = ysToday(c.key, ysChData(c.key));
+        if (c.test && t.unknown) { t.unknown = false; t.empty = true; }
         var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
         var txt = t.unknown ? '확인 불가' : (t.empty ? (c.test ? '테스트 중' : '비어 있음') : ('오늘 ' + t.done + '/' + t.target));
         return '<button type="button" class="ys-goal ' + cls + '" data-goto="' + esc(c.key) + '" title="' + esc(c.name) + ' 카드로 이동">' +
