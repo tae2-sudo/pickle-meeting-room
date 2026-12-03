@@ -1,8 +1,11 @@
 // ──────────────────────────────────────────────────────────────
 // run-ai-meeting — 비서 통합 회의실 · 🏛️ AI 팀 회의실 (1라운드 = 1요청)
 //
-//  · 다섯 팀장(기획·대본·팩트·썸네일/제목·리스크)을 서로 다른 AI 제공자로 병렬 호출한다.
-//    기획=Gemini · 대본=Groq · 팩트=Cohere · 썸네일/제목=Upstage · 리스크=Requesty
+//  · 다섯 팀장(기획·대본·팩트·썸네일/제목·리스크)을 무료 AI 로 병렬 호출한다.
+//    기획=Gemini(2위·트렌드·팩트 리서치) · 대본=Upstage(1위·한국어 어투) · 팩트=Cohere(3위·수치·정책)
+//    · 썸네일/제목=Upstage(1위·매운 제목) · 리스크=Requesty(5위)
+//    ※ AI 팀장 실사용 순위 2026-12-03 확정 — 1 Upstage · 2 Gemini(4키) · 3 Cohere · 4 EXAONE
+//      · 5 Cloudflare/Requesty · 6 Groq(창작 메인 제외 · Whisper 발음 검수·빠른 보조만) · 7 OpenRouter/Z.AI(예비)
 //  · 한 번의 요청이 '한 라운드'만 실행하고 곧바로 JSON 으로 돌려준다.
 //    → Edge Function 타임아웃(60~150초)에 걸리지 않고, 화면은 라운드마다 진행 상황을 그린다.
 //  · 모델마다 20초 타임아웃. 한 모델이 느리거나 실패해도 나머지로 회의를 계속한다
@@ -110,7 +113,7 @@ const LEADERS: Leader[] = [
     id: "plan",
     name: "기획",
     emoji: "🧭",
-    role: "트렌드·구조 설계",
+    role: "트렌드·팩트 리서치 (2위)",
     provider: "gemini",
     secret: "GEMINI_API_KEY",
     model: "gemini-3.5-flash-lite",
@@ -122,18 +125,18 @@ const LEADERS: Leader[] = [
     id: "script",
     name: "대본",
     emoji: "✍️",
-    role: "카피·후킹·대본",
-    provider: "groq",
-    secret: "GROQ_API_KEY",
-    model: "openai/gpt-oss-120b",
+    role: "한국어 대본·어투 (1위)",
+    provider: "upstage",
+    secret: "UPSTAGE_API_KEY",
+    model: "solar-pro4",
     lens:
-      "너는 대본 팀장이다. 첫 3초 훅 문장, 말맛이 살아 있는 구어체 대본, 자막으로 끊는 호흡을 쓴다. 설명 대신 장면이 그려지는 문장을 쓴다.",
+      "너는 대본 팀장이다. 한국어 말맛을 가장 중요하게 본다. 첫 3초 훅 문장, 살아 있는 구어체 대본, 자막으로 끊는 호흡을 쓴다. 설명 대신 장면이 그려지는 문장을 쓴다.",
   },
   {
     id: "fact",
     name: "팩트",
     emoji: "🧾",
-    role: "팩트·수치·발음 검수",
+    role: "팩트·수치·정책 검수 (3위)",
     provider: "cohere",
     secret: "COHERE_API_KEY",
     model: "command-a-03-2025",
@@ -144,7 +147,7 @@ const LEADERS: Leader[] = [
     id: "thumb",
     name: "썸네일·제목",
     emoji: "🖼️",
-    role: "제목·썸네일 문구",
+    role: "매운 제목·썸네일 문구 (1위)",
     provider: "upstage",
     secret: "UPSTAGE_API_KEY",
     model: "solar-pro4",
@@ -155,7 +158,7 @@ const LEADERS: Leader[] = [
     id: "risk",
     name: "리스크",
     emoji: "🛡️",
-    role: "리스크·정책·반대 논점",
+    role: "리스크·반대 논점 (5위)",
     provider: "requesty",
     secret: "REQUESTY_API_KEY",
     model: "google/gemma-4-31b-it",
@@ -778,7 +781,10 @@ const ANALYZE_TIMEOUT_MS = 14_000;     // 모델 1곳당 응답 상한 — 5~10�
 const ANALYZE_MAX_OUTPUT = 3_200;      // 화면·복사용 분석문 상한
 const ANALYZE_MAX_TOKENS = 1_500;
 
-/** 폴백 순서 — 기획(Gemini) → 대본(Groq) → 썸네일(Upstage) → 팩트(Cohere) → 리스크(Requesty) */
+/**
+ * 채널 분석·댓글 초안 폴백 순서 — 2026-12-03 실사용 순위를 따른다.
+ * Gemini(2위·리서치) → Upstage(1위·한국어) → Cohere(3위·팩트) → Requesty(5위) → Groq(6위·빠른 보조) → OpenRouter(7위·예비)
+ */
 const ANALYSTS: (Leader & { label: string })[] = [
   {
     id: "analyze-gemini", name: "Gemini", emoji: "🤖", role: "채널 분석",

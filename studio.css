@@ -196,6 +196,7 @@ body.guide-mode .topbar { background: transparent; }
 }
 .s-mini.bory { background: #4ade80; } .s-mini.maji { background: #a78bfa; }
 .s-mini.suji { background: #fbbf24; } .s-mini.muse { background: #cbd5e1; }
+.s-mini.nara { background: #fb923c; }
 .s-submit {
   display: flex; align-items: center; justify-content: center; gap: 7px;
   width: 100%; min-height: 48px; margin-top: 2px; border-radius: 14px;

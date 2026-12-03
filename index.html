@@ -10,13 +10,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Pickle AI 참모실" />
   <title>Pickle AI 참모실</title>
-  <link rel="manifest" href="manifest.webmanifest?v=3.0.5" />
+  <link rel="manifest" href="manifest.webmanifest?v=3.1.0" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=3.0.5" />
-  <link rel="stylesheet" href="shell-v2.css?v=3.0.5" />
+  <link rel="stylesheet" href="styles.css?v=3.1.0" />
+  <link rel="stylesheet" href="shell-v2.css?v=3.1.0" />
   <link rel="stylesheet" href="office.css?v=2.6.0" />
-  <link rel="stylesheet" href="studio.css?v=3.0.5" />
+  <link rel="stylesheet" href="studio.css?v=3.1.0" />
 </head>
 <body>
   <div class="app" id="app">
@@ -141,6 +141,7 @@
               </button>
             </div>
             <div class="q-chips" id="quotaChips"></div>
+            <div class="q-rankboard" id="quotaRankBoard"></div>
             <p class="q-notion" id="quotaNotion" hidden></p>
             <p class="q-explain">버튼을 누르면 <b>Supabase Edge Function</b>이 각 API를 직접 실측해 갱신합니다 (피클 토큰 미소모). 브라우저는 API 키를 갖지 않으며, 숫자 옆 시각은 <b>마지막 실측 시각</b>입니다. 무료 한도를 지키려고 45초 안의 재요청은 실측 없이 지난 결과를 보여주고, 리셋 전 '한도 초과' 제공자와 Gemini 키는 재호출을 생략합니다. 또 노션 <b>03 - 제작 기록</b>에 남은 외부 제작 기록(쇼츠를 만든 다른 비서들의 AI 사용)을 함께 읽어 합산합니다.</p>
             <p class="q-legend"><span class="q-tag">예상</span><span><b>예상</b> 표시가 붙은 %는 API가 숫자를 주지 않아 <b>공개된 무료 한도 − 이번 기간 누적 사용량</b>으로 계산한 값입니다 (줄무늬 게이지). Gemini 1일 10회 · Cohere 월 1,000회 · Requesty 1일 200회 · EXAONE 1일 100회 · Cloudflare 1일 10,000 Neuron · Cloud TTS 월 100만 자 · Upstage $10 크레딧. 표시가 없는 %는 OpenRouter·Groq·Pixabay가 응답으로 직접 준 실측값입니다.</span></p>
@@ -425,6 +426,7 @@
                     <label class="s-choice"><input type="radio" name="intakeAssistant" value="보리" checked /><span><b class="s-mini bory">보</b> @보리</span></label>
                     <label class="s-choice"><input type="radio" name="intakeAssistant" value="마지" /><span><b class="s-mini maji">마</b> @마지</span></label>
                     <label class="s-choice"><input type="radio" name="intakeAssistant" value="수지" /><span><b class="s-mini suji">수</b> @수지</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="나라" /><span><b class="s-mini nara">나</b> @나라</span></label>
                     <label class="s-choice"><input type="radio" name="intakeAssistant" value="Muse" /><span><b class="s-mini muse">M</b> @Muse</span></label>
                   </div>
                 </fieldset>
@@ -492,7 +494,7 @@
         </div>
       </section>
 
-      <!-- ── 🏢 AI 오피스 (2D 오피스 판 + 8명 캐릭터 + 실제 데이터 업무 관제) ── -->
+      <!-- ── 🏢 AI 오피스 (2D 오피스 판 + 9명 캐릭터 + 실제 데이터 업무 관제) ── -->
       <section class="officeroom" id="officeView" hidden aria-label="AI 오피스"></section>
     </main>
 
@@ -915,10 +917,10 @@
       });
     })();
   </script>
-  <script src="config.js?v=3.0.5"></script>
+  <script src="config.js?v=3.1.0"></script>
   <script src="vendor/supabase.js"></script>
-  <script src="office.js?v=3.0.5"></script>
-  <script src="shorts-bgm-credit.js?v=3.0.5"></script>
-  <script src="app.js?v=3.0.5"></script>
+  <script src="office.js?v=3.1.0"></script>
+  <script src="shorts-bgm-credit.js?v=3.1.0"></script>
+  <script src="app.js?v=3.1.0"></script>
 </body>
 </html>

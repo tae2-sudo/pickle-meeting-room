@@ -59,26 +59,28 @@
 /* v92: 🛰️ 태블릿 LiteLLM 게이트웨이 1순위 연동 · Gemini 키 4개 로테이션(회의실·TTS) · OpenRouter 무료 폴백 (v3.0.2) */
 /* v93: 📱 태블릿이 직접 쇼츠 FFmpeg 렌더 — tablet-bridge 렌더 중계 · 진행률·Range MP4 · 없으면 GitHub 자동 폴백 (v3.0.3) */
 /* v96: 🎵 브금대통령 자동 출처 표기 — 고른 BGM(또는 자동 선곡·렌더 로그의 실제 곡)이 브금대통령 곡이면 유튜브 설명란 끝에 공식 표기를 중복 없이 자동 추가 · optgroup 자동 인식 · 이모지 곡명(🎻) 깨짐 수정 (v3.0.5) */
-const CACHE = 'pickle-meeting-room-v96';
+/* v97: 🏆 AI 팀장 실사용 순위(2026-12-03) — 사용량 카드 순위 배지·역할·순위판 정렬 · 제작 접수 담당 비서에 @나라 · AI 오피스 9명(나라 🍊) (v3.1.0) */
+const CACHE = 'pickle-meeting-room-v97';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3.0.5',
-  './shell-v2.css?v=3.0.5',
+  './styles.css?v=3.1.0',
+  './shell-v2.css?v=3.1.0',
   './office.css?v=2.6.0',
-  './studio.css?v=3.0.5',
-  './config.js?v=3.0.5',
+  './studio.css?v=3.1.0',
+  './config.js?v=3.1.0',
   './vendor/supabase.js',
-  './office.js?v=3.0.5',
-  './shorts-bgm-credit.js?v=3.0.5',
-  './app.js?v=3.0.5',
-  './manifest.webmanifest?v=3.0.5',
+  './office.js?v=3.1.0',
+  './shorts-bgm-credit.js?v=3.1.0',
+  './app.js?v=3.1.0',
+  './manifest.webmanifest?v=3.1.0',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',
   './assets/office/avatar-suji.png',
   './assets/office/avatar-bori.png',
   './assets/office/avatar-maji.png',
+  './assets/office/avatar-nara.png',
   './assets/office/avatar-topic.png',
   './assets/office/avatar-script.png',
   './assets/office/avatar-review.png',

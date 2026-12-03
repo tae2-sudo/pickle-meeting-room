@@ -460,7 +460,8 @@ function baseRow(
     label,
     emoji,
     category,
-    sort_order: sortOrder,
+    // 순위(ORDER)가 있으면 그 값을 쓴다 — 카드 순서를 한 곳에서만 관리한다
+    sort_order: ORDER[provider] ?? sortOrder,
     guide,
     models: models || null,
     status: "unknown",
@@ -1282,19 +1283,22 @@ const DEFAULTS: Record<string, [string, string, string]> = {
   gcloud_tts: ["Google Cloud TTS", "🔊", "TTS"],
 };
 
+// 카드 순서 = AI 팀장 실사용 순위 (2026-12-03 확정)
+//  1 Upstage · 2 Gemini(4키) · 3 Cohere · 4 EXAONE · 5 Cloudflare/Requesty
+//  · 6 Groq(창작 메인 제외 · Whisper·빠른 보조) · 7 OpenRouter/Z.AI(예비)
 const ORDER: Record<string, number> = {
-  openrouter: 10,
-  groq: 20,
-  gemini: 30,
-  gemini_backup: 40,
-  gemini_free_3: 50,
-  gemini_free_4: 55,
-  cohere: 60,
-  upstage: 70,
-  zai: 80,
-  exaone: 90,
-  requesty: 100,
-  cloudflare: 110,
+  upstage: 10,
+  gemini: 20,
+  gemini_backup: 23,
+  gemini_free_3: 26,
+  gemini_free_4: 29,
+  cohere: 40,
+  exaone: 50,
+  cloudflare: 60,
+  requesty: 63,
+  groq: 70,
+  openrouter: 80,
+  zai: 85,
   pixabay: 120,
   gcloud_tts: 130,
 };

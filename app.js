@@ -294,6 +294,36 @@
   var QUOTA_SLUG = 'api-usage';
   var QUOTA_STATUS_LABEL = { ok: '정상', limited: '한도초과', error: '오류', unknown: '미확인' };
 
+  /* ── AI 팀장 실사용 순위 (2026-12-03 확정) ──────────────────
+     📊 AI-API-사용량 카드에 순위 배지·역할을 붙이고, 카드 순서도 이 순위를 따른다.
+     Gemini 는 키 4개를 한 팀장으로 묶고, Cloudflare·Requesty / OpenRouter·Z.AI 는 같은 순위다. */
+  var AI_RANK = [
+    { rank: 1, keys: ['upstage'], name: 'Upstage (Solar)', role: '한국어 대본 · 매운 제목 · 어투 메인' },
+    { rank: 2, keys: ['gemini', 'gemini_backup', 'gemini_free_3', 'gemini_free_4'], name: 'Gemini (4키 풀)', role: '트렌드 · 팩트 리서치 · 오디오 청취 검수 · TTS' },
+    { rank: 3, keys: ['cohere'], name: 'Cohere', role: '팩트 · 수치 · 유튜브 정책(노란딱지) 교차 검수' },
+    { rank: 4, keys: ['exaone'], name: 'EXAONE', role: '한국어 대본 · 발음 보조 감수' },
+    { rank: 5, keys: ['cloudflare', 'requesty'], name: 'Cloudflare / Requesty', role: '아이디어 보완 · JSON 구조 검증' },
+    { rank: 6, keys: ['groq'], name: 'Groq', role: '창작 메인 제외 · Whisper 발음 검수 · 빠른 보조' },
+    { rank: 7, keys: ['openrouter', 'zai'], name: 'OpenRouter / Z.AI', role: '예비 백업' }
+  ];
+  function aiRankOf(provider) {
+    for (var i = 0; i < AI_RANK.length; i++) {
+      if (AI_RANK[i].keys.indexOf(provider) >= 0) return AI_RANK[i];
+    }
+    return null;
+  }
+  function renderQuotaRankBoard() {
+    var board = $('#quotaRankBoard');
+    if (!board) return;
+    board.innerHTML = '<span class="q-rankboard-label">🏆 AI 팀장 순위 <small>2026-12-03 확정</small></span>' +
+      AI_RANK.map(function (r) {
+        return '<span class="q-rankrow" data-rank="' + r.rank + '">' +
+          '<b class="q-ranknum">' + r.rank + '위</b>' +
+          '<span class="q-rankname">' + esc(r.name) + '</span>' +
+          '<span class="q-rankrole">' + esc(r.role) + '</span></span>';
+      }).join('');
+  }
+
   function quotaRoom() {
     return state.rooms.find(function (r) { return r.slug === QUOTA_SLUG; }) || null;
   }
@@ -342,6 +372,14 @@
   }
   function sortQuotas() {
     state.quotas.sort(function (a, b) {
+      /* AI 팀장 순위가 있는 제공자를 순위대로 먼저, 그다음 순위 없는 제공자(Pixabay·Cloud TTS 등)를 기존 순서대로 */
+      var ra = aiRankOf(a.provider), rb = aiRankOf(b.provider);
+      if (ra && rb) {
+        if (ra.rank !== rb.rank) return ra.rank - rb.rank;
+        return String(a.label).localeCompare(String(b.label), 'ko');
+      }
+      if (ra) return -1;
+      if (rb) return 1;
       if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
       return String(a.label).localeCompare(String(b.label), 'ko');
     });
@@ -651,7 +689,7 @@
       $('#roomTitle').textContent = '🏢 AI 오피스';
       document.title = '# 🏢 AI 오피스';
       $('#roomMeta').textContent = (window.PickleOffice && window.PickleOffice.summary)
-        ? window.PickleOffice.summary() : '실장 8명 · 업무 관제';
+        ? window.PickleOffice.summary() : '실장 9명 · 업무 관제';
       $('#memberCount').textContent = '8';
       return;
     }
@@ -1021,6 +1059,8 @@
     var st = q.status;
     var pct = q.remainingPct;
     var est = q.pctSource === 'estimated';
+    var rankInfo = aiRankOf(q.provider);
+    var rankTag = rankInfo ? '<span class="q-rank" data-rank="' + rankInfo.rank + '" title="AI 팀장 실사용 순위 (2026-12-03)">' + rankInfo.rank + '위</span>' : '';
     var notionTag = '';
     if (q.notionSync && q.notionSync.ok !== false && q.notionUsed > 0) {
       var unit = q.notionUnit === '자' ? '자' : '회';
@@ -1060,7 +1100,9 @@
       '<span class="q-emoji">' + esc(q.emoji) + '</span>' +
       '<span class="q-name">' + esc(q.label) + '</span>' +
       '<span class="q-badge" data-state="' + st + '">' + (QUOTA_STATUS_LABEL[st] || st) + '</span>' +
+      rankTag +
       '</div>' +
+      (rankInfo ? '<p class="q-role">' + esc(rankInfo.role) + '</p>' : '') +
       '<div class="q-value-row">' + value + '</div>' +
       bar +
       '<div class="q-meta">' + meta + '</div>' +
@@ -1104,6 +1146,7 @@
     }
     var chips = $('#quotaChips');
     if (chips) chips.innerHTML = quotaChipsHTML(c);
+    renderQuotaRankBoard();
     var notionEl = $('#quotaNotion');
     if (notionEl) {
       var ns = notionSummary();
@@ -7006,7 +7049,7 @@
       ofBtn.type = 'button';
       ofBtn.className = 'room-item channel' + (ui.officeOpen ? ' active' : '');
       var ofBadge = (window.PickleOffice && window.PickleOffice.summary)
-        ? window.PickleOffice.summary() : '8명 · 업무 관제';
+        ? window.PickleOffice.summary() : '9명 · 업무 관제';
       ofBtn.innerHTML = '<span class="hash">#</span><span class="rname">🏢 AI 오피스</span>' +
         '<small>' + esc(ofBadge) + '</small>';
       ofBtn.addEventListener('click', function () { openOffice(); });
