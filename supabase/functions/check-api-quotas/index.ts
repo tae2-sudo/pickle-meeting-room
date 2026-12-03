@@ -497,6 +497,7 @@ const KEYCFG = {
   gemini_free_4: ENV("GEMINI_FREE_4_API_KEY"),
   cohere: ENV("COHERE_API_KEY"),
   upstage: ENV("UPSTAGE_API_KEY"),
+  raon: ENV("RAON_API_KEY"),
   zai: ENV("ZAI_API_KEY"),
   exaone: ENV("EXAONE_API_KEY"),
   requesty: ENV("REQUESTY_API_KEY"),
@@ -1262,6 +1263,26 @@ const JOBS: Job[] = [
         "@cf/openai/gpt-oss-120b, @cf/qwen/qwen3.8-27b, @cf/google/gemma-4-26b-a4b-it",
       ),
   },
+  {
+    provider: "raon",
+    run: () =>
+      probeApiroom(
+        "raon",
+        KEYCFG.raon,
+        "RAON_API_KEY",
+        "https://raon-api.krafton.ai/v1/chat/completions",
+        "raon-1-mini",
+        "KRAFTON Raon-1 mini",
+        "🧪",
+        "LLM",
+        90,
+        "한시적 무료(가격 0) · 한도는 콘솔 Capacity · 분당 초과 시 429",
+        "raon-1-mini",
+        // 라온은 사고(reasoning)가 기본 켜짐 — 사고 토큰이 max_tokens 를 먹어 답이 비지 않게 끈다
+        { reasoning_effort: "none" },
+        32,
+      ),
+  },
   { provider: "pixabay", run: probePixabay },
   { provider: "gcloud_tts", run: probeGcloudTts },
 ];
@@ -1275,6 +1296,7 @@ const DEFAULTS: Record<string, [string, string, string]> = {
   gemini_free_4: ["Gemini (4호)", "✨", "LLM"],
   cohere: ["Cohere", "🧭", "LLM"],
   upstage: ["Upstage", "🌞", "LLM"],
+  raon: ["KRAFTON Raon-1 mini", "🧪", "LLM"],
   zai: ["Z.AI (GLM)", "🧩", "LLM"],
   exaone: ["EXAONE", "🧠", "LLM"],
   requesty: ["Requesty", "🔀", "라우터"],
@@ -1299,6 +1321,7 @@ const ORDER: Record<string, number> = {
   groq: 70,
   openrouter: 80,
   zai: 85,
+  raon: 90,
   pixabay: 120,
   gcloud_tts: 130,
 };
@@ -1306,6 +1329,8 @@ const ORDER: Record<string, number> = {
 const LIMIT_DEFAULTS: Record<string, string> = {
   cohere: "월 1,000회",
   upstage: "무료 크레딧 $10",
+  raon: "한시적 무료 · 한도 미공개",
+
   zai: "동시 호출 1~2건",
   exaone: "1일 100회",
   requesty: "1일 200회",

@@ -440,13 +440,14 @@ python3 tests/radar_guide_check.py
 ### 배포(처음 한 번)
 
 ```bash
-# 1) 함수가 쓸 AI 키 5개를 Secrets 에 넣는다(이미 있는 키는 그대로 두면 된다)
+# 1) 함수가 쓸 AI 키를 Secrets 에 넣는다(이미 있는 키는 그대로 두면 된다)
 supabase secrets set \
   GEMINI_API_KEY=<AI Studio 키> \
   GROQ_API_KEY=<Groq 키> \
   COHERE_API_KEY=<Cohere 키> \
   UPSTAGE_API_KEY=<Upstage 키> \
-  REQUESTY_API_KEY=<Requesty 키>
+  REQUESTY_API_KEY=<Requesty 키> \
+  RAON_API_KEY=<KRAFTON Raon-1 mini 키>
 
 # 2) 함수 배포
 supabase functions deploy run-ai-meeting

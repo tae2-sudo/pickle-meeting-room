@@ -11,7 +11,7 @@
 //  · 모델마다 20초 타임아웃. 한 모델이 느리거나 실패해도 나머지로 회의를 계속한다
 //    (Promise.allSettled · 실패 사유는 결과 배열에 그대로 담는다).
 //  · API 키는 이 함수의 Edge Function Secrets 에만 있고, 코드·응답·브라우저 어디에도 쓰지 않는다.
-//      GEMINI_API_KEY · GROQ_API_KEY · COHERE_API_KEY · UPSTAGE_API_KEY · REQUESTY_API_KEY
+//      GEMINI_API_KEY · GROQ_API_KEY · COHERE_API_KEY · UPSTAGE_API_KEY · REQUESTY_API_KEY · RAON_API_KEY
 //      GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN (🧠 영상 직접 분석 · 드라이브 목록/업로드)
 //  · analyze_drive_video: 드라이브 영상을 Gemini Files API 로 넘겨 화면·소리를 직접 보고 대본을 쓴다.
 //    Files API 는 키(프로젝트) 단위라 업로드에 성공한 키로 끝까지 가고, 기본 키가 402(크레딧 소진)면
@@ -467,33 +467,33 @@ async function postLeader(leader: Leader, key: string, system: string, user: str
       timeoutMs,
     );
   } else {
-    // groq · requesty · openrouter — OpenAI 호환
+    // groq · requesty · openrouter · raon — OpenAI 호환
     const url = leader.provider === "groq"
       ? "https://api.groq.com/openai/v1/chat/completions"
       : leader.provider === "openrouter"
         ? "https://openrouter.ai/api/v1/chat/completions"
-        : "https://router.requesty.ai/v1/chat/completions";
+        : leader.provider === "raon"
+          ? "https://raon-api.krafton.ai/v1/chat/completions"
+          : "https://router.requesty.ai/v1/chat/completions";
     const headers: Dict = { Authorization: "Bearer " + key };
     if (leader.provider === "openrouter") {
       // OpenRouter 는 앱 식별 헤더를 권장한다(없어도 동작하지만 무료 한도가 더 빡빡해진다)
       headers["HTTP-Referer"] = "https://tae2-sudo.github.io";
       headers["X-Title"] = "pickle-meeting-room";
     }
-    return await postJson(
-      url,
-      headers,
-      {
-        model: leader.model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        temperature: 0.7,
-        max_tokens: maxTokens,
-        stream: false,
-      },
-      timeoutMs,
-    );
+    const payload: Dict = {
+      model: leader.model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      temperature: 0.7,
+      max_tokens: maxTokens,
+      stream: false,
+    };
+    // 라온은 사고(reasoning)가 기본 켜짐(high) — 사고 토큰이 max_tokens 를 먼저 먹어 답이 비므로 끈다
+    if (leader.provider === "raon") payload.reasoning_effort = "none";
+    return await postJson(url, headers, payload, timeoutMs);
   }
 }
 
@@ -775,7 +775,7 @@ async function callLeader(leader: Leader, system: string, user: string, maxToken
 // ────────────────────────────── 📺 유튜브 채널 분석 (action: "analyze_youtube") ──────────────────────────────
 // 대시보드가 이미 읽어 둔 '실제 최신 수치'(브라우저가 보낸 요약 JSON)만 근거로 분석한다.
 // 유튜브 API 를 다시 부르지 않으므로 한도를 쓰지 않고, 없는 수치는 모델이 지어내지 않도록
-// 서버에서 한 번 더 다듬은 뒤 무료 AI 5곳을 순서대로 폴백한다(한 곳이 실패·타임아웃하면 다음 곳).
+// 서버에서 한 번 더 다듬은 뒤 무료 AI 여러 곳을 순서대로 폴백한다(한 곳이 실패·타임아웃하면 다음 곳).
 const ANALYZE_MAX_INPUT = 60_000;      // 요청 본문(대시보드 요약) 글자 상한
 const ANALYZE_TIMEOUT_MS = 14_000;     // 모델 1곳당 응답 상한 — 5~10초 안에 첫 답을 받도록 짧게
 const ANALYZE_MAX_OUTPUT = 3_200;      // 화면·복사용 분석문 상한
@@ -784,6 +784,7 @@ const ANALYZE_MAX_TOKENS = 1_500;
 /**
  * 채널 분석·댓글 초안 폴백 순서 — 2026-12-03 실사용 순위를 따른다.
  * Gemini(2위·리서치) → Upstage(1위·한국어) → Cohere(3위·팩트) → Requesty(5위) → Groq(6위·빠른 보조) → OpenRouter(7위·예비)
+ *   → KRAFTON Raon-1 mini(무료 preview) 마지막 그물 — 앞이 전부 막혔을 때만 쓴다.
  */
 const ANALYSTS: (Leader & { label: string })[] = [
   {
@@ -811,7 +812,7 @@ const ANALYSTS: (Leader & { label: string })[] = [
     provider: "requesty", secret: "REQUESTY_API_KEY", model: "google/gemma-4-31b-it",
     lens: "", label: "Requesty · Gemma 4 31B",
   },
-  // OpenRouter 무료 폴백 — 위 다섯 곳이 전부 막혔을 때 마지막 그물.
+  // OpenRouter 무료 폴백 — 위 다섯 곳이 전부 막혔을 때의 그물.
   // 두 모델 모두 추론 토큰을 먼저 쓰므로 max_tokens 는 분석 경로에서 1,500 으로 보낸다.
   {
     id: "analyze-openrouter-nemotron", name: "OpenRouter", emoji: "🤖", role: "채널 분석",
@@ -822,6 +823,13 @@ const ANALYSTS: (Leader & { label: string })[] = [
     id: "analyze-openrouter-gemma", name: "OpenRouter", emoji: "🤖", role: "채널 분석",
     provider: "openrouter", secret: "OPENROUTER_API_KEY", model: "google/gemma-4-31b-it:free",
     lens: "", label: "OpenRouter Gemma 4 31B",
+  },
+  // KRAFTON Raon-1 mini — 한시적 무료 preview. 위 제공자가 전부 실패했을 때만 쓰는 마지막 그물.
+  // 사고(reasoning)가 기본이라 postLeader 에서 reasoning_effort:"none" 으로 끈다(안 그러면 답이 빔).
+  {
+    id: "analyze-raon", name: "Raon", emoji: "🤖", role: "채널 분석",
+    provider: "raon", secret: "RAON_API_KEY", model: "raon-1-mini",
+    lens: "", label: "KRAFTON Raon-1 mini",
   },
 ];
 
