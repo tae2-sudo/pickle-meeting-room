@@ -2292,8 +2292,9 @@
     var target = items.length || 3;
     if (n > target) target = n;
     var noVids = !((data && data.videos) || []).length;
-    /* 두 자료(유튜브·노션) 모두 못 읽었으면 '비어 있음'이 아니라 '확인 불가' */
-    var unknown = noVids && !items.length && (!!ytState.error || !!calState.error);
+    /* 이 채널·노션 둘 다 못 읽었으면 '비어 있음'이 아니라 '확인 불가' */
+    var chErr = !!(data && data.error);
+    var unknown = noVids && !items.length && (chErr || !!ytState.error || !!calState.error);
     return { done: n, target: target, planned: items.length, empty: !items.length && !n && !unknown, unknown: unknown };
   }
 

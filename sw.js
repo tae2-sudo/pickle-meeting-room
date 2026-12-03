@@ -63,6 +63,7 @@
 /* v98: 🎨 쇼츠 디자인 테마 4종 — 민트 알약(기본)·에디토리얼(코랄)·모던 글래스·방송 뉴스 + 🤖 자동 추천 · 풀블리드 오버레이 (v3.1.1) */
 /* v99: 브금대통령 2026-12-03 3곡 */
 /* v100: 🧩 쇼츠 디자인 부위별 자유 조합 — 제목(title_theme)·배지(stat_theme)·자막(caption_theme)을 따로따로 · theme="mix" · 자동 추천도 필요하면 부위를 섞는다 (v3.1.2) */
+/* v108: 채널 자체를 못 읽은 경우도 '확인 불가'로 (거짓 '비어 있음' 방지) (v3.2.7) */
 /* v107: 유튜브 쿼터 오류 문구를 '17:00 리셋' 안내로 · 소재&접수 헤더 이름 통일 (v3.2.6) */
 /* v106: 그때시네 목표 칩도 '확인 불가' 대신 '테스트 중' (v3.2.5) */
 /* v105: 폰 상단 바로가기 짧은 이름(현황·비교·공식) · 840px 채널 카드 1단 · 예약 시각 모바일 표시 (v3.2.4) */
@@ -70,20 +71,20 @@
 /* v103: 노션 06 동시 요청 429 대비 1회 재시도 · 읽기 실패 시 '확인 불가' 표기 · 채널 분석/캘린더/사용량 헤더 이름 정리 (v3.2.2) */
 /* v102: 🕰️ 그때시네(5번째 테스트 채널) 카드 — 토큰 없으면 '테스트 중·스튜디오 바로가기', 기존 4채널은 그대로 (v3.2.1) */
 /* v101: 🧹 9탭 → 5탭(오피스·소재&접수·쇼츠·채널 분석·비서실) · 🆕 우리 채널 현황(채널별 최신 5건·오늘 목표·자막/고정 배지·스튜디오/드라이브) · 오늘의 소재 통합 · 쿼터 소진 시 저장본+노션 06 보완 (v3.2.0) */
-const CACHE = 'pickle-meeting-room-v107';
+const CACHE = 'pickle-meeting-room-v108';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3.2.6',
-  './shell-v2.css?v=3.2.6',
+  './styles.css?v=3.2.7',
+  './shell-v2.css?v=3.2.7',
   './office.css?v=2.6.0',
-  './studio.css?v=3.2.6',
-  './config.js?v=3.2.6',
+  './studio.css?v=3.2.7',
+  './config.js?v=3.2.7',
   './vendor/supabase.js',
-  './office.js?v=3.2.6',
-  './shorts-bgm-credit.js?v=3.2.6',
-  './app.js?v=3.2.6',
-  './manifest.webmanifest?v=3.2.6',
+  './office.js?v=3.2.7',
+  './shorts-bgm-credit.js?v=3.2.7',
+  './app.js?v=3.2.7',
+  './manifest.webmanifest?v=3.2.7',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
   './assets/office/avatar-ceo.png',
