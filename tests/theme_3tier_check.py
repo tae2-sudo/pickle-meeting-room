@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""3단 + 테마 모드 점검 (`layout: "3tier"`).
+"""테마 밴드 **함수 단위** 점검 (shorts_theme.render_top_band · render_sub_band · render_stat_block).
 
-기존 3단 구도(상단 320 / 영상 320~1520 / 하단 400)를 지킨 채 news·coral·glass·mint
-룩을 얹는 새 경로를 검사한다.
+⚠️ 2026-12-03 사용자 확정 이후 엔진은 위아래 띠를 **항상 클래식**으로 쓴다.
+   이 파일은 테마 밴드 함수 자체의 회귀를 막는 실험/미리보기용 검사이고,
+   엔진 분기는 `tests/classic_bands_check.py` 가 검증한다.
 
     python3 tests/theme_3tier_check.py            # 밴드·좌표·자막 검사 + 미리보기 PNG
     python3 tests/theme_3tier_check.py --render   # 위 검사 + 실제 ffmpeg 렌더 1편
@@ -155,11 +156,11 @@ def main() -> None:
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
 
-    check("기본 layout 은 full", True)  # 파싱은 render_shorts 쪽 — 아래 import 로 확인
+    # 엔진은 2026-12-03 부터 layout 값과 무관하게 클래식 3단 고정 (밴드 테마는 엔진에서 미사용)
     try:
         import render_shorts as R  # noqa: F401
-        check("layout=3tier 해석", R._layout_mode({"layout": "3tier"}) == "3tier")
-        check("layout 기본값", R._layout_mode({}) == "full")
+        check("layout=3tier → classic(밴드 고정)", R._layout_mode({"layout": "3tier"}) == "classic")
+        check("layout 기본값 → classic", R._layout_mode({}) == "classic")
         check("layout=classic 해석", R._layout_mode({"layout": "classic"}) == "classic")
     except Exception as e:
         check("layout 해석", False, str(e))
