@@ -2500,8 +2500,9 @@
     }
     if (d) {
       var st = d.studio || {};
-      if (!st.available) {
-        parts.push('<div class="yr-banner note">스튜디오 ‘계속 시청함%’가 아직 비어 있습니다. ' +
+      /* available=true 여도 실제로 채워진 영상이 0편이면 이유를 보여준다(2026-12-04) */
+      if (!st.available || !(d.videosWithStayed || 0)) {
+        parts.push('<div class="yr-banner note">스튜디오 “계속 시청함%”가 아직 비어 있습니다. ' +
           esc(st.note || '태블릿에서 구글 로그인 1회 후 채워집니다.') + '</div>');
       }
       var errs = [];

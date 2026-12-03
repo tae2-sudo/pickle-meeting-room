@@ -74,7 +74,7 @@
 /* v103: 노션 06 동시 요청 429 대비 1회 재시도 · 읽기 실패 시 '확인 불가' 표기 · 채널 분석/캘린더/사용량 헤더 이름 정리 (v3.2.2) */
 /* v102: 🕰️ 그때시네(5번째 테스트 채널) 카드 — 토큰 없으면 '테스트 중·스튜디오 바로가기', 기존 4채널은 그대로 (v3.2.1) */
 /* v101: 🧹 9탭 → 5탭(오피스·소재&접수·쇼츠·채널 분석·비서실) · 🆕 우리 채널 현황(채널별 최신 5건·오늘 목표·자막/고정 배지·스튜디오/드라이브) · 오늘의 소재 통합 · 쿼터 소진 시 저장본+노션 06 보완 (v3.2.0) */
-const CACHE = 'pickle-meeting-room-v112';
+const CACHE = 'pickle-meeting-room-v113';
 const ASSETS = [
   './',
   './index.html',
@@ -86,7 +86,7 @@ const ASSETS = [
   './vendor/supabase.js',
   './office.js?v=3.2.9',
   './shorts-bgm-credit.js?v=3.2.9',
-  './app.js?v=3.3.1',
+  './app.js?v=3.3.2',
   './manifest.webmanifest?v=3.2.9',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
