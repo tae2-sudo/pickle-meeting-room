@@ -46,6 +46,153 @@ except Exception as _th_exc:  # pragma: no cover
 #    컷은 원본 타임스탬프 그대로 연속 재생하고 전환·줌패닝을 쓰지 않는다.
 TX = None
 
+try:  # ✒️ 밑줄 자막(@껄그룹 스틸블루) — job["sub_style"]="밑줄 자막" 일 때 자막만 교체
+    import underline_subtitles as UL
+except Exception as _ul_exc:  # pragma: no cover
+    UL = None
+    print(f"[ul] underline_subtitles import failed: {_ul_exc}", file=sys.stderr)
+
+
+def _ul_on(job: dict) -> bool:
+    """자막 스타일 옵션 — sub_style/subtitle_style 이 '밑줄 자막'(underline)인지."""
+    return bool(UL is not None and UL.enabled(job))
+
+
+# ── 🎯 지정 시각에만 울리는 예능 효과음 · 순간 효과 (2026-12-04 신규) ────────
+#   자동 효과음·컷 전환은 폐기 상태 그대로 두고, **payload 에 시각을 적었을 때만** 얹는다.
+#     "sfx":      [{"t": 3.2, "kind": "pop", "gain": 0.9}, {"t": "0:12", "kind": "sparkle"}]
+#     "sfx_volume": 0.35            # 트랙 전체 볼륨(기본 0.35 = 나레이션을 가리지 않게 낮게)
+#     "fx_hits":   [{"t": 5.1, "type": "punch", "strength": 0.12, "dur": 0.28},
+#                   {"t": 9.0, "type": "shake"}, {"t": 1.0, "type": "flash"}]
+#   아무것도 없으면 빈 문자열·무음 — 기존 렌더 결과가 1비트도 바뀌지 않는다.
+def _sfx_points(job: dict) -> list[tuple[float, str, float]]:
+    """job 의 효과음 지정을 [(시각, 종류, 게인)] 으로 정리한다."""
+    raw = (job or {}).get("sfx")
+    if raw in (None, "", []):
+        raw = (job or {}).get("sfx_points")
+    if raw in (None, "", []):
+        raw = (job or {}).get("sfx_events")
+    if isinstance(raw, str):
+        rows = []
+        for part in re.split(r"[,;]", raw):
+            bits = [b.strip() for b in part.replace(" ", "").split(":") if b.strip()]
+            if len(bits) >= 2:
+                rows.append([bits[0], bits[1]] + bits[2:])
+        raw = rows
+    out: list[tuple[float, str, float]] = []
+    for ev in raw or []:
+        try:
+            if isinstance(ev, dict):
+                t = _time_s(ev.get("t", ev.get("time", ev.get("at"))), 0.0)
+                kind = ev.get("kind") or ev.get("type") or "pop"
+                gain = float(ev.get("gain", ev.get("vol", 1.0)) or 1.0)
+            elif isinstance(ev, (list, tuple)) and len(ev) >= 2:
+                t = _time_s(ev[0], 0.0)
+                kind = ev[1]
+                gain = float(ev[2]) if len(ev) > 2 and ev[2] not in (None, "") else 1.0
+            else:
+                continue
+        except (TypeError, ValueError):
+            continue
+        out.append((round(max(0.0, float(t)), 3), str(kind).strip() or "pop", gain))
+    return sorted(out, key=lambda x: x[0])
+
+
+def _fx_hits(job: dict) -> list[dict]:
+    """job 의 순간 효과(punch/shake/flash) 지정을 정리한다."""
+    raw = (job or {}).get("fx_hits")
+    if raw in (None, "", []):
+        raw = (job or {}).get("hits")
+    if isinstance(raw, str):
+        rows = []
+        for part in re.split(r"[,;]", raw):
+            bits = [b.strip() for b in part.replace(" ", "").split(":") if b.strip()]
+            if len(bits) >= 2:
+                rows.append([bits[0], bits[1]])
+        raw = rows
+    out: list[dict] = []
+    for ev in raw or []:
+        try:
+            if isinstance(ev, dict):
+                t = _time_s(ev.get("t", ev.get("time", ev.get("at"))), 0.0)
+                typ = str(ev.get("type") or ev.get("kind") or "").strip().lower()
+                strength = ev.get("strength", ev.get("amount", ev.get("power")))
+                dur = ev.get("dur", ev.get("d"))
+            elif isinstance(ev, (list, tuple)) and len(ev) >= 2:
+                t, typ = _time_s(ev[0], 0.0), str(ev[1]).strip().lower()
+                strength = ev[2] if len(ev) > 2 else None
+                dur = ev[3] if len(ev) > 3 else None
+            else:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if not typ:
+            continue
+        row = {"t": round(max(0.0, float(t)), 3), "type": typ}
+        if strength not in (None, ""):
+            try:
+                row["strength"] = float(strength)
+            except (TypeError, ValueError):
+                pass
+        if dur not in (None, ""):
+            try:
+                row["dur"] = float(dur)
+            except (TypeError, ValueError):
+                pass
+        out.append(row)
+    return out
+
+
+def hits_vf(media_h: int, hits: list[dict], fps: int = 30) -> str:
+    """지정 시각의 순간 효과를 [0:v](이미 1080x{media_h}, 30fps) 에 얹는 필터 체인.
+
+    punch — 그 시각에 최대 strength 배로 확대했다가 dur 안에 원래대로(zoompan).
+    shake — 1.06배 키운 뒤 고정 크기로 크롭하면서 x/y 만 프레임마다 흔든다(20px 내외).
+    flash — 화면 밝기를 dur 동안 순간적으로 올렸다 내린다(eq, 프레임 단위).
+    효과는 영상 영역에만 걸린다 — 상단 띠·하단 띠·자막은 흔들리지 않는다.
+    hits 가 비면 "" 를 돌려주어 기존 렌더와 완전히 같은 그래프가 된다.
+    """
+    if not hits:
+        return ""
+    punches: list[tuple[float, float, float]] = []
+    shakes: list[tuple[float, float, float]] = []
+    flashes: list[tuple[float, float, float]] = []
+    for h in hits:
+        typ = str(h.get("type") or "").strip().lower()
+        t = float(h.get("t") or 0.0)
+        s = h.get("strength")
+        d = h.get("dur")
+        if typ in ("punch", "zoom", "펀치", "줌"):
+            punches.append((t, float(s) if s else 0.12, float(d) if d else 0.30))
+        elif typ in ("shake", "흔들림", "셰이크"):
+            shakes.append((t, float(s) if s else 1.0, float(d) if d else 0.35))
+        elif typ in ("flash", "플래시", "강조", "white"):
+            flashes.append((t, float(s) if s else 0.55, float(d) if d else 0.10))
+    chain: list[str] = []
+    if punches:
+        # zoompan 식 안에서는 t 대신 출력 프레임 번호(on)를 쓴다 — on/FPS 가 그 프레임의 시각
+        terms = "+".join(f"{s:.3f}*max(0,1-abs(on/{fps:.3f}-{t:.3f})/{max(0.05, d):.3f})"
+                         for t, s, d in punches)
+        top = 1.0 + max(s for _, s, _ in punches)
+        chain.append(f"zoompan=z='min(1+{terms},{top + 0.001:.3f})'"
+                     f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1"
+                     f":s={W}x{media_h}:fps={fps},setsar=1")
+    if shakes:
+        ax = "+".join(f"{max(6.0, 20.0 * min(2.0, s)):.1f}*sin(2*PI*13*(t-{t:.3f}))"
+                      f"*max(0,1-abs(t-{t:.3f})/{max(0.05, d):.3f})" for t, s, d in shakes)
+        ay = "+".join(f"{max(6.0, 16.0 * min(2.0, s)):.1f}*sin(2*PI*17*(t-{t:.3f})+1.1)"
+                      f"*max(0,1-abs(t-{t:.3f})/{max(0.05, d):.3f})" for t, s, d in shakes)
+        sw, sh = W * 106 // 100 // 2 * 2, media_h * 106 // 100 // 2 * 2
+        chain.append(f"scale={sw}:{sh},crop={W}:{media_h}"
+                     f":x='(iw-{W})/2+({ax})':y='(ih-{media_h})/2+({ay})',setsar=1")
+    if flashes:
+        terms = "+".join(f"{max(0.05, min(1.0, s)):.3f}*max(0,1-abs(t-{t:.3f})/{max(0.04, d):.3f})"
+                         for t, s, d in flashes)
+        chain.append(f"eq=brightness='{terms}':eval=frame")
+    if chain:
+        print(f"[fx] 순간 효과 punch {len(punches)} · shake {len(shakes)} · flash {len(flashes)}")
+    return ",".join(chain)
+
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
 BGM_DIR = ROOT / "bgm"
@@ -410,6 +557,11 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
         os.environ.get("GEMINI_TTS_KEY_3", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_4", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_5", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_6", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_7", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_8", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_9", "").strip(),
+        os.environ.get("GEMINI_TTS_KEY_10", "").strip(),
     ]
     keys = [k for k in keys if k]
     if not keys:
@@ -1187,9 +1339,27 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
     im.save(out_png)
 
 
-def make_bottom_band(bot_y: int, out_png: Path) -> None:
-    # 화면 하단에는 출처/BGM 텍스트를 넣지 않고(유튜브 설명란에만 표기) 깔끔한 검은 띠만 둔다.
+def make_bottom_band(bot_y: int, out_png: Path, label: str = "") -> None:
+    # 하단 띠 — 기본은 깔끔한 검은 띠. label 이 있으면 채널명을 점과 함께 가운데에 넣는다.
     im = Image.new("RGBA", (W, H - bot_y), (12, 12, 12, 255))
+    label = (label or "").strip()
+    if label:
+        f = None
+        for cand in (FONT_DIR / "GmarketSansBold.otf", FONT_DIR / "Pretendard-Black.otf"):
+            try:
+                if cand.exists():
+                    f = ImageFont.truetype(str(cand), 46)
+                    break
+            except OSError:
+                continue
+        if f is not None:
+            d = ImageDraw.Draw(im)
+            tw = d.textlength(label, font=f)
+            dot, gap = 14, 18
+            x0 = (W - (dot + gap + tw)) / 2
+            cy = (H - bot_y) / 2
+            d.ellipse([x0, cy - dot / 2, x0 + dot, cy + dot / 2], fill=(255, 214, 64, 255))
+            d.text((x0 + dot + gap, cy), label, font=f, fill=(238, 238, 238, 255), anchor="lm")
     im.save(out_png)
 
 
@@ -1443,6 +1613,7 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
 
     subs = split_subs(script, job.get("subs", ""))
     sub_font = find_sub_font(channel)
+    ul_on = _ul_on(job)     # ✒️ 밑줄 자막이면 자막 PNG 대신 자막 레이어 mov 하나로 얹는다
     weights = [max(1, len(s)) for s in subs]
     total_w = sum(weights)
     sub_files = []
@@ -1451,7 +1622,7 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
     for idx, (txt, w) in enumerate(zip(subs, weights)):
         dt = total_dur * (w / total_w)
         sp = None
-        if not fancy:
+        if not fancy and not ul_on:
             sp = work / f"sub_{idx:02d}.png"
             make_subtitle_png(txt, sub_font, sp, "sk")
         sub_files.append((sp, t, t + dt))
@@ -1516,10 +1687,18 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
         inputs.extend(["-i", str(outro_wav)])
         next_idx += 1
 
+    ul_mov = None
+    if ul_on:
+        ul_mov = UL.caption_layer(job, UL.items_from_spans(job, spans), total_dur,
+                                  work / "ul_subs.mov", band_top=bot_y, band_bottom=H)
     sub_start_idx = next_idx
-    for sp, _, _ in sub_files:
-        inputs.extend(["-i", str(sp)])
+    if ul_mov is not None:
+        inputs.extend(["-i", str(ul_mov[0])])
         next_idx += 1
+    else:
+        for sp, _, _ in sub_files:
+            inputs.extend(["-i", str(sp)])
+            next_idx += 1
 
     bgm_idx = None
     if bgm_pick:
@@ -1535,11 +1714,15 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
         f"[v1][2:v]overlay=0:{bot_y}[v2]",
     ]
     prev = "v2"
-    for i, (_, st, en) in enumerate(sub_files):
-        inp_idx = sub_start_idx + i
-        nxt = f"vs{i}"
-        fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
-        prev = nxt
+    if ul_mov is not None:
+        fc.append(f"[{prev}][{sub_start_idx}:v]overlay=0:{ul_mov[1]}:eof_action=pass[vul]")
+        prev = "vul"
+    else:
+        for i, (_, st, en) in enumerate(sub_files):
+            inp_idx = sub_start_idx + i
+            nxt = f"vs{i}"
+            fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
+            prev = nxt
 
     # 마지막 1.5초 구독·좋아요 아웃트로 (일반 모드에서도 항상 붙는다)
     if outro_ov_idx is not None:
@@ -1645,7 +1828,8 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
                      bgm_pick, main_dur: float) -> tuple[Path, Path]:
     """숏까뜨 3단 + 테마 — v4 구도(320/1200/400)를 지키고 밴드만 테마 룩으로 칠한다."""
     parts, _spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
-    cap_items = _tier3_captions(job, work, channel, parts, spans)
+    ul_on = _ul_on(job)     # ✒️ 밑줄 자막이면 밴드 안 기본 자막 대신 자막 레이어를 얹는다
+    cap_items = [] if ul_on else _tier3_captions(job, work, channel, parts, spans)
     stat_xy = (0, 0)
     if stat_img is not None:
         cap_y = cap_items[0][3] if cap_items else None
@@ -1667,6 +1851,15 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     for p, _, _, _ in cap_items:
         inputs += ["-i", str(p)]
         n_in += 1
+    ul_idx = None
+    if ul_on:
+        ul_mov = UL.caption_layer(job, UL.items_from_spans(job, spans), total_dur,
+                                  work / "ul_subs.mov", band_top=TH.TIER_SUB_TOP,
+                                  band_bottom=H)
+        if ul_mov is not None:
+            ul_idx = n_in
+            inputs += ["-i", str(ul_mov[0])]
+            n_in += 1
     outro_idx = None
     if outro is not None:
         outro_idx = n_in
@@ -1689,7 +1882,8 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
 
     fc, vout = _tier3_video_graph(total_dur, TH.TIER_MEDIA_H, idx, cap_items, stat_xy,
                                   outro_idx, outro[1] if outro else 0, zoom=True,
-                                  top_fade=0.0 if _is_preset_parts(parts) else 0.30)
+                                  top_fade=0.0 if _is_preset_parts(parts) else 0.30,
+                                  ul_idx=ul_idx, ul_y=TH.TIER_SUB_TOP)
     aout = _sk_audio_graph(fc, src_has_audio, intro_idx, intro_dur, outro_a_idx, outro_dur,
                            main_dur, total_dur, bgm_idx, bgm_pick)
 
@@ -1718,10 +1912,15 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     """숏까뜨 fancy 합성 — v4 규격(320/1200/400)을 유지한 채 모션·배지·아웃트로·덕킹."""
     top_png = work / "top.png"
     bot_png = work / "bot.png"
-    subs_mov = FX.render_subtitle_overlay(
-        spans, sub_font, total_dur, work / "subs.mov", style="sk", band_top=bot_y,
-        band_h=H - bot_y, sk_pos=(SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B), sk_px=(74, 68, 60),
-        channel=channel)
+    if _ul_on(job):        # ✒️ 밑줄 자막 — 자막 레이어만 교체
+        subs_mov = UL.caption_layer(job, UL.items_from_spans(job, spans), total_dur,
+                                    work / "ul_subs.mov", band_top=bot_y,
+                                    band_bottom=H)[0]
+    else:
+        subs_mov = FX.render_subtitle_overlay(
+            spans, sub_font, total_dur, work / "subs.mov", style="sk", band_top=bot_y,
+            band_h=H - bot_y, sk_pos=(SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B), sk_px=(74, 68, 60),
+            channel=channel)
     badge_mov = FX.render_badge_overlay(
         spans, find_top_font(channel), total_dur, work / "badges.mov", y0=media_y, band_h=300,
         channel=channel)
@@ -2043,14 +2242,18 @@ def _fancy_overlay_graph(media_y: int, bot_y: int, top_i: int, bot_i: int, subs_
                          badge_i: int, outro_i: int, outro_y: int, dur: float,
                          media_h: int, media_zoom: bool = False,
                          stat_i: int | None = None, stat_xy: tuple[int, int] = (0, 0),
-                         stat_until: float | None = None) -> tuple[list[str], str]:
+                         stat_until: float | None = None,
+                         hits: str = "") -> tuple[list[str], str]:
     """영상 → 상단 타이틀(클래식) → 하단 띠 → 자막 → 배지 → (가운데 테마 배지) → 아웃트로.
 
     stat_i 가 있으면 영상 안 좌표(stat_xy)에 붙이고, stat_until(아웃트로 시작) 전까지만 켠다.
-    상·하단 띠는 언제나 클래식 그대로다.
+    상·하단 띠는 언제나 클래식 그대로다. hits 는 지정 시각의 순간 효과 필터(선택).
     """
+    media_chain = _fancy_media_filters(media_h, media_zoom)
+    if hits:                       # 🎯 지정 시각 punch/shake/flash — 영상 영역에만
+        media_chain += "," + hits
     fc = [
-        f"[0:v]{_fancy_media_filters(media_h, media_zoom)}[vid]",
+        f"[0:v]{media_chain}[vid]",
         f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={dur:.3f}[bg]",
         f"[bg][vid]overlay=0:{media_y}:shortest=1[v0]",
         f"[{top_i}:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[topf]",
@@ -2069,10 +2272,11 @@ def _fancy_overlay_graph(media_y: int, bot_y: int, top_i: int, bot_i: int, subs_
 
 
 def _fancy_audio_graph(voice_i: int, bgm_i: int | None, bgm_vol: float,
-                       total_dur: float, orig_i: int | None = None) -> tuple[list[str], str]:
+                       total_dur: float, orig_i: int | None = None,
+                       sfx_i: int | None = None) -> tuple[list[str], str]:
     """TTS가 나오는 구간에만 BGM을 낮추는 오토 덕킹 + 원본 소리 + 음량/음질 보정.
 
-    (2026-12-04 폐기) 합성 효과음(sfx) 트랙은 사용자 지시로 엔진 전체에서 제거했다.
+    (2026-12-04 폐기) 자동 효과음 트랙 제거. sfx_i 는 payload 에 시각을 지정했을 때만 들어온다.
     """
     fc: list[str] = []
     parts: list[str] = []
@@ -2089,6 +2293,9 @@ def _fancy_audio_graph(voice_i: int, bgm_i: int | None, bgm_vol: float,
         # 컷별 볼륨은 뽑을 때 이미 입혔다 — 여기서는 이어 붙인 원본 소리를 그대로 섞는다
         fc.append(f"[{orig_i}:a]aresample=48000,aformat=channel_layouts=stereo[orig]")
         parts.append("[orig]")
+    if sfx_i is not None:
+        fc.append(f"[{sfx_i}:a]aresample=48000,aformat=channel_layouts=stereo[sfxp]")
+        parts.append("[sfxp]")
     fc.append(f"{''.join(parts)}amix=inputs={len(parts)}:duration=first:normalize=0,"
               f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
     return fc, "[aout]"
@@ -2237,7 +2444,8 @@ def _tier3_captions(job: dict, work: Path, channel: str, parts, spans) -> list[t
 def _tier3_video_graph(total_dur: float, media_h: int, idx: dict, cap_items: list[tuple],
                        stat_xy: tuple[int, int], outro_idx: int | None = None,
                        outro_y: int = 0, zoom: bool = False,
-                       top_fade: float = 0.30) -> tuple[list[str], str]:
+                       top_fade: float = 0.30, ul_idx: int | None = None,
+                       ul_y: int = 0) -> tuple[list[str], str]:
     """영상(320~1520) → 배지 → 상단 밴드 → 하단 밴드 → 자막 → 아웃트로 순서 합성."""
     media_y, sub_top = TH.TIER_MEDIA_Y, TH.TIER_SUB_TOP
     fc = [
@@ -2259,6 +2467,10 @@ def _tier3_video_graph(total_dur: float, media_h: int, idx: dict, cap_items: lis
         fc.append(f"[{prev}][{idx['cap0'] + i}:v]overlay=0:{sy}:"
                   f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
         prev = nxt
+    if ul_idx is not None:
+        # ✒️ 밑줄 자막 레이어 — 밴드 위에 한 번에 얹고, 아웃트로는 그 위에 그대로
+        fc.append(f"[{prev}][{ul_idx}:v]overlay=0:{ul_y}:eof_action=pass[vul]")
+        prev = "vul"
     if outro_idx is not None:
         prev = _overlay_outro(fc, prev, outro_idx, outro_y)
     return fc, prev
@@ -2298,7 +2510,8 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
         orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
     _parts, spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
-    cap_items = _tier3_captions(job, work, channel, parts, spans)
+    ul_on = _ul_on(job)     # ✒️ 밑줄 자막이면 밴드 안 기본 자막 대신 자막 레이어를 얹는다
+    cap_items = [] if ul_on else _tier3_captions(job, work, channel, parts, spans)
     stat_xy = (0, 0)
     if stat_img is not None:
         cap_y = cap_items[0][3] if cap_items else None
@@ -2320,6 +2533,15 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
     for p, _, _, _ in cap_items:
         inputs += ["-i", str(p)]
         n_in += 1
+    ul_idx = None
+    if ul_on:
+        ul_mov = UL.caption_layer(job, UL.items_from_spans(job, spans), total_dur,
+                                  work / "ul_subs.mov", band_top=TH.TIER_SUB_TOP,
+                                  band_bottom=H)
+        if ul_mov is not None:
+            ul_idx = n_in
+            inputs += ["-i", str(ul_mov[0])]
+            n_in += 1
     outro_idx = None
     if outro is not None:
         outro_idx = n_in
@@ -2337,7 +2559,8 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
 
     fc, vout = _tier3_video_graph(total_dur, media_h, idx, cap_items, stat_xy,
                                   outro_idx, outro[1] if outro else 0,
-                                  top_fade=0.0 if _is_preset_parts(parts) else 0.30)
+                                  top_fade=0.0 if _is_preset_parts(parts) else 0.30,
+                                  ul_idx=ul_idx, ul_y=TH.TIER_SUB_TOP)
     afc, aout = _fancy_audio_graph(1, None, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
                                    total_dur, orig_idx)
     fc += afc
@@ -2412,10 +2635,15 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
     if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
         orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
-    subs_mov = FX.render_subtitle_overlay(
-        spans, sub_font, total_dur, work / "subs.mov", style="safe", band_top=bot_y,
-        band_h=H - bot_y, sub_center=SUB_CENTER, px1=SUB_SAFE_PX1, px2=SUB_SAFE_PX2,
-        max_w=SUB_SAFE_MAX_W, channel=channel)
+    if _ul_on(job):        # ✒️ 밑줄 자막 — 자막 레이어만 교체(밴드·모션·배지 그대로)
+        subs_mov = UL.caption_layer(job, UL.items_from_spans(job, spans), total_dur,
+                                    work / "ul_subs.mov", band_top=bot_y,
+                                    band_bottom=H)[0]
+    else:
+        subs_mov = FX.render_subtitle_overlay(
+            spans, sub_font, total_dur, work / "subs.mov", style="safe", band_top=bot_y,
+            band_h=H - bot_y, sub_center=SUB_CENTER, px1=SUB_SAFE_PX1, px2=SUB_SAFE_PX2,
+            max_w=SUB_SAFE_MAX_W, channel=channel)
     badge_mov = FX.render_badge_overlay(
         spans, find_top_font(channel), total_dur, work / "badges.mov", y0=media_y, band_h=300, channel=channel)
     outro_y = bot_y - 260
@@ -2450,10 +2678,25 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
         inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i", str(stat_png)]
         next_i += 1
 
+    # 🎯 지정 시각 효과음(선택) — 없으면 예전과 완전히 같다
+    sfx_i = None
+    _sfx_ev = _sfx_points(job)
+    if _sfx_ev and FX is not None and hasattr(FX, "build_sfx_points"):
+        try:
+            _sfx_vol = float(job.get("sfx_volume", 0.35) or 0.35)
+        except (TypeError, ValueError):
+            _sfx_vol = 0.35
+        _sfx_wav = FX.build_sfx_points(_sfx_ev, total_dur, work / "sfx_points.wav", master=_sfx_vol)
+        sfx_i = next_i
+        inputs += ["-i", str(_sfx_wav)]
+        next_i += 1
+
     fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, total_dur, media_h,
                                     stat_i=stat_i, stat_xy=stat_xy,
-                                    stat_until=(total_dur - 1.5) if stat_i is not None else None)
-    afc, aout = _fancy_audio_graph(6, bgm_i, bgm_pick[3] if bgm_pick else 0.13, total_dur, orig_i)
+                                    stat_until=(total_dur - 1.5) if stat_i is not None else None,
+                                    hits=hits_vf(media_h, _fx_hits(job)))
+    afc, aout = _fancy_audio_graph(6, bgm_i, bgm_pick[3] if bgm_pick else 0.13, total_dur, orig_i,
+                                   sfx_i)
     fc += afc
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
@@ -2856,6 +3099,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             "af": (e.get("af") or "").strip(),
             "freeze": bool(e.get("freeze", False)),
             "badges": [b for b in (e.get("badges") or []) if isinstance(b, dict)],
+            # ✒️ 밑줄 자막 화자 — 컷의 speaker 또는 job['speakers'][voice]
+            "speaker": (e.get("speaker") or "").strip(),
             # 🎬 컷별 전환·모션 지정(선택) — 없으면 job 전체 설정을 따른다
             # transition·motion 은 2026-12-04 폐기 — 받아도 쓰지 않는다
         })
@@ -3038,7 +3283,10 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         print(f"[tl:preset] 밴드 {parts} ({why}) · POINT 카드 {'있음' if stat_png else '없음'}")
     else:
         make_top_band(top1, top2, channel, top_png)
-        make_bottom_band(bot_y, bot_png)
+        _bl = job.get("bottom_band")
+        if _bl is True or str(_bl).strip().lower() in ("true", "auto", "채널명"):
+            _bl = THEME_CHANNEL_LABEL.get(channel, "")
+        make_bottom_band(bot_y, bot_png, str(_bl or ""))
 
     sub_font = find_sub_font(channel)
     sub_style = "sk" if is_sk_channel(channel) else "safe"
@@ -3052,8 +3300,23 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         t += e["dur"]
 
     subs_mov = None
+    subs_y = TL_SUB_Y
     sub_items: list[tuple[Path, float, float, int]] = []   # (png, 시작, 끝, y) — FX 없는 경우의 옛 경로
-    if preset and span_items:
+    ul_mov = None
+    if _ul_on(job):
+        # ✒️ 밑줄 자막 — 프리셋·FX·정지PNG 어느 경로든 자막만 이 레이어로 바꾼다
+        _rows, _t = [], 0.0
+        for e in entries:
+            if e["sub"]:
+                _rows.append({"text": e["sub"], "start": round(_t, 3), "end": round(_t + e["dur"], 3),
+                              "speaker": UL.speaker_for_timeline(job, e, e["i"])})
+            _t += e["dur"]
+        ul_mov = UL.caption_layer(job, UL.items_from_spans_dicts(job, _rows), total,
+                                  work / "ul_subs.mov", band_top=bot_y, band_bottom=H)
+    if ul_mov is not None:
+        subs_mov, subs_y = ul_mov
+        print(f"[tl:ul] 밑줄 자막 {len(span_items)}개 (띠 {bot_y}~{H})")
+    elif preset and span_items:
         # 프리셋 자막 — 하단 밴드 안 고대비 박스(훅·게이지 등 프리셋 좌표 그대로)
         for i, (txt, st, en) in enumerate(span_items):
             cap, cy = TH.render_tier_caption(parts.caption, txt, _cap_hl(job, txt), channel)
@@ -3124,10 +3387,27 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         n_in += 1
         print(f"[tl] bgm {bgm_pick[1]} (start={bgm_pick[2]}s)")
 
-    fc = [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
-          f"[bg][0:v]overlay=0:{media_y}:shortest=1[v0]",
-          f"[v0][{top_idx}:v]overlay=0:0[v1]",
-          f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
+    # 🎯 지정 시각 효과음 — payload 에 적은 곳에만 울린다(없으면 무음 트랙도 만들지 않는다)
+    sfx_idx = None
+    _sfx_ev = _sfx_points(job)
+    if _sfx_ev and FX is not None and hasattr(FX, "build_sfx_points"):
+        try:
+            _sfx_vol = float(job.get("sfx_volume", 0.35) or 0.35)
+        except (TypeError, ValueError):
+            _sfx_vol = 0.35
+        _sfx_wav = FX.build_sfx_points(_sfx_ev, total, work / "sfx_points.wav", master=_sfx_vol)
+        sfx_idx = n_in
+        inputs += ["-i", str(_sfx_wav)]
+        n_in += 1
+
+    hv = hits_vf(media_h, _fx_hits(job))
+    fc = []
+    if hv:
+        fc.append(f"[0:v]{hv}[med]")
+    fc += [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
+           f"[bg][{'med' if hv else '0:v'}]overlay=0:{media_y}:shortest=1[v0]",
+           f"[v0][{top_idx}:v]overlay=0:0[v1]",
+           f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
     prev = "v2"
     if stat_idx is not None and stat_img is not None:
         # POINT 카드 — 첫 컷(훅)에서만. 이후 컷의 유리 배지와 자리가 겹치지 않게 한다.
@@ -3139,7 +3419,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         prev = "vst"
     if subs_mov is not None:
         # 자막 mov 하나를 전체 구간에 얹는다 — 팝인·페이드아웃은 mov 안에 이미 들어 있다
-        fc.append(f"[{prev}][{sub_base}:v]overlay=0:{TL_SUB_Y}:eof_action=pass[vsub]")
+        fc.append(f"[{prev}][{sub_base}:v]overlay=0:{subs_y}:eof_action=pass[vsub]")
         prev = "vsub"
     else:
         for i, (_, st, en, sy) in enumerate(sub_items):
@@ -3162,16 +3442,25 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         prev = _overlay_outro(fc, prev, outro_idx, outro[1])
 
     # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
-    #   (2026-12-04 폐기) 합성 효과음(sfx) 트랙 제거 — 나레이션 + BGM 만 섞는다.
-    if bgm_idx is not None:
-        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
-        fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                  f"volume={bgm_pick[3]:.3f}[bgm0]")
-        fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
-        fc.append("[vo][bgmd]amix=inputs=2:duration=first:normalize=0,"
+    #   (2026-12-04 폐기) 합성 효과음(sfx) 자동 트랙 제거 — 나레이션 + BGM + (지정 효과음)만 섞는다.
+    if bgm_idx is None and sfx_idx is None:
+        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,"
                   "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
     else:
-        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+        mix_ins = []
+        if bgm_idx is not None:
+            fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
+            fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                      f"volume={bgm_pick[3]:.3f}[bgm0]")
+            fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
+            mix_ins += ["[vo]", "[bgmd]"]
+        else:
+            fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo[vo]")
+            mix_ins.append("[vo]")
+        if sfx_idx is not None:
+            fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfxp]")
+            mix_ins.append("[sfxp]")
+        fc.append(f"{''.join(mix_ins)}amix=inputs={len(mix_ins)}:duration=first:normalize=0,"
                   "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
@@ -3365,17 +3654,22 @@ def main() -> None:
     make_top_band(top1, top2, channel, top_png)
     make_bottom_band(bot_y, bot_png)
 
+    ul_on = _ul_on(job)     # ✒️ 밑줄 자막이면 자막 PNG 대신 자막 레이어 mov 하나로 얹는다
     weights = [max(1, len(x)) for x in subs]
     total_w = sum(weights)
     sub_files = []
+    spans = []
     cut_durs = []
     t = 0.0
     for idx, (txt, w) in enumerate(zip(subs, weights)):
         dt = dur * (w / total_w)
         cut_durs.append(dt)
-        sp = work / f"sub_{idx:02d}.png"
-        make_subtitle_png(txt, sub_font, sp, "safe")
+        sp = None
+        if not ul_on:
+            sp = work / f"sub_{idx:02d}.png"
+            make_subtitle_png(txt, sub_font, sp, "safe")
         sub_files.append((sp, t, t + dt))
+        spans.append((txt, t, t + dt))
         t += dt
 
     # ✂️ 컷 구간 · 크롭/확대 · 원본 소리 (지정이 없으면 기존 동작 그대로)
@@ -3394,6 +3688,11 @@ def main() -> None:
     if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
         orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
 
+    ul_mov = None
+    if ul_on:
+        ul_mov = UL.caption_layer(job, UL.items_from_spans(job, spans), total_dur,
+                                  work / "ul_subs.mov", band_top=bot_y, band_bottom=H)
+
     inputs = ["-i", str(concat_vid), "-i", str(tts_wav), "-i", str(top_png), "-i", str(bot_png)]
     first_sub_idx = 4
     # 마지막 1.5초 구독·좋아요 아웃트로 — 일반 모드에서도 항상 붙는다
@@ -3403,15 +3702,21 @@ def main() -> None:
         outro_ov_idx = first_sub_idx
         inputs.extend(["-i", str(outro_ov[0])])
         first_sub_idx += 1
-    for sp, _, _ in sub_files:
+    ul_idx = None
+    if ul_mov is not None:
+        ul_idx = first_sub_idx
+        inputs.extend(["-i", str(ul_mov[0])])
+        first_sub_idx += 1
+    for sp, _, _ in ([] if ul_mov is not None else sub_files):
         inputs.extend(["-i", str(sp)])
+    n_sub = 1 if ul_mov is not None else len(sub_files)
     bgm_idx = None
     if bgm_pick:
-        bgm_idx = first_sub_idx + len(sub_files)
+        bgm_idx = first_sub_idx + n_sub
         inputs.extend(["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])])
     orig_idx = None
     if orig_wav is not None:
-        orig_idx = (bgm_idx + 1) if bgm_idx is not None else (first_sub_idx + len(sub_files))
+        orig_idx = (bgm_idx + 1) if bgm_idx is not None else (first_sub_idx + n_sub)
         inputs.extend(["-i", str(orig_wav)])
 
     fc = [
@@ -3421,11 +3726,15 @@ def main() -> None:
         f"[v1][3:v]overlay=0:{bot_y}[v2]",
     ]
     prev = "v2"
-    for i, (_, st, en) in enumerate(sub_files):
-        inp_idx = first_sub_idx + i
-        nxt = f"vs{i}"
-        fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
-        prev = nxt
+    if ul_idx is not None:
+        fc.append(f"[{prev}][{ul_idx}:v]overlay=0:{ul_mov[1]}:eof_action=pass[vul]")
+        prev = "vul"
+    else:
+        for i, (_, st, en) in enumerate(sub_files):
+            inp_idx = first_sub_idx + i
+            nxt = f"vs{i}"
+            fc.append(f"[{prev}][{inp_idx}:v]overlay=0:0:enable='between(t,{st:.3f},{en:.3f})'[{nxt}]")
+            prev = nxt
 
     if outro_ov_idx is not None:
         prev = _overlay_outro(fc, prev, outro_ov_idx, outro_ov[1])

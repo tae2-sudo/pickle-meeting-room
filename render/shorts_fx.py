@@ -16,7 +16,9 @@ from __future__ import annotations
 import math
 import random
 import re
+import struct
 import subprocess
+import wave
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -590,6 +592,177 @@ def _band_deco(band_h: int, style: str) -> Image.Image:
 # ── (폐기 2026-12-04) 합성 효과음 트랙 ──────────────────────────────
 #   태희님 지시: whoosh/boom/pop/ding 합성 효과음은 소리만 지저분해져 **전면 폐기**.
 #   `build_sfx` 는 삭제했고, 영상 그래픽 기능(상단 띠·자막·배지·아웃트로)만 남긴다.
+#
+#   ↳ 2026-12-04 다시 추가: **자동으로 깔리는 트랙이 아니라, job 에 시각을 지정했을 때만**
+#     그 지점에 1~2개 울리는 예능 리액션 효과음(`build_sfx_points`). 지정이 없으면
+#     무음 트랙도 만들지 않는다(기존 렌더 결과는 1비트도 바뀌지 않는다).
+SFX_KINDS = ("pop", "boing", "impact", "sparkle", "whoosh", "ding", "boom")
+
+SFX_ALIASES = {
+    "뾱": "pop", "팝": "pop", "pop!": "pop", "click": "pop",
+    "띠용": "boing", "보잉": "boing", "spring": "boing",
+    "둥": "impact", "쿵": "impact", "thud": "impact", "hit": "impact",
+    "반짝": "sparkle", "반작": "sparkle", "twinkle": "sparkle", "shine": "sparkle",
+    "휘익": "whoosh", "휙": "whoosh", "swoosh": "whoosh",
+    "딩": "ding", "띵": "ding", "ding!": "ding",
+    "붐": "boom", "boom!": "boom",
+}
+
+
+def _sfx_kind(raw) -> str:
+    k = str(raw or "").strip().lower()
+    k = SFX_ALIASES.get(k, k)
+    return k if k in SFX_KINDS else "pop"
+
+
+def _sfx_one(kind: str, sr: int) -> list[float]:
+    """한 종류의 짧은 효과음을 모노 float 리스트로 합성한다(numpy 없이)."""
+    import random as _rnd
+
+    kind = _sfx_kind(kind)
+    rng = _rnd.Random(20261204 + sum(ord(c) for c in kind))   # 늘 같은 소리(렌더 재현성)
+
+    if kind == "impact":
+        n = int(0.50 * sr)
+        out = []
+        for i in range(n):
+            t = i / sr
+            env = math.exp(-7.0 * t)
+            v = math.sin(2 * math.pi * 65 * t) * env
+            v += math.sin(2 * math.pi * 131 * t) * env * 0.35
+            if i < int(0.006 * sr):                       # 어택 클릭
+                v += (rng.random() * 2 - 1) * 0.45 * (1 - i / (0.006 * sr))
+            out.append(math.tanh(v * 1.6) * 0.9)
+        return out
+
+    if kind == "boom":
+        n = int(0.60 * sr)
+        out = []
+        for i in range(n):
+            t = i / sr
+            env = math.exp(-5.0 * t)
+            v = math.sin(2 * math.pi * 52 * t) * env
+            v += (rng.random() * 2 - 1) * 0.12 * math.exp(-18.0 * t)
+            out.append(math.tanh(v * 1.3) * 0.85)
+        return out
+
+    if kind == "pop":
+        n = int(0.10 * sr)
+        out, prev = [], 0.0
+        for i in range(n):
+            t = i / sr
+            env = math.exp(-32.0 * t)
+            f = 900.0 - 560.0 * min(1.0, t / 0.08)        # 900→340Hz 로 떨어지는 '뾱'
+            v = math.sin(2 * math.pi * f * t) * env
+            nz = rng.random() * 2 - 1
+            v += (nz - prev) * 0.35 * math.exp(-60.0 * t)  # 1차 차분 = 고역 강조
+            prev = nz
+            out.append(v * 0.8)
+        return out
+
+    if kind == "boing":
+        n = int(0.38 * sr)
+        out, phase = [], 0.0
+        for i in range(n):
+            t = i / sr
+            p = i / n
+            env = math.exp(-4.5 * p * 3.0) * (1.0 - 0.15 * p)
+            if p < 0.35:
+                f = 190.0 + 300.0 * (p / 0.35)
+            else:
+                f = 490.0 - 240.0 * ((p - 0.35) / 0.65)
+            f += math.sin(2 * math.pi * 14 * t) * 38.0     # 비브라토
+            phase += 2 * math.pi * f / sr
+            v = math.sin(phase) * env + math.sin(phase * 2) * env * 0.22
+            out.append(v * 0.75)
+        return out
+
+    if kind == "sparkle":
+        n = int(0.55 * sr)
+        out = [0.0] * n
+        for j, base in enumerate((2093.0, 2637.0, 3136.0, 3520.0, 4186.0)):
+            start = int(j * 0.045 * sr)
+            f = base * (0.97 + rng.random() * 0.06)
+            ln = min(n - start, int(0.16 * sr))
+            for i in range(max(0, ln)):
+                t = i / sr
+                out[start + i] += math.sin(2 * math.pi * f * t) * math.exp(-18.0 * t) * 0.30
+        return out
+
+    if kind == "whoosh":
+        n = int(0.32 * sr)
+        out, prev = [], 0.0
+        for i in range(n):
+            t = i / sr
+            p = i / n
+            env = math.sin(math.pi * p) ** 1.6
+            nz = rng.random() * 2 - 1
+            lp = prev * 0.6 + nz * 0.4                # 살짝 부드러운 노이즈
+            prev = lp
+            v = lp * env * (0.35 + 0.35 * math.sin(2 * math.pi * 6 * t))
+            out.append(v * 0.7)
+        return out
+
+    # ding
+    n = int(0.35 * sr)
+    out = []
+    for i in range(n):
+        t = i / sr
+        env = math.exp(-9.0 * t)
+        v = math.sin(2 * math.pi * 1046.5 * t) * env
+        v += math.sin(2 * math.pi * 1568.0 * t) * math.exp(-13.0 * t) * 0.45
+        out.append(v * 0.55)
+    return out
+
+
+def build_sfx_points(events, total_dur: float, out_wav: Path,
+                     sample_rate: int = 48000, master: float = 0.35) -> Path:
+    """지정한 시각에만 울리는 효과음 트랙 WAV(48kHz 스테레오 16bit).
+
+    events: [(t_sec, kind, gain)] — kind 는 pop/boing/impact/sparkle/whoosh/ding/boom.
+    gain 은 이벤트별 배율(기본 1.0), master 는 트랙 전체 볼륨(기본 0.35 = 낮게).
+    나머지 구간은 완전 무음이므로 원음·나레이션·BGM 을 전혀 가리지 않는다.
+    """
+    total_n = max(1, int(round(float(total_dur) * sample_rate)))
+    buf = [0.0] * total_n
+    cache: dict[str, list[float]] = {}
+    placed = 0
+    for ev in events or []:
+        try:
+            t, kind, gain = float(ev[0]), _sfx_kind(ev[1]), float(ev[2] if len(ev) > 2 else 1.0)
+        except (TypeError, ValueError, IndexError):
+            continue
+        if t < 0 or t >= total_dur:
+            continue
+        if kind not in cache:
+            cache[kind] = _sfx_one(kind, sample_rate)
+        clip = cache[kind]
+        start = int(t * sample_rate)
+        g = max(0.0, min(3.0, gain))
+        for i, s in enumerate(clip):
+            j = start + i
+            if j >= total_n:
+                break
+            buf[j] += s * g
+        placed += 1
+
+    peak = max((abs(v) for v in buf), default=0.0)
+    scale = master
+    if peak * scale > 0.9:                     # 소프트 리미트 — 여러 개가 겹쳐도 찢어지지 않게
+        scale = 0.9 / peak
+    frames = bytearray()
+    for v in buf:
+        x = max(-1.0, min(1.0, v * scale))
+        iv = int(x * 32767)
+        frames += struct.pack("<hh", iv, iv)
+    out_wav = Path(out_wav)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+    print(f"[sfx] 지정 효과음 {placed}개 · {out_wav.name} ({total_dur:.2f}s · master {master:.2f})")
+    return out_wav
 
 
 # ── 핵심 숫자·순위 팝업 배지 ────────────────────────────────────────
