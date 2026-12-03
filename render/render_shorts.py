@@ -1597,8 +1597,11 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
 
 def _sk_audio_graph(fc: list[str], src_has_audio: bool, intro_idx: int | None, intro_dur: float,
                     outro_idx: int | None, outro_dur: float, main_dur: float, total_dur: float,
-                    bgm_idx: int | None, bgm_pick, sfx_idx: int | None) -> str:
-    """숏까뜨 오디오 — 원본 육성(도입·마무리 구간 12%) + 도입/마무리 TTS + BGM 덕킹 + 효과음."""
+                    bgm_idx: int | None, bgm_pick) -> str:
+    """숏까뜨 오디오 — 원본 육성(도입·마무리 구간 12%) + 도입/마무리 TTS + BGM 덕킹.
+
+    (2026-12-04 폐기) 합성 효과음(sfx) 트랙은 사용자 지시로 엔진 전체에서 제거했다.
+    """
     voice_parts: list[str] = []
     if src_has_audio:
         if intro_dur > 0 and outro_dur > 0:
@@ -1633,8 +1636,6 @@ def _sk_audio_graph(fc: list[str], src_has_audio: bool, intro_idx: int | None, i
     else:
         fc.append("[voiceraw]anull[voice]")
         mix_parts.append("[voice]")
-    fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
-    mix_parts.append("[sfx]")
     fc.append(f"{''.join(mix_parts)}amix=inputs={len(mix_parts)}:duration=first:normalize=0,"
               f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
     return "[aout]"
@@ -1655,7 +1656,6 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
         except Exception:
             stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl")
     outro = build_outro_overlay(total_dur, channel, work, TH.TIER_SUB_TOP, "outro")
-    sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
 
     still = ["-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i"]
     inputs = ["-stream_loop", "-1", "-i", str(hl_clip), *still, str(top_png), *still, str(band_png)]
@@ -1684,9 +1684,6 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
         outro_a_idx = n_in
         inputs += ["-i", str(outro_wav)]
         n_in += 1
-    sfx_idx = n_in
-    inputs += ["-i", str(sfx_wav)]
-    n_in += 1
     bgm_idx = None
     if bgm_pick:
         bgm_idx = n_in
@@ -1696,7 +1693,7 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
                                   outro_idx, outro[1] if outro else 0, zoom=True,
                                   top_fade=0.0 if _is_preset_parts(parts) else 0.30)
     aout = _sk_audio_graph(fc, src_has_audio, intro_idx, intro_dur, outro_a_idx, outro_dur,
-                           main_dur, total_dur, bgm_idx, bgm_pick, sfx_idx)
+                           main_dur, total_dur, bgm_idx, bgm_pick)
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     out_thumb = OUT_DIR / "thumb.png"
@@ -1733,7 +1730,6 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     outro_y = bot_y - 260
     outro_mov = FX.render_outro_overlay(total_dur, find_top_font(channel), channel,
                                         work / "outro.mov", y0=outro_y, band_h=260)
-    sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
     stat_png, stat_xy = _center_stat_asset(job, work, channel, spans[0][0] if spans else "",
                                            media_y, media_h)
 
@@ -1756,9 +1752,6 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
         outro_idx = next_idx
         inputs += ["-i", str(outro_wav)]
         next_idx += 1
-    sfx_idx = next_idx
-    inputs += ["-i", str(sfx_wav)]
-    next_idx += 1
     bgm_idx = None
     if bgm_pick:
         bgm_idx = next_idx
@@ -1775,7 +1768,7 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
                                     stat_until=(total_dur - 1.5) if stat_i is not None else None)
 
     aout = _sk_audio_graph(fc, src_has_audio, intro_idx, intro_dur, outro_idx, outro_dur,
-                           main_dur, total_dur, bgm_idx, bgm_pick, sfx_idx)
+                           main_dur, total_dur, bgm_idx, bgm_pick)
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     out_thumb = OUT_DIR / "thumb.png"
@@ -1790,7 +1783,7 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
         "ffmpeg", "-y", "-ss", f"{min(2.0, total_dur / 2):.2f}", "-i", str(out_mp4),
         "-vframes", "1", str(out_thumb),
     ], check=True)
-    print("[fx] fancy preset applied (sk · subs motion · badges · outro · sfx · ducking)")
+    print("[fx] fancy preset applied (sk · subs motion · badges · outro · ducking)")
     return out_mp4, out_thumb
 
 
@@ -2077,9 +2070,12 @@ def _fancy_overlay_graph(media_y: int, bot_y: int, top_i: int, bot_i: int, subs_
     return fc, "v5"
 
 
-def _fancy_audio_graph(voice_i: int, sfx_i: int | None, bgm_i: int | None, bgm_vol: float,
+def _fancy_audio_graph(voice_i: int, bgm_i: int | None, bgm_vol: float,
                        total_dur: float, orig_i: int | None = None) -> tuple[list[str], str]:
-    """TTS가 나오는 구간에만 BGM을 낮추는 오토 덕킹 + 원본 소리 + 음량/음질 보정."""
+    """TTS가 나오는 구간에만 BGM을 낮추는 오토 덕킹 + 원본 소리 + 음량/음질 보정.
+
+    (2026-12-04 폐기) 합성 효과음(sfx) 트랙은 사용자 지시로 엔진 전체에서 제거했다.
+    """
     fc: list[str] = []
     parts: list[str] = []
     if bgm_i is not None:
@@ -2091,9 +2087,6 @@ def _fancy_audio_graph(voice_i: int, sfx_i: int | None, bgm_i: int | None, bgm_v
     else:
         fc.append(f"[{voice_i}:a]aresample=48000,aformat=channel_layouts=stereo[voice]")
         parts.append("[voice]")
-    if sfx_i is not None:
-        fc.append(f"[{sfx_i}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
-        parts.append("[sfx]")
     if orig_i is not None:
         # 컷별 볼륨은 뽑을 때 이미 입혔다 — 여기서는 이어 붙인 원본 소리를 그대로 섞는다
         fc.append(f"[{orig_i}:a]aresample=48000,aformat=channel_layouts=stereo[orig]")
@@ -2101,18 +2094,6 @@ def _fancy_audio_graph(voice_i: int, sfx_i: int | None, bgm_i: int | None, bgm_v
     fc.append(f"{''.join(parts)}amix=inputs={len(parts)}:duration=first:normalize=0,"
               f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
     return fc, "[aout]"
-
-
-def _sfx_events(spans: list[tuple[str, float, float]], total_dur: float) -> list[tuple[float, str, float]]:
-    """컷 전환 · 자막 강조 타이밍의 효과음 이벤트."""
-    events: list[tuple[float, str, float]] = [(0.04, "boom", 0.45)]
-    for i, (text, st, en) in enumerate(spans):
-        if i > 0:
-            events.append((max(0.0, st - 0.10), "whoosh", 0.40))
-        events.append((st + 0.03, "pop", 0.22))
-        if FX and FX.badge_token(text):
-            events.append((st + 0.10, "ding", 0.20))
-    return events
 
 
 def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, sources: list[Path],
@@ -2442,7 +2423,6 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
     outro_y = bot_y - 260
     outro_mov = FX.render_outro_overlay(total_dur, find_top_font(channel), channel,
                                         work / "outro.mov", y0=outro_y, band_h=260)
-    sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
     stat_png, stat_xy = _center_stat_asset(job, work, channel, subs[0] if subs else "",
                                            media_y, media_h, stat_theme)
 
@@ -2454,9 +2434,8 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
         "-i", str(badge_mov),
         "-i", str(outro_mov),
         "-i", str(tts_wav),
-        "-i", str(sfx_wav),
     ]
-    next_i = 8
+    next_i = 7
     bgm_i = None
     if bgm_pick:
         bgm_i = next_i
@@ -2476,7 +2455,7 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
     fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, total_dur, media_h,
                                     stat_i=stat_i, stat_xy=stat_xy,
                                     stat_until=(total_dur - 1.5) if stat_i is not None else None)
-    afc, aout = _fancy_audio_graph(6, 7, bgm_i, bgm_pick[3] if bgm_pick else 0.13, total_dur, orig_i)
+    afc, aout = _fancy_audio_graph(6, bgm_i, bgm_pick[3] if bgm_pick else 0.13, total_dur, orig_i)
     fc += afc
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
@@ -2492,7 +2471,7 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
         "ffmpeg", "-y", "-ss", f"{min(1.5, total_dur / 2):.2f}", "-i", str(out_mp4),
         "-vframes", "1", str(out_thumb),
     ], check=True)
-    print(f"[fx] fancy preset applied (subs motion · badges · outro · sfx · ducking)"
+    print(f"[fx] fancy preset applied (subs motion · badges · outro · ducking)"
           f"{' · 원본소리 ' + str(int(orig_vol * 100)) + '%' if orig_wav else ''}"
           f"{' · 크롭 ' + str(crop) if any(crop.values()) else ''}"
           f"{' · 줌 ' + str(zoom) + 'x' if zoom > 1.001 else ''}")
@@ -2840,24 +2819,6 @@ def render_tl_badges(entries: list[dict], font_path: str, media_y: int, media_h:
     return items
 
 
-def _tl_sfx_events(entries: list[dict], total_dur: float) -> list[tuple[float, str, float]]:
-    """타임라인 효과음 — 첫 컷 boom · 컷 전환 whoosh · 배지 등장 pop.
-
-    기존 `_sfx_events` 는 '자막 목록(spans)' 기준이라 자막 없는 컷의 전환음을 놓친다.
-    타임라인은 컷 길이를 알고 있으니 컷 경계마다 whoosh 를 깔고, 유리 배지가 뜨는 순간 pop 을 준다.
-    """
-    events: list[tuple[float, str, float]] = [(0.04, "boom", 0.45)]
-    t = 0.0
-    for j, e in enumerate(entries):
-        if j > 0:
-            events.append((max(0.0, t - 0.10), "whoosh", 0.40))
-        for b in e.get("badges") or []:
-            at = float(b.get("t", 0.18) or 0)
-            events.append((min(max(0.0, total_dur - 0.06), t + at + 0.04), "pop", 0.24))
-        t += e["dur"]
-    return events
-
-
 def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     channel = job.get("channel", "kr")
     voice = job.get("voice") or CHANNEL_VOICE.get(channel, "Puck")
@@ -3174,15 +3135,6 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         outro_idx = n_in
         inputs += ["-i", str(outro[0])]
         n_in += 1
-    # ── 효과음(SFX) — 컷 전환 whoosh · 배지 pop. 클래식 경로도 BGM 없이도 살아 있게 ──
-    sfx_idx = None
-    if FX is not None:
-        sfx_events = _tl_sfx_events(entries, total)
-        sfx_wav = FX.build_sfx(sfx_events, total, work / "sfx.wav")
-        sfx_idx = n_in
-        inputs += ["-i", str(sfx_wav)]
-        n_in += 1
-        print(f"[tl:sfx] 효과음 {len(sfx_events)}개 · {sfx_wav.name} (컷 전환 whoosh · 배지 pop)")
     bgm_pick = pick_bgm(job.get("bgm", "auto"), channel, job_text)
     bgm_idx = None
     if bgm_pick:
@@ -3229,20 +3181,13 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         prev = _overlay_outro(fc, prev, outro_idx, outro[1])
 
     # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
-    #   효과음(SFX)은 덕킹 대상이 아니라 나레이션·BGM과 나란히 섞는다(BGM 없이도 살아 있음).
-    if sfx_idx is not None:
-        fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
+    #   (2026-12-04 폐기) 합성 효과음(sfx) 트랙 제거 — 나레이션 + BGM 만 섞는다.
     if bgm_idx is not None:
         fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
         fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
                   f"volume={bgm_pick[3]:.3f}[bgm0]")
         fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
-        parts = "[vo][bgmd]" + ("[sfx]" if sfx_idx is not None else "")
-        fc.append(f"{parts}amix=inputs={2 + (1 if sfx_idx is not None else 0)}:duration=first:normalize=0,"
-                  "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
-    elif sfx_idx is not None:
-        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo[vo]")
-        fc.append("[vo][sfx]amix=inputs=2:duration=first:normalize=0,"
+        fc.append("[vo][bgmd]amix=inputs=2:duration=first:normalize=0,"
                   "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
     else:
         fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,"

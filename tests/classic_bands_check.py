@@ -201,9 +201,9 @@ def real_render() -> None:
 
 
 def timeline_motion_and_sfx(mp4: Path, work: Path) -> None:
-    """타임라인 클래식 경로 — 말풍선 자막 팝인 모션 + 컷 전환·배지 효과음이 살아 있는지.
+    """타임라인 클래식 경로 — 말풍선 자막 팝인 모션 + (폐기된) 합성 효과음이 사라졌는지.
 
-    아래 timeline job 은 audio=mute 라서 최종 오디오의 소리는 전부 효과음이다.
+    아래 timeline job 은 audio=mute 라서 최종 오디오는 무음이어야 한다.
     """
     def grab(t: float, tag: str) -> Image.Image:
         p = work / f"tlchk_{tag}.png"
@@ -232,7 +232,9 @@ def timeline_motion_and_sfx(mp4: Path, work: Path) -> None:
         return 0.0
 
     quiet, cut = mean_db(0.70), mean_db(1.45)
-    check("타임라인 컷 전환 효과음", cut > quiet + 10, f"컷={cut:.1f}dB · 무음={quiet:.1f}dB")
+    # 2026-12-04 태희님 지시 — 합성 효과음(whoosh 등) 전면 폐기. 컷 전환에도 소리가 없어야 한다.
+    check("타임라인 합성 효과음 없음(폐기 확인)", cut < quiet + 6,
+          f"컷={cut:.1f}dB · 무음={quiet:.1f}dB")
 
 
 def main() -> None:

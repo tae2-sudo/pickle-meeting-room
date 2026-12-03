@@ -6,7 +6,6 @@ render_shorts.py 가 기본(fx=fancy)으로 쓰는 장식 레이어 모음.
  - make_bottom_band   : 하단 검은 띠 그라데이션 · 상단 소프트 심(seam)
  - render_subtitle_overlay : 자막 팝인/슬라이드 모션 + 핵심어 하이라이트 (진행률 바 없음)
                         (하단 띠 크기 1080x360/400 의 RGBA 영상으로 미리 렌더 — qtrle)
- - build_sfx          : 컷 전환·자막 강조 타이밍의 짧은 효과음 트랙(whoosh/pop/ding/boom)
 
 규격은 절대 바꾸지 않는다(render_shorts.py 와 동일):
  - 상단 0~320 / 중앙 영상 320~1560 / 하단 검은 띠 1560~1920
@@ -17,9 +16,7 @@ from __future__ import annotations
 import math
 import random
 import re
-import struct
 import subprocess
-import wave
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -590,81 +587,9 @@ def _band_deco(band_h: int, style: str) -> Image.Image:
     return im
 
 
-# ── 효과음 트랙 ───────────────────────────────────────────────────
-def _env(n: int, attack: float, decay: float) -> list[float]:
-    a = max(1, int(n * attack))
-    out = []
-    for i in range(n):
-        if i < a:
-            out.append(i / a)
-        else:
-            p = (i - a) / max(1, n - a)
-            out.append((1 - p) ** decay)
-    return out
-
-
-def build_sfx(events: list[tuple[float, str, float]], total_dur: float, out_wav: Path,
-              sr: int = 48000) -> Path:
-    """이벤트 목록(시각, 종류, 게인)으로 짧은 효과음 트랙을 만든다. 종류: whoosh/pop/ding/boom."""
-    n = int(total_dur * sr) + 1
-    buf = [0.0] * n
-    rng = random.Random(23)
-
-    for t, kind, gain in events:
-        start = max(0, int(t * sr))
-        if kind == "whoosh":
-            ln = int(0.42 * sr)
-            env = _env(ln, 0.55, 2.0)
-            y = 0.0
-            for i in range(ln):
-                if start + i >= n:
-                    break
-                k = 0.02 + 0.35 * (i / ln) ** 1.6
-                y += k * (rng.uniform(-1, 1) - y)
-                buf[start + i] += y * env[i] * gain * 0.9
-        elif kind == "pop":
-            ln = int(0.12 * sr)
-            env = _env(ln, 0.02, 3.2)
-            ph = 0.0
-            for i in range(ln):
-                if start + i >= n:
-                    break
-                p = i / ln
-                fr = 980 - 620 * p
-                ph += 2 * math.pi * fr / sr
-                buf[start + i] += (math.sin(ph) * 0.6 + rng.uniform(-0.15, 0.15)) * env[i] * gain
-        elif kind == "ding":
-            ln = int(0.5 * sr)
-            for i in range(ln):
-                if start + i >= n:
-                    break
-                p = i / ln
-                e = math.exp(-5.0 * p)
-                v = (math.sin(2 * math.pi * 1568 * i / sr) * 0.5
-                     + math.sin(2 * math.pi * 2093 * i / sr) * 0.3)
-                buf[start + i] += v * e * gain
-        elif kind == "boom":
-            ln = int(0.55 * sr)
-            env = _env(ln, 0.01, 2.4)
-            for i in range(ln):
-                if start + i >= n:
-                    break
-                p = i / ln
-                v = math.sin(2 * math.pi * (72 - 26 * p) * i / sr)
-                buf[start + i] += (v * 0.85 + rng.uniform(-0.08, 0.08)) * env[i] * gain
-
-    peak = max(1e-6, max(abs(v) for v in buf))
-    norm = min(1.0, 0.72 / peak)
-    frames = bytearray()
-    for v in buf:
-        s = int(max(-1.0, min(1.0, v * norm)) * 32767)
-        frames += struct.pack("<hh", s, s)
-    with wave.open(str(out_wav), "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
-        wf.writeframes(bytes(frames))
-    return out_wav
+# ── (폐기 2026-12-04) 합성 효과음 트랙 ──────────────────────────────
+#   태희님 지시: whoosh/boom/pop/ding 합성 효과음은 소리만 지저분해져 **전면 폐기**.
+#   `build_sfx` 는 삭제했고, 영상 그래픽 기능(상단 띠·자막·배지·아웃트로)만 남긴다.
 
 
 # ── 핵심 숫자·순위 팝업 배지 ────────────────────────────────────────
