@@ -7,7 +7,7 @@
   "top_line2": "리센느, 뉴진스 이겼나",
   "bgm": "singularity",
   "allow_placeholder": "false",
-  "source_url": "drive:1m7q0wxl9lbA6Ty8yCBK3zI_ucKAzHb27",
+  "source_url": "/data/data/com.termux/files/home/rescene08/seg1.mp4,/data/data/com.termux/files/home/rescene08/seg2.mp4,/data/data/com.termux/files/home/rescene08/seg3.mp4,/data/data/com.termux/files/home/rescene08/seg4.mp4,/data/data/com.termux/files/home/rescene08/seg5.mp4,/data/data/com.termux/files/home/rescene08/seg6.mp4",
   "script": "리센느가 뉴진스를 이겼다고? 이천이십육 년 십일월 삼일, 발매 두 시간 만에 멜론 일 위! 네 개 차트 동시 일 위, 앨범 다섯 곡이 일 위부터 오 위까지! 그런데 이 두 시간 일 위, 이천이십이 년 뉴진스 디토가 먼저 세운 기록입니다 사 년 만에 같은 자리에 선 건 리센느뿐, 깬 게 아니라 나란히 선 것! 일 번 기록을 넘었다, 이 번 나란히 섰다, 여러분 생각은?",
   "voices": {
     "n1": "리센느가 뉴진스를 이겼다고?",
@@ -28,7 +28,7 @@
   "timeline": [
     {
       "src": 0,
-      "start": 5.0,
+      "start": 0.0,
       "crop": [
         430,
         0,
@@ -42,8 +42,8 @@
       "audio": "tts"
     },
     {
-      "src": 0,
-      "start": 20.0,
+      "src": 1,
+      "start": 0.0,
       "crop": [
         490,
         0,
@@ -66,8 +66,8 @@
       ]
     },
     {
-      "src": 0,
-      "start": 50.0,
+      "src": 2,
+      "start": 0.0,
       "crop": [
         300,
         0,
@@ -90,8 +90,8 @@
       ]
     },
     {
-      "src": 0,
-      "start": 80.0,
+      "src": 3,
+      "start": 0.0,
       "crop": [
         490,
         0,
@@ -114,8 +114,8 @@
       ]
     },
     {
-      "src": 0,
-      "start": 95.0,
+      "src": 4,
+      "start": 0.0,
       "crop": [
         600,
         0,
@@ -138,8 +138,8 @@
       ]
     },
     {
-      "src": 0,
-      "start": 110.0,
+      "src": 5,
+      "start": 0.0,
       "crop": [
         650,
         0,
