@@ -38,7 +38,7 @@ on:
         required: false
         default: ""
       theme:
-        description: "🎨 디자인 세트 (auto | mix | mint | coral | glass | news | classic) — 비우면 auto"
+        description: "🎨 디자인 세트 (auto | auto3tier | idol_3tier | gauge_3tier | hook_3tier | cine_3tier | mix | mint | coral | glass | news | classic) — 비우면 auto"
         required: false
         default: ""
       title_theme:
@@ -73,6 +73,18 @@ on:
         description: "🎬 컷 모션 (auto | none | zoom_in | zoom_out | pan_left | pan_right) — 비우면 auto"
         required: false
         default: ""
+      cover:
+        description: "🖼️ 풀화면 썸네일/커버 (auto | off | hook_full | news_full | cine_full) — 커버 PNG 를 함께 만든다"
+        required: false
+        default: "auto"
+      cover_prepend:
+        description: "🖼️ 커버를 영상 맨 앞 0.18초에 붙일까? (yes | no)"
+        required: false
+        default: "no"
+        type: choice
+        options:
+          - "no"
+          - "yes"
 
 permissions:
   contents: write
@@ -88,7 +100,7 @@ jobs:
       - name: Install ffmpeg and CJK fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          sudo apt-get install -y ffmpeg fonts-noto-cjk fonts-noto-cjk-extra
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -122,6 +134,8 @@ jobs:
           INPUT_TT: ${{ inputs.title_theme }}
           INPUT_ST: ${{ inputs.stat_theme }}
           INPUT_CT: ${{ inputs.caption_theme }}
+          INPUT_COVER: ${{ inputs.cover }}
+          INPUT_COVER_PREPEND: ${{ inputs.cover_prepend }}
         run: |
           python3 -c '
           import base64, json, os
@@ -181,6 +195,17 @@ jobs:
               "stat_label": edit.get("label") or "",
               "hl": edit.get("hl") or "",
               "tag": edit.get("tag") or "",
+              # 🖼️ 풀화면 썸네일/커버 (3·4·5번 시안) — 커버 PNG · 앞 0.18초 프리펜드
+              "cover": os.environ.get("INPUT_COVER", "auto") or "auto",
+              "cover_prepend": os.environ.get("INPUT_COVER_PREPEND", "no"),
+              # 🎞️ 3단 프리셋 추가 정보 (없으면 프리셋 기본값)
+              "speaker": edit.get("speaker") or "",
+              "point_title": edit.get("point_title") or "",
+              "point_sub": edit.get("point_sub") or "",
+              "gauge_label": edit.get("gauge_label") or "",
+              "progress": edit.get("progress") or "",
+              "year": edit.get("year") or "",
+              "episode": edit.get("episode") or "",
           }
           with open("job.json", "w", encoding="utf-8") as f:
               json.dump(job, f, ensure_ascii=False, indent=2)
@@ -215,14 +240,18 @@ jobs:
           path: |
             out/shorts_final.mp4
             out/thumb.png
+            out/cover.png
           retention-days: 7
+          if-no-files-found: warn
 
       - name: Publish Release Asset for Direct Download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="render-${{ github.run_id }}"
-          gh release create "$TAG" out/shorts_final.mp4 out/thumb.png \
+          FILES="out/shorts_final.mp4 out/thumb.png"
+          if [ -f out/cover.png ]; then FILES="$FILES out/cover.png"; fi
+          gh release create "$TAG" $FILES \
             --title "Shorts Render #${{ github.run_id }}" \
             --notes "자동 렌더링 완료 (${{ inputs.channel }})" \
             --prerelease
