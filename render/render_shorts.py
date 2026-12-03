@@ -1379,7 +1379,7 @@ def make_subtitle_png_sk(text: str, font_path: str, out_png: Path) -> None:
     im.save(out_png)
 
 
-def run_sk_render(job: dict, work: Path, fancy: bool = False) -> tuple[Path, Path]:
+def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "full") -> tuple[Path, Path]:
     """숏까뜨 지침서 v4: 상단 320 / 중단 1200 / 하단 400, 도입 TTS -> 본편(원본 육성 100%, 하이라이트 자동 추출) -> 마무리 TTS (30~45초)."""
     channel = job.get("channel", "sk")
     voice = job.get("voice") or CHANNEL_VOICE.get(channel, "Umbriel")
@@ -1479,6 +1479,13 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False) -> tuple[Path, Pat
             *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
             str(hl_clip),
         ], check=True)
+
+    if layout == "3tier" and TH is not None:
+        parts, parts_why = _theme_parts(job, subs[0] if subs else "")
+        if not parts.is_empty():
+            print(f"[theme] {parts} ({parts_why})")
+            return _render_sk_3tier(job, work, channel, hl_clip, total_dur, intro_wav, intro_dur,
+                                    outro_wav, outro_dur, src_has_audio, spans, subs, bgm_pick, main_dur)
 
     if fancy:
         return _render_sk_fancy(job, work, channel, hl_clip, total_dur, media_y, media_h, bot_y,
@@ -1581,6 +1588,119 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False) -> tuple[Path, Pat
     return out_mp4, out_thumb
 
 
+def _sk_audio_graph(fc: list[str], src_has_audio: bool, intro_idx: int | None, intro_dur: float,
+                    outro_idx: int | None, outro_dur: float, main_dur: float, total_dur: float,
+                    bgm_idx: int | None, bgm_pick, sfx_idx: int | None) -> str:
+    """숏까뜨 오디오 — 원본 육성(도입·마무리 구간 12%) + 도입/마무리 TTS + BGM 덕킹 + 효과음."""
+    voice_parts: list[str] = []
+    if src_has_audio:
+        if intro_dur > 0 and outro_dur > 0:
+            vol_expr = f"if(lt(t,{intro_dur:.3f})+gt(t,{intro_dur + main_dur:.3f}),0.12,1.0)"
+        elif intro_dur > 0:
+            vol_expr = f"if(lt(t,{intro_dur:.3f}),0.12,1.0)"
+        elif outro_dur > 0:
+            vol_expr = f"if(gt(t,{main_dur:.3f}),0.12,1.0)"
+        else:
+            vol_expr = "1.0"
+        fc.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
+        voice_parts.append("[srca]")
+    else:
+        fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[sila]")
+        voice_parts.append("[sila]")
+    if intro_idx is not None:
+        fc.append(f"[{intro_idx}:a]aresample=48000,aformat=channel_layouts=stereo[inta]")
+        voice_parts.append("[inta]")
+    if outro_idx is not None:
+        delay_ms = int((intro_dur + main_dur) * 1000)
+        fc.append(f"[{outro_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
+        voice_parts.append("[outa]")
+
+    fc.append(f"{''.join(voice_parts)}amix=inputs={len(voice_parts)}:duration=longest"
+              f":dropout_transition=2:normalize=0[voiceraw]")
+    mix_parts: list[str] = []
+    if bgm_idx is not None:
+        fc.append("[voiceraw]asplit=2[voice][key]")
+        fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_pick[3]}[bgmr]")
+        fc.append("[bgmr][key]sidechaincompress=threshold=0.02:ratio=7:attack=15:release=320:makeup=1[bgmd]")
+        mix_parts += ["[voice]", "[bgmd]"]
+    else:
+        fc.append("[voiceraw]anull[voice]")
+        mix_parts.append("[voice]")
+    fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
+    mix_parts.append("[sfx]")
+    fc.append(f"{''.join(mix_parts)}amix=inputs={len(mix_parts)}:duration=first:normalize=0,"
+              f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
+    return "[aout]"
+
+
+def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_dur: float,
+                     intro_wav: Path, intro_dur: float, outro_wav: Path, outro_dur: float,
+                     src_has_audio: bool, spans: list[tuple[str, float, float]], subs: list[str],
+                     bgm_pick, main_dur: float) -> tuple[Path, Path]:
+    """숏까뜨 3단 + 테마 — v4 구도(320/1200/400)를 지키고 밴드만 테마 룩으로 칠한다."""
+    parts, _spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
+    cap_items = _tier3_captions(job, work, channel, parts, spans)
+    stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl") if stat_img is not None else (0, 0)
+    outro = build_outro_overlay(total_dur, channel, work, TH.TIER_SUB_TOP, "outro")
+    sfx_wav = FX.build_sfx(_sfx_events(spans, total_dur), total_dur, work / "sfx.wav")
+
+    still = ["-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i"]
+    inputs = ["-stream_loop", "-1", "-i", str(hl_clip), *still, str(top_png), *still, str(band_png)]
+    idx: dict = {"top": 1, "band": 2}
+    n_in = 3
+    if stat_png is not None:
+        idx["stat"] = n_in
+        inputs += [*still, str(stat_png)]
+        n_in += 1
+    idx["cap0"] = n_in
+    for p, _, _, _ in cap_items:
+        inputs += ["-i", str(p)]
+        n_in += 1
+    outro_idx = None
+    if outro is not None:
+        outro_idx = n_in
+        inputs += ["-i", str(outro[0])]
+        n_in += 1
+    intro_idx = None
+    if intro_dur > 0:
+        intro_idx = n_in
+        inputs += ["-i", str(intro_wav)]
+        n_in += 1
+    outro_a_idx = None
+    if outro_dur > 0:
+        outro_a_idx = n_in
+        inputs += ["-i", str(outro_wav)]
+        n_in += 1
+    sfx_idx = n_in
+    inputs += ["-i", str(sfx_wav)]
+    n_in += 1
+    bgm_idx = None
+    if bgm_pick:
+        bgm_idx = n_in
+        inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+
+    fc, vout = _tier3_video_graph(total_dur, TH.TIER_MEDIA_H, idx, cap_items, stat_xy,
+                                  outro_idx, outro[1] if outro else 0, zoom=True)
+    aout = _sk_audio_graph(fc, src_has_audio, intro_idx, intro_dur, outro_a_idx, outro_dur,
+                           main_dur, total_dur, bgm_idx, bgm_pick, sfx_idx)
+
+    out_mp4 = OUT_DIR / "shorts_final.mp4"
+    out_thumb = OUT_DIR / "thumb.png"
+    subprocess.run([
+        "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
+        "-map", f"[{vout}]", "-map", aout,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+    ], check=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{min(2.0, total_dur / 2):.2f}", "-i", str(out_mp4),
+        "-vframes", "1", str(out_thumb),
+    ], check=True)
+    print(f"[theme] {parts} 3단 적용 (sk · top 320 · video 320~{TH.TIER_SUB_TOP} · sub 400)")
+    return out_mp4, out_thumb
+
+
 def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_dur: float,
                      media_y: int, media_h: int, bot_y: int, intro_wav: Path, intro_dur: float,
                      outro_wav: Path, outro_dur: float, src_has_audio: bool,
@@ -1632,44 +1752,8 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     fc, vout = _fancy_overlay_graph(media_y, bot_y, 1, 2, 3, 4, 5, outro_y, total_dur,
                                     media_h, media_zoom=True)
 
-    voice_parts: list[str] = []
-    if src_has_audio:
-        if intro_dur > 0 and outro_dur > 0:
-            vol_expr = f"if(lt(t,{intro_dur:.3f})+gt(t,{intro_dur + main_dur:.3f}),0.12,1.0)"
-        elif intro_dur > 0:
-            vol_expr = f"if(lt(t,{intro_dur:.3f}),0.12,1.0)"
-        elif outro_dur > 0:
-            vol_expr = f"if(gt(t,{main_dur:.3f}),0.12,1.0)"
-        else:
-            vol_expr = "1.0"
-        fc.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
-        voice_parts.append("[srca]")
-    else:
-        fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[sila]")
-        voice_parts.append("[sila]")
-    if intro_idx is not None:
-        fc.append(f"[{intro_idx}:a]aresample=48000,aformat=channel_layouts=stereo[inta]")
-        voice_parts.append("[inta]")
-    if outro_idx is not None:
-        delay_ms = int((intro_dur + main_dur) * 1000)
-        fc.append(f"[{outro_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
-        voice_parts.append("[outa]")
-
-    fc.append(f"{''.join(voice_parts)}amix=inputs={len(voice_parts)}:duration=longest"
-              f":dropout_transition=2:normalize=0[voiceraw]")
-    mix_parts: list[str] = []
-    if bgm_idx is not None:
-        fc.append("[voiceraw]asplit=2[voice][key]")
-        fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_pick[3]}[bgmr]")
-        fc.append("[bgmr][key]sidechaincompress=threshold=0.02:ratio=7:attack=15:release=320:makeup=1[bgmd]")
-        mix_parts += ["[voice]", "[bgmd]"]
-    else:
-        fc.append("[voiceraw]anull[voice]")
-        mix_parts.append("[voice]")
-    fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
-    mix_parts.append("[sfx]")
-    fc.append(f"{''.join(mix_parts)}amix=inputs={len(mix_parts)}:duration=first:normalize=0,"
-              f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
+    aout = _sk_audio_graph(fc, src_has_audio, intro_idx, intro_dur, outro_idx, outro_dur,
+                           main_dur, total_dur, bgm_idx, bgm_pick, sfx_idx)
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     out_thumb = OUT_DIR / "thumb.png"
@@ -1706,6 +1790,24 @@ THEME_DEFAULT = os.environ.get("SHORTS_THEME", "mint")
 THEME_CHANNEL_LABEL = {"kr": "별별해외이슈", "jp": "ショッと見て", "sk": "숏까뜨",
                        "shortkkatte": "숏까뜨", "rescenews": "리센뉴스"}
 
+
+# ── 🎞️ 3단 + 테마 모드 (2026-12-03) ────────────────────────────────
+#   job["layout"] = "3tier" → 기존 3단 구도(상단 320 / 영상 320~1520 / 하단 400)를
+#   그대로 두고 각 밴드만 테마 룩(news·coral·glass·mint)으로 칠한다.
+#   · 기본값(빈값 or "full") 은 지금까지처럼 풀블리드 영상 + 오버레이
+#   · "classic"(또는 theme="classic") 은 테마 없는 예전 3단
+#   · 배지 자리: job["stat_pos"] = tl(기본) · bl · tr · br · tc · bc — 영상 안쪽에만 놓인다.
+TIER3_LAYOUTS = ("3tier", "3-tier", "tier3", "triple", "3단")
+
+
+def _layout_mode(job: dict) -> str:
+    """job 의 layout 값을 "full" | "3tier" | "classic" 로 정리한다."""
+    raw = str(job.get("layout") or os.environ.get("SHORTS_LAYOUT", "")).strip().lower()
+    if raw in TIER3_LAYOUTS:
+        return "3tier"
+    if raw in ("classic", "band", "3band", "기본"):
+        return "classic"
+    return "full"
 
 def _theme_resolve(job: dict, caption: str = "") -> tuple[str, str]:
     """job 의 theme 값을 (테마, 이유)로. auto면 분위기로 고른다."""
@@ -1990,6 +2092,156 @@ def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, source
         "-vframes", "1", str(out_thumb),
     ], check=True)
     print(f"[theme] {theme} 적용 (풀블리드 · 테마 자막 {len(cap_items)}개 · 아웃트로)")
+    return out_mp4, out_thumb
+
+
+    # ── 🎞️ 3단 + 테마 모드 ──────────────────────────────────────────
+
+def _tier3_assets(job: dict, work: Path, channel: str, subs: list[str]):
+    """3단 모드 밴드 PNG 3장(상단·하단·배지)과 해석된 Parts 를 만든다."""
+    seed = subs[0] if subs else ""
+    parts, why = _theme_parts(job, seed)
+    spec = _theme_spec(job, seed)
+    top_png = work / "tier_top.png"
+    TH.render_top_band(parts.title, spec, channel).save(top_png)
+    band_png = work / "tier_sub.png"
+    TH.render_sub_band(parts.caption, channel).save(band_png)
+    stat_img = TH.render_stat_block(parts.stat, spec, channel)
+    stat_png = None
+    if stat_img is not None:
+        stat_png = work / "tier_stat.png"
+        stat_img.save(stat_png)
+    return parts, spec, why, top_png, band_png, stat_png, stat_img
+
+
+def _tier3_captions(job: dict, work: Path, channel: str, parts, spans) -> list[tuple]:
+    """컷별 자막 밴드 — 하단 400px 안 중앙 정렬 좌표까지 같이 돌려준다."""
+    items = []
+    for i, (txt, st, en) in enumerate(spans):
+        cap, cy = TH.render_tier_caption(parts.caption, txt, _cap_hl(job, txt), channel)
+        p = work / f"cap_{i:02d}.png"
+        cap.save(p)
+        items.append((p, st, en, cy))
+    return items
+
+
+def _tier3_video_graph(total_dur: float, media_h: int, idx: dict, cap_items: list[tuple],
+                       stat_xy: tuple[int, int], outro_idx: int | None = None,
+                       outro_y: int = 0, zoom: bool = False) -> tuple[list[str], str]:
+    """영상(320~1520) → 배지 → 상단 밴드 → 하단 밴드 → 자막 → 아웃트로 순서 합성."""
+    media_y, sub_top = TH.TIER_MEDIA_Y, TH.TIER_SUB_TOP
+    fc = [
+        f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total_dur:.3f}[bg]",
+        f"[0:v]{_fancy_media_filters(media_h, zoom)}[vid]",
+        f"[bg][vid]overlay=0:{media_y}:shortest=1[v0]",
+    ]
+    prev = "v0"
+    if idx.get("stat") is not None:
+        fc.append(f"[{prev}][{idx['stat']}:v]overlay={stat_xy[0]}:{stat_xy[1]}[vs]")
+        prev = "vs"
+    fc.append(f"[{idx['top']}:v]format=rgba,fade=t=in:st=0:d=0.30:alpha=1[topf]")
+    fc.append(f"[{prev}][topf]overlay=0:0[vt]")
+    fc.append(f"[vt][{idx['band']}:v]overlay=0:{sub_top}[vb]")
+    prev = "vb"
+    for i, (_, st, en, sy) in enumerate(cap_items):
+        nxt = f"vc{i}"
+        fc.append(f"[{prev}][{idx['cap0'] + i}:v]overlay=0:{sy}:"
+                  f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
+        prev = nxt
+    if outro_idx is not None:
+        prev = _overlay_outro(fc, prev, outro_idx, outro_y)
+    return fc, prev
+
+
+def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources: list[Path],
+                       bgm_pick, channel: str, subs: list[str], parts) -> tuple[Path, Path]:
+    """🎞️ 3단 + 테마 모드(일반 채널) — 영상은 320~1520 에만, 밴드만 테마 룩."""
+    media_h = TH.TIER_MEDIA_H
+
+    weights = [max(1, len(x)) for x in subs]
+    total_w = sum(weights)
+    spans: list[tuple[str, float, float]] = []
+    cut_durs: list[float] = []
+    t = 0.0
+    for txt, w in zip(subs, weights):
+        dt = dur * (w / total_w)
+        cut_durs.append(dt)
+        spans.append((txt, t, t + dt))
+        t += dt
+
+    cuts = parse_cuts_arg(job.get("cuts"))
+    crop = parse_crop(job.get("crop"))
+    zoom = parse_zoom(job.get("zoom"))
+    orig_vol = parse_volume(job.get("orig_volume"), 0.0)
+
+    concat_vid = work / "multicut.mp4"
+    plan = build_multicut_video(sources, cut_durs, media_h, concat_vid,
+                                parse_start_time(job.get("start_time") or ""), fancy=True,
+                                cuts=cuts, crop=crop, zoom=zoom)
+    xfade = 0.28 if (len(plan) > 1) else 0.0
+    video_dur = sum(p["dt"] for p in plan) - xfade * max(0, len(plan) - 1)
+    total_dur = max(dur, video_dur)
+
+    orig_wav = None
+    if orig_vol > 0.001 or any((c.get("volume") is not None and float(c["volume"]) > 0) for c in cuts):
+        orig_wav = build_orig_audio(plan, sources, orig_vol, work / "orig.wav")
+
+    _parts, _spec, _why, top_png, band_png, stat_png, stat_img = _tier3_assets(job, work, channel, subs)
+    cap_items = _tier3_captions(job, work, channel, parts, spans)
+    stat_xy = TH.tier_stat_xy(stat_img, job.get("stat_pos") or "tl") if stat_img is not None else (0, 0)
+    outro = build_outro_overlay(total_dur, channel, work, TH.TIER_SUB_TOP, "outro")
+
+    still = ["-loop", "1", "-framerate", str(FPS), "-t", f"{total_dur:.3f}", "-i"]
+    inputs = ["-i", str(concat_vid), "-i", str(tts_wav), *still, str(top_png), *still, str(band_png)]
+    idx: dict = {"top": 2, "band": 3}
+    n_in = 4
+    if stat_png is not None:
+        idx["stat"] = n_in
+        inputs += [*still, str(stat_png)]
+        n_in += 1
+    idx["cap0"] = n_in
+    for p, _, _, _ in cap_items:
+        inputs += ["-i", str(p)]
+        n_in += 1
+    outro_idx = None
+    if outro is not None:
+        outro_idx = n_in
+        inputs += ["-i", str(outro[0])]
+        n_in += 1
+    bgm_idx = None
+    if bgm_pick:
+        bgm_idx = n_in
+        inputs += ["-ss", str(bgm_pick[2]), "-stream_loop", "-1", "-i", str(bgm_pick[0])]
+        n_in += 1
+    orig_idx = None
+    if orig_wav is not None:
+        orig_idx = n_in
+        inputs += ["-i", str(orig_wav)]
+
+    fc, vout = _tier3_video_graph(total_dur, media_h, idx, cap_items, stat_xy,
+                                  outro_idx, outro[1] if outro else 0)
+    afc, aout = _fancy_audio_graph(1, None, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
+                                   total_dur, orig_idx)
+    fc += afc
+
+    out_mp4 = OUT_DIR / "shorts_final.mp4"
+    out_thumb = OUT_DIR / "thumb.png"
+    r = subprocess.run([
+        "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
+        "-map", f"[{vout}]", "-map", aout,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
+    ], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("[theme] 3단 ffmpeg stderr:\n" + (r.stderr or "")[-3000:], file=sys.stderr)
+        raise RuntimeError("3단 테마 렌더 최종 합성 실패")
+    subprocess.run([
+        "ffmpeg", "-y", "-ss", f"{min(1.5, total_dur / 2):.2f}", "-i", str(out_mp4),
+        "-vframes", "1", str(out_thumb),
+    ], check=True)
+    print(f"[theme] {parts} 3단 적용 (top 320 · video 320~{TH.TIER_SUB_TOP} · sub 400 · "
+          f"자막 {len(cap_items)}개 · 배지 {stat_xy if stat_png else '없음'} · 아웃트로)")
     return out_mp4, out_thumb
 
 
@@ -2437,11 +2689,16 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     voices = job.get("voices") or {}
     tempo = float(job.get("tts_tempo", 1.0) or 1.0)
     theme, theme_why = _theme_parts(job)
-    full = TH is not None and not theme.is_empty()
-    media_y, media_h = (0, H) if full else (320, 1240)
+    themed = TH is not None and not theme.is_empty()
+    # layout="3tier" — 3단 구도(320/1200/400)를 유지한 채 밴드만 테마 룩 (2026-12-03)
+    tier3 = themed and _layout_mode(job) == "3tier"
+    full = themed and not tier3
+    media_y, media_h = (TH.TIER_MEDIA_Y, TH.TIER_MEDIA_H) if tier3 else ((0, H) if full else (320, 1240))
     bot_y = media_y + media_h
     if full:
         print(f"[theme] {theme} ({theme_why}) — 풀블리드 오버레이")
+    elif tier3:
+        print(f"[theme] {theme} ({theme_why}) — 3단 밴드(320/{TH.TIER_MEDIA_H}/{TH.TIER_SUB_H})")
 
     entries = []
     for i, e in enumerate(timeline):
@@ -2605,7 +2862,11 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     top2 = job.get("top_line2", "")
     top_png, bot_png = work / "tl_top.png", work / "tl_bot.png"
     theme_png = work / "tl_theme.png"
-    if full:
+    tier_spec = _theme_spec(job, entries[0]["sub"] if entries else "")
+    if tier3:
+        TH.render_top_band(theme.title, tier_spec, channel).save(top_png)
+        TH.render_sub_band(theme.caption, channel).save(bot_png)
+    elif full:
         ov, _ = TH.render_main_overlay(theme, _theme_spec(job, entries[0]["sub"] if entries else ""), channel)
         ov.save(theme_png)
     else:
@@ -2616,7 +2877,12 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     sub_items, t = [], 0.0          # (png, 시작, 끝, y)
     for e in entries:
         if e["sub"]:
-            if full:
+            if tier3:
+                cap, cy = TH.render_tier_caption(theme.caption, e["sub"], _cap_hl(job, e["sub"]), channel)
+                sp = work / f"tl_cap_{e['i']:02d}.png"
+                cap.save(sp)
+                sub_items.append((sp, t, t + e["dur"], cy))
+            elif full:
                 cap, cy = TH.render_caption(theme, e["sub"], _cap_hl(job, e["sub"]), channel)
                 sp = work / f"tl_cap_{e['i']:02d}.png"
                 cap.save(sp)
@@ -2770,7 +3036,10 @@ def main() -> None:
     channel = job.get("channel", "kr")
     work = OUT_DIR / "_work"
     work.mkdir(parents=True, exist_ok=True)
-    fancy = _fx_enabled(job)
+    layout = _layout_mode(job)
+    fancy = _fx_enabled(job) or (layout == "3tier" and FX is not None)
+    if layout == "3tier" and TH is None:
+        print("[theme] shorts_theme 없음 — 3단 테마 대신 기본 렌더로 진행", file=sys.stderr)
 
     if job.get("timeline"):
         out_mp4, out_thumb = run_timeline_render(job, work)
@@ -2778,7 +3047,7 @@ def main() -> None:
         return
 
     if is_sk_channel(channel):
-        out_mp4, out_thumb = run_sk_render(job, work, fancy)
+        out_mp4, out_thumb = run_sk_render(job, work, fancy, layout)
         print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
         return
 
@@ -2813,8 +3082,12 @@ def main() -> None:
         theme, theme_why = _theme_parts(job, subs[0] if subs else "")
         if TH is not None and not theme.is_empty():
             print(f"[theme] {theme} ({theme_why})")
-            out_mp4, out_thumb = _render_main_themed(job, work, tts_wav, dur, sources, bgm_pick,
-                                                     channel, subs, theme)
+            if layout == "3tier":
+                out_mp4, out_thumb = _render_main_3tier(job, work, tts_wav, dur, sources, bgm_pick,
+                                                        channel, subs, theme)
+            else:
+                out_mp4, out_thumb = _render_main_themed(job, work, tts_wav, dur, sources, bgm_pick,
+                                                         channel, subs, theme)
             print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
             return
         out_mp4, out_thumb = _render_main_fancy(job, work, tts_wav, dur, sources, bgm_pick,

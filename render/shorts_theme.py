@@ -18,6 +18,14 @@
   render_main_overlay(theme, spec)   → (RGBA 1080x1920, y0)  정적 레이어(마크·제목·통계·베일)
   render_caption(theme, text, hl)    → (RGBA 밴드, y)        컷별 자막 밴드
   render_preview(theme, spec, bg)    → 합성 미리보기 PNG
+
+3단(3tier) 모드 — 풀블리드가 아니라 '상단 320 / 영상 320~1520 / 하단 400' 구도를
+지킨 채 각 밴드만 테마 룩으로 칠한다(job["layout"]="3tier").
+  render_top_band(part, spec)        → RGBA 1080x320 불투명 상단 밴드
+  render_sub_band(part)              → RGBA 1080x400 불투명 하단 배경
+  render_stat_block(part, spec)      → 배지 카드(alpha bbox 로 잘라낸 조각)
+  render_tier_caption(part, text)    → (RGBA 밴드, 화면 y)  400px 안 중앙 정렬
+  render_tier3_preview(parts, spec)  → 3단 구성 합성 미리보기 PNG(검수용)
 """
 from __future__ import annotations
 
@@ -679,6 +687,321 @@ def _hl_line(img: Image.Image, theme: str, parts: list[tuple[str, bool]], f, top
         draw_text(img, (cx, top), p, f, body, tracking=tr,
                   shadows=[(0, 2, 6, (0, 40, 48, 115))])
         cx += text_width(p, f, tr)
+
+
+# ══ 3단(3tier) 테마 밴드 ════════════════════════════════════════════════════
+#   2026-12-03 — 기존 3단 구도(상단 320 / 영상 320~1520 / 하단 400)를 유지하면서
+#   각 밴드를 news·coral·glass·mint 룩으로 칠한다. 풀블리드용 render_main_overlay 는
+#   좌표가 1920 전체 기준이라 320px 밴드에 그대로 넣을 수 없어, 밴드 전용 컴팩트
+#   레이아웃을 따로 둔다(색·폰트·모티프는 기존 테마와 동일).
+TIER_TOP_H = 320          # 상단 밴드 높이
+TIER_MEDIA_Y = 320        # 중앙 영상 시작
+TIER_MEDIA_H = 1200       # 중앙 영상 높이 (320~1520)
+TIER_SUB_TOP = 1520       # 하단 밴드 시작
+TIER_SUB_H = 400          # 하단 밴드 높이 (1520~1920)
+TIER_PAD_X = 40           # 밴드 좌우 안전 여백
+TIER_STAT_POS = ("tl", "bl", "tr", "br", "tc", "bc")   # 배지 놓을 자리
+
+
+def _band_bg(size, stops, angle: float = 180.0) -> Image.Image:
+    """밴드 배경 — 그라데이션을 불투명 RGBA 로 깔아 준다."""
+    grad = linear_gradient(size, stops, angle).convert("RGBA")
+    out = Image.new("RGBA", size, (0, 0, 0, 0))
+    out.alpha_composite(grad)
+    return out
+
+
+def _fit_tier_title(lines: list[str], max_w: float, max_h: float, channel: str = "kr",
+                    size: int = 70, min_size: int = 26, gap: int = 4,
+                    weight: int = 900) -> tuple[list, float]:
+    """320px 밴드용 제목 2줄 — 폭/높이 둘 다 넘지 않을 때까지 폰트를 줄인다."""
+    texts = [t for t in lines if t]
+    if not texts:
+        return [], 0.0
+    s = int(size)
+    while s > min_size:
+        fonts = [fit_size(t, weight, s, max_w, channel, min_size=min_size) for t in texts]
+        h = sum(int(f.size * 1.16) for f in fonts) + gap * (len(fonts) - 1)
+        if h <= max_h and all(text_width(t, f, -s * 0.04) <= max_w for t, f in zip(texts, fonts)):
+            break
+        s -= 2
+    else:
+        fonts = [fit_size(t, weight, min_size, max_w, channel, min_size=min_size) for t in texts]
+    h = sum(int(f.size * 1.16) for f in fonts) + gap * (len(fonts) - 1)
+    return fonts, h
+
+
+def _draw_tier_line(img: Image.Image, xy, text: str, f, base_col, hl: str = "", hl_col=None,
+                    tracking: float = 0.0, shadows=()) -> float:
+    """한 줄을 (앞 · 강조어 · 뒤)로 나눠 그린다 — 320px 밴드 공통 제목 그리기."""
+    if not text:
+        return 0.0
+    x, y = float(xy[0]), float(xy[1])
+    before, mid, after = text, "", ""
+    if hl and hl in text:
+        i = text.index(hl)
+        before, mid, after = text[:i], hl, text[i + len(hl):]
+    cx = x
+    if before:
+        cx += draw_text(img, (cx, y), before, f, base_col, tracking=tracking, shadows=shadows)
+    if mid:
+        cx += draw_text(img, (cx, y), mid, f, hl_col or base_col, tracking=tracking, shadows=shadows)
+    if after:
+        cx += draw_text(img, (cx, y), after, f, base_col, tracking=tracking, shadows=shadows)
+    return cx - x
+
+
+def _tier_top_news(spec: dict, channel: str) -> Image.Image:
+    """상단 밴드(뉴스) — 네이비 배경 + 종이 스트랩 + 레드 바 + 채널 블록 + 카테고리 탭."""
+    img = _band_bg((W, TIER_TOP_H), [(0.0, NEWS["navy"]), (1.0, (10, 22, 48))], 180)
+    rounded_fill(img, (0, 0, W, 8), 0, NEWS["red"], [])                     # 상단 시그널 라인
+    strap = (TIER_PAD_X, 40, W - TIER_PAD_X, 280)
+    rounded_fill(img, strap, 4, NEWS["paper"], [(8, 10, 0, (18, 20, 23, 110))])
+    rounded_fill(img, (TIER_PAD_X, 40, TIER_PAD_X + 16, 280), 0, NEWS["red"], [])
+    cw = 170                                                                 # 채널 블록
+    rounded_fill(img, (W - TIER_PAD_X - cw, 40, W - TIER_PAD_X, 280), 0, NEWS["navy"], [])
+    rounded_fill(img, (W - TIER_PAD_X - cw, 40, W - TIER_PAD_X, 47), 0, NEWS["red"], [])
+    label = str(spec.get("channel_label") or "")[:12]
+    if label:
+        fc = fit_size(label, 800, 27, cw - 24, channel)
+        draw_text(img, (W - TIER_PAD_X - cw + (cw - text_width(label, fc, 0.4)) / 2,
+                        40 + (240 - fc.size * 1.2) / 2 + 8), label, fc, NEWS["paper"], tracking=0.4)
+    tag = str(spec.get("tag") or spec.get("category") or "")[:8]
+    x0, y0 = TIER_PAD_X + 36, 56                                           # 카테고리 탭
+    title_top = 108
+    if tag:
+        ft = font(800, 24, channel)
+        tw = text_width(tag, ft, 2.2)
+        rounded_fill(img, (x0, y0, x0 + tw + 36, y0 + 40), 0, NEWS["red"], [])
+        draw_text(img, (x0 + 18, y0 + 8), tag, ft, (255, 255, 255), tracking=2.2)
+        title_top = 116
+    max_w = (W - TIER_PAD_X - cw - 34) - (x0 + 4)
+    lines = [strip_marks(spec.get("title1", "")), strip_marks(spec.get("title2", ""))]
+    fonts, h = _fit_tier_title([t for t in lines if t], max_w, 264 - title_top, channel, 68)
+    y = title_top + max(0, int((264 - title_top - h) / 2))
+    cols = [NEWS["ink"], NEWS["navy"]]
+    for i, f in enumerate(fonts):
+        draw_text(img, (x0, y), lines[i] if lines[i] else "", f, cols[i], tracking=-f.size * 0.04)
+        y += int(f.size * 1.16) + 4
+    return img
+
+
+def _tier_top_coral(spec: dict, channel: str) -> Image.Image:
+    """상단 밴드(코랄) — 크림 배경 + 코랄 알약 태그 + 잉크 제목 + 코랄 강조."""
+    img = _band_bg((W, TIER_TOP_H), [(0.0, CORAL["warm"]), (1.0, CORAL["cream"])], 180)
+    tag = str(spec.get("tag") or spec.get("category") or "")[:8]
+    if tag:
+        ft = font(800, 24, channel)
+        tw = text_width(tag, ft, 2.2)
+        rounded_fill(img, (TIER_PAD_X, 26, TIER_PAD_X + tw + 44, 72), 999, CORAL["coral"],
+                     [(0, 6, 18, (110, 26, 0, 70))])
+        draw_text(img, (TIER_PAD_X + 22, 26 + 9), tag, ft, CORAL["warm"], tracking=2.2)
+    label = str(spec.get("channel_label") or "")[:12]
+    if label:
+        fc = font(800, 24, channel)
+        lw = text_width(label, fc, 0.6)
+        draw_text(img, (W - TIER_PAD_X - lw, 36), label, fc, CORAL["ink"], tracking=0.6)
+        rounded_fill(img, (W - TIER_PAD_X - lw - 26, 44, W - TIER_PAD_X - lw - 14, 56), 0, CORAL["coral"], [])
+    rounded_fill(img, (TIER_PAD_X, 88, W - TIER_PAD_X, 91), 0, (27, 27, 47, 46), [])
+    hl = str(spec.get("hl") or "")
+    lines = [strip_marks(spec.get("title1", "")), strip_marks(spec.get("title2", ""))]
+    texts = [t for t in lines if t]
+    fonts, h = _fit_tier_title(texts, W - 44 - 76, 292 - 112, channel, 74)
+    y = 112 + max(0, int((292 - 112 - h) / 2))
+    for i, f in enumerate(fonts):
+        _draw_tier_line(img, (44, y), texts[i], f, CORAL["ink"], hl, CORAL["coral"],
+                        tracking=-f.size * 0.04)
+        y += int(f.size * 1.16) + 4
+    rounded_fill(img, (0, TIER_TOP_H - 7, W, TIER_TOP_H), 0, CORAL["coral"], [])
+    return img
+
+
+def _tier_top_glass(spec: dict, channel: str) -> Image.Image:
+    """상단 밴드(글래스) — 진한 틸 배경 + 흰 유리 카드 + 민트 액센트."""
+    img = _band_bg((W, TIER_TOP_H), [(0.0, GLASS["t2"]), (1.0, GLASS["ink"])], 115)
+    card = (TIER_PAD_X, 24, W - TIER_PAD_X, 296)
+    _glass_card(img, card, 30, GLASS["mint"], channel)
+    label = str(spec.get("channel_label") or "")[:12]
+    tag = str(spec.get("tag") or "")[:8]
+    head = tag or "SHORTS"
+    fh = font(800, 23, channel)
+    rounded_fill(img, (104, 52, 116, 64), 3, GLASS["mint"], [(0, 0, 12, (*GLASS["mint"], 255))])
+    draw_text(img, (128, 44), head, fh, GLASS["label"], tracking=1.6)
+    if label:
+        fc = fit_size(label, 800, 23, 260, channel)
+        lw = text_width(label, fc, 0.6)
+        draw_text(img, (W - TIER_PAD_X - 28 - lw, 44), label, fc, GLASS["label"], tracking=0.6)
+    hl = str(spec.get("hl") or "")
+    lines = [strip_marks(spec.get("title1", "")), strip_marks(spec.get("title2", ""))]
+    texts = [t for t in lines if t]
+    fonts, h = _fit_tier_title(texts, W - TIER_PAD_X - 28 - 104, 260 - 82, channel, 68)
+    y = 82 + max(0, int((260 - 82 - h) / 2))
+    for i, f in enumerate(fonts):
+        _draw_tier_line(img, (104, y), texts[i], f, GLASS["ink"], hl, GLASS["b"],
+                        tracking=-f.size * 0.04)
+        y += int(f.size * 1.16) + 4
+    return img
+
+
+def _tier_top_mint(spec: dict, channel: str) -> Image.Image:
+    """상단 밴드(민트) — 진한 민트-틸 그라데이션 + 민트 알약 태그 + 흰 제목."""
+    img = _band_bg((W, TIER_TOP_H), [(0.0, MINT["ink"]), (0.55, (6, 58, 62)), (1.0, (10, 74, 88))], 115)
+    tag = str(spec.get("tag") or spec.get("category") or "")[:8]
+    if tag:
+        ft = font(800, 24, channel)
+        tw = text_width(tag, ft, 2.2)
+        pw = tw + 44
+        pill = linear_gradient((int(pw) + 2, 48), [(0.0, MINT["mint_soft"]), (1.0, MINT["sky"])], 120)
+        rounded_fill(img, (TIER_PAD_X, 26, TIER_PAD_X + pw, 74), 999, pill,
+                     [(0, 8, 24, (4, 40, 45, 97))])
+        draw_text(img, (TIER_PAD_X + 22, 26 + 9), tag, ft, MINT["ink"], tracking=2.2)
+    label = str(spec.get("channel_label") or "")[:12]
+    if label:
+        fc = font(800, 24, channel)
+        lw = text_width(label, fc, 0.6)
+        draw_text(img, (W - TIER_PAD_X - lw, 36), label, fc, MINT["paper"], tracking=0.6)
+        rounded_fill(img, (W - TIER_PAD_X - lw - 26, 44, W - TIER_PAD_X - lw - 14, 56), 0,
+                     MINT["mint_soft"], [])
+    hl = str(spec.get("hl") or "")
+    lines = [strip_marks(spec.get("title1", "")), strip_marks(spec.get("title2", ""))]
+    texts = [t for t in lines if t]
+    fonts, h = _fit_tier_title(texts, W - 44 - 76, 296 - 104, channel, 74)
+    y = 104 + max(0, int((296 - 104 - h) / 2))
+    sh = [(0, 4, 14, (0, 26, 32, 130))]
+    for i, f in enumerate(fonts):
+        _draw_tier_line(img, (44, y), texts[i], f, (255, 255, 255), hl, MINT["mint_soft"],
+                        tracking=-f.size * 0.04, shadows=sh)
+        y += int(f.size * 1.16) + 4
+    hair = linear_gradient((W, 7), [(0.0, (*MINT["mint_soft"], 255)), (1.0, (*MINT["sky"], 255))], 90)
+    rounded_fill(img, (0, TIER_TOP_H - 7, W, TIER_TOP_H), 0, hair, [])
+    return img
+
+
+def render_top_band(part, spec: dict, channel: str = "kr") -> Image.Image:
+    """3단 모드 상단 밴드(1080x320, 불투명) — part 는 title 부위 테마."""
+    key = str(part or "").strip().lower()
+    if key == "news":
+        img = _tier_top_news(spec, channel)
+    elif key == "coral":
+        img = _tier_top_coral(spec, channel)
+    elif key == "glass":
+        img = _tier_top_glass(spec, channel)
+    else:
+        # 민트(기본) · classic/none 은 클래식 3단이 쓰이므로 여기 오지 않는다
+        img = _tier_top_mint(spec, channel)
+    if img.getchannel("A").getextrema()[0] < 255:
+        # 유리 카드 테두리처럼 ImageDraw 가 알파를 직접 쓴 픽셀은 컴포지트가 아니라
+        # 대입으로 들어가 반투명으로 남는다 — 밴드는 불투명해야 하므로 알파를 굽는다.
+        img = img.convert("RGB").convert("RGBA")
+    return img
+
+
+def render_sub_band(part, channel: str = "kr") -> Image.Image:
+    """3단 모드 하단 배경(1080x400, 불투명) — 위쪽에 테마 액센트 라인만 얹는다."""
+    img = _band_bg((W, TIER_SUB_H), [(0.0, (18, 18, 18)), (1.0, (8, 8, 8))], 180)
+    key = str(part or "").strip().lower()
+    if key == "news":
+        rounded_fill(img, (0, 0, W, 7), 0, NEWS["red"], [])
+    elif key == "coral":
+        rounded_fill(img, (0, 0, W, 7), 0, CORAL["coral"], [])
+    elif key == "glass":
+        hair = linear_gradient((W, 7), [(0.0, (*GLASS["mint"], 255)), (0.55, (*GLASS["sky"], 255)),
+                                        (1.0, (*GLASS["blue"], 0))], 90)
+        rounded_fill(img, (0, 0, W, 7), 0, hair, [])
+    else:
+        hair = linear_gradient((W, 7), [(0.0, (*MINT["mint_soft"], 255)), (1.0, (*MINT["sky"], 255))], 90)
+        rounded_fill(img, (0, 0, W, 7), 0, hair, [])
+    return img
+
+
+def render_stat_block(part, spec: dict, channel: str = "kr") -> Image.Image | None:
+    """배지 카드만 잘라낸 조각 — 풀블리드용 배지 룩을 그대로 재사용한다.
+
+    전체 캔버스에 그린 뒤 알파 bbox 로 자르므로 테마별 룩(news 종이 상자 · glass KPI
+    카드 · coral/mint 회전 알약)이 기존 영상과 똑같이 나온다. 숫자가 없으면 None.
+    """
+    key = str(part or "").strip().lower()
+    if key in NO_DRAW:
+        return None
+    num, _unit = parse_stat(spec)
+    if not num:
+        return None
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if key == "news":
+        _news_stat(canvas, spec, channel)
+    elif key == "glass":
+        _glass_stat(canvas, spec, channel)
+    elif key in ("coral", "mint"):
+        _pill_overlay(canvas, key, spec, channel)
+    else:
+        return None
+    bbox = canvas.getbbox()
+    if not bbox:
+        return None
+    return canvas.crop(bbox)
+
+
+def tier_stat_xy(block: Image.Image, pos: str = "tl", margin: int = 44,
+                 media_y: int = TIER_MEDIA_Y, media_h: int = TIER_MEDIA_H) -> tuple[int, int]:
+    """배지 조각을 중앙 영상 안 어디에 붙일지 — 기본 좌상단(아웃트로와 겹치지 않게)."""
+    p = str(pos or "tl").lower()
+    bw, bh = block.size
+    if p == "bl":
+        return margin, media_y + media_h - bh - margin
+    if p == "tr":
+        return W - bw - margin, media_y + margin
+    if p == "br":
+        return W - bw - margin, media_y + media_h - bh - margin
+    if p == "tc":
+        return (W - bw) // 2, media_y + margin
+    if p == "bc":
+        return (W - bw) // 2, media_y + media_h - bh - margin
+    return margin, media_y + margin
+
+
+def render_tier_caption(part, text: str, hl: str = "", channel: str = "kr",
+                        band_top: int = TIER_SUB_TOP, band_h: int = TIER_SUB_H
+                        ) -> tuple[Image.Image, int]:
+    """3단 모드 컷 자막 — 하단 400px 밴드 안 중앙 정렬. (이미지, 붙일 y)."""
+    key = str(part or "").strip().lower()
+    if key in NO_DRAW or not str(text or "").strip():
+        return Image.new("RGBA", (1, 1), (0, 0, 0, 0)), 0
+    if not hl:
+        hl = pickup_highlight("", text)
+    img, _ = _caption_band(key, text, hl, channel)
+    if img.height > band_h - 16:                      # 넘치면 밴드에 맞게 축소
+        k = (band_h - 16) / img.height
+        img = img.resize((W, band_h - 16), Image.LANCZOS)
+    y = band_top + max(8, (band_h - img.height) // 2)
+    return img, y
+
+
+def render_tier3_preview(parts, spec: dict, bg_path: str | Path, out_png: str | Path,
+                         channel: str = "kr", stat_pos: str = "tl") -> Path:
+    """3단 구성 검수용 미리보기 — 원본 프레임을 1080x1200 으로 크롭해 밴드 사이에 끼운다."""
+    parts = normalize_parts(parts)
+    bg = Image.open(bg_path).convert("RGBA")
+    # 1080x1200 커버 크롭(가로 꽉 채우고 세로 중앙 크롭)
+    k = max(W / bg.width, TIER_MEDIA_H / bg.height)
+    vid = bg.resize((max(W, int(bg.width * k)), max(TIER_MEDIA_H, int(bg.height * k))), Image.LANCZOS)
+    left = (vid.width - W) // 2
+    top = (vid.height - TIER_MEDIA_H) // 2
+    vid = vid.crop((left, top, left + W, top + TIER_MEDIA_H))
+    frame = Image.new("RGBA", (W, H), (12, 12, 12, 255))
+    frame.alpha_composite(vid, (0, TIER_MEDIA_Y))
+    band = render_sub_band(parts.caption, channel)
+    frame.alpha_composite(band, (0, TIER_SUB_TOP))
+    stat = render_stat_block(parts.stat, spec, channel)
+    if stat is not None:
+        frame.alpha_composite(stat, tier_stat_xy(stat, stat_pos))
+    frame.alpha_composite(render_top_band(parts.title, spec, channel), (0, 0))
+    cap, cy = render_tier_caption(parts.caption, spec.get("caption") or "", spec.get("cap_hl") or "", channel)
+    if cap.width > 1:
+        frame.alpha_composite(cap, (0, cy))
+    out = Path(out_png)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    frame.convert("RGB").save(out, quality=95)
+    return out
 
 
 # ══ 테마별 정적 오버레이 ═══════════════════════════════════════════════════
