@@ -2764,6 +2764,24 @@ def render_tl_badges(entries: list[dict], font_path: str, media_y: int, media_h:
     return items
 
 
+def _tl_sfx_events(entries: list[dict], total_dur: float) -> list[tuple[float, str, float]]:
+    """타임라인 효과음 — 첫 컷 boom · 컷 전환 whoosh · 배지 등장 pop.
+
+    기존 `_sfx_events` 는 '자막 목록(spans)' 기준이라 자막 없는 컷의 전환음을 놓친다.
+    타임라인은 컷 길이를 알고 있으니 컷 경계마다 whoosh 를 깔고, 유리 배지가 뜨는 순간 pop 을 준다.
+    """
+    events: list[tuple[float, str, float]] = [(0.04, "boom", 0.45)]
+    t = 0.0
+    for j, e in enumerate(entries):
+        if j > 0:
+            events.append((max(0.0, t - 0.10), "whoosh", 0.40))
+        for b in e.get("badges") or []:
+            at = float(b.get("t", 0.18) or 0)
+            events.append((min(max(0.0, total_dur - 0.06), t + at + 0.04), "pop", 0.24))
+        t += e["dur"]
+    return events
+
+
 def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     channel = job.get("channel", "kr")
     voice = job.get("voice") or CHANNEL_VOICE.get(channel, "Puck")
@@ -2942,19 +2960,40 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     make_bottom_band(bot_y, bot_png)
 
     sub_font = find_sub_font(channel)
-    sub_items, t = [], 0.0          # (png, 시작, 끝, y)
+    sub_style = "sk" if is_sk_channel(channel) else "safe"
+    span_items: list[tuple[str, float, float]] = []
+    span_colors: list = []
+    t = 0.0
     for e in entries:
         if e["sub"]:
-            sp = work / f"tl_sub_{e['i']:02d}.png"
-            make_subtitle_png(e["sub"], sub_font, sp,
-                              "sk" if is_sk_channel(channel) else "safe",
-                              color=GOLD if e["color"] == "gold" else WHITE)
-            # 자막 띠만 잘라 작은 PNG 로 — 1080x1920 풀프레임 24장을 얹으면 메모리가 터진다
-            small = work / f"tl_sub_{e['i']:02d}_c.png"
-            with Image.open(sp) as im:
-                im.crop((0, TL_SUB_Y, W, TL_SUB_Y + TL_SUB_H)).save(small)
-            sub_items.append((small, t, t + e["dur"], TL_SUB_Y))
+            span_items.append((e["sub"], round(t, 3), round(t + e["dur"], 3)))
+            span_colors.append(GOLD if e["color"] == "gold" else WHITE)
         t += e["dur"]
+
+    subs_mov = None
+    sub_items: list[tuple[Path, float, float, int]] = []   # (png, 시작, 끝, y) — FX 없는 경우의 옛 경로
+    if FX is not None and span_items:
+        # 클래식 하단 검은 띠 그대로 위에, 말풍선 유리 필 + 팝인 모션 + 핵심어 하이라이트
+        subs_mov = FX.render_subtitle_overlay(
+            span_items, sub_font, total, work / "tl_subs.mov", style=sub_style,
+            band_top=TL_SUB_Y, band_h=TL_SUB_H, sub_center=SUB_CENTER,
+            channel=channel, deco=False, colors=span_colors)
+        print(f"[tl:sub] 말풍선 자막 {len(span_items)}장 · 팝인·핵심어 하이라이트 (띠 {TL_SUB_Y}~{TL_SUB_Y + TL_SUB_H})")
+    else:
+        if FX is None:
+            print("[tl:sub] shorts_fx 가 없어 정지 자막 PNG 로 대체합니다", file=sys.stderr)
+        t = 0.0
+        for e in entries:
+            if e["sub"]:
+                sp = work / f"tl_sub_{e['i']:02d}.png"
+                make_subtitle_png(e["sub"], sub_font, sp, sub_style,
+                                  color=GOLD if e["color"] == "gold" else WHITE)
+                # 자막 띠만 잘라 작은 PNG 로 — 1080x1920 풀프레임 24장을 얹으면 메모리가 터진다
+                small = work / f"tl_sub_{e['i']:02d}_c.png"
+                with Image.open(sp) as im:
+                    im.crop((0, TL_SUB_Y, W, TL_SUB_Y + TL_SUB_H)).save(small)
+                sub_items.append((small, t, t + e["dur"], TL_SUB_Y))
+            t += e["dur"]
 
     badge_items = render_tl_badges(entries, sub_font if channel == "jp" else find_top_font(channel),
                                    media_y, media_h, work)
@@ -2965,9 +3004,13 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     top_idx, bot_idx = n_in, n_in + 1
     n_in += 2
     sub_base = n_in
-    for sp, _, _, _ in sub_items:
-        inputs += ["-i", str(sp)]
+    if subs_mov is not None:
+        inputs += ["-i", str(subs_mov)]
         n_in += 1
+    else:
+        for sp, _, _, _ in sub_items:
+            inputs += ["-i", str(sp)]
+            n_in += 1
     badge_base = n_in
     for mov, _, _, _, _ in badge_items:
         inputs += ["-i", str(mov)]
@@ -2979,6 +3022,15 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         outro_idx = n_in
         inputs += ["-i", str(outro[0])]
         n_in += 1
+    # ── 효과음(SFX) — 컷 전환 whoosh · 배지 pop. 클래식 경로도 BGM 없이도 살아 있게 ──
+    sfx_idx = None
+    if FX is not None:
+        sfx_events = _tl_sfx_events(entries, total)
+        sfx_wav = FX.build_sfx(sfx_events, total, work / "sfx.wav")
+        sfx_idx = n_in
+        inputs += ["-i", str(sfx_wav)]
+        n_in += 1
+        print(f"[tl:sfx] 효과음 {len(sfx_events)}개 · {sfx_wav.name} (컷 전환 whoosh · 배지 pop)")
     bgm_pick = pick_bgm(job.get("bgm", "auto"), channel, job_text)
     bgm_idx = None
     if bgm_pick:
@@ -2992,11 +3044,16 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
           f"[v0][{top_idx}:v]overlay=0:0[v1]",
           f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
     prev = "v2"
-    for i, (_, st, en, sy) in enumerate(sub_items):
-        nxt = f"vs{i}"
-        fc.append(f"[{prev}][{sub_base + i}:v]overlay=0:{sy}:"
-                  f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
-        prev = nxt
+    if subs_mov is not None:
+        # 자막 mov 하나를 전체 구간에 얹는다 — 팝인·페이드아웃은 mov 안에 이미 들어 있다
+        fc.append(f"[{prev}][{sub_base}:v]overlay=0:{TL_SUB_Y}:eof_action=pass[vsub]")
+        prev = "vsub"
+    else:
+        for i, (_, st, en, sy) in enumerate(sub_items):
+            nxt = f"vs{i}"
+            fc.append(f"[{prev}][{sub_base + i}:v]overlay=0:{sy}:"
+                      f"enable='gte(t,{st:.3f})*lt(t,{en:.3f})'[{nxt}]")
+            prev = nxt
 
     # 컷별 팝업 그래픽 — 컷 구간에만, 시작 시각으로 시각을 밀어(pts) 팝인 애니메이션을 살린다
     for j, (_, bx, by, st, en) in enumerate(badge_items):
@@ -3012,12 +3069,20 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         prev = _overlay_outro(fc, prev, outro_idx, outro[1])
 
     # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
+    #   효과음(SFX)은 덕킹 대상이 아니라 나레이션·BGM과 나란히 섞는다(BGM 없이도 살아 있음).
+    if sfx_idx is not None:
+        fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfx]")
     if bgm_idx is not None:
         fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
         fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
                   f"volume={bgm_pick[3]:.3f}[bgm0]")
         fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
-        fc.append("[vo][bgmd]amix=inputs=2:duration=first:normalize=0,"
+        parts = "[vo][bgmd]" + ("[sfx]" if sfx_idx is not None else "")
+        fc.append(f"{parts}amix=inputs={2 + (1 if sfx_idx is not None else 0)}:duration=first:normalize=0,"
+                  "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+    elif sfx_idx is not None:
+        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo[vo]")
+        fc.append("[vo][sfx]amix=inputs=2:duration=first:normalize=0,"
                   "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
     else:
         fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,"

@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "render"))
@@ -180,8 +180,44 @@ def real_render() -> None:
         }
         mp4, _ = R.run_timeline_render(tl_job, work)
         bands(mp4, "타임라인", 1560)
+        timeline_motion_and_sfx(mp4, work)
     except Exception as e:  # pragma: no cover
         check("타임라인 클래식 3단 렌더", False, repr(e))
+
+
+def timeline_motion_and_sfx(mp4: Path, work: Path) -> None:
+    """타임라인 클래식 경로 — 말풍선 자막 팝인 모션 + 컷 전환·배지 효과음이 살아 있는지.
+
+    아래 timeline job 은 audio=mute 라서 최종 오디오의 소리는 전부 효과음이다.
+    """
+    def grab(t: float, tag: str) -> Image.Image:
+        p = work / f"tlchk_{tag}.png"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(mp4),
+                        "-frames:v", "1", str(p)], check=True, capture_output=True)
+        return Image.open(p).convert("RGB")
+
+    band = (0, 1560, 1080, 1920)
+    a, b = grab(1.46, "a"), grab(1.58, "b")
+    c, d = grab(2.10, "c"), grab(2.70, "d")
+    pop_in = sum(ImageStat.Stat(ImageChops.difference(a.crop(band), b.crop(band))).mean) / 3
+    hold = sum(ImageStat.Stat(ImageChops.difference(c.crop(band), d.crop(band))).mean) / 3
+    check("타임라인 자막 말풍선 팝인 모션", pop_in > 1.0, f"diff={pop_in:.2f}")
+    check("타임라인 자막 정지 구간(과도한 깜빡임 없음)", hold < 1.0, f"diff={hold:.2f}")
+    # 클래식 검은 띠 유지 — 자막이 없는 띠 상단 6px 에 악센트 라인이 없다
+    top_strip = sum(ImageStat.Stat(c.crop((0, 1560, 1080, 1566))).mean) / 3
+    check("타임라인 하단 띠 장식 없음(클래식)", top_strip < 40, f"mean={top_strip:.1f}")
+
+    def mean_db(t: float) -> float:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{t:.2f}", "-t", "0.20",
+                            "-i", str(mp4), "-af", "volumedetect", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        for line in r.stderr.splitlines():
+            if "mean_volume" in line:
+                return float(line.split("mean_volume:")[1].replace("dB", "").strip())
+        return 0.0
+
+    quiet, cut = mean_db(0.70), mean_db(1.45)
+    check("타임라인 컷 전환 효과음", cut > quiet + 10, f"컷={cut:.1f}dB · 무음={quiet:.1f}dB")
 
 
 def main() -> None:
