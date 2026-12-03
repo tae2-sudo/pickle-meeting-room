@@ -1143,3 +1143,4 @@ body.yt-dark .y-status { background: linear-gradient(180deg, rgba(124, 92, 255, 
 }
 #intakeRecs .f-r { border-radius: 12px; }
 #intakeRecs .f-send { margin-top: 8px; }
+.ys-warn { color: #fecdd3; }

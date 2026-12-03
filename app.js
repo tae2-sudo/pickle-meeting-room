@@ -706,6 +706,8 @@
       return;
     }
     if (room && room.slug === CAL_SLUG) {
+      $('#roomTitle').textContent = '📅 업로드 캘린더';
+      document.title = '# 📅 업로드 캘린더';
       var cs = calMonthStats();
       $('#roomMeta').textContent = (calState.loading && !calState.items.length)
         ? '노션에서 불러오는 중…'
@@ -717,6 +719,8 @@
       return;
     }
     if (room && room.slug === YT_SLUG) {
+      $('#roomTitle').textContent = '📺 채널 분석';
+      document.title = '# 📺 채널 분석';
       var ys = (ytState.data && ytState.data.summary) || null;
       if (ytState.loading && !ys) $('#roomMeta').textContent = '유튜브에서 불러오는 중…';
       else if (ytState.error && !ys) $('#roomMeta').textContent = '유튜브 읽기 실패';
@@ -729,6 +733,8 @@
       return;
     }
     if (room && room.slug === QUOTA_SLUG) {
+      $('#roomTitle').textContent = '📊 AI-API 사용량';
+      document.title = '# 📊 AI-API 사용량';
       var qc = quotaCounts();
       var lastAt = lastMeasuredAt();
       $('#roomMeta').textContent = 'API ' + qc.total + '개 · 정상 ' + qc.ok + ' · 한도초과 ' + qc.limited +
@@ -1213,7 +1219,7 @@
   var calState = {
     items: [], fetchedAt: 0, lastAttempt: 0, source: null, error: null,
     loading: false, started: false, inFlight: false,
-    month: '', selected: '', filter: 'all'
+    month: '', selected: '', filter: 'all', retried: false
   };
 
   function isCalendarRoom() {
@@ -1287,6 +1293,11 @@
       if (force) toast('노션 일정을 새로 불러왔습니다 · ' + calState.items.length + '건');
     } catch (err) {
       calState.error = (err && err.message) || String(err);
+      /* 노션은 동시 요청에 429 를 주기도 한다 — 한 번만 4초 뒤 조용히 다시 읽는다 */
+      if (!force && !calState.retried) {
+        calState.retried = true;
+        setTimeout(function () { if (!calState.items.length) calFetch(false); }, 4000);
+      }
       if (force) toast('노션 일정을 불러오지 못했습니다: ' + calState.error);
     } finally {
       calState.inFlight = false;
@@ -2271,7 +2282,10 @@
     var n = Object.keys(done).length;
     var target = items.length || 3;
     if (n > target) target = n;
-    return { done: n, target: target, planned: items.length, empty: !items.length && !n };
+    var noVids = !((data && data.videos) || []).length;
+    /* 두 자료(유튜브·노션) 모두 못 읽었으면 '비어 있음'이 아니라 '확인 불가' */
+    var unknown = noVids && !items.length && (!!ytState.error || !!calState.error);
+    return { done: n, target: target, planned: items.length, empty: !items.length && !n && !unknown, unknown: unknown };
   }
 
   function renderYtStatus() {
@@ -2286,6 +2300,7 @@
       else if (data) {
         var bits = ['YouTube <b>' + esc(ytClock(ytState.fetchedAt || Date.now())) + '</b> 기준'];
         if (ytState.error) bits.push('일부 채널은 읽기 실패 — 저장본·노션 06으로 보완');
+        if (calState.error) bits.push('노션 06 읽기 실패(예약·미제작 누락)');
         if (ytState.snapAt) bits.push('저장본 ' + esc(ytClock(ytState.snapAt)) + ' 보완');
         bits.push('채널당 최신 5건');
         meta.innerHTML = bits.join(' · ');
@@ -2302,7 +2317,7 @@
       goals.innerHTML = YS_CHANNELS.map(function (c) {
         var t = ysToday(c.key, ysChData(c.key));
         var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
-        var txt = t.empty ? (c.test ? '테스트 중' : '비어 있음') : ('오늘 ' + t.done + '/' + t.target);
+        var txt = t.unknown ? '확인 불가' : (t.empty ? (c.test ? '테스트 중' : '비어 있음') : ('오늘 ' + t.done + '/' + t.target));
         return '<button type="button" class="ys-goal ' + cls + '" data-goto="' + esc(c.key) + '" title="' + esc(c.name) + ' 카드로 이동">' +
           '<span class="g-flag" aria-hidden="true">' + c.flag + '</span>' +
           '<span class="g-name">' + esc(c.name) + '</span><b>' + esc(txt) + '</b></button>';
@@ -2324,12 +2339,14 @@
         if (c.test && d && d.error) bits.push('공개 정보만');
       }
       var cls = t.empty ? 'none' : (t.done >= t.target ? 'done' : (t.done ? 'part' : 'none'));
-      var txt = t.empty ? (c.test ? '테스트 중' : '오늘 비어 있음') : ('오늘 ' + t.done + '/' + t.target + ' 완료');
+      var txt = t.unknown ? '확인 불가' : (t.empty ? (c.test ? '테스트 중' : '오늘 비어 있음') : ('오늘 ' + t.done + '/' + t.target + ' 완료'));
       var rows = ysRows(c, d);
-      var emptyHTML = c.test
-        ? '<li class="ys-empty">🕰️ 테스트 중인 채널입니다 · 전용 토큰을 넣으면 최근 업로드·조회수가 자동으로 채워집니다.<br>' +
-          '<a class="ys-studio" href="https://studio.youtube.com/channel/' + esc(c.channelId) + '/videos" target="_blank" rel="noopener noreferrer">유튜브 스튜디오 열기 ↗</a></li>'
-        : '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>';
+      var emptyHTML = t.unknown
+        ? '<li class="ys-empty">지금은 유튜브·노션 모두 읽지 못했습니다 · 새로고침을 눌러 주세요</li>'
+        : (c.test
+          ? '<li class="ys-empty">🕰️ 테스트 중인 채널입니다 · 전용 토큰을 넣으면 최근 업로드·조회수가 자동으로 채워집니다.<br>' +
+            '<a class="ys-studio" href="https://studio.youtube.com/channel/' + esc(c.channelId) + '/videos" target="_blank" rel="noopener noreferrer">유튜브 스튜디오 열기 ↗</a></li>'
+          : '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>');
       return '<article class="ys-card" data-chcard="' + esc(c.key) + '">' +
         '<header class="ys-chead">' +
           '<span class="ys-flag" aria-hidden="true">' + c.flag + '</span>' +
@@ -2343,7 +2360,8 @@
         '</footer>' +
       '</article>';
     }).join('');
-    if (note) note.innerHTML = '예약·미제작 영상은 노션 <b>06 - 업로드 캘린더</b>에서 합쳐 보여 줍니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
+    if (note) note.innerHTML = (calState.error ? '<b class="ys-warn">노션 06을 읽지 못해 예약·미제작 일정이 빠져 있습니다.</b> ' : '') +
+      '예약·미제작 영상은 노션 <b>06 - 업로드 캘린더</b>에서 합쳐 보여 줍니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
   }
 
   function bindYtStatus() {
