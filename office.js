@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════
-   🏢 AI 오피스 — office-bg.png 판 위에 8명 캐릭터를 배치하고,
+   🏢 AI 오피스 — office-bg.png 판 위에 9명 캐릭터를 배치하고,
    실제 데이터(업로드 캘린더 · 유튜브 대시보드 · 쇼츠 제작실 · 제작 접수 레이더)를
    오른쪽 「업무 관제」 패널에 그린다. (v2.6.0)
 
@@ -26,6 +26,8 @@
       room: 'biseo', home: [27.6, 26.9], door: [27.7, 32.0], say: '댓글 답글 준비 중' },
     { id: 'maji', name: '마지', role: '쇼츠 제작', emoji: '🎬', av: 'avatar-maji.png',
       room: 'biseo', home: [31.3, 28.0], door: [31.0, 31.8], say: '새 세트 집필 중' },
+    { id: 'nara', name: '나라', role: '쇼츠 제작 · 업로드', emoji: '🍊', av: 'avatar-nara.png',
+      room: 'biseo', home: [34.5, 28.6], door: [34.2, 31.9], say: '업로드 예약 확인 중' },
     { id: 'topic', name: '주제발굴팀', role: '주제 발굴', emoji: '🔎', av: 'avatar-topic.png',
       room: 'topic', home: [11.0, 58.4], door: [11.0, 62.4], say: '주제 후보 고르는 중' },
     { id: 'script', name: '대본팀', role: '대본 · 제목', emoji: '✍️', av: 'avatar-script.png',
@@ -39,7 +41,7 @@
   /* ── 방 이름표 ── */
   var ROOMS = [
     { id: 'ceo', label: '대표실', short: '대표실', emoji: '👑', x: 13.0, y: 9.2, team: ['ceo'] },
-    { id: 'biseo', label: '비서실', short: '비서실', emoji: '💬', x: 27.6, y: 9.6, team: ['suji', 'bori', 'maji'] },
+    { id: 'biseo', label: '비서실', short: '비서실', emoji: '💬', x: 27.6, y: 9.6, team: ['suji', 'bori', 'maji', 'nara'] },
     { id: 'meeting', label: '중앙 회의실', short: '회의실', emoji: '🤝', x: 48.4, y: 8.4, team: [] },
     { id: 'lounge', label: '휴게실 · 카페존', short: '휴게실', emoji: '☕', x: 80.4, y: 9.2, team: [] },
     { id: 'topic', label: '주제 발굴팀', short: '주제', emoji: '🔎', x: 11.2, y: 40.6, team: ['topic'] },
@@ -50,10 +52,10 @@
 
   var LOBBY = { label: 'PICKLE AI OFFICE', sub: 'AI CONTENT STUDIO', x: 50.4, y: 43.6 };
 
-  /* 회의실 테이블 앞 원호 좌표(8명) */
+  /* 회의실 테이블 앞 원호 좌표(9명) */
   var MEET_SPOTS = [
-    [35.4, 29.8], [39.1, 31.0], [42.8, 31.9], [46.4, 32.4],
-    [50.1, 32.4], [53.7, 31.9], [57.4, 31.0], [61.0, 29.8]
+    [34.8, 29.9], [38.3, 31.0], [41.8, 31.9], [45.3, 32.4], [48.9, 32.5],
+    [52.4, 32.4], [55.9, 31.9], [59.4, 31.0], [62.9, 29.9]
   ];
 
   /* ── 산책 코스: 자기 문 → 복도/휴게실/회의실 → (협업) 남의 방 ── */
@@ -61,6 +63,7 @@
     suji: { path: [[24.4, 31.8], [31.0, 35.0], [44.0, 35.4], [62.6, 35.0], [70.6, 30.2]], say: '휴게실에서 잠깐 숨 고르기 ☕', dwell: 8000 },
     bori: { path: [[27.7, 32.0], [40.0, 35.2], [57.0, 35.4], [74.0, 31.6], [89.0, 30.4]], say: '카페에서 커피 내리는 중 ☕', dwell: 9000 },
     maji: { path: [[31.0, 31.8], [40.0, 35.4], [48.4, 35.0], [47.0, 29.6]], say: '회의실에서 제목 후보 비교 중', dwell: 9000 },
+    nara: { path: [[34.2, 31.9], [40.0, 35.3], [50.0, 35.2], [56.0, 32.6]], say: '쇼츠 업로드 예약 확인 중 🍊', dwell: 8500 },
     ceo: { path: [[19.2, 33.4], [26.0, 35.0], [27.6, 31.6]], say: '비서실에 업무 지시하러 감', dwell: 7000 },
     topic: { path: [[11.0, 62.4], [17.0, 63.6], [27.8, 62.6], [27.8, 59.4]], say: '대본팀과 주제 맞추는 중 🤝', dwell: 9000 },
     script: { path: [[27.8, 62.4], [36.0, 63.8], [48.0, 60.4], [50.0, 50.0]], say: '로비에서 대본 읽어 보는 중', dwell: 7000 },
@@ -292,6 +295,13 @@
       task: sres ? ('세트 검수 대기 · ' + dpLabel(sres)) : '새 세트 기다리는 중',
       meta: shorts.topic ? ('주제 · ' + clip(shorts.topic, 30)) : '주제를 넣으면 한 세트가 나와요',
       recent: shorts.at ? (rel(shorts.at) + ' 세트 완성') : '최근 만든 세트 없음',
+      pct: null
+    };
+    people.nara = {
+      state: 'work',
+      task: '별별해외이슈 쇼츠 제작·업로드',
+      meta: '태희님 팀 비서 · 쇼츠 담당',
+      recent: '업로드 기록은 노션 03 - 제작 기록 참고',
       pct: null
     };
     people.topic = {
@@ -626,7 +636,7 @@
     var legend = state.host.querySelector('.o-legend .hint');
     if (legend) {
       legend.textContent = state.meeting
-        ? '회의 중 · 8명 참석 · 중앙 회의실'
+        ? '회의 중 · ' + TEAM.length + '명 참석 · 중앙 회의실'
         : '캐릭터나 방 이름을 누르면 업무가 보여요';
     }
   }
@@ -831,7 +841,7 @@
 
   function summaryLine() {
     var m = state.model;
-    if (!m) return '8명 · 업무 관제';
+    if (!m) return TEAM.length + '명 · 업무 관제';
     if (m.loading) return '실데이터 읽는 중…';
     return '오늘 완료 ' + m.stats.done + ' · 진행 ' + m.stats.doing + ' · 결재 ' + m.stats.wait;
   }
