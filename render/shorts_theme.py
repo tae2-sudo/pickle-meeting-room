@@ -496,7 +496,7 @@ def _caption_band(theme: str, text: str, hl: str, channel: str = "kr") -> tuple[
     tr = -2.56
     # 시안의 2줄 구성: 앞 문장(58/800) + 뒤 문장(64/900, 형광펜)
     head, tail = text, ""
-    for sep in (",", "，", "·"):
+    for sep in (",", "，", "、", "·"):
         if sep in text:
             i = text.rindex(sep)
             head, tail = text[:i + 1].strip(), text[i + 1:].strip()
@@ -515,11 +515,11 @@ def _caption_band(theme: str, text: str, hl: str, channel: str = "kr") -> tuple[
 
 def _split_hl(text: str, hl: str) -> list[tuple[str, bool]]:
     """본문을 (일반, 강조) 조각으로 나눈다. 강조어가 없으면 쉼표 뒤 문장/마지막 어절."""
-    if hl and hl in text:
+    if hl and hl in text and len(hl) <= max(6, len(text) * 0.4):
         i = text.index(hl)
         return [(text[:i], False), (hl, True), (text[i + len(hl):], False)]
-    if "," in text:
-        i = text.rindex(",")
+    if "," in text or "、" in text:
+        i = max(text.rfind(","), text.rfind("、"))
         if text[i + 1:].strip():
             return [(text[:i + 1] + " ", False), (text[i + 1:].strip(), True)]
     words = text.split(" ")
