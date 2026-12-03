@@ -681,6 +681,21 @@ GitHub Actions 데이터센터 IP 를 유튜브가 봇으로 막는 문제를 �
 - 조절용 환경변수: `TABLET_DL_QUALITY`(기본 720) · `TABLET_DL_TIMEOUT`(초, 기본 240) · `TABLET_DL_MAX_MB`(기본 600)
 - Cloudflare quick tunnel 이라 패드 Termux 가 재시작되면 주소가 바뀝니다. 그때는 `TABLET_DL_URL` Secret 값만 새 주소로 고치면 됩니다(`secrets/tablet-dl-server.json` 참고).
 
+## 🎬 쇼츠 컷 전환·모션 (MoneyPrinterTurbo 이식, 2026-12-03)
+
+`render/shorts_tx.py` — 타임라인 렌더(`run_timeline_render`)의 컷 사이에 **ffmpeg xfade 전환**과 **컷 모션**을 넣는다.
+모티브는 `harry0703/MoneyPrinterTurbo`(⭐147k)의 `app/services/utils/video_effects.py`(fade in/out·4방향 슬라이드·줌 인/아웃 1.0↔1.2·shuffle).
+
+- **총 길이는 Σdur 그대로** — 전환이 컷 경계 *앞*에서 시작해 경계에서 끝나고, 들어오는 컷 앞에 x초 프리롤을 덧대기 때문에 자막·오디오·배지 타이밍이 1프레임도 밀리지 않는다.
+- job 옵션(모두 선택, 기본 `auto`):
+  - `"transition"`: `auto` | `none` | `fade` `dissolve` `smoothleft/right/up/down` `circleopen/close` `slideleft/right/up/down` `coverleft/right` `revealleft/right` `wipeleft/right` `zoomin` `fadeblack` `fadewhite`
+  - `"motion"`: `auto` | `none` | `zoom_in` `zoom_out` `pan_left` `pan_right`
+  - `"transition_dur"`: 초(0.14~0.40로 클램프) · 타임라인 컷별 `"transition"`·`"motion"` 지정도 가능
+- `auto` 규칙: 첫 컷 zoom_in · 배지 컷 zoom_in · 현장음(orig) 컷은 차분하게 · 0.9초 미만 컷은 무전환·무모션 · 앞 컷과 같은 전환/모션 금지 · 흰/검 번쩍임(fadewhite·fadeblack)은 auto 에서 제외.
+- 모션은 2배 업스케일 후 `zoompan` — 정수 크롭 반올림 떨림을 0.5px 로 줄인다(MPT 의 서브픽셀 EXTENT 대응).
+- xfade 실패 시 같은 그래프에서 프리롤을 잘라내고 무전환 concat 으로 자동 폴백한다.
+- 워크플로 `render-shorts.yml` 입력: `transition` · `motion` (또는 `edit` JSON 의 같은 키).
+
 ## 파일 구성
 
 ```
@@ -690,6 +705,8 @@ shell-v2.css          v2 셸(사이드바·하단 탭) 스킨
 office.css            🏢 AI 오피스 판·캐릭터·업무 관제 스타일
 app.js                상태 관리 · Supabase 연동 · 렌더링 · 이벤트
 office.js             🏢 AI 오피스 장면·캐릭터 이동·실데이터 관제 패널
+render/render_shorts.py  쇼츠 렌더 엔진(타임라인·테마·자막·믹싱)
+render/shorts_tx.py      🎬 컷 전환(xfade)·모션 카탈로그 — 총 길이 보존
 assets/office/        오피스 배경 1장 + 아바타 8장
 config.js             Supabase URL · anon 키 · 배포 주소
 vendor/supabase.js    @supabase/supabase-js v2 (UMD, 로컬 번들)

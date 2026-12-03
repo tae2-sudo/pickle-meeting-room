@@ -42,6 +42,12 @@ except Exception as _th_exc:  # pragma: no cover
     TH = None
     print(f"[theme] shorts_theme import failed: {_th_exc}", file=sys.stderr)
 
+try:  # 🎬 컷 전환·모션(MoneyPrinterTurbo 이식) — 없으면 무전환 concat 으로 자동 폴백
+    import shorts_tx as TX
+except Exception as _tx_exc:  # pragma: no cover
+    TX = None
+    print(f"[tx] shorts_tx import failed: {_tx_exc}", file=sys.stderr)
+
 ROOT = Path(__file__).resolve().parent
 FONT_DIR = ROOT / "fonts"
 BGM_DIR = ROOT / "bgm"
@@ -2399,7 +2405,8 @@ def _timeline_crop_vf(crop):
     return ""
 
 
-def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0) -> str:
+def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0,
+                 motion: str = "") -> str:
     s = _timeline_crop_vf(crop)
     s += (f"scale={W}:{media_h}:flags=lanczos:force_original_aspect_ratio=increase,crop={W}:{media_h},"
           "unsharp=5:5:0.7:5:5:0.0,"
@@ -2409,6 +2416,8 @@ def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0) 
         s += (f",zoompan=z='min(1+{punch:.3f}*on/{frames},{1 + punch:.3f})'"
               f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{media_h}:fps={FPS}")
         s += ",setsar=1"
+    if motion:                      # 줌/팬 모션(MPT 이식) — punch 와 겹치면 짧은 쪽만 준다
+        s += "," + motion
     return s
 
 
@@ -2721,6 +2730,9 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             "af": (e.get("af") or "").strip(),
             "freeze": bool(e.get("freeze", False)),
             "badges": [b for b in (e.get("badges") or []) if isinstance(b, dict)],
+            # 🎬 컷별 전환·모션 지정(선택) — 없으면 job 전체 설정을 따른다
+            "transition": e.get("transition"),
+            "motion": e.get("motion"),
         })
 
     sources = download_sources(job.get("source_url", ""), work,
@@ -2773,23 +2785,53 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     total = round(sum(e["dur"] for e in entries), 3)
     print(f"[tl] 컷 {len(entries)}개 · 총 {total:.2f}s · 소스 {len(sources)}개")
 
+    # ── 🎬 전환·모션 계획 (MoneyPrinterTurbo 이식) ─────────────────
+    #   job["transition"] = auto|none|fade|dissolve|smoothleft|slideup|... / job["motion"] = auto|none|zoom_in|...
+    #   전환은 컷 경계 '앞'에서 시작해 경계에서 끝나므로 총 길이(Σdur)가 그대로 유지된다.
+    tx_plan = None
+    if TX is not None:
+        try:
+            xd = job.get("transition_dur")
+            tx_plan = TX.plan(entries, job.get("transition", "auto"), job.get("motion", "auto"),
+                              seed=str(job.get("title") or job.get("top_line1") or "") + f"/{len(entries)}",
+                              xfade_dur=float(xd) if xd not in (None, "") else None)
+            if not any(p["into"] or p["motion"] != "none" for p in tx_plan):
+                tx_plan = None
+            elif not any(p["into"] for p in tx_plan):
+                print("[tx] 전환 없이 모션만 적용합니다")
+            else:
+                print(f"[tx] {TX.describe(tx_plan)}")
+        except Exception as _e:  # 효과 때문에 본편이 날아가면 안 된다
+            print(f"[tx] 계획 실패 — 무전환으로 진행: {_e}", file=sys.stderr)
+            tx_plan = None
+
     # ── 컷 영상·오디오 만들기 ──────────────────────────────────
     video_parts, audio_parts = [], []
     for e in entries:
         src = sources[e["src"] % len(sources)]
         vout = work / f"tl_v_{e['i']:02d}.mp4"
-        vf = _tl_media_vf(media_h, e["crop"], e["punch"], e["dur"])
+        tp = tx_plan[e["i"]] if tx_plan else None
+        # 전환 프리롤: 이 컷으로 들어오는 전환 x 초를 컷 '앞'에서 당겨 온다(부족하면 정지 프레임)
+        xt = float(tp["x"]) if tp and e["i"] > 0 else 0.0
+        pre = min(xt, max(0.0, e["start"]))
+        mv = ""
+        if tp and not e["freeze"] and tp["motion"] != "none":
+            mv = TX.motion_filter(media_h, tp["motion"], tp["amount"], e["dur"])
+        vf = _tl_media_vf(media_h, e["crop"], e["punch"], e["dur"], motion=mv)
+        if xt - pre > 0.001:        # 원본 앞부분이 모자라면 첫 프레임을 복제해 채운다
+            vf += f",tpad=start_mode=clone:start_duration={xt - pre:.3f}"
+        seg_len = e["dur"] + xt
         if e["freeze"]:
             png = work / f"tl_freeze_{e['i']:02d}.png"
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{e['start']:.3f}",
                             "-i", str(src), "-frames:v", "1", str(png)], check=True)
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(png),
-                            "-t", f"{e['dur']:.3f}", "-vf", vf, "-an",
+                            "-t", f"{seg_len:.3f}", "-vf", vf, "-an",
                             "-c:v", "libx264", "-preset", "fast", "-crf", "19",
                             "-pix_fmt", "yuv420p", str(vout)], check=True)
         else:
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{e['start']:.3f}",
-                            "-t", f"{e['dur']:.3f}", "-i", str(src), "-an", "-vf", vf,
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{e['start'] - pre:.3f}",
+                            "-t", f"{seg_len:.3f}", "-i", str(src), "-an", "-vf", vf,
                             "-c:v", "libx264", "-preset", "fast", "-crf", "19",
                             "-pix_fmt", "yuv420p", str(vout)], check=True)
         video_parts.append(vout)
@@ -2844,11 +2886,18 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         audio_parts.append(aout)
 
     # ── 이어 붙이기 ────────────────────────────────────────────
-    vlist = work / "tl_concat_v.txt"
-    vlist.write_text("\n".join(f"file '{p.resolve()}'" for p in video_parts), encoding="utf-8")
+    #   🎬 전환이 있으면 xfade 로 잇는다(컷 경계는 계획된 누적 시간 그대로).
+    #   실패하면 안에서 무전환 concat 으로 폴백해 본편이 날아가지 않게 한다.
     concat_vid = work / "tl_video.mp4"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
-                    "-c", "copy", str(concat_vid)], check=True)
+    joined = False
+    if tx_plan and len(video_parts) > 1:
+        joined = TX.build_xfade_video(video_parts, [e["dur"] for e in entries], tx_plan,
+                                      concat_vid, W, media_h, pre_padded=True, total=total)
+    if not joined:
+        vlist = work / "tl_concat_v.txt"
+        vlist.write_text("\n".join(f"file '{p.resolve()}'" for p in video_parts), encoding="utf-8")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
+                        "-c", "copy", str(concat_vid)], check=True)
 
     alist = work / "tl_concat_a.txt"
     alist.write_text("\n".join(f"file '{p.resolve()}'" for p in audio_parts), encoding="utf-8")
