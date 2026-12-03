@@ -159,7 +159,8 @@ def _draw_word_row(d: ImageDraw.ImageDraw, cx: float, cy: float, words: list[str
 
 def draw_text_layer(text: str, font_path: str, px: int, lines: list[str], box_w: int,
                     per_word_color: bool = True, color=GOLD, glow_alpha: int = 78,
-                    stroke_width: int = 0, stroke_fill=None) -> Image.Image:
+                    stroke_width: int = 0, stroke_fill=None,
+                    base_color=None) -> Image.Image:
     """자막 텍스트 한 덩이를 RGBA 레이어로 그린다 — 다층 그림자 + 강조어 글로우."""
     gap = 8
     heights = [int(px * 1.24)] * len(lines)
@@ -208,7 +209,7 @@ def draw_text_layer(text: str, font_path: str, px: int, lines: list[str], box_w:
     f = ImageFont.truetype(font_path, px)
     for line, h in zip(lines, heights):
         _draw_word_row(d, layer.width / 2, yy + h / 2, line.split(), f, px, color,
-                       per_word_color=per_word_color,
+                       per_word_color=per_word_color, base_color=base_color,
                        stroke_width=stroke_width, stroke_fill=stroke_fill)
         yy += h + gap
     return layer
@@ -455,7 +456,7 @@ def _pill_layer(box_w: int, box_h: int, radius: int = 28) -> Image.Image:
 
 def _sub_layer(text: str, font_path: str, style: str, band_top: int, sub_center: int,
                px1: int, px2: int, max_w: int, sk_pos: tuple[int, int, int],
-               sk_px: tuple[int, int, int]) -> tuple[Image.Image, int, int]:
+               sk_px: tuple[int, int, int], base_color=None) -> tuple[Image.Image, int, int]:
     """자막 한 장(필 + 텍스트)을 RGBA 레이어로 — (레이어, 중심x, 중심y(띠 기준))."""
     if style == "sk":
         lines = wrap_two(_clean(text), _font(font_path, sk_px[2]), W - 80, sk_px[2])[:2]
@@ -470,7 +471,7 @@ def _sub_layer(text: str, font_path: str, style: str, band_top: int, sub_center:
         td = ImageDraw.Draw(txt)
         for line, off in zip(lines, rel):
             _draw_word_row(td, W / 2, 30 + off + px * 0.62, line.split(), f, px, WHITE,
-                           per_word_color=True, base_color=WHITE, stroke_width=5,
+                           per_word_color=True, base_color=base_color or WHITE, stroke_width=5,
                            stroke_fill=(0, 0, 0, 225), shadow=(0, 3, (0, 0, 0, 180)))
         cy = (ys[0] + ys[-1]) / 2 + px * 0.62 - band_top
         return txt, 0, cy
@@ -478,7 +479,8 @@ def _sub_layer(text: str, font_path: str, style: str, band_top: int, sub_center:
     lines, px, box_w, box_h, y_abs = _safe_layout(text, font_path, band_top, sub_center, px1, px2, max_w)
     pill = _pill_layer(box_w, box_h)
     txt = draw_text_layer(text, font_path, px, lines, box_w, per_word_color=True,
-                          glow_alpha=86, stroke_width=3, stroke_fill=(0, 0, 0, 190))
+                          glow_alpha=86, stroke_width=3, stroke_fill=(0, 0, 0, 190),
+                          base_color=base_color)
     pill.alpha_composite(txt, ((pill.width - txt.width) // 2, (pill.height - txt.height) // 2))
     return pill, 0, y_abs + box_h / 2 - band_top
 
@@ -511,15 +513,20 @@ def render_subtitle_overlay(spans: list[tuple[str, float, float]], font_path: st
                             sub_center: int = 1730, px1: int = 68, px2: int = 54,
                             max_w: int = 920, sk_pos: tuple[int, int, int] = (1592, 1560, 1668),
                             sk_px: tuple[int, int, int] = (74, 68, 60),
-                            channel: str = "kr") -> Path:
+                            channel: str = "kr", deco: bool = True,
+                            colors: list | None = None) -> Path:
     """자막 전체를 하단 띠 크기의 RGBA 영상으로 미리 렌더링한다(팝인·하이라이트).
 
     하단 띠 맨 아래 진행률 게이지 바는 넣지 않는다 — 라운드 자막 필과 상단 악센트만 남긴다.
+    deco=False 면 띠 장식(상단 그라데이션·악센트 라인) 없이 자막만 얹는다 — 클래식 검은 띠 유지용.
+    colors: spans 와 같은 순서의 기본 글자색(예: GOLD/WHITE) — 없거나 None 이면 흰색 바탕 + 강조어 색.
     """
-    deco = _band_deco(band_h, style)
+    deco = _band_deco(band_h, style) if deco else Image.new("RGBA", (W, band_h), (0, 0, 0, 0))
     layers = []
-    for text, st, en in spans:
-        layer, _, cy = _sub_layer(text, font_path, style, band_top, sub_center, px1, px2, max_w, sk_pos, sk_px)
+    for j, (text, st, en) in enumerate(spans):
+        col = colors[j] if (colors and j < len(colors)) else None
+        layer, _, cy = _sub_layer(text, font_path, style, band_top, sub_center, px1, px2, max_w, sk_pos, sk_px,
+                                  base_color=col)
         layers.append((layer, cy))
 
     total = max(0.2, float(total_dur))

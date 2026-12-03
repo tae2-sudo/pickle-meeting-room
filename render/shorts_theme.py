@@ -3,6 +3,11 @@
 """🎨 쇼츠 디자인 테마 4종 — news / glass / coral / mint (+classic)
 
 `work/design-lab/html/opt1~4.html` 시안을 Pillow 로 그대로 옮긴 오버레이 렌더러.
+
+⚠️ 2026-12-03 사용자 확정 — 엔진은 상·하단 띠를 **항상 클래식 검은 띠**로 쓴다.
+   이 파일의 밴드/풀블리드 함수(render_main_overlay·render_top_band·render_sub_band·
+   render_caption·render_tier_caption)는 지우지 않고 실험/미리보기용으로만 남긴다.
+   실제 렌더에서 테마는 **가운데 영상 숫자 배지(render_stat_block·tier_stat_xy)** 룩에만 쓰인다.
 · 캔버스 1080x1920(9:16) · 투명 오버레이 → 원본 영상(풀블리드) 위에 ffmpeg overlay
 · 폰트: Pretendard(Black 900 / ExtraBold 800 / Bold 700 / SemiBold 600) · 일본어는 ZenKaku
 · 외부 의존성 없음(Pillow 만) → GitHub Actions · 태블릿 워커 양쪽에서 동일 결과

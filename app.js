@@ -4081,7 +4081,7 @@
       ? rnd.bottomCredit
       : ((r.sourceVideo && r.sourceVideo.channel) ? ('출처: ' + r.sourceVideo.channel) : '');
     var defBgm = rnd.bgm || 'auto';
-    var defDesign = rnd.theme || 'auto';
+    var defDesign = rnd.theme || 'classic';
     var driveChips = '';
     if (dl.open) {
       if (dl.busy) {
@@ -4166,22 +4166,18 @@
             '</optgroup>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
           '</select>' +
-          '<select id="ssRenderDesign" aria-label="디자인 테마" title="영상 위 글씨·배지 디자인 4종. 자동 추천이면 제목·분위기로 AI가 골라요" ' +
+          '<select id="ssRenderDesign" aria-label="가운데 배지 스타일" title="가운데 영상 안 숫자 배지(stat) 룩만 바꿉니다. 숫자 배지가 없는 렌더에는 나오지 않고, 위아래 띠는 항상 클래식 검은 띠(흰/노랑 제목·자막) 고정입니다." ' +
             'style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
-            '<option value="auto"' + (defDesign === 'auto' ? ' selected' : '') + '>🤖 자동 추천(AI)</option>' +
-            '<option value="mix"' + (defDesign === 'mix' ? ' selected' : '') + '>🧩 믹스 (뉴스 제목 + 민트 배지 + 글래스 자막)</option>' +
-            '<option value="mint"' + (defDesign === 'mint' ? ' selected' : '') + '>🌿 민트 알약 (기본)</option>' +
-            '<option value="coral"' + (defDesign === 'coral' ? ' selected' : '') + '>🍊 에디토리얼</option>' +
-            '<option value="glass"' + (defDesign === 'glass' ? ' selected' : '') + '>🧊 모던 글래스</option>' +
-            '<option value="news"' + (defDesign === 'news' ? ' selected' : '') + '>📺 방송 뉴스</option>' +
-            '<option value="classic"' + (defDesign === 'classic' ? ' selected' : '') + '>🎬 클래식 3단</option>' +
+            '<option value="classic"' + (defDesign === 'classic' ? ' selected' : '') + '>🎬 클래식 — 배지 없음 (기본)</option>' +
+            '<option value="glass"' + (defDesign === 'glass' ? ' selected' : '') + '>🧊 유리 KPI 배지</option>' +
+            '<option value="news"' + (defDesign === 'news' ? ' selected' : '') + '>📺 통계 상자 배지</option>' +
+            '<option value="coral"' + (defDesign === 'coral' ? ' selected' : '') + '>🍊 코랄 알약 배지</option>' +
+            '<option value="mint"' + (defDesign === 'mint' ? ' selected' : '') + '>🌿 민트 알약 배지</option>' +
           '</select>' +
           '<span style="flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px">' +
-            '<b style="font-size:11.5px">🧩 부위별 따로</b>' +
-            ssPartSelectHtml('ssRenderTitleTheme', '제목', (rnd.partsTheme || {}).title) +
+            '<b style="font-size:11.5px">🧩 가운데 배지</b>' +
             ssPartSelectHtml('ssRenderStatTheme', '배지', (rnd.partsTheme || {}).stat) +
-            ssPartSelectHtml('ssRenderCaptionTheme', '자막', (rnd.partsTheme || {}).caption) +
-            '<a href="theme-preview.html" target="_blank" rel="noopener" style="font-size:11px;opacity:.75">조합 미리보기 ↗</a>' +
+            '<span style="font-size:11px;opacity:.65">위아래 띠는 항상 클래식 검은 띠 고정 — 테마는 가운데 배지에만 적용</span>' +
           '</span>' +
           '<input id="ssRenderStart" type="text" inputmode="numeric" value="' + esc(rnd.startTime || '') + '" ' +
             'placeholder="시작 시간 (예: 02:15)" title="원본에서 이 지점부터 30~45초를 때어 쇼츠로 만듭니다 (MM:SS / HH:MM:SS / 초)" ' +
@@ -4920,7 +4916,7 @@
     var startEl = document.getElementById('ssRenderStart');
     var sourceUrl = srcEl ? String(srcEl.value || '').trim() : String(rnd.sourceUrl || '');
     var bgm = bgmEl ? String(bgmEl.value || 'auto').trim() : (rnd.bgm || 'auto');
-    var theme = designEl ? String(designEl.value || 'auto').trim() : (rnd.theme || 'auto');
+    var theme = designEl ? String(designEl.value || 'classic').trim() : (rnd.theme || 'classic');
     var titleThemeEl = document.getElementById('ssRenderTitleTheme');
     var statThemeEl = document.getElementById('ssRenderStatTheme');
     var captionThemeEl = document.getElementById('ssRenderCaptionTheme');
@@ -4952,13 +4948,13 @@
        Edge Function 을 아직 새로 배포하지 않았어도 워크플로·태블릿 워커가 읽어 적용한다. */
     var srcForSend = sourceUrl;
     var hasEdit = cutsPayload.length || cropPayload.top || cropPayload.bottom || cropPayload.left ||
-      cropPayload.right || zoomPayload > 1 || origPayload > 0 || (theme && theme !== 'auto') ||
+      cropPayload.right || zoomPayload > 1 || origPayload > 0 || (theme && theme !== 'auto' && theme !== 'classic') ||
       partsTheme.title || partsTheme.stat || partsTheme.caption;
     if (hasEdit) {
       try {
         /* tt(제목)·st(배지)·ct(자막) — 부위별 조합도 #edit= 에 실어 보낸다 */
         var pack = JSON.stringify({ c: cutsPayload, k: cropPayload, z: zoomPayload, o: origPayload, t: theme,
-          tt: partsTheme.title || '', st: partsTheme.stat || '', ct: partsTheme.caption || '' });
+          tt: '', st: partsTheme.stat || '', ct: '' });
         var b64 = btoa(unescape(encodeURIComponent(pack))).replace(/=+$/, '');
         if ((sourceUrl + '#edit=' + b64).length <= 500) srcForSend = sourceUrl + '#edit=' + b64;
       } catch (e) { /* 인코딩 실패하면 그냥 원본 URL */ }
@@ -4988,9 +4984,10 @@
       allow_placeholder: false,
       fx: 'fancy',
       theme: theme,
-      title_theme: partsTheme.title,
+      /* 위아래 띠는 엔진에서 클래식 고정 — 제목·자막 테마는 보내지 않는다 */
+      title_theme: '',
       stat_theme: partsTheme.stat,
-      caption_theme: partsTheme.caption,
+      caption_theme: '',
       topic: String(shortsState.topic || ''),
       mode: shortsState.channel === 'sk' ? String(shortsState.skMode || '') : ''
     };
