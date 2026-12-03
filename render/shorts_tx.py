@@ -271,7 +271,7 @@ def build_xfade_video(parts: list, durs: list[float], plan_: list[dict], out_pat
             # 전환 없이 붙이기 — 길이를 계획값에 맞춰 자르고 이어 붙인다
             fc.append(f"[{prev}]trim=duration={cum:.3f},setpts=PTS-STARTPTS[j{i}]")
             fc.append(f"[s{i}]trim=duration={max(0.04, float(durs[i])):.3f},setpts=PTS-STARTPTS[t{i}]")
-            fc.append(f"[j{i}][t{i}]concat=n=2:v=1:a=0[{ 'c%d' % i }]")
+            fc.append(f"[j{i}][t{i}]concat=n=2:v=1:a=0,settb=AVTB,fps={fps},format=yuv420p[c{i}]")
             prev = f"c{i}"
             cum += float(durs[i])
             continue
@@ -293,7 +293,8 @@ def build_xfade_video(parts: list, durs: list[float], plan_: list[dict], out_pat
         return fallback_concat(parts, durs, plan_, out_path, w, h, fps, crf, preset, ffmpeg,
                                total, pre_padded)
     used = " ".join(f"{plan_[i]['into']}({plan_[i]['x']}s)" for i in range(1, n) if plan_[i].get("into"))
-    print(f"[tx] xfade {n - 1}개 · {total:.2f}s · {used or '없음'}")
+    n_tr = sum(1 for i in range(1, n) if plan_[i].get("into"))
+    print(f"[tx] xfade {n_tr}개 / 컷 {n}개 · {total:.2f}s · {used or '없음'}")
     return True
 
 
