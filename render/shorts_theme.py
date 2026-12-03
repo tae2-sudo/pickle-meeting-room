@@ -1622,11 +1622,10 @@ def _stat_gauge(spec: dict, channel: str) -> Image.Image | None:
 
 
 def _stat_hook(spec: dict, channel: str) -> Image.Image | None:
-    title = str(spec.get("point_title") or strip_marks(spec.get("title2") or "")
-                or spec.get("stat_label") or "").strip()
+    title = str(spec.get("point_title") or spec.get("stat_label") or "").strip()
     sub = str(spec.get("point_sub") or "").strip()
-    if not title and not sub:
-        return None
+    if not title:
+        return None          # 포인트 정보가 없으면 카드를 그리지 않는다(제목 중복 방지)
     title = title[:16]
     sub = sub[:22]
     w, h = 430, 138
