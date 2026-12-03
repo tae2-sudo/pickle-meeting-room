@@ -23,8 +23,6 @@ MPT 는 MoviePy 로 ① 페이드 인/아웃 ② 4방향 슬라이드 인/아웃
 from __future__ import annotations
 
 import hashlib
-import math
-import random
 import subprocess
 import sys
 
