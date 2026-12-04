@@ -29,13 +29,19 @@
 //      YT_CLIENT_ID_SK / YT_CLIENT_SECRET_SK (숏까뜨 — 별도 데스크톱 클라이언트)
 //      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE / YT_REFRESH_TOKEN_RESCENEWS
 //      (숏까뜨는 옛 이름 YT_REFRESH_TOKEN_SK 도 함께 본다)
+//    · v1.2.0 쿼터 풀(자동 전환): 주력 클라이언트 쿼터가 차면 여분 풀 클라이언트로 자동 전환한다.
+//      풀 클라이언트: Gemini 001(pickle-yt-pool-b) · suji-free-ai(pool-c) · taxi-log(pool-d) · tube(pool-e)
+//      YT_POOL_<B|C|D|E>_CLIENT_ID / YT_POOL_<B|C|D|E>_CLIENT_SECRET /
+//      YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|RESCENEWS>
+//      (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰.
+//       세 가지가 다 있는 풀만 후보가 된다. quotaExceeded 를 받은 풀은 그날 17:00 KST까지 건너뛴다.)
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.1.0";
+const API_VERSION = "1.2.0";
 const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
@@ -292,20 +298,47 @@ async function verifyInviteToken(token: string): Promise<boolean> {
   return ok;
 }
 
-// ────────────────────────────── OAuth ──────────────────────────────
-const accessTokenCache: Dict = {}; // channel key → { token, exp }
+// ────────────────────────────── OAuth + 쿼터 풀 ──────────────────────────────
+// v1.2.0: YouTube 일일 쿼터(프로젝트당 10,000)는 OAuth 클라이언트가 속한 Google Cloud
+// 프로젝트에 부과된다. 주력 클라이언트(Default Gemini Project) 쿼터가 차면 여분 풀
+// 클라이언트(Gemini 001·​suji-free-ai·taxi-log·tube 프로젝트의 pickle-yt-pool-B/C/D/E)로
+// 자동 전환한다. 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시
+// 토큰이어야 한다. quotaExceeded 를 받은 풀은 그날 17:00 KST 리셋까지 건너뛴다.
+const POOL_ORDER = ["B", "C", "D", "E"] as const;
 
-async function accessToken(c: ChannelMeta): Promise<string> {
-  const hit = accessTokenCache[c.key];
-  if (hit && hit.exp > Date.now() + 90_000) return hit.token;
+type CredentialSet = {
+  label: string; // "main(YT_CLIENT_ID)" | "pool-B" ...
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+};
 
-  const refreshToken = c.tokenEnvs.map((n) => (Deno.env.get(n) || "").trim()).find(Boolean) || "";
-  if (!refreshToken) {
-    throw new Error(`${c.tokenEnvs.join(" / ")} 시크릿이 없습니다.`);
-  }
+const POOL_TOKEN_SUFFIX: Record<string, string> = {
+  kr: "KR",
+  jp: "JP",
+  shortkkatte: "SHORTKKATTE",
+  rescenews: "RESCENEWS",
+};
 
-  // 채널 전용 클라이언트(숏까뜨)가 있으면 먼저 시도하고, 토큰이 다른 클라이언트로 발급된 것이면
-  // (unauthorized_client / invalid_client) 전역 클라이언트로 다시 시도한다.
+const accessTokenCache: Dict = {}; // "channel:label" → { token, exp }
+const poolExhaustedUntil = new Map<string, number>(); // "channel:label" → 다음 17:00 KST 리셋 시각(ms)
+
+function nextQuotaResetMs(now = Date.now()): number {
+  // 일일 쿼터 리셋: 태평양시 자정 = 한국 17:00 = UTC 08:00
+  const d = new Date(now);
+  const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0);
+  return reset > now ? reset : reset + 86_400_000;
+}
+
+function isQuotaBody(body: Dict): boolean {
+  const g = googleError(body);
+  return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(g.reason + g.message);
+}
+
+// 채널이 쓸 인증 세트 목록 — 주력 먼저, 여분 풀은 시크릿이 다 있을 때만 후보에 넣는다.
+function credentialSets(c: ChannelMeta): CredentialSet[] {
+  const sets: CredentialSet[] = [];
+  const mainToken = c.tokenEnvs.map((n) => (Deno.env.get(n) || "").trim()).find(Boolean) || "";
   const clients: { id: string; secret: string; label: string }[] = [];
   if (c.clientIdEnv && c.clientSecretEnv) {
     const id = (Deno.env.get(c.clientIdEnv) || "").trim();
@@ -315,38 +348,125 @@ async function accessToken(c: ChannelMeta): Promise<string> {
   const gid = (Deno.env.get("YT_CLIENT_ID") || "").trim();
   const gsecret = (Deno.env.get("YT_CLIENT_SECRET") || "").trim();
   if (gid && gsecret && !clients.some((x) => x.id === gid)) clients.push({ id: gid, secret: gsecret, label: "YT_CLIENT_ID" });
-  if (!clients.length) throw new Error("YouTube OAuth 클라이언트 시크릿이 없습니다.");
-
-  let last = "";
   for (const client of clients) {
-    const form = new URLSearchParams({
-      client_id: client.id,
-      client_secret: client.secret,
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
+    if (mainToken) sets.push({ label: `main(${client.label})`, clientId: client.id, clientSecret: client.secret, refreshToken: mainToken });
+  }
+  const suffix = POOL_TOKEN_SUFFIX[c.key] || c.key.toUpperCase();
+  for (const letter of POOL_ORDER) {
+    const id = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || "").trim();
+    const secret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || "").trim();
+    const rt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || "").trim();
+    if (id && secret && rt) sets.push({ label: `pool-${letter}`, clientId: id, clientSecret: secret, refreshToken: rt });
+  }
+  return sets;
+}
+
+async function accessTokenAt(c: ChannelMeta, set: CredentialSet): Promise<string> {
+  const key = `${c.key}:${set.label}`;
+  const hit = accessTokenCache[key];
+  if (hit && hit.exp > Date.now() + 90_000) return hit.token;
+  const form = new URLSearchParams({
+    client_id: set.clientId,
+    client_secret: set.clientSecret,
+    refresh_token: set.refreshToken,
+    grant_type: "refresh_token",
+  });
+  let last = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { status, body } = await fetchJson(TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
     });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { status, body } = await fetchJson(TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: form.toString(),
-      });
-      if (status === 200 && body.access_token) {
-        const ttl = Math.max(60, (Number(body.expires_in) || 3600) - 60);
-        accessTokenCache[c.key] = { token: body.access_token, exp: Date.now() + ttl * 1000 };
-        return body.access_token;
-      }
-      const g = googleError(body);
-      last = `${client.label} → ${body?.error || "token_error"}${g.message ? `: ${g.message}` : ""}`;
-      if (body?.error === "invalid_grant") {
-        throw new Error(`invalid_grant: ${c.label} 리프레시 토큰이 만료되었습니다(재승인 필요)`);
-      }
-      // 클라이언트가 토큰 주인이 아니면 다음 클라이언트로 넘어간다
-      if (body?.error === "unauthorized_client" || body?.error === "invalid_client") break;
-      await sleep(400 * (attempt + 1));
+    if (status === 200 && body.access_token) {
+      const ttl = Math.max(60, (Number(body.expires_in) || 3600) - 60);
+      accessTokenCache[key] = { token: body.access_token, exp: Date.now() + ttl * 1000 };
+      return body.access_token;
     }
+    const g = googleError(body);
+    last = `${set.label} → ${body?.error || "token_error"}${g.message ? `: ${g.message}` : ""}`;
+    if (body?.error === "invalid_grant") {
+      throw new Error(`invalid_grant: ${c.label} 리프레시 토큰이 만료되었습니다(재승인 필요) [${set.label}]`);
+    }
+    // 클라이언트가 토큰 주인이 아니면 다음 세트로 넘어간다
+    if (body?.error === "unauthorized_client" || body?.error === "invalid_client") break;
+    await sleep(400 * (attempt + 1));
   }
   throw new Error(`${c.label} 액세스 토큰 발급 실패 — ${last}`);
+}
+
+// 기존 동작 호환: 주력 세트 토큰만 필요할 때 쓴다.
+async function accessToken(c: ChannelMeta): Promise<string> {
+  const sets = credentialSets(c);
+  if (!sets.length) throw new Error(`${c.label} YouTube OAuth 시크릿이 없습니다.`);
+  return accessTokenAt(c, sets[0]);
+}
+
+// quotaExceeded 면 다음 인증 세트로 바꿔 같은 요청을 다시 보낸다.
+// 이미 소진된 세트는 그날 17:00 KST 리셋까지 건너뛴다.
+async function ytPool(
+  c: ChannelMeta,
+  method: string,
+  path: string,
+  opts: { query?: Dict; body?: unknown; headers?: Dict; timeout?: number } = {},
+): Promise<{ status: number; body: Dict; headers: Headers; quotaSetsTried?: string[] }> {
+  const sets = credentialSets(c);
+  if (!sets.length) throw new Error(`${c.label} YouTube OAuth 시크릿이 없습니다.`);
+  const tried: string[] = [];
+  let last: { status: number; body: Dict; headers: Headers } | null = null;
+  for (const set of sets) {
+    const key = `${c.key}:${set.label}`;
+    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
+    tried.push(set.label);
+    let token: string;
+    try {
+      token = await accessTokenAt(c, set);
+    } catch (e) {
+      last = { status: 0, body: { error: { message: (e as Error).message } }, headers: new Headers() };
+      continue;
+    }
+    const res = await yt(token, method, path, opts);
+    if (res.status === 403 && isQuotaBody(res.body)) {
+      poolExhaustedUntil.set(key, nextQuotaResetMs());
+      last = res;
+      continue; // 다음 세트로
+    }
+    return { ...res, quotaSetsTried: tried };
+  }
+  return { ...(last || { status: 403, body: {}, headers: new Headers() }), quotaSetsTried: tried };
+}
+
+// init-upload·upload-caption 같은 raw fetch 도 같은 풀 전환을 쓴다.
+async function fetchPoolJson(
+  c: ChannelMeta,
+  url: string,
+  buildInit: (token: string) => RequestInit,
+  timeout = HTTP_TIMEOUT,
+): Promise<{ status: number; body: Dict; headers: Headers; quotaSetsTried?: string[] }> {
+  const sets = credentialSets(c);
+  if (!sets.length) throw new Error(`${c.label} YouTube OAuth 시크릿이 없습니다.`);
+  const tried: string[] = [];
+  let last: { status: number; body: Dict; headers: Headers } | null = null;
+  for (const set of sets) {
+    const key = `${c.key}:${set.label}`;
+    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
+    tried.push(set.label);
+    let token: string;
+    try {
+      token = await accessTokenAt(c, set);
+    } catch (e) {
+      last = { status: 0, body: { error: { message: (e as Error).message } }, headers: new Headers() };
+      continue;
+    }
+    const res = await fetchJson(url, buildInit(token), timeout);
+    if (res.status === 403 && isQuotaBody(res.body)) {
+      poolExhaustedUntil.set(key, nextQuotaResetMs());
+      last = res;
+      continue;
+    }
+    return { ...res, quotaSetsTried: tried };
+  }
+  return { ...(last || { status: 403, body: {}, headers: new Headers() }), quotaSetsTried: tried };
 }
 
 // YouTube API 공통 호출 — 429·5xx 는 1회 재시도
@@ -394,7 +514,7 @@ function googleFailure(req: Request, res: { status: number; body: Dict }, label:
       ok: false,
       error: quota ? "quota_exceeded" : "youtube_api_error",
       message: quota
-        ? `${label} — YouTube API 일일 쿼터가 소진되었습니다. 내일 0시(태평양시) 이후 다시 시도하세요. (${g.reason}: ${g.message})`
+        ? `${label} — YouTube API 일일 쿼터가 소진되었습니다. 시도한 인증 세트(${(res as Dict).quotaSetsTried?.join(" → ") || "주력"})의 쿼터가 모두 찼습니다. 내일 0시(태평양시) 이후 다시 시도하세요. (${g.reason}: ${g.message})`
         : `${label} — ${g.reason || "요청 실패"}${g.message ? `: ${g.message}` : ""}`,
       httpStatus: res.status,
       google: g,
@@ -438,8 +558,7 @@ async function actionPing(c: ChannelMeta | null) {
 }
 
 async function actionChannelInfo(req: Request, c: ChannelMeta) {
-  const token = await accessToken(c);
-  const res = await yt(token, "GET", "/channels", {
+  const res = await ytPool(c, "GET", "/channels", {
     query: { part: "snippet,statistics,contentDetails,status", mine: "true" },
   });
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 채널 정보`);
@@ -463,8 +582,7 @@ async function actionChannelInfo(req: Request, c: ChannelMeta) {
 async function actionVideoStatus(req: Request, c: ChannelMeta, body: Dict) {
   const videoId = String(body.videoId || body.video_id || body.id || "").trim();
   if (!videoId) return fail(req, 400, "videoId_required", "videoId 가 필요합니다.");
-  const token = await accessToken(c);
-  const res = await yt(token, "GET", "/videos", {
+  const res = await ytPool(c, "GET", "/videos", {
     query: { part: "snippet,status,statistics,contentDetails,localizations", id: videoId },
   });
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 영상 조회`);
@@ -554,20 +672,16 @@ async function actionInitUpload(req: Request, c: ChannelMeta, body: Dict) {
   if (pub.value) status.publishAt = pub.value;
   if (body.license) status.license = String(body.license);
 
-  const token = await accessToken(c);
-
-  const headers: Dict = {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json; charset=UTF-8",
-    "X-Upload-Content-Type": mime,
-  };
-  if (size > 0) headers["X-Upload-Content-Length"] = String(size);
-
-  const res = await fetchJson(`${UPLOAD_API}/videos?uploadType=resumable&part=snippet,status`, {
+  const res = await fetchPoolJson(c, `${UPLOAD_API}/videos?uploadType=resumable&part=snippet,status`, (token) => ({
     method: "POST",
-    headers,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Type": mime,
+      ...(size > 0 ? { "X-Upload-Content-Length": String(size) } : {}),
+    },
     body: JSON.stringify({ snippet, status }),
-  });
+  }));
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 업로드 세션`);
   const uploadUrl = res.headers.get("location") || res.headers.get("Location");
   if (!uploadUrl) {
@@ -624,7 +738,6 @@ async function actionUploadCaption(req: Request, c: ChannelMeta, body: Dict) {
     return fail(req, 413, "srt_too_large", `자막이 너무 큽니다(최대 ${MAX_SRT_CHARS}자).`);
   }
 
-  const token = await accessToken(c);
   const meta = {
     snippet: {
       videoId,
@@ -636,31 +749,15 @@ async function actionUploadCaption(req: Request, c: ChannelMeta, body: Dict) {
   const boundary = `pickle${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const payload = multipartRelated(boundary, JSON.stringify(meta), new TextEncoder().encode(srt), "application/octet-stream");
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 45_000);
-  let res: { status: number; body: Dict };
-  try {
-    const r = await fetch(`${UPLOAD_API}/captions?part=snippet&uploadType=multipart`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": `multipart/related; boundary=${boundary}`,
-        Accept: "application/json",
-      },
-      body: payload,
-      signal: ctrl.signal,
-    });
-    const text = await r.text();
-    let parsed: Dict = {};
-    try {
-      parsed = text ? JSON.parse(text) : {};
-    } catch {
-      parsed = { raw: text.slice(0, 400) };
-    }
-    res = { status: r.status, body: parsed };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await fetchPoolJson(c, `${UPLOAD_API}/captions?part=snippet&uploadType=multipart`, (token) => ({
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": `multipart/related; boundary=${boundary}`,
+      Accept: "application/json",
+    },
+    body: payload,
+  }), 45_000);
 
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 자막 등록`);
   return {
@@ -679,8 +776,7 @@ async function actionUploadCaption(req: Request, c: ChannelMeta, body: Dict) {
 async function actionListCaptions(req: Request, c: ChannelMeta, body: Dict) {
   const videoId = String(body.videoId || body.video_id || "").trim();
   if (!videoId) return fail(req, 400, "videoId_required", "videoId 가 필요합니다.");
-  const token = await accessToken(c);
-  const res = await yt(token, "GET", "/captions", { query: { part: "snippet", videoId } });
+  const res = await ytPool(c, "GET", "/captions", { query: { part: "snippet", videoId } });
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 자막 목록`);
   return {
     ok: true,
@@ -707,8 +803,7 @@ async function actionUpdateLocalizations(req: Request, c: ChannelMeta, body: Dic
   }
 
   // 1) 현재 상태를 먼저 읽어 병합한다 — 부분 전송으로 기존 값이 지워지지 않게.
-  const token = await accessToken(c);
-  const cur = await yt(token, "GET", "/videos", { query: { part: "snippet,localizations", id: videoId } });
+  const cur = await ytPool(c, "GET", "/videos", { query: { part: "snippet,localizations", id: videoId } });
   if (cur.status !== 200) return googleFailure(req, cur, `${c.label} 영상 조회`);
   const v = (cur.body.items || [])[0];
   if (!v) return fail(req, 404, "video_not_found", `${c.label} 채널에서 영상 ${videoId} 를 찾지 못했습니다.`);
@@ -741,7 +836,7 @@ async function actionUpdateLocalizations(req: Request, c: ChannelMeta, body: Dic
     part = "snippet,localizations";
   }
 
-  const res = await yt(token, "PUT", "/videos", { query: { part }, body: update });
+  const res = await ytPool(c, "PUT", "/videos", { query: { part }, body: update });
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 현지화 갱신`);
   const out = res.body;
   return {
@@ -766,14 +861,13 @@ async function actionAddPlaylist(req: Request, c: ChannelMeta, body: Dict) {
   const playlistId = String(body.playlistId || body.playlist_id || "").trim();
   if (!videoId) return fail(req, 400, "videoId_required", "videoId 가 필요합니다.");
   if (!playlistId) return fail(req, 400, "playlistId_required", "playlistId 가 필요합니다.");
-  const token = await accessToken(c);
   const snippet: Dict = {
     playlistId,
     resourceId: { kind: "youtube#video", videoId },
   };
   const position = Number(body.position);
   if (Number.isFinite(position) && position >= 0) snippet.position = Math.floor(position);
-  const res = await yt(token, "POST", "/playlistItems", {
+  const res = await ytPool(c, "POST", "/playlistItems", {
     query: { part: "snippet" },
     body: { snippet },
   });
@@ -796,8 +890,7 @@ async function actionComment(req: Request, c: ChannelMeta, body: Dict) {
   if (!text) return fail(req, 400, "text_required", "댓글 본문(text)이 필요합니다.");
   if (text.length > 10_000) return fail(req, 400, "text_too_long", "댓글은 10,000자 이내여야 합니다.");
 
-  const token = await accessToken(c);
-  const res = await yt(token, "POST", "/commentThreads", {
+  const res = await ytPool(c, "POST", "/commentThreads", {
     query: { part: "snippet" },
     body: {
       snippet: {
@@ -829,8 +922,7 @@ async function actionVideoDelete(req: Request, c: ChannelMeta, body: Dict) {
   if (body.confirmDelete !== true && body.confirm !== true) {
     return fail(req, 400, "confirm_required", "삭제는 되돌릴 수 없습니다. confirmDelete: true 를 함께 보내야 실행합니다.");
   }
-  const token = await accessToken(c);
-  const res = await yt(token, "DELETE", "/videos", { query: { id: videoId } });
+  const res = await ytPool(c, "DELETE", "/videos", { query: { id: videoId } });
   if (res.status !== 204 && res.status !== 200) return googleFailure(req, res, `${c.label} 영상 삭제`);
   return { ok: true, action: "video-delete", channel: channelPublic(c), videoId, deleted: true };
 }
@@ -909,6 +1001,11 @@ Deno.serve(async (req: Request) => {
         secretSk: (Deno.env.get("YT_REFRESH_TOKEN_SHORTKKATTE") || "").length > 0,
         secretSkOld: (Deno.env.get("YT_REFRESH_TOKEN_SK") || "").length > 0,
         secretRescenews: (Deno.env.get("YT_REFRESH_TOKEN_RESCENEWS") || "").length > 0,
+        pools: (["B", "C", "D", "E"] as const).map((l) => ({
+          pool: l,
+          client: (Deno.env.get(`YT_POOL_${l}_CLIENT_ID`) || "").length > 0,
+          tokens: ["KR", "JP", "SHORTKKATTE", "RESCENEWS"].filter((s) => (Deno.env.get(`YT_POOL_${l}_REFRESH_TOKEN_${s}`) || "").length > 0),
+        })),
       },
     });
   }
