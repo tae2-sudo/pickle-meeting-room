@@ -5965,6 +5965,20 @@
     var rnd = shortsState.render || {};
     if (!rnd.runId && !rnd.mp4Url) { toast('먼저 자동 영상을 만들어 주세요.'); return; }
     if (!payload.title) { toast('제목을 넣어 주세요.'); return; }
+
+    // 브라우저 레벨 중복 방지: 같은 runId로 이미 발행에 성공했으면 막는다 (dryRun 제외).
+    // shortsState.publish는 새 렌더 시작 때 초기화되므로, 기록은 publish 밖(shortsState.publishedRuns)에 둔다.
+    // 페이지 새로고침 시 기록은 사라지지만, 그 경우 서버 쪽 중복 확인이 막는다.
+    if (!dry && rnd.runId) {
+      shortsState.publishedRuns = shortsState.publishedRuns || {};
+      var prevPub = shortsState.publishedRuns[rnd.runId];
+      if (prevPub) {
+        toast('⚠️ 이미 올린 영상입니다' + (prevPub.videoUrl ? ' · ' + prevPub.videoUrl : ' (runId ' + rnd.runId + ')'));
+        st.error = '이미 이 영상(runId ' + rnd.runId + ')으로 업로드한 기록이 있습니다. 새로 렌더한 영상이 아니면 다시 올리지 않습니다.';
+        renderShortsRoom();
+        return;
+      }
+    }
     st.busy = true; st.error = ''; st.confirming = false;
     if (!dry) st.result = null;
     renderShortsRoom();
@@ -5979,7 +5993,11 @@
         toast('🔎 업로드 세션 발급 확인 완료 (영상은 올라가지 않았습니다)');
       } else {
         st.result = data;
-        toast('🚀 업로드 완료 · ' + (data.videoUrl || data.videoId || ''));
+        if (!dry && rnd.runId) {
+          shortsState.publishedRuns = shortsState.publishedRuns || {};
+          shortsState.publishedRuns[rnd.runId] = { videoId: data.videoId, videoUrl: data.videoUrl, at: new Date().toISOString() };
+        }
+        toast('🚀 업로드 완료' + (data.dedup ? ' (기존 업로드 반환 — 새로 올리지 않음)' : '') + ' · ' + (data.videoUrl || data.videoId || ''));
       }
     } catch (e) {
       st.error = (e && e.message) ? e.message : '네트워크 오류';
