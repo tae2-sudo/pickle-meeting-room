@@ -1330,7 +1330,7 @@ def build_orig_audio(plan: list[dict], sources: list[Path], base_vol: float, out
 
 
 def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
-    im = Image.new("RGBA", (W, TOP_H), (12, 12, 12, 255))
+    im = Image.new("RGBA", (W, TOP_H), (0, 0, 0, 255))
     font_path = find_top_font(channel)
 
     def render_skewed(text: str, color: tuple[int, int, int], start_px: int) -> Image.Image:
@@ -1380,7 +1380,7 @@ def make_bottom_band(bot_y: int, out_png: Path, label: str = "") -> None:
     # 하단 띠 — 기본은 깔끔한 검은 띠. label 이 있으면 채널명만 가운데에 넣는다.
     #   2026-12-04 사용자 지시: "하단은 그냥 자막으로 리쎈뉴스 하기로 했잖아"
     #   → 노란 점 등 장식 없이 텍스트만.
-    im = Image.new("RGBA", (W, H - bot_y), (12, 12, 12, 255))
+    im = Image.new("RGBA", (W, H - bot_y), (0, 0, 0, 255))
     label = (label or "").strip()
     if label:
         f = None
@@ -1395,6 +1395,7 @@ def make_bottom_band(bot_y: int, out_png: Path, label: str = "") -> None:
             d = ImageDraw.Draw(im)
             cy = (H - bot_y) / 2
             d.text((W / 2, cy), label, font=f, fill=(238, 238, 238, 255), anchor="mm")
+
     im.save(out_png)
 
 
@@ -2813,8 +2814,18 @@ def _timeline_crop_vf(crop):
 
 def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0,
                  motion: str = "") -> str:
+    """컷 한 구간의 화면 필터 — 폭 1080 기준으로 맞추고 남는 자리는 **순수 검정**으로 채운다.
+
+    2026-12-05 사용자 지시: 뿌연 블러 패드(16:9 원본을 1080×1240에 넣으며 위아래를
+    흐리게 늘려 채우던 효과) 전면 폐기. 이제는
+      · 원본이 밴드보다 세로로 길면(세로 영상) 가운데를 잘라 밴드를 꽉 채우고(cover),
+      · 원본이 밴드보다 세로로 짧으면(가로 영상) 위아래를 #000000 으로 채운다(letterbox).
+    블러·반투명 배경은 어떤 경우에도 쓰지 않는다.
+    """
     s = _timeline_crop_vf(crop)
-    s += (f"scale={W}:{media_h}:flags=lanczos:force_original_aspect_ratio=increase,crop={W}:{media_h},"
+    s += (f"scale={W}:-2:flags=lanczos,"
+          f"crop={W}:'min(ih,{media_h})':0:'(ih-min(ih,{media_h}))/2',"
+          f"pad={W}:{media_h}:0:'({media_h}-ih)/2':color=0x000000,"
           "unsharp=5:5:0.7:5:5:0.0,"
           f"fps={FPS},setsar=1")
     if punch and punch > 0.001:
@@ -3439,7 +3450,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     fc = []
     if hv:
         fc.append(f"[0:v]{hv}[med]")
-    fc += [f"color=c=#0c0c0c:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
+    fc += [f"color=c=#000000:s={W}x{H}:r={FPS}:d={total:.3f}[bg]",
            f"[bg][{'med' if hv else '0:v'}]overlay=0:{media_y}:shortest=1[v0]",
            f"[v0][{top_idx}:v]overlay=0:0[v1]",
            f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
