@@ -277,6 +277,12 @@ const tokenCache: Dict = {}; // key → { token, exp }
 // 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰이어야 한다.
 const POOL_ORDER = ["B", "C", "D", "E"] as const;
 const POOL_TOKEN_SUFFIX: Record<string, string> = { kr: "KR", jp: "JP", sk: "SK", rs: "RESCENEWS", gt: "GT" };
+// v1.2.2: v1.2.0 풀 패치 배포가 v1.2.1을 덮은 것을 복구 (합본, 2026-12-04).
+// v1.2.1 레거시 폴백: 2026-12-03 에 이미 발급된 풀 시크릿은 YT_CLIENT_ID_P2~P5 /
+// YT_REFRESH_TOKEN_<CH>_P2~P5 이름으로 들어 있다(숏까뜨는 SHORTKKATTE 로 발급됨).
+// Supabase 가 시크릿 값을 digest 로만 보여줘 이름 변경이 불가능해, 새 이름이 비면 이 이름을 읽는다.
+const POOL_LEGACY: Record<string, string> = { B: "P2", C: "P3", D: "P4", E: "P5" };
+const POOL_LEGACY_SUFFIX: Record<string, string> = { kr: "KR", jp: "JP", sk: "SHORTKKATTE", rs: "RESCENEWS", gt: "GT" };
 const QUOTA_RE = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i;
 const poolExhaustedUntil = new Map<string, number>(); // "channel:label" → 다음 17:00 KST 리셋 시각(ms)
 
@@ -306,16 +312,27 @@ function poolSetsFor(meta: Dict): PoolSet[] {
     });
   }
   const suffix = POOL_TOKEN_SUFFIX[meta.key] || meta.key.toUpperCase();
+  const legacySuffix = POOL_LEGACY_SUFFIX[meta.key] || suffix;
   for (const letter of POOL_ORDER) {
-    const rt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || "").trim();
-    const id = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || "").trim();
-    const secret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || "").trim();
+    const legacy = POOL_LEGACY[letter];
+    const newRt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || "").trim();
+    const oldRt = (Deno.env.get(`YT_REFRESH_TOKEN_${legacySuffix}_${legacy}`) || "").trim();
+    const newId = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || "").trim();
+    const oldId = (Deno.env.get(`YT_CLIENT_ID_${legacy}`) || "").trim();
+    const newSecret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || "").trim();
+    const oldSecret = (Deno.env.get(`YT_CLIENT_SECRET_${legacy}`) || "").trim();
+    const rt = newRt || oldRt;
+    const id = newId || oldId;
+    const secret = newSecret || oldSecret;
     if (rt && id && secret) {
+      const useLegacy = !(newRt && newId && newSecret);
       sets.push({
         label: `pool-${letter}`,
         refreshToken: rt,
-        clientEnv: { id: `YT_POOL_${letter}_CLIENT_ID`, secret: `YT_POOL_${letter}_CLIENT_SECRET` },
-        publicTokenEnv: `YT_POOL_${letter}_REFRESH_TOKEN_KR`,
+        clientEnv: useLegacy
+          ? { id: `YT_CLIENT_ID_${legacy}`, secret: `YT_CLIENT_SECRET_${legacy}` }
+          : { id: `YT_POOL_${letter}_CLIENT_ID`, secret: `YT_POOL_${letter}_CLIENT_SECRET` },
+        publicTokenEnv: useLegacy ? `YT_REFRESH_TOKEN_KR_${legacy}` : `YT_POOL_${letter}_REFRESH_TOKEN_KR`,
       });
     }
   }
