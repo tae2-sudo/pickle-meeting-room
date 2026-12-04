@@ -48,17 +48,17 @@
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
   var STORY_SCENES = [
-    { re: /(편의점|야간 ?알바|진열|도시락|삼각김밥|컵라면|유통기한)/, en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light' },
-    { re: /(커피|카페|매장|손님|창업|사장|에스프레소)/, en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board' },
-    { re: /(고시원|복도|원룸텔|월세방)/, en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet' },
-    { re: /(원룸|자취|월세|전세|집주인|보증금|방세)/, en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window' },
-    { re: /(은행|대출|계좌|이자|연체|신용|통장|atm)/, en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine' },
-    { re: /(법원|판결|소송|변호사|고소|재판|구치소|교도소)/, en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats' },
-    { re: /(회사|사무실|부서|과장|팀장|퇴사|구조조정|회의|본사)/, en: 'Korean office meeting room, long table, documents, fluorescent lights, closed blinds' },
-    { re: /(창고|물류|상하차|센터|택배|지게차|박스)/, en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck' },
-    { re: /(식당|국밥|포차|술집|음식|배달|라면|혼밥)/, en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' },
-    { re: /(지하철|버스|환승|출근|퇴근|막차)/, en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' },
-    { re: /(병원|응급|진료|수술|약|입원)/, en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' },
+    { re: /(편의점|야간 ?알바|진열|도시락|삼각김밥|컵라면|유통기한)/, en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light' , bg: 'convenience' },
+    { re: /(커피|카페|매장|손님|창업|사장|에스프레소)/, en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board' , bg: 'cafe' },
+    { re: /(고시원|복도|원룸텔|월세방)/, en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet' , bg: 'gosiwon' },
+    { re: /(원룸|자취|월세|전세|집주인|보증금|방세)/, en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window' , bg: 'room' },
+    { re: /(은행|대출|계좌|이자|연체|신용|통장|atm)/, en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine' , bg: 'bank' },
+    { re: /(법원|판결|소송|변호사|고소|재판|구치소|교도소)/, en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats' , bg: 'court' },
+    { re: /(회사|사무실|부서|과장|팀장|퇴사|구조조정|회의|본사)/, en: 'Korean office meeting room, long table, documents, fluorescent lights, closed blinds' , bg: 'office' },
+    { re: /(창고|물류|상하차|센터|택배|지게차|박스)/, en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck' , bg: 'warehouse' },
+    { re: /(식당|국밥|포차|술집|음식|배달|라면|혼밥)/, en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' , bg: 'restaurant' },
+    { re: /(지하철|버스|환승|출근|퇴근|막차)/, en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' , bg: 'subway' },
+    { re: /(병원|응급|진료|수술|약|입원)/, en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' , bg: 'hospital' },
     { re: /(피시방|pc방|게임|오락실)/, en: 'Korean PC bang interior, rows of monitors, empty gaming chairs, dim blue light', bg: 'office'},
     { re: /(노래방|코인노래|가라오케)/, en: 'Korean karaoke room, worn sofa, microphone on the table, neon light', bg: 'cafe'},
     { re: /(주차장|주차|차안|운전|택시|대리)/, en: 'underground Korean parking garage, concrete pillars, parked cars, dim light', bg: 'street'},
@@ -71,7 +71,7 @@
     { re: /(학교|교실|학원|고등학교|대학)/, en: 'Korean high school classroom, rows of desks, blackboard, afternoon light', bg: 'office'},
     { re: /(공장|건설|공사|야근|현장)/, en: 'Korean factory floor at dawn, machines, steel beams, cold light', bg: 'warehouse'},
     { re: /(독촉|전화|문자|사채|빚|연락)/, en: 'cramped Korean office desk with scattered papers and an old phone, dim lamp', bg: 'office'},
-    { re: /(집|거실|부엌|엄마|아내|가족)/, en: 'old Korean apartment living room, worn sofa, small television, warm lamp' },
+    { re: /(집|거실|부엌|엄마|아내|가족)/, en: 'old Korean apartment living room, worn sofa, small television, warm lamp' , bg: 'room' },
     { re: /(부동산|중개|계약서|등기)/, en: 'small Korean real estate office, desk, papers, wall covered with listings', bg: 'office'}
   ];
   function storyMatch(text) {
