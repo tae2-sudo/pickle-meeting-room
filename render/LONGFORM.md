@@ -63,6 +63,15 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 웹앱은 '장면 나누기' 때 대사·스토리 문맥에서 장소를 골라(편의점·고시원·원룸·은행·법원·사무실·창고·국밥집·지하철·병원·PC방·주차장·골목·한강 등 25종)
 `ai:<장소 프롬프트>` 를 자동으로 채운다. 장면 카드의 프롬프트 칸에서 직접 고쳐도 된다.
 
+### 배경 AI 한도 (2026-12-04 확인)
+
+- 생성은 Cloudflare Workers AI `flux-1-schnell` 무료 티어. **하루 10,000 neurons**를 다 쓰면
+  `4006 you have used up your daily free allocation`(HTTP 429)이 오고 **매일 00:00 UTC(09:00 KST) 리셋**된다.
+- 한도가 없으면 그 장면은 어두운 그라디언트로 그린다(렌더는 계속됨). 로그에
+  `⚠ AI 배경 n장을 만들지 못해 그라디언트로 그렸습니다` 가 남는다.
+- Pollinations 는 402(유료화), Gemini 이미지 모델은 무료 키에서 429(쿼터 0)라 대체 경로가 안 된다.
+  한도가 없을 때는 배경을 업로드해 쓰는 것이 가장 확실하다.
+
 ## 캐릭터 좌우
 
 - 기본 에셋은 왼쪽을 보고 있다. `side:"left"` 로 놓으면 **자동 좌우 반전**(`ImageOps.mirror`)해서 오른쪽(주인공)을 본다. `flip:false` 로 끈다.

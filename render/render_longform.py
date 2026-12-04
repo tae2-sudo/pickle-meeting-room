@@ -39,6 +39,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
@@ -130,7 +131,11 @@ def pollinations_url(prompt: str, w: int, h: int, seed: int = 0) -> str:
 
 
 def cf_image(prompt: str, dst: Path, timeout: int = 180) -> bool:
-    """Cloudflare Workers AI(flux-1-schnell) — 백수탈 잉크 화풍 배경 생성. 키는 태블릿 env 에만 있다."""
+    """Cloudflare Workers AI(flux-1-schnell) — 백수탈 잉크 화풍 배경 생성. 키는 태블릿 env 에만 있다.
+
+    무료 한도(하루 10,000 neurons)를 다 쓰면 4006/429 가 오고 다음 날 00:00 UTC 에 풀린다.
+    한도 소진이면 재시도하지 않고 바로 실패로 돌려 준다(장면마다 180초씩 기다리지 않게).
+    """
     acc = (os.environ.get("CF_ACCOUNT_ID") or "").strip()
     tok = (os.environ.get("CF_API_TOKEN") or "").strip()
     if not acc or not tok:
@@ -150,6 +155,18 @@ def cf_image(prompt: str, dst: Path, timeout: int = 180) -> bool:
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(base64.b64decode(b64))
         return dst.stat().st_size > 5000
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "ignore")[:400]
+        except Exception:
+            pass
+        if "daily free allocation" in body or "4006" in body:
+            log("[image] ⚠ Cloudflare Workers AI 무료 한도(하루 10,000 neurons) 소진 — "
+                "내일 09:00(KST) 리셋. 이 장면은 업로드 배경/그라디언트로 대체합니다.")
+        else:
+            log(f"[warn] CF 이미지 실패: HTTP {e.code} {body[:160]}")
+        return False
     except Exception as e:  # noqa: BLE001
         log(f"[warn] CF 이미지 실패: {type(e).__name__}: {e}")
         return False
@@ -178,8 +195,8 @@ def resolve_image(spec: str, work: Path, idx: int, w: int, h: int) -> Optional[P
         if cf_image(prompt, out):
             log(f"[image] scene {idx+1} Cloudflare flux")
             return out
-        log(f"[image] scene {idx+1} Cloudflare 불가 → Pollinations 폴백")
-        return out if fetch(pollinations_url(prompt, w, h, seed=idx * 97), out, timeout=90) else None
+        log(f"[image] scene {idx+1} AI 배경 실패 → 어두운 그라디언트로 대체(프롬프트·업로드 배경은 그대로 보존)")
+        return None
     if spec.startswith(("http://", "https://")):
         name = re.sub(r"[^A-Za-z0-9._-]", "_", urllib.parse.urlparse(spec).path.split("/")[-1]) or f"img{idx}"
         out = work / f"s{idx:02d}_{name[:60]}"
@@ -784,18 +801,22 @@ def render(job: dict, out_dir: Path) -> int:
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     rng = random.Random(20261204)
     thumb_done = False
+    img_fail = {"n": 0}
     frames_total = max(1, int(total * fps))
     frames_done = 0
     cache: Dict[Tuple[str, str], Image.Image] = {}
 
     def scene_src(sc: dict, i: int) -> Image.Image:
-        p = resolve_image(str(sc.get("image") or ""), work, i, W, H)
+        spec_str = str(sc.get("image") or "")
+        p = resolve_image(spec_str, work, i, W, H)
         if p:
             try:
                 return Image.open(p).convert("RGB")
             except Exception as e:  # noqa: BLE001
                 log(f"[warn] 배경 열기 실패 scene {i+1}: {e}")
         # 배경이 없으면 잉크 화풍 느낌의 어두운 그라디언트
+        if spec_str.startswith("ai:"):
+            img_fail["n"] += 1
         base = Image.new("RGB", (W, H), (18, 24, 36))
         d = ImageDraw.Draw(base)
         for y in range(H):
@@ -888,6 +909,9 @@ def render(job: dict, out_dir: Path) -> int:
         return rc or 3
     if not thumb_done:
         Image.open(out_mp4.parent / "thumb.png").save(out_dir / "thumb.png") if (out_dir / "thumb.png").exists() else None
+    if img_fail["n"]:
+        log(f"[longform] ⚠ AI 배경 {img_fail['n']}장을 만들지 못해 그라디언트로 그렸습니다 "
+            "(Cloudflare 무료 한도면 내일 09:00 KST 리셋 · 업로드 배경을 쓰면 바로 됩니다)")
     size_mb = out_mp4.stat().st_size / 1048576
     log(f"[done] longform_final.mp4 ({size_mb:.1f}MB, {total:.1f}s, {time.time()-t_start:.0f}s 걸림)")
     return 0
