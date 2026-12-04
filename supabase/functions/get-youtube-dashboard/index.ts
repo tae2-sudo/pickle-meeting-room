@@ -277,6 +277,7 @@ const tokenCache: Dict = {}; // key → { token, exp }
 // 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰이어야 한다.
 const POOL_ORDER = ["B", "C", "D", "E"] as const;
 const POOL_TOKEN_SUFFIX: Record<string, string> = { kr: "KR", jp: "JP", sk: "SK", rs: "RESCENEWS", gt: "GT" };
+// v1.2.2: v1.2.0 풀 패치 배포가 v1.2.1을 덮은 것을 복구 (합본, 2026-12-04).
 // v1.2.1 레거시 폴백: 2026-12-03 에 이미 발급된 풀 시크릿은 YT_CLIENT_ID_P2~P5 /
 // YT_REFRESH_TOKEN_<CH>_P2~P5 이름으로 들어 있다(숏까뜨는 SHORTKKATTE 로 발급됨).
 // Supabase 가 시크릿 값을 digest 로만 보여줘 이름 변경이 불가능해, 새 이름이 비면 이 이름을 읽는다.

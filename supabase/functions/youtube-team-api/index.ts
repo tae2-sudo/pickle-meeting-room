@@ -36,6 +36,7 @@
 //      (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰.
 //       세 가지가 다 있는 풀만 후보가 된다. quotaExceeded 를 받은 풀은 그날 17:00 KST까지 건너뛴다.)
 //    · v1.2.1: 풀 시크릿의 레거시 이름 폴백 — YT_POOL_<L>_* 가 비어 있으면
+//    · v1.2.2: v1.2.0 풀 패치 배포가 v1.2.1을 덮은 것을 복구 (v1.2.0 풀 로직 + v1.2.1 레거시 폴백 합본, 2026-12-04).
 //      YT_CLIENT_ID_P2~P5 · YT_REFRESH_TOKEN_<CH>_P2~P5 를 읽는다(B←P2, C←P3, D←P4, E←P5).
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 // ──────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.2.1";
+const API_VERSION = "1.2.2";
 const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
