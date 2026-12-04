@@ -31,18 +31,18 @@
   }
 
   var BG_PRESETS = [
-    { id: 'cafe', label: '저가 커피 가게', en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board' },
-    { id: 'convenience', label: '편의점', en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light' },
-    { id: 'room', label: '원룸', en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window' },
-    { id: 'gosiwon', label: '고시원 복도', en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet' },
-    { id: 'office', label: '사무실', en: 'Korean office meeting room, desks and chairs, fluorescent lights, closed blinds' },
-    { id: 'bank', label: '은행 창구', en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine' },
-    { id: 'court', label: '법원', en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats' },
-    { id: 'street', label: '밤거리', en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights' },
-    { id: 'warehouse', label: '물류창고', en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck' },
-    { id: 'restaurant', label: '식당', en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' },
-    { id: 'subway', label: '지하철', en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' },
-    { id: 'hospital', label: '병원 복도', en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' },
+    { id: 'cafe', label: '저가 커피 가게', en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board', bg: 'cafe'},
+    { id: 'convenience', label: '편의점', en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light', bg: 'convenience'},
+    { id: 'room', label: '원룸', en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window', bg: 'room'},
+    { id: 'gosiwon', label: '고시원 복도', en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet', bg: 'gosiwon'},
+    { id: 'office', label: '사무실', en: 'Korean office meeting room, desks and chairs, fluorescent lights, closed blinds', bg: 'office'},
+    { id: 'bank', label: '은행 창구', en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine', bg: 'bank'},
+    { id: 'court', label: '법원', en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats', bg: 'court'},
+    { id: 'street', label: '밤거리', en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights', bg: 'street'},
+    { id: 'warehouse', label: '물류창고', en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck', bg: 'warehouse'},
+    { id: 'restaurant', label: '식당', en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall', bg: 'restaurant'},
+    { id: 'subway', label: '지하철', en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth', bg: 'subway'},
+    { id: 'hospital', label: '병원 복도', en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors', bg: 'hospital'},
     { id: 'none', label: '단색 배경', en: '' }
   ];
 
@@ -59,27 +59,31 @@
     { re: /(식당|국밥|포차|술집|음식|배달|라면|혼밥)/, en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' },
     { re: /(지하철|버스|환승|출근|퇴근|막차)/, en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' },
     { re: /(병원|응급|진료|수술|약|입원)/, en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' },
-    { re: /(피시방|pc방|게임|오락실)/, en: 'Korean PC bang interior, rows of monitors, empty gaming chairs, dim blue light' },
-    { re: /(노래방|코인노래|가라오케)/, en: 'Korean karaoke room, worn sofa, microphone on the table, neon light' },
-    { re: /(주차장|주차|차안|운전|택시|대리)/, en: 'underground Korean parking garage, concrete pillars, parked cars, dim light' },
-    { re: /(추탑|옥탑|빌라|아파트|이사|이삿짐)/, en: 'old Korean apartment living room with moving boxes, worn sofa, single window' },
-    { re: /(골목|거리|가로등|편의점 앞|밤거리)/, en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights' },
-    { re: /(한강|다리|교량|강변)/, en: 'Han river bridge at night, metal railing, distant city lights, dark water' },
-    { re: /(경찰|파출소|신고|조사|경찰서)/, en: 'Korean police station lobby, counter, plastic chairs, fluorescent light' },
-    { re: /(장례|장례식장|상주|떠났|저세상)/, en: 'Korean funeral hall interior, white chrysanthemum flowers, wooden floor, empty chairs' },
-    { re: /(시장|마트|전통시장|상인)/, en: 'Korean traditional market alley at dawn, closed shutters, awnings, crates' },
-    { re: /(학교|교실|학원|고등학교|대학)/, en: 'Korean high school classroom, rows of desks, blackboard, afternoon light' },
-    { re: /(공장|건설|공사|야근|현장)/, en: 'Korean factory floor at dawn, machines, steel beams, cold light' },
-    { re: /(독촉|전화|문자|사채|빚|연락)/, en: 'cramped Korean office desk with scattered papers and an old phone, dim lamp' },
+    { re: /(피시방|pc방|게임|오락실)/, en: 'Korean PC bang interior, rows of monitors, empty gaming chairs, dim blue light', bg: 'office'},
+    { re: /(노래방|코인노래|가라오케)/, en: 'Korean karaoke room, worn sofa, microphone on the table, neon light', bg: 'cafe'},
+    { re: /(주차장|주차|차안|운전|택시|대리)/, en: 'underground Korean parking garage, concrete pillars, parked cars, dim light', bg: 'street'},
+    { re: /(추탑|옥탑|빌라|아파트|이사|이삿짐)/, en: 'old Korean apartment living room with moving boxes, worn sofa, single window', bg: 'room'},
+    { re: /(골목|거리|가로등|편의점 앞|밤거리)/, en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights', bg: 'room'},
+    { re: /(한강|다리|교량|강변)/, en: 'Han river bridge at night, metal railing, distant city lights, dark water', bg: 'street'},
+    { re: /(경찰|파출소|신고|조사|경찰서)/, en: 'Korean police station lobby, counter, plastic chairs, fluorescent light', bg: 'court'},
+    { re: /(장례|장례식장|상주|떠났|저세상)/, en: 'Korean funeral hall interior, white chrysanthemum flowers, wooden floor, empty chairs', bg: 'hospital'},
+    { re: /(시장|마트|전통시장|상인)/, en: 'Korean traditional market alley at dawn, closed shutters, awnings, crates', bg: 'street'},
+    { re: /(학교|교실|학원|고등학교|대학)/, en: 'Korean high school classroom, rows of desks, blackboard, afternoon light', bg: 'office'},
+    { re: /(공장|건설|공사|야근|현장)/, en: 'Korean factory floor at dawn, machines, steel beams, cold light', bg: 'warehouse'},
+    { re: /(독촉|전화|문자|사채|빚|연락)/, en: 'cramped Korean office desk with scattered papers and an old phone, dim lamp', bg: 'office'},
     { re: /(집|거실|부엌|엄마|아내|가족)/, en: 'old Korean apartment living room, worn sofa, small television, warm lamp' },
-    { re: /(부동산|중개|계약서|등기)/, en: 'small Korean real estate office, desk, papers, wall covered with listings' }
+    { re: /(부동산|중개|계약서|등기)/, en: 'small Korean real estate office, desk, papers, wall covered with listings', bg: 'office'}
   ];
-  function storyPrompt(text) {
+  function storyMatch(text) {
     var t = String(text || '');
     for (var k = 0; k < STORY_SCENES.length; k++) {
-      if (STORY_SCENES[k].re.test(t)) return wt(STORY_SCENES[k].en);
+      if (STORY_SCENES[k].re.test(t)) return STORY_SCENES[k];
     }
-    return '';
+    return null;
+  }
+  function storyPrompt(text) {
+    var hit = storyMatch(text);
+    return hit ? wt(hit.en) : '';
   }
 
   var VOICES = [
@@ -248,11 +252,12 @@
     });
     if (cur) groups.push(cur.trim());
     return groups.map(function (g, i) {
-      var story = storyPrompt(g);
+      var hit = storyMatch(g);
       return {
         text: g, expression: pickExpr(g, i),
         kenburns: ['in', 'right', 'out', 'left'][i % 4],
-        bg: defaultBg(g, i), prompt: story, image: ''
+        bg: (hit && hit.bg) || defaultBg(g, i),
+        prompt: hit ? wt(hit.en) : '', image: ''
       };
     });
   }
