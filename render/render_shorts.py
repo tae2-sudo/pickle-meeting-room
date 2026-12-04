@@ -496,13 +496,14 @@ def _cloud_tts_chunks(text: str, limit: int = CLOUD_TTS_MAX_BYTES) -> list[str]:
     return chunks
 
 
-def _cloud_tts_pcm(text: str, voice: str, token: str) -> bytes:
+def _cloud_tts_pcm(text: str, voice: str, token: str, speaking_rate: float = 1.0) -> bytes:
     lang = voice[:5] if re.match(r"^[a-z]{2}-[A-Z]{2}-", voice) else "ko-KR"
     body = {
         "input": {"text": text},
         "voice": {"languageCode": lang, "name": voice},
         "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": CLOUD_TTS_RATE,
-                        "speakingRate": 1.0, "pitch": 0.0},
+                        "speakingRate": max(0.25, min(4.0, float(speaking_rate or 1.0))),
+                        "pitch": 0.0},
     }
     req = urllib.request.Request(
         CLOUD_TTS_ENDPOINT, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
@@ -513,8 +514,12 @@ def _cloud_tts_pcm(text: str, voice: str, token: str) -> bytes:
     return base64.b64decode(data["audioContent"])
 
 
-def cloud_tts_synthesize(text: str, voice: str, out_wav: Path, trim: bool = True) -> None:
-    """Google Cloud TTS(Chirp3-HD)로 WAV(24kHz 16bit mono) 합성 — 기존 trim·후처리와 동일하게 연결."""
+def cloud_tts_synthesize(text: str, voice: str, out_wav: Path, trim: bool = True,
+                         speaking_rate: float = 1.0) -> None:
+    """Google Cloud TTS(Chirp3-HD)로 WAV(24kHz 16bit mono) 합성 — 기존 trim·후처리와 동일하게 연결.
+
+    speaking_rate: 1.0 이 아니면 Cloud TTS 의 speakingRate 로 직접 속도를 바꾼다(피치 유지).
+    """
     sa = _load_cloud_tts_sa()
     if not sa:
         raise RuntimeError("Google Cloud TTS 서비스 계정 키가 없습니다(GOOGLE_TTS_SA_JSON/드라이브 백업 확인).")
@@ -525,7 +530,7 @@ def cloud_tts_synthesize(text: str, voice: str, out_wav: Path, trim: bool = True
     gap = b"\x00\x00" * int(CLOUD_TTS_RATE * CLOUD_TTS_GAP_S)
     pcm = b""
     for i, chunk in enumerate(chunks, 1):
-        piece = _cloud_tts_pcm(chunk, voice, token)
+        piece = _cloud_tts_pcm(chunk, voice, token, speaking_rate=speaking_rate)
         if pcm and piece:
             pcm += gap
         pcm += piece
@@ -534,16 +539,44 @@ def cloud_tts_synthesize(text: str, voice: str, out_wav: Path, trim: bool = True
     out_wav.write_bytes(pcm_to_wav(pcm, CLOUD_TTS_RATE))
     if trim:
         trim_silence(out_wav)
-    print(f"[tts] cloud ok ({voice}, {len(chunks)}요청, {len(pcm) / 2 / CLOUD_TTS_RATE:.2f}s, "
-          f"{out_wav.stat().st_size} bytes)")
+    print(f"[tts] cloud ok ({voice}, {len(chunks)}요청, speed={speaking_rate:.2f}, "
+          f"{len(pcm) / 2 / CLOUD_TTS_RATE:.2f}s, {out_wav.stat().st_size} bytes)")
 
 
-def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True) -> None:
+def apply_atempo(wav_path: Path, speed: float) -> bool:
+    """피치를 유지한 채 속도만 바꾼다(atempo). 실패하면 원본을 그대로 둔다."""
+    speed = float(speed or 1.0)
+    if abs(speed - 1.0) < 0.01:
+        return True
+    tmp = wav_path.with_suffix(".tempo.wav")
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path),
+                        "-filter:a", f"atempo={speed:.3f}", str(tmp)],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1000:
+        tmp.replace(wav_path)
+        print(f"[tts] atempo {speed:.2f} 적용 ({wav_path.stat().st_size} bytes)", file=sys.stderr)
+        return True
+    if tmp.exists():
+        tmp.unlink()
+    print(f"[tts] atempo 실패({speed:.2f}): {r.stderr[-200:]}", file=sys.stderr)
+    return False
+
+
+def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True,
+                   style: str | None = None, speaking_rate: float | None = None,
+                   gemini_speed: float | None = None) -> str:
+    """대본 → WAV. 반환값은 실제로 쓴 엔진(`cloud` | `gemini`).
+
+    style: Gemini TTS 감정·톤 지시문(없으면 채널 기본).
+    speaking_rate: Cloud TTS speakingRate(1.10 = 1.1배속, 피치 유지).
+    gemini_speed: Gemini 로 대체 합성했을 때 사후 atempo 배속(피치 유지).
+    """
     cloud_voice = resolve_cloud_tts_voice(voice)
     if cloud_voice:
         try:
-            cloud_tts_synthesize(script, cloud_voice, out_wav, trim=trim)
-            return
+            cloud_tts_synthesize(script, cloud_voice, out_wav, trim=trim,
+                                 speaking_rate=speaking_rate or 1.0)
+            return "cloud"
         except Exception as e:
             # 렌더가 통째로 막히지 않게 Gemini TTS 같은 이름의 음성으로 대체(로그를 크게 남긴다)
             fallback = cloud_voice.rsplit("-", 1)[-1]
@@ -567,7 +600,9 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     if not keys:
         raise RuntimeError("GEMINI_TTS_KEY(1~5)가 하나도 설정되지 않았습니다.")
 
-    if is_sk_channel(channel):
+    if style:
+        pass  # 호출자가 준 감정·톤 지시문을 그대로 쓴다(롱폼 Algenib 슬픔·중저음 등)
+    elif is_sk_channel(channel):
         style = "Read in a calm, warm, natural Korean male YouTube Shorts narrator tone at normal speaking speed."
     elif channel == "jp":
         style = "Read in a clear, brisk, engaging Japanese YouTube Shorts narrator tone."
@@ -607,8 +642,10 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
                         out_wav.write_bytes(pcm_to_wav(raw, rate))
                     if trim:
                         trim_silence(out_wav)
+                    if gemini_speed:
+                        apply_atempo(out_wav, gemini_speed)
                     print(f"[tts] key #{idx} succeeded ({voice}, {out_wav.stat().st_size} bytes)")
-                    return
+                    return "gemini"
             raise RuntimeError("Gemini TTS 응답에 오디오가 없습니다.")
         except urllib.error.HTTPError as e:
             # 429=한도 초과, 5xx=과부하·서버 오류, 401/403=키 폐기 — 모두 다음 키로 즉시 넘긴다

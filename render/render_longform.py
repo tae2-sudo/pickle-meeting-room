@@ -15,11 +15,14 @@ job.json 주요 필드
     resolution  "1080p"(기본) | "720p"        fps 30
     scenes[]    {text, image, seconds, expression, kenburns}
                 image: https://… | data:image/png;base64,… | pollinations:<프롬프트> | 로컬경로
+                `ai:<장소 프롬프트>` 는 한국 웹툰 배경 스타일(WEBTOON_STYLE)이 자동으로 붙는다
     character   {frames:{base,smile,surprise,sad,mouth_half,mouth_open,eyes_closed}, side, scale}
                 frames 값이 없으면 builtin(assets/wojak/*.png) 사용
     tts         true 면 scenes[].text 로 음성 합성, audio[] 가 있으면 그 파일 사용
-    voice       "ko-KR-Chirp3-HD-Enceladus" 등
-    bgm         {track:"calm_soft_piano"|"none", volume:0.14, duck:true}
+    voice       "ko-KR-Chirp3-HD-Algenib"(기본) — 실패 시 Gemini Algenib 으로 자동 대체
+    speed       1.10(기본) — Cloud TTS speakingRate, Gemini 대체 시 atempo(피치 유지)
+    tts_style   Gemini TTS 감정 지시문(기본: 슬픔·허탈·쓰라린 중저음 독백)
+    bgm         {track:"the_last_message"(기본)|"none", volume:0.11, duck:true}
     subtitle    true, font:"Pretendard-Bold.otf"
 
 출력: <OUT_DIR>/longform_final.mp4, <OUT_DIR>/thumb.png
@@ -42,7 +45,7 @@ import wave
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -64,6 +67,37 @@ except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽
         raise RuntimeError("TTS 엔진을 불러오지 못했습니다")
 
 UA = "Mozilla/5.0 (Linux; Android 13; tablet-render)"
+
+# ── 기본값 (2026-12-04 사용자 확정) ───────────────────────────
+#   내레이션: Algenib · 슬픔이 묻어나는 중저음 · 1.1배속(피치 유지)
+DEFAULT_VOICE = "ko-KR-Chirp3-HD-Algenib"
+DEFAULT_SPEED = 1.10
+DEFAULT_TTS_STYLE = (
+    "30대 후반 한국인 남성이 인생의 큰 실패를 겪고 난 뒤, 깊은 중저음 목소리에 "
+    "참았던 슬픔과 허탈함, 씁쓸함이 짙게 묻어나는 톤으로 담담하게 독백하듯 말하세요"
+)
+# BGM 기본은 어두운 썰 톤 — 신나는/코믹/트렌디 곡은 절대 기본으로 쓰지 않는다.
+DEFAULT_BGM = "the_last_message"
+# 배경 AI 프롬프트에 항상 붙는 한국 웹툰 배경 일러스트 스타일
+WEBTOON_STYLE = (
+    "Korean webtoon background illustration, clean crisp line art, cel shaded, "
+    "detailed anime/webtoon interior or street scene, atmospheric lighting, "
+    "16:9 wide angle, empty and uncluttered, no characters, no people, "
+    "all signboards and posters are blank empty rectangles, product packaging is plain and unlabeled, "
+    "absolutely no text, no letters, no hangul, no chinese characters, no watermark"
+)
+
+
+def webtoon_prompt(prompt: str) -> str:
+    """장면 장소 프롬프트에 웹툰 배경 스타일을 붙인다(이미 웹툰 문구가 있으면 중복 안 함)."""
+    p = (prompt or "").strip().rstrip(",")
+    if not p:
+        return WEBTOON_STYLE
+    if "webtoon" in p.lower():
+        return p
+    return f"{p}, {WEBTOON_STYLE}"
+
+
 BUILTIN_DIRS = [HERE.parent / "assets" / "wojak", HERE / "assets" / "wojak"]
 FRAME_KEYS = ("base", "smile", "surprise", "sad", "mouth_half", "mouth_open", "eyes_closed")
 
@@ -137,7 +171,7 @@ def resolve_image(spec: str, work: Path, idx: int, w: int, h: int) -> Optional[P
             log(f"[warn] data URL 해석 실패: {e}")
             return None
     if spec.startswith(("ai:", "pollinations:")):
-        prompt = spec.split(":", 1)[1]
+        prompt = webtoon_prompt(spec.split(":", 1)[1])
         out = work / f"scene_{idx:02d}_ai.png"
         if out.exists() and out.stat().st_size > 5000:
             return out
@@ -303,10 +337,11 @@ def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
 
 
 def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: int,
-                  speaker: str = "") -> Image.Image:
+                  speaker: str = "", speaker_color=None, sub_scale: float = 1.0) -> Image.Image:
     if not text.strip():
         return canvas
-    fs = int(h * 0.046)
+    fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
+    label_rgb = tuple(speaker_color) if speaker_color else (58, 96, 170)
     try:
         font = ImageFont.truetype(str(font_path), fs)
         sfont = ImageFont.truetype(str(font_path), int(fs * 0.62))
@@ -335,10 +370,103 @@ def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: in
     if speaker:
         d.rounded_rectangle([x0 + int(fs * 0.28), ty + int(fs * 0.16),
                              x0 + int(fs * 0.28) + label_w - int(fs * 0.3), ty + lh - int(fs * 0.28)],
-                            radius=int(fs * 0.18), fill=(58, 96, 170, 235))
+                            radius=int(fs * 0.18), fill=label_rgb + (235,))
         d.text((x0 + int(fs * 0.42), ty + int(fs * 0.20)), speaker, font=sfont, fill=(255, 255, 255, 240))
     for i, line in enumerate(lines):
         d.text((tx, ty + i * lh), line, font=font, fill=(255, 255, 255, 250))
+    return Image.alpha_composite(canvas.convert("RGBA"), layer)
+
+
+CARD_TONES = {
+    "green": ((96, 226, 143), (128, 246, 164)),
+    "red": ((226, 62, 62), (242, 96, 92)),
+    "orange": ((232, 138, 52), (246, 168, 72)),
+    "blue": ((86, 150, 232), (128, 186, 246)),
+}
+CARD_YELLOW = (250, 214, 92)
+CARD_RED_HL = (244, 108, 104)
+
+
+def _card_tokens(line: str):
+    """카드 한 줄을 (글자, 색) 조각으로 나눈다. **노랑** / __빨강__ 표기 지원."""
+    out, buf, i = [], "", 0
+    mode = None
+    while i < len(line):
+        if line.startswith("**", i) or line.startswith("__", i):
+            if buf:
+                out.append((buf, {"y": CARD_YELLOW, "r": CARD_RED_HL}.get(mode)))
+                buf = ""
+            mode = None if mode else ("y" if line[i] == "*" else "r")
+            i += 2
+            continue
+        buf += line[i]
+        i += 1
+    if buf:
+        out.append((buf, {"y": CARD_YELLOW, "r": CARD_RED_HL}.get(mode)))
+    return out
+
+
+def draw_card(canvas: Image.Image, card: dict, font_path: Path, w: int, h: int, t: float) -> Image.Image:
+    """좌/우 상단 정보 카드 — 백수탈 롱폼 스타일.
+
+    card = {pos:"left"|"right", tone:"green"|"red"|"orange", title:"...", big:"...",
+            big_cycle:["44%","47%",...], lines:["...", "**노랑강조**"], t:"0.8"(등장시각)}
+    """
+    if not card:
+        return canvas
+    tone = CARD_TONES.get(str(card.get("tone") or "green").lower())
+    border, accent = tone if tone else CARD_TONES["green"]
+    start = float(card.get("t") or 0.0)
+    if t < start:
+        return canvas
+    alpha = max(0.0, min(1.0, (t - start) / 0.35))
+
+    title = str(card.get("title") or "")
+    big = str(card.get("big") or "")
+    cycle = card.get("big_cycle") or []
+    if cycle:
+        big = str(cycle[int(t / 0.45) % len(cycle)])
+    lines = [str(x) for x in (card.get("lines") or []) if str(x).strip()]
+
+    f_title = ImageFont.truetype(str(font_path), max(8, int(h * 0.0315)))
+    f_big = ImageFont.truetype(str(font_path), max(8, int(h * 0.045)))
+    f_line = ImageFont.truetype(str(font_path), max(8, int(h * 0.0215)))
+
+    def line_w(s: str, f) -> int:
+        return int(sum(f.getlength(seg) for seg, _ in _card_tokens(s)))
+
+    pad_x, pad_y = int(w * 0.019), int(h * 0.024)
+    gap = int(h * 0.008)
+    widths = [line_w(x, f_line) for x in lines]
+    inner_w = max([line_w(title, f_title), line_w(big, f_big)] + widths) if (title or big) else 0
+    box_w = min(int(inner_w + pad_x * 2), int(w * 0.50))
+    row_h = int(h * 0.0205 * 1.5)
+    box_h = pad_y * 2 + (int(h * 0.0295 * 1.25) if title else 0) + (int(h * 0.040 * 1.3) if big else 0) \
+        + row_h * len(lines) + gap * (1 if (title and big) else 0)
+    y0 = int(h * 0.036)
+    x0 = int(w * 0.035) if str(card.get("pos") or "left") != "right" else int(w - box_w - w * 0.035)
+
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    a = int(235 * alpha)
+    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=int(h * 0.011),
+                        fill=(10, 11, 13, a), outline=border + (a,), width=max(2, int(h * 0.0028)))
+    cy = y0 + pad_y
+    if title:
+        d.text((x0 + pad_x, cy), title, font=f_title, fill=accent + (a,))
+        cy += int(h * 0.0295 * 1.25)
+        if big:
+            cy += gap
+    if big:
+        d.text((x0 + pad_x, cy), big, font=f_big, fill=accent + (a,))
+        cy += int(h * 0.040 * 1.3)
+    for s in lines:
+        cx = x0 + pad_x
+        for seg, col in _card_tokens(s):
+            fill = (col or (238, 240, 244)) + (a,)
+            d.text((cx, cy + int(h * 0.004)), seg, font=f_line, fill=fill)
+            cx += int(f_line.getlength(seg))
+        cy += row_h
     return Image.alpha_composite(canvas.convert("RGBA"), layer)
 
 
@@ -375,6 +503,47 @@ def sprite_cache_rotate(sprite: Image.Image, ang: float) -> Image.Image:
 
 
 # ──────────────────────────── 오디오 ────────────────────────────
+def _audio_graphs(bgm_vol: float) -> Tuple[List[str], List[str]]:
+    """(덕킹 그래프, 단순 amix 그래프) — 둘 다 라벨을 정상 분기한다.
+
+    예전 오류: `[nar]` 라벨을 sidechaincompress 입력과 amix 입력에 두 번 썼다 →
+    태블릿 ffmpeg 가 `Stream specifier 'nar' matches no streams` 로 죽었다.
+    `asplit` 으로 내레이션을 두 갈래로 나눠 준다.
+    """
+    duck = [
+        "[1:a]aresample=48000,volume=1.0,asplit=2[nar][nar_side]",
+        f"[2:a]aresample=48000,volume={bgm_vol:.3f}[bg]",
+        "[bg][nar_side]sidechaincompress=threshold=0.02:ratio=6:attack=12:release=280[duck]",
+        "[nar][duck]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]",
+    ]
+    plain = [
+        "[1:a]aresample=48000,volume=1.0[nar]",
+        f"[2:a]aresample=48000,volume={bgm_vol:.3f}[bg]",
+        "[nar][bg]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]",
+    ]
+    return duck, plain
+
+
+def graph_supported(fc: List[str]) -> bool:
+    """이 기기의 ffmpeg 에서 필터그래프가 실제로 돌아가는지 0.3초 무음으로 먼저 검증한다."""
+    if not fc:
+        return False
+    cmd = ["ffmpeg", "-y", "-loglevel", "error",
+           "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono:d=0.5",
+           "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono:d=0.5",
+           "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=0.5",
+           "-filter_complex", ";".join(fc), "-map", "[aout]", "-t", "0.3", "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] ffmpeg 그래프 점검 실패: {e}")
+        return False
+    if r.returncode != 0:
+        log(f"[warn] ffmpeg 그래프 미지원 → 단순 믹스로 대체: {r.stderr.strip()[-300:]}")
+        return False
+    return True
+
+
 def to_wav_24k(src: Path, dst: Path) -> bool:
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ar", "24000", "-ac", "1",
            "-c:a", "pcm_s16le", str(dst)]
@@ -436,41 +605,86 @@ def render(job: dict, out_dir: Path) -> int:
         cands = sorted(FONT_DIR.glob("*.otf")) + sorted(FONT_DIR.glob("*.ttf"))
         font_path = cands[0] if cands else Path("/system/fonts/DroidSans.ttf")
 
-    # ── 캐릭터 프레임
-    ch = job.get("character") or {}
-    frames_spec: dict = ch.get("frames") or {}
-    sprites: Dict[str, Image.Image] = {}
-    char_h = int(H * float(ch.get("scale") or 0.60))
-    for key in FRAME_KEYS:
-        src = frames_spec.get(key)
-        path = resolve_image(src, work, 90 + FRAME_KEYS.index(key), W, H) if src else builtin_frame(key)
-        if not path and key == "base":
-            path = builtin_frame("base")
-        if not path:
-            continue
+    speaker_color = None
+    _sc = str(job.get("speaker_color") or "").strip().lstrip("#")
+    if len(_sc) == 6:
         try:
-            im = Image.open(path).convert("RGBA")
-            ratio = char_h / im.height
-            sprites[key] = im.resize((max(1, int(im.width * ratio)), char_h), Image.Resampling.LANCZOS)
-        except Exception as e:  # noqa: BLE001
-            log(f"[warn] 캐릭터 {key} 열기 실패: {e}")
-    if "base" not in sprites:
-        log("[longform] ❌ 기본 캐릭터 이미지가 없습니다")
-        return 2
-    if "eyes_closed" not in sprites:
-        sprites["eyes_closed"] = sprites["base"]
-    side = str(ch.get("side") or "right")
-    char_x = int(W * (0.755 if side == "right" else 0.245))
-    char_bottom = int(H * 1.02)
-    log(f"[layout] {W}x{H} char={side} scale={char_h/H:.2f} frames={','.join(sprites)}")
+            speaker_color = tuple(int(_sc[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            speaker_color = None
+    sub_scale = float(job.get("sub_scale") or 1.0)
+
+    # ── 캐릭터 프레임 (job.character + job.characters{id:...} — 장면별 선택)
+    def load_charset(spec: dict, tag: str) -> Optional[dict]:
+        frames_spec: dict = spec.get("frames") or {}
+        # 커스텀 파츠가 하나라도 있으면 기본(builtin) 파츠로 메우지 않는다.
+        # (메우면 그 장면만 다른 캐릭터로 튄다 — 2026-12-04 수정)
+        has_custom = any(str(v or "").strip() for v in frames_spec.values())
+        sprites: Dict[str, Image.Image] = {}
+        char_h = int(H * float(spec.get("scale") or 0.60))
+        for key in FRAME_KEYS:
+            src = frames_spec.get(key)
+            if src:
+                path = resolve_image(src, work, 90 + FRAME_KEYS.index(key), W, H)
+            else:
+                path = None if has_custom else builtin_frame(key)
+            if not path:
+                continue
+            try:
+                im = Image.open(path).convert("RGBA")
+                ratio = char_h / im.height
+                sprites[key] = im.resize((max(1, int(im.width * ratio)), char_h), Image.Resampling.LANCZOS)
+            except Exception as e:  # noqa: BLE001
+                log(f"[warn] 캐릭터 {tag}.{key} 열기 실패: {e}")
+        if "base" not in sprites:
+            return None
+        # 이 캐릭터에 없는 파츠는 오직 **이 캐릭터의 base** 로만 대체한다(default 캐릭터 금지).
+        for key in FRAME_KEYS:
+            sprites.setdefault(key, sprites["base"])
+        side = str(spec.get("side") or "right")
+        # 기본 에셋은 왼쪽을 보고 있다. 왼쪽에 놓는 순간 자동 좌우 반전해서
+        # 오른쪽(주인공)을 바라보게 한다 — `flip:false` 면 끈다.
+        flip = spec.get("flip")
+        flip = True if flip is None else bool(flip)
+        if side == "left" and flip:
+            sprites = {k: ImageOps.mirror(v) for k, v in sprites.items()}
+        x = int(W * float(spec.get("x_ratio") or (0.755 if side == "right" else 0.245)))
+        bottom = int(H * float(spec.get("bottom_ratio") or 1.02))
+        log(f"[layout] char={tag} {W}x{H} side={side} flip={side == 'left' and flip} "
+            f"scale={char_h/H:.2f} frames={','.join(k for k in FRAME_KEYS if k in frames_spec or not has_custom)}")
+        return {"sprites": sprites, "x": x, "bottom": bottom, "side": side}
+
+    charsets: Dict[str, dict] = {}
+    if job.get("character"):
+        cs = load_charset(job.get("character") or {}, "default")
+        if cs:
+            charsets["default"] = cs
+    for cid, spec in (job.get("characters") or {}).items():
+        cs = load_charset(spec or {}, str(cid))
+        if cs:
+            charsets[str(cid)] = cs
+    if not charsets:
+        cs = load_charset({}, "builtin")
+        if not cs:
+            log("[longform] ❌ 기본 캐릭터 이미지가 없습니다")
+            return 2
+        charsets["default"] = cs
+    default_cs = charsets.get("default") or next(iter(charsets.values()))
 
     # ── 장면별 오디오 (TTS 또는 넘겨받은 파일)
     audio_specs = job.get("audio") or []
     tts_on = job.get("tts")
     if tts_on is None:
         tts_on = not audio_specs
-    voice = str(job.get("voice") or "ko-KR-Chirp3-HD-Enceladus")
+    voice = str(job.get("voice") or DEFAULT_VOICE)
+    try:
+        tts_speed = float(job.get("speed") or DEFAULT_SPEED)
+    except (TypeError, ValueError):
+        tts_speed = DEFAULT_SPEED
+    tts_speed = max(0.75, min(1.6, tts_speed))
+    tts_style = str(job.get("tts_style") or DEFAULT_TTS_STYLE)
     channel = str(job.get("channel") or "rescenews")
+    log(f"[tts] voice={voice} speed={tts_speed:.2f} style={'custom' if job.get('tts_style') else 'default'}")
     scene_wavs: List[Optional[Path]] = []
     for i, sc in enumerate(scenes):
         wav: Optional[Path] = None
@@ -490,8 +704,9 @@ def render(job: dict, out_dir: Path) -> int:
         if wav is None and tts_on and (sc.get("text") or "").strip():
             wav = work / f"tts_{i:02d}.wav"
             try:
-                log(f"[tts] scene {i+1}/{len(scenes)} voice={voice}")
-                synthesize_tts(str(sc.get("text")), voice, channel, wav)
+                log(f"[tts] scene {i+1}/{len(scenes)} voice={voice} speed={tts_speed:.2f}")
+                synthesize_tts(str(sc.get("text")), voice, channel, wav, style=tts_style,
+                               speaking_rate=tts_speed, gemini_speed=tts_speed)
                 if not (wav.exists() and wav.stat().st_size > 1000):
                     wav = None
             except Exception as e:  # noqa: BLE001
@@ -512,18 +727,23 @@ def render(job: dict, out_dir: Path) -> int:
     total = sum(durations)
     log(f"[audio] duration={total:.2f}s scenes={len(scenes)} narration={'yes' if has_narr else 'no'}")
 
-    # ── BGM
+    # ── BGM (기본은 어두운 썰 톤 — 신나는·코믹·트렌디 곡 금지)
+    #    전환 효과음(sfx)·순간 효과(fx_hits)는 롱폼에서 쓰지 않는다: 넘어와도 무시한다.
+    for _k in ("sfx", "sfx_volume", "fx_hits", "hits", "transitions", "whoosh"):
+        if _k in job:
+            job.pop(_k, None)
+            log(f"[longform] '{_k}' 옵션은 롱폼에서 쓰지 않습니다(차분한 컷 전환만)")
     bgm = job.get("bgm") or {}
-    track = str(bgm.get("track") or "auto")
+    track = str(bgm.get("track") or DEFAULT_BGM)
     bgm_path: Optional[Path] = None
-    bgm_vol = float(bgm.get("volume") or 0.14)
+    bgm_vol = float(bgm.get("volume") or 0.11)
     if track not in ("none", "off", ""):
         if track in BGM_TRACKS:
             bgm_path = BGM_DIR / BGM_TRACKS[track][0]
             bgm_vol = float(BGM_TRACKS[track][3])
         elif track == "auto":
-            pick = "calm_soft_piano" if "calm_soft_piano" in BGM_TRACKS else next(iter(BGM_TRACKS), "")
-            bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick else None
+            pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "calm_soft_piano"
+            bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick in BGM_TRACKS else None
         if bgm_path and not bgm_path.exists():
             bgm_path = None
     log(f"[bgm] {bgm_path.name if bgm_path else 'none'} vol={bgm_vol}")
@@ -539,13 +759,15 @@ def render(job: dict, out_dir: Path) -> int:
 
     fc = []
     if has_narr and bgm_path:
-        fc.append("[1:a]aresample=48000,volume=1.0[nar]")
-        fc.append(f"[2:a]aresample=48000,volume={bgm_vol:.3f}[bg]")
+        duck_fc, plain_fc = _audio_graphs(bgm_vol)
         if bgm.get("duck", True):
-            fc.append("[bg][nar]sidechaincompress=threshold=0.02:ratio=6:attack=12:release=280[duck]")
-            fc.append("[nar][duck]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]")
+            if graph_supported(duck_fc):
+                fc = duck_fc
+            else:
+                log("[bgm] 덕킹 미지원 → amix 단순 믹스(BGM 볼륨만 낮춤)")
+                fc = plain_fc
         else:
-            fc.append("[nar][bg]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]")
+            fc = plain_fc
     elif has_narr:
         fc.append("[1:a]aresample=48000,apad[aout]")
     elif bgm_path:
@@ -593,6 +815,14 @@ def render(job: dict, out_dir: Path) -> int:
             chunks = sub_chunks(str(sc.get("text") or ""))
             cw_tot = sum(max(1, len(c)) for c in chunks) or 1
             speaker = str(sc.get("speaker") or "")
+            this_cs = charsets.get(str(sc.get("char") or "default")) or default_cs
+            sc_char = str(sc.get("char") or "default")
+            if sc_char not in charsets and sc_char not in ("", "default", "none"):
+                log(f"[warn] scene {i+1} char='{sc_char}' 가 없어 default 캐릭터로 그립니다")
+            sprites = this_cs["sprites"]
+            char_x, char_bottom = this_cs["x"], this_cs["bottom"]
+            card = sc.get("card") or {}
+            hide_char = str(sc.get("char") or "") == "none"
             prev_mouth, hold = "closed", 0
             log(f"[longform] scene {i+1}/{len(scenes)} pct={int(100*frames_done/frames_total)} frames={nframes}")
 
@@ -621,7 +851,10 @@ def render(job: dict, out_dir: Path) -> int:
                 amp = 4.0 if prev_mouth != "closed" else 2.0
                 bounce = math.sin(t * 2 * math.pi * 0.85) * amp
                 tilt = math.sin(t * 2 * math.pi * 0.33) * 1.1 + (0.4 if prev_mouth != "closed" else 0.0)
-                frame = paste_char(frame, sprite, (char_x, char_bottom), bounce, tilt)
+                if not hide_char:
+                    frame = paste_char(frame, sprite, (char_x, char_bottom), bounce, tilt)
+                if card:
+                    frame = draw_card(frame, card, font_path, W, H, t)
 
                 if job.get("subtitle", True) and chunks:
                     idx, acc = 0, 0.0
@@ -631,7 +864,8 @@ def render(job: dict, out_dir: Path) -> int:
                         if pos <= acc:
                             break
                         idx += 1
-                    frame = draw_subtitle(frame, chunks[min(idx, len(chunks) - 1)], font_path, W, H, speaker)
+                    frame = draw_subtitle(frame, chunks[min(idx, len(chunks) - 1)], font_path, W, H,
+                                          speaker, speaker_color, sub_scale)
 
                 if not thumb_done and frames_done >= frames_total // 3:
                     frame.convert("RGB").save(out_dir / "thumb.png")

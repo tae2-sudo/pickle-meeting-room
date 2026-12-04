@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SERVICE = "tablet-render"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 KIND_SHORTS = "shorts"
 KIND_LONGFORM = "longform"
 
@@ -750,7 +750,8 @@ def build_longform_job(body: dict) -> dict:
             cfg = {}
     elif isinstance(merged.get("config"), dict):
         cfg = dict(merged["config"])
-    for k in ("resolution", "character", "voice", "channel", "bgm", "subtitle", "font", "title"):
+    for k in ("resolution", "character", "characters", "voice", "channel", "bgm", "subtitle",
+              "font", "title", "speed", "tts_style", "fps", "tts"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -774,6 +775,10 @@ def build_longform_job(body: dict) -> dict:
             "expression": _cap(sc.get("expression") or "base", 12) or "base",
             "kenburns": _cap(sc.get("kenburns") or "in", 8) or "in",
             "speaker": _cap(sc.get("speaker") or "", 16),
+            # 장면별 캐릭터 · 정보카드 · 좌우반전 지정 (2026-12-04)
+            "char": _cap(sc.get("char") or "", 32),
+            "card": sc.get("card") if isinstance(sc.get("card"), dict) else {},
+            "flip": sc.get("flip") if isinstance(sc.get("flip"), bool) else None,
         })
     if not clean:
         raise ValueError("장면(scenes)이 비어 있습니다.")
@@ -786,10 +791,13 @@ def build_longform_job(body: dict) -> dict:
         "resolution": "1080p" if res.startswith("1080") else "720p",
         "fps": int(cfg.get("fps") or 30),
         "channel": _cap(cfg.get("channel") or "rescenews", 20),
-        "voice": _cap(cfg.get("voice") or "ko-KR-Chirp3-HD-Enceladus", 60),
+        "voice": _cap(cfg.get("voice") or "ko-KR-Chirp3-HD-Algenib", 60),
+        "speed": max(0.75, min(1.6, float(cfg.get("speed") or 1.10))),
+        "tts_style": _cap(cfg.get("tts_style") or "", 600),
         "scenes": clean,
         "character": cfg.get("character") if isinstance(cfg.get("character"), dict) else {},
-        "bgm": cfg.get("bgm") if isinstance(cfg.get("bgm"), dict) else {"track": "none"},
+        "characters": cfg.get("characters") if isinstance(cfg.get("characters"), dict) else {},
+        "bgm": cfg.get("bgm") if isinstance(cfg.get("bgm"), dict) else {"track": "the_last_message"},
         "subtitle": cfg.get("subtitle", True) is not False,
         "tts": cfg.get("tts"),
         "font": _cap(cfg.get("font") or "Pretendard-Bold.otf", 60),

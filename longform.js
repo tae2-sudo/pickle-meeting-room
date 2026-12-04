@@ -19,49 +19,100 @@
     mouth_open: asset('mouth_open'), eyes_closed: asset('eyes_closed')
   };
 
+  /* ── 배경 프롬프트 — 한국 웹툰 배경 일러스트 ─────────────── */
+  var WEBTOON_STYLE = 'Korean webtoon background illustration, clean crisp line art, cel shaded, ' +
+    'detailed anime/webtoon interior or street scene, atmospheric lighting, 16:9 wide angle, empty and uncluttered, ' +
+    'no characters, no people, all signboards and posters are blank empty rectangles, plain unlabeled packaging, ' +
+    'absolutely no text, no letters, no hangul, no watermark';
+  function wt(p) {
+    p = String(p || '').trim().replace(/,\s*$/, '');
+    if (!p) return WEBTOON_STYLE;
+    return /webtoon/i.test(p) ? p : p + ', ' + WEBTOON_STYLE;
+  }
+
   var BG_PRESETS = [
-    { id: 'cafe', label: '저가 커피 가게', en: 'a tiny cheap takeout coffee shop interior, yellow walls, espresso machine, menu board, hand drawn ink illustration, korean webtoon style, flat colors, no text, no lettering, no signs, no people' },
-    { id: 'room', label: '원룸', en: 'a small korean one-room studio apartment at night, desk, bed, window, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
-    { id: 'gosiwon', label: '고시원 복도', en: 'a narrow korean gosiwon hallway with many doors, dim light, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
-    { id: 'office', label: '사무실', en: 'a korean office meeting room, desks and chairs, fluorescent lights, hand drawn ink illustration, muted blue gray, no text, no lettering, no signs, no people' },
-    { id: 'bank', label: '은행 창구', en: 'a korean bank counter interior, glass windows and teller desks, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
-    { id: 'court', label: '법원', en: 'a korean courtroom interior, wooden benches and judge desk, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
-    { id: 'street', label: '밤거리', en: 'a korean city street at night, convenience store lights, parked cars, hand drawn ink illustration, dark muted colors, no text, no lettering, no signs, no people' },
-    { id: 'warehouse', label: '물류창고', en: 'a cold logistics warehouse interior, tall shelves and boxes, hand drawn ink illustration, cold blue gray, no text, no lettering, no signs, no people' },
-    { id: 'restaurant', label: '식당', en: 'a small korean restaurant interior, tables and chairs, hand drawn ink illustration, warm muted colors, no text, no lettering, no signs, no people' },
-    { id: 'subway', label: '지하철', en: 'a korean subway platform, tiled walls, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
-    { id: 'hospital', label: '병원 복도', en: 'a korean hospital hallway, hand drawn ink illustration, pale colors, no text, no lettering, no signs, no people' },
+    { id: 'cafe', label: '저가 커피 가게', en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board' },
+    { id: 'convenience', label: '편의점', en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light' },
+    { id: 'room', label: '원룸', en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window' },
+    { id: 'gosiwon', label: '고시원 복도', en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet' },
+    { id: 'office', label: '사무실', en: 'Korean office meeting room, desks and chairs, fluorescent lights, closed blinds' },
+    { id: 'bank', label: '은행 창구', en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine' },
+    { id: 'court', label: '법원', en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats' },
+    { id: 'street', label: '밤거리', en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights' },
+    { id: 'warehouse', label: '물류창고', en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck' },
+    { id: 'restaurant', label: '식당', en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' },
+    { id: 'subway', label: '지하철', en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' },
+    { id: 'hospital', label: '병원 복도', en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' },
     { id: 'none', label: '단색 배경', en: '' }
   ];
 
+  /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
+  var STORY_SCENES = [
+    { re: /(편의점|야간 ?알바|진열|도시락|삼각김밥|컵라면|유통기한)/, en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light' },
+    { re: /(커피|카페|매장|손님|창업|사장|에스프레소)/, en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board' },
+    { re: /(고시원|복도|원룸텔|월세방)/, en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet' },
+    { re: /(원룸|자취|월세|전세|집주인|보증금|방세)/, en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window' },
+    { re: /(은행|대출|계좌|이자|연체|신용|통장|atm)/, en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine' },
+    { re: /(법원|판결|소송|변호사|고소|재판|구치소|교도소)/, en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats' },
+    { re: /(회사|사무실|부서|과장|팀장|퇴사|구조조정|회의|본사)/, en: 'Korean office meeting room, long table, documents, fluorescent lights, closed blinds' },
+    { re: /(창고|물류|상하차|센터|택배|지게차|박스)/, en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck' },
+    { re: /(식당|국밥|포차|술집|음식|배달|라면|혼밥)/, en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' },
+    { re: /(지하철|버스|환승|출근|퇴근|막차)/, en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' },
+    { re: /(병원|응급|진료|수술|약|입원)/, en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' },
+    { re: /(피시방|pc방|게임|오락실)/, en: 'Korean PC bang interior, rows of monitors, empty gaming chairs, dim blue light' },
+    { re: /(노래방|코인노래|가라오케)/, en: 'Korean karaoke room, worn sofa, microphone on the table, neon light' },
+    { re: /(주차장|주차|차안|운전|택시|대리)/, en: 'underground Korean parking garage, concrete pillars, parked cars, dim light' },
+    { re: /(추탑|옥탑|빌라|아파트|이사|이삿짐)/, en: 'old Korean apartment living room with moving boxes, worn sofa, single window' },
+    { re: /(골목|거리|가로등|편의점 앞|밤거리)/, en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights' },
+    { re: /(한강|다리|교량|강변)/, en: 'Han river bridge at night, metal railing, distant city lights, dark water' },
+    { re: /(경찰|파출소|신고|조사|경찰서)/, en: 'Korean police station lobby, counter, plastic chairs, fluorescent light' },
+    { re: /(장례|장례식장|상주|떠났|저세상)/, en: 'Korean funeral hall interior, white chrysanthemum flowers, wooden floor, empty chairs' },
+    { re: /(시장|마트|전통시장|상인)/, en: 'Korean traditional market alley at dawn, closed shutters, awnings, crates' },
+    { re: /(학교|교실|학원|고등학교|대학)/, en: 'Korean high school classroom, rows of desks, blackboard, afternoon light' },
+    { re: /(공장|건설|공사|야근|현장)/, en: 'Korean factory floor at dawn, machines, steel beams, cold light' },
+    { re: /(독촉|전화|문자|사채|빚|연락)/, en: 'cramped Korean office desk with scattered papers and an old phone, dim lamp' },
+    { re: /(집|거실|부엌|엄마|아내|가족)/, en: 'old Korean apartment living room, worn sofa, small television, warm lamp' },
+    { re: /(부동산|중개|계약서|등기)/, en: 'small Korean real estate office, desk, papers, wall covered with listings' }
+  ];
+  function storyPrompt(text) {
+    var t = String(text || '');
+    for (var k = 0; k < STORY_SCENES.length; k++) {
+      if (STORY_SCENES[k].re.test(t)) return wt(STORY_SCENES[k].en);
+    }
+    return '';
+  }
+
   var VOICES = [
-    { id: 'ko-KR-Chirp3-HD-Enceladus', label: 'Enceladus · 차분한 남성(리쎈뉴스 기본)' },
-    { id: 'ko-KR-Chirp3-HD-Charon', label: 'Charon · 낮은 남성' },
+    { id: 'ko-KR-Chirp3-HD-Algenib', label: 'Algenib · 슬픔 묻은 중저음 (롱폼 기본 · 1.1배속)' },
+    { id: 'ko-KR-Chirp3-HD-Charon', label: 'Charon · 더 낮은 남성' },
+    { id: 'ko-KR-Chirp3-HD-Enceladus', label: 'Enceladus · 차분한 남성' },
     { id: 'ko-KR-Chirp3-HD-Puck', label: 'Puck · 밝은 남성' },
-    { id: 'ko-KR-Chirp3-HD-Algenib', label: 'Algenib · 젊은 남성' },
     { id: 'ko-KR-Chirp3-HD-Aoede', label: 'Aoede · 여성' },
     { id: 'ko-KR-Chirp3-HD-Kore', label: 'Kore · 여성' }
   ];
 
+  /* 기본 BGM 은 어두운 썰 톤만 — 신나는·코믹·트렌디 곡은 목록에서 뺐다. */
   var BGM_OPTIONS = [
-    { id: 'none', label: 'BGM 없음' },
+    { id: 'the_last_message', label: '어두운 피아노 · The Last Message (기본)' },
     { id: 'calm_soft_piano', label: '잔잔 · Soft Piano' },
     { id: 'emotional_piano', label: '감동 · Emotional Piano' },
+    { id: 'starry_winter_night_3', label: '고요 · Starry Winter Night 3' },
+    { id: 'singularity', label: '무거운 긴장 · Singularity' },
     { id: 'tension_suspense', label: '긴장 · Tension Suspense' },
-    { id: 'comedy_quirky', label: '코믹 · Comedy Quirky' },
-    { id: 'modern_times', label: '브금대통령 · Modern Times' },
-    { id: 'lucky7', label: '브금대통령 · Lucky 7' },
-    { id: 'starry_winter_night_3', label: '브금대통령 · Starry Winter Night 3' }
+    { id: 'none', label: 'BGM 없음' }
   ];
+
+  var DEFAULT_TTS_STYLE = '30대 후반 한국인 남성이 인생의 큰 실패를 겪고 난 뒤, 깊은 중저음 목소리에 참았던 슬픔과 허탈함, 씁쓸함이 짙게 묻어나는 톤으로 담담하게 독백하듯 말하세요';
 
   var LS_KEY = 'pickle_longform_v1';
 
   var S = {
     title: '', topic: '', script: '',
-    resolution: '1080p', voice: VOICES[0].id, bgm: 'calm_soft_piano',
+    resolution: '1080p', voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
+    ttsStyle: DEFAULT_TTS_STYLE, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
     charMode: 'builtin', customFrames: {},
-    scenes: [], job: null, polling: null
+    scenes: [], job: null, polling: null, version: 2
   };
 
   var root = null;
@@ -95,8 +146,10 @@
   function save() {
     try {
       var copy = {
+        version: 2,
         title: S.title, topic: S.topic, script: S.script, resolution: S.resolution,
-        voice: S.voice, bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
+        voice: S.voice, speed: S.speed, ttsStyle: S.ttsStyle,
+        bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
         charScale: S.charScale, charMode: S.charMode, customFrames: S.customFrames,
         scenes: S.scenes.map(function (x) {
           return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image };
@@ -110,6 +163,12 @@
       var raw = localStorage.getItem(LS_KEY);
       if (!raw) return;
       var d = JSON.parse(raw);
+      // v1 저장값 마이그레이션 — 예전 기본값(Enceladus · 밝은 BGM)은 새 기본값으로 올린다
+      if (!d.version) {
+        if (d.voice === 'ko-KR-Chirp3-HD-Enceladus') d.voice = 'ko-KR-Chirp3-HD-Algenib';
+        if (['calm_soft_piano', 'lucky7', 'comedy_quirky', 'modern_times'].indexOf(d.bgm) >= 0) d.bgm = 'the_last_message';
+        d.version = 2;
+      }
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
     } catch (e) { /* ignore */ }
   }
@@ -189,10 +248,11 @@
     });
     if (cur) groups.push(cur.trim());
     return groups.map(function (g, i) {
+      var story = storyPrompt(g);
       return {
         text: g, expression: pickExpr(g, i),
         kenburns: ['in', 'right', 'out', 'left'][i % 4],
-        bg: defaultBg(g, i), prompt: '', image: ''
+        bg: defaultBg(g, i), prompt: story, image: ''
       };
     });
   }
@@ -243,7 +303,7 @@
             '<select class="lf-select" id="lfVoice">' + VOICES.map(function (v) {
               return '<option value="' + v.id + '">' + v.label + '</option>';
             }).join('') + '</select>' +
-            '<div class="lf-hint">용량이 막히면 자동으로 Gemini TTS로 대체합니다.</div></div>' +
+            '<div class="lf-hint">기본 Algenib · 슬픔이 묻은 중저음 · 1.1배속(피치 유지). 용량이 막히면 같은 음성의 Gemini TTS로 자동 대체합니다.</div></div>' +
           '<div class="lf-field"><label>해상도 · BGM</label>' +
             '<div class="lf-row"><select class="lf-select" id="lfRes"><option value="1080p">1920×1080</option><option value="720p">1280×720</option></select>' +
             '<select class="lf-select" id="lfBgm">' + BGM_OPTIONS.map(function (b) {
@@ -404,15 +464,9 @@
   }
 
   function bgPrompt(sc) {
-    if (sc.prompt && sc.prompt.trim()) {
-      var p = sc.prompt.trim();
-      if (/[가-힣]/.test(p)) {
-        return p + ', hand drawn ink illustration, korean webtoon style, flat colors, no text, no lettering, no signs, no people';
-      }
-      return p;
-    }
+    if (sc.prompt && sc.prompt.trim()) return wt(sc.prompt);
     var preset = BG_PRESETS.filter(function (b) { return b.id === sc.bg; })[0];
-    return preset ? preset.en : '';
+    return preset && preset.en ? wt(preset.en) : '';
   }
 
   function sceneImageSpec(sc) {
@@ -448,10 +502,12 @@
     var cfg = {
       resolution: S.resolution,
       voice: S.voice,
+      speed: Number(S.speed || 1.10),
+      tts_style: S.ttsStyle || DEFAULT_TTS_STYLE,
       title: S.title || '롱폼',
       channel: 'rescenews',
       subtitle: !!S.subtitle,
-      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.14, duck: true },
+      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: true },
       character: { side: S.charSide, scale: Number(S.charScale), frames: frames }
     };
     var timeline = S.scenes.map(function (sc, i) {
@@ -562,7 +618,7 @@
           S.script = el('lfScript').value;
           S.scenes = planScenes(S.script, Number(el('lfCount').value));
           renderScenes(); save();
-          toast(S.scenes.length + '장면으로 나눴습니다.');
+          toast(S.scenes.length + '장면으로 나눴습니다. 배경은 스토리에 맞는 웹툰 장소로 자동 지정됩니다.');
           return;
         }
         if (act === 'addScene') {
@@ -643,7 +699,7 @@
         var sc = S.scenes[Number(i)];
         if (!sc) return;
         sc[f] = t.value;
-        if (f === 'bg') { sc.image = ''; renderScenes(); }
+        if (f === 'bg') { sc.image = ''; sc.prompt = ''; renderScenes(); }
         updateSum(); save();
       }
     });

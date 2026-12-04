@@ -37,6 +37,37 @@
 ```
 
 - `image`: `https://…` · `data:image/png;base64,…` · `ai:<프롬프트>`(Cloudflare flux) · 로컬 경로. 비우면 어두운 그라디언트.
+  `ai:` 프롬프트에는 아래 **웹툰 배경 스타일**이 자동으로 붙는다(이미 "webtoon" 이 들어 있으면 중복 안 함).
+
+## 기본값 (2026-12-04 사용자 확정)
+
+| 항목 | 기본값 | 메모 |
+|---|---|---|
+| 화자 | `ko-KR-Chirp3-HD-Algenib` | 슬픔이 묻은 중저음. Cloud TTS 실패·429면 Gemini `Algenib` 로 자동 대체 |
+| 속도 | `1.10` | Cloud TTS `speakingRate`, Gemini 대체 시 `atempo=1.10`(피치 유지) |
+| 감정 지시문 | `tts_style` 기본값 | Gemini TTS 전용 — "30대 후반 한국인 남성 … 참았던 슬픔과 허탈함 … 독백하듯" |
+| BGM | `the_last_message` | 어두운 썰 톤만. 코믹·트렌디·신나는 곡은 목록에서 뺌 |
+| 전환 효과 | 없음 | 효과음(sfx)·플래시·흔들림·슬라이드 금지, 차분한 컷 전환만 |
+
+## 배경 — 한국 웹툰 스타일
+
+`ai:` 장면은 모두 이 스타일로 그린다(상수 `WEBTOON_STYLE`).
+
+```
+Korean webtoon background illustration, clean crisp line art, cel shaded,
+detailed anime/webtoon interior or street scene, atmospheric lighting, 16:9 wide angle,
+empty and uncluttered, no characters, no people, all signboards and posters are blank empty rectangles,
+plain unlabeled packaging, absolutely no text, no letters, no hangul, no watermark
+```
+
+웹앱은 '장면 나누기' 때 대사·스토리 문맥에서 장소를 골라(편의점·고시원·원룸·은행·법원·사무실·창고·국밥집·지하철·병원·PC방·주차장·골목·한강 등 25종)
+`ai:<장소 프롬프트>` 를 자동으로 채운다. 장면 카드의 프롬프트 칸에서 직접 고쳐도 된다.
+
+## 캐릭터 좌우
+
+- 기본 에셋은 왼쪽을 보고 있다. `side:"left"` 로 놓으면 **자동 좌우 반전**(`ImageOps.mirror`)해서 오른쪽(주인공)을 본다. `flip:false` 로 끈다.
+- 장면별 캐릭터는 `characters{id:{frames,side,…}}` + `scenes[].char` 로 고른다.
+- 커스텀 캐릭터에 없는 파츠(눈·입·표정)는 **그 캐릭터의 `base` 로만** 대체한다(다른 캐릭터로 튀지 않음).
 - `expression`: `base|smile|surprise|sad` — 입/눈 파츠는 프레임별로 자동 교체(립싱크·깜빡임).
 - `seconds`: 음성(TTS)이 있으면 음성 길이 + 0.45초를 쓰고, 없을 때만 이 값을 쓴다.
 - `frames` 가 없으면 `~/tablet-render/assets/wojak/*.png`(기본 백수탈 캐릭터)를 쓴다.
@@ -47,6 +78,8 @@
    태블릿에 `GOOGLE_TTS_SA_FILE=~/tablet-render/tts-sa.json` 과 `PyJWT`·`cryptography` 가 있어야 Cloud TTS 가 돈다.
 2. 장면 오디오를 그대로 받으려면 `audio: [url|path, …]`.
 3. BGM: `bgm.track`(render_shorts 의 `BGM_TRACKS`) + `duck=true` 면 `sidechaincompress` 로 말소리에 맞춰 줄인다.
+   그래프는 `asplit` 으로 내레이션을 두 갈래로 나눈다(라벨 재사용 금지). 기기가 그래프를 못 받으면
+   렌더 전 0.3초 무음 점검(`graph_supported`) 후 `amix` 단순 믹스로 자동 대체한다.
 
 ## 화면
 
