@@ -4464,6 +4464,46 @@ async function notionRecordUpload(info: Dict, table: Dict, dryRun: boolean): Pro
   return { recorded: true, tableId: table.tableId, blockId: String(res.body?.results?.[0]?.id || res.body?.id || ""), cells: cells.map((c) => cellText(c)) };
 }
 
+/** 노션 업로드 캘린더 표에서 특정 runId로 이미 업로드된 기록이 있는지 검사한다.
+ *  비고란에 `runId:<n>` 표식으로 기록해 둔 행을 찾는다. 행은 뒤에 추가되므로(최신 행이 맨 끝)
+ *  끝까지 훑되 최대 5페이지(500행)까지만 본다. 어떤 경우든 실패하면 { duplicate: false }를
+ *  반환한다(fail-open: 확인이 안 되면 업로드를 막지 않는다). */
+async function notionCheckDuplicateRun(tableId: string, runId: number): Promise<{ duplicate: boolean; videoId?: string; videoUrl?: string }> {
+  // runId 뒤에는 숫자가 아닌 문자가 와야 한다 — runId:123이 runId:1234와 겹치지 않게
+  const markerRe = new RegExp(`runId:${runId}(?![0-9])`);
+  try {
+    let cursor: string | undefined = undefined;
+    for (let page = 0; page < 5; page++) {
+      const path = `/blocks/${tableId}/children?page_size=100` + (cursor ? `&start_cursor=${cursor}` : "");
+      const rowsRes = await notionCall(path);
+      if (!rowsRes.ok) return { duplicate: false };
+      const rows = arr(rowsRes.body?.results);
+      for (const r of rows) {
+        if (r?.type !== "table_row") continue;
+        const cells = arr(r.table_row?.cells);
+        const rowText = cells.map((c: Dict[]) => cellText(c)).join(" ");
+        if (!markerRe.test(rowText)) continue;
+        for (const cell of cells) {
+          for (const rt of arr(cell)) {
+            const linkUrl = String(rt?.text?.link?.url || "");
+            if (linkUrl.includes("youtube.com/shorts/")) {
+              const parts = linkUrl.split("/").filter(Boolean);
+              return { duplicate: true, videoId: parts[parts.length - 1], videoUrl: linkUrl };
+            }
+          }
+        }
+        return { duplicate: true };
+      }
+      const b = rowsRes.body || {};
+      if (!b.has_more || !b.next_cursor) break;
+      cursor = String(b.next_cursor);
+    }
+  } catch {
+    // fail-open
+  }
+  return { duplicate: false };
+}
+
 /** 완성본 MP4 위치 확인 — runId(Release 자산) 또는 mp4Url */
 async function resolveShortsSource(body: Dict): Promise<{ url: string; label: string }> {
   const ghPat = (Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
@@ -4539,6 +4579,49 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     ? "public"
     : (publishAtRaw ? "private" : (["public", "unlisted", "private"].includes(privacyRaw) ? privacyRaw : "private"));
 
+  // 노션 표 탐색(기록 대상 확인) — 실제 기록은 업로드 뒤에 한다.
+  // init-upload보다 먼저 찾아두는 이유: 같은 runId의 중복 업로드면 세션을 열기 전에 막기 위해서.
+  let table: Dict | null = null;
+  let notionFindError = "";
+  try {
+    table = await notionFindCalendarTable();
+    if (!table) notionFindError = "노션 업로드 캘린더에서 시각·채널 열이 있는 표를 찾지 못했습니다.";
+  } catch (e) {
+    notionFindError = scrubKeys((e as Error)?.message || "노션 조회 실패");
+  }
+
+  // ── 중복 업로드 방지(멱등성): 같은 runId로 이미 올렸으면 새로 올리지 않고 기존 videoId 반환 ──
+  // 노션 비고란에 기록해 둔 `runId:<n>` 표식을 찾는다. 확인이 실패하면 그대로 진행(fail-open).
+  const runIdNum = Number(body.runId || 0);
+  if (!dryRun && runIdNum > 0 && table) {
+    try {
+      const dup = await notionCheckDuplicateRun(table.tableId, runIdNum);
+      if (dup.duplicate && dup.videoId) {
+        const dedupWhen = publishAtRaw ? kstParts(publishAtRaw) : null;
+        return {
+          ok: true,
+          dedup: true,
+          action: "youtube_publish",
+          channel: teamChannel,
+          videoId: dup.videoId,
+          videoUrl: dup.videoUrl || `https://youtube.com/shorts/${dup.videoId}`,
+          privacyStatus,
+          publishMode: publishNow ? "now" : "scheduled",
+          scheduled: !!publishAtRaw,
+          publishAt: publishAtRaw || null,
+          publishAtKst: dedupWhen?.fullText || null,
+          title,
+          comment: { ok: false, skipped: true, dedup: true },
+          notion: { recorded: false, dedup: true, error: "이미 기록된 runId — 새 행을 추가하지 않음" },
+          source: { label: "dedup — 기존 업로드 반환", bytes: 0 },
+          note: "이미 업로드된 runId입니다. 기존 videoId를 반환합니다.",
+        };
+      }
+    } catch {
+      // fail-open: 중복 확인 중 예외가 나면 무시하고 업로드 진행
+    }
+  }
+
   const init = await ytTeamCall("init-upload", {
     channel: teamChannel,
     title,
@@ -4568,16 +4651,6 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
   }
   const uploadUrl = String(init.json.uploadUrl);
   const expiresInHours = Number(init.json.expiresInHours || 168);
-
-  // 노션 표 탐색(기록 대상 확인) — 실제 기록은 업로드 뒤에 한다.
-  let table: Dict | null = null;
-  let notionFindError = "";
-  try {
-    table = await notionFindCalendarTable();
-    if (!table) notionFindError = "노션 업로드 캘린더에서 시각·채널 열이 있는 표를 찾지 못했습니다.";
-  } catch (e) {
-    notionFindError = scrubKeys((e as Error)?.message || "노션 조회 실패");
-  }
 
   if (dryRun) {
     const when = kstParts(publishAtRaw || new Date().toISOString());
@@ -4654,7 +4727,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
         title,
         videoUrl,
         statusText,
-        noteText: `${videoId}${body.topic ? " · " + String(body.topic).slice(0, 40) : ""}`,
+        noteText: `${runIdNum > 0 ? `runId:${runIdNum} · ` : ""}${videoId}${body.topic ? " · " + String(body.topic).slice(0, 40) : ""}`,
       }, table, false);
     } catch (e) {
       notion = { recorded: false, error: scrubKeys((e as Error)?.message || "노션 기록 실패") };
