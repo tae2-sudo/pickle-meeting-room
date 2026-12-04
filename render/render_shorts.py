@@ -1340,7 +1340,9 @@ def make_top_band(line1: str, line2: str, channel: str, out_png: Path) -> None:
 
 
 def make_bottom_band(bot_y: int, out_png: Path, label: str = "") -> None:
-    # 하단 띠 — 기본은 깔끔한 검은 띠. label 이 있으면 채널명을 점과 함께 가운데에 넣는다.
+    # 하단 띠 — 기본은 깔끔한 검은 띠. label 이 있으면 채널명만 가운데에 넣는다.
+    #   2026-12-04 사용자 지시: "하단은 그냥 자막으로 리쎈뉴스 하기로 했잖아"
+    #   → 노란 점 등 장식 없이 텍스트만.
     im = Image.new("RGBA", (W, H - bot_y), (12, 12, 12, 255))
     label = (label or "").strip()
     if label:
@@ -1354,12 +1356,8 @@ def make_bottom_band(bot_y: int, out_png: Path, label: str = "") -> None:
                 continue
         if f is not None:
             d = ImageDraw.Draw(im)
-            tw = d.textlength(label, font=f)
-            dot, gap = 14, 18
-            x0 = (W - (dot + gap + tw)) / 2
             cy = (H - bot_y) / 2
-            d.ellipse([x0, cy - dot / 2, x0 + dot, cy + dot / 2], fill=(255, 214, 64, 255))
-            d.text((x0 + dot + gap, cy), label, font=f, fill=(238, 238, 238, 255), anchor="lm")
+            d.text((W / 2, cy), label, font=f, fill=(238, 238, 238, 255), anchor="mm")
     im.save(out_png)
 
 

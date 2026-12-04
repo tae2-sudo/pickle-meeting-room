@@ -58,10 +58,11 @@ def enabled(job: dict) -> bool:
     return resolve_style(job) == STYLE_KEY
 
 
-# ── 팔레트 (밝고 선명한 파스텔·네온 · 화자별 고정) ────────────────────────
-#   2026-12-04 사용자 지시: "왜 색깔별로 안 나오고 어두운 것만 나오지? /
-#   멤버별로 색깔을 나누면 돼." → 예전 '채도 낮은 어두운 5색'은 폐기하고,
-#   멤버 이름에 고정된 밝은 색을 쓴다. 이름이 사전에 없어도 해시로 항상 같은 색.
+# ── 팔레트 (부드러운 파스텔 톤 · 화자별 고정) ────────────────────────────
+#   2026-12-04 사용자 지시 ① "멤버별로 색깔을 나누면 돼" → 이름별 고정 색.
+#   2026-12-04 사용자 지시 ② "원색/네온 말고 @껄그룹처럼 눈이 편한 파스텔 톤"
+#   → 코랄·연보라·민트·하늘·레몬·핑크를 채도 낮춘 파스텔로 교체(원색 폐기).
+#   배지 글씨는 밝기(luma)에 따라 검정/흰색이 자동으로 바뀐다(tag_text_color).
 def _rgb(hex_str: str) -> tuple[int, int, int]:
     h = str(hex_str).strip().lstrip("#")
     if len(h) == 3:
@@ -69,16 +70,16 @@ def _rgb(hex_str: str) -> tuple[int, int, int]:
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-CORAL = _rgb("#FF5A5F")        # 원이 · 코랄
-LAVENDER = _rgb("#C3A6FF")     # 리브 · 연보라
-MINT = _rgb("#3DE0C0")         # 샤나 · 민트
-SKY = _rgb("#57CCFF")          # 미나미 · 하늘
-LEMON = _rgb("#FFE14D")        # 제나 · 레몬
-PINK = _rgb("#FF7AC8")         # 메이 · 핑크
-ORANGE = _rgb("#FFA45B")
-LIME = _rgb("#A6E85B")
-AQUA = _rgb("#7CF3E4")
-VIOLET = _rgb("#8C7BFF")
+CORAL = _rgb("#F4A59B")        # 원이 · 파스텔 피치/살구
+LAVENDER = _rgb("#C8B6F2")     # 리브 · 파스텔 라벤더
+MINT = _rgb("#9BE0CC")         # 메이 · 파스텔 민트
+SKY = _rgb("#9AD0F5")          # 미나미 · 파스텔 스카이
+LEMON = _rgb("#F5DF90")        # 제나 · 파스텔 버터옐로우
+PINK = _rgb("#F2B6D0")         # 메이 · 파스텔 로즈핑크
+ORANGE = _rgb("#F6C39A")       # 파스텔 아프리콧
+LIME = _rgb("#CFE6A6")         # 파스텔 라임
+AQUA = _rgb("#A9E6E0")         # 파스텔 아쿠아
+VIOLET = _rgb("#C9BEEA")       # 파스텔 바이올렛
 
 # 화자 정보가 없는 줄(나레이션 등)의 기본 밑줄색 — 예전 다크슬레이트 대신 밝은 하늘
 DEFAULT_ACCENT = SKY
@@ -95,14 +96,14 @@ PALETTE = [CORAL, LAVENDER, MINT, SKY, LEMON, PINK, ORANGE, LIME, AQUA, VIOLET]
 
 # 이름이 오면 그 색으로 고정 — 멤버·출연자마다 늘 같은 색이 나온다
 KNOWN_SPEAKER_COLORS = {
-    # 리센느(RESCENE) 5인
+    # 리센느(RESCENE) 5인 — 파스텔 고정
     "원이": CORAL,
     "리브": LAVENDER,
-    "샤나": MINT,
     "미나미": SKY,
     "제나": LEMON,
-    # 같은 그룹의 다른 표기
     "메이": PINK,
+    "샤나": MINT,
+    # 같은 그룹의 다른 표기
     "woni": CORAL, "liv": LAVENDER, "shana": MINT, "minami": SKY, "zena": LEMON, "mei": PINK,
     # 웬그막(2026-12-03) 화자 — 밝은 색으로 교체
     "권재황": CORAL,

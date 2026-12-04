@@ -73,8 +73,8 @@ def main() -> int:
     members = ["원이", "리브", "샤나", "미나미", "제나"]
     cols = UL.assign_colors(members)
     check("리센느 5인 색이 모두 다름", len({cols[m] for m in members}) == 5)
-    check("원이=코랄", cols["원이"] == UL.CORAL)
-    check("제나=레몬", cols["제나"] == UL.LEMON)
+    check("원이=파스텔 피치", cols["원이"] == UL.CORAL)
+    check("제나=파스텔 버터옐로우", cols["제나"] == UL.LEMON)
     check("등장 순서가 바뀌어도 같은 색", UL.assign_colors(list(reversed(members)))["샤나"] == cols["샤나"])
     check("모르는 이름도 결정적", UL.assign_colors(["낯선이"]) == UL.assign_colors(["낯선이"]))
     mixed = UL.assign_colors(members + ["김가수"])
@@ -86,9 +86,13 @@ def main() -> int:
     except RuntimeError:
         print("SKIP  화자 없음 → 기본색 블록(이 환경에 굵은 폰트 없음)")
 
-    # 5) 흰 글씨가 묻히는 밝은 배지 → 검은 글씨
-    check("레몬 배지 글씨는 검정", UL.tag_text_color(UL.LEMON) == UL.INK)
-    check("코랄 배지 글씨는 흰색", UL.tag_text_color(UL.CORAL) == UL.WHITE)
+    # 5) 밝은 파스텔 배지 → 검은 글씨(가독성), 어두운 배지만 흰 글씨
+    check("파스텔 옐로우 배지 글씨는 검정", UL.tag_text_color(UL.LEMON) == UL.INK)
+    check("파스텔 피치 배지 글씨는 검정", UL.tag_text_color(UL.CORAL) == UL.INK)
+    check("파스텔 민트 배지 글씨는 검정", UL.tag_text_color(UL.MINT) == UL.INK)
+    check("어두운 배지 글씨는 흰색", UL.tag_text_color((40, 60, 90)) == UL.WHITE)
+    check("리센느 5인 파스텔이 모두 밝음(luma>0.66)",
+          all(UL._luma(c) > 0.66 for c in (UL.CORAL, UL.LAVENDER, UL.MINT, UL.SKY, UL.LEMON, UL.PINK)))
 
     print()
     if FAILED:
