@@ -6,7 +6,7 @@
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
   · 장면별 배경 이미지 + Ken Burns(줌·팬)
   · 투명 워잭 캐릭터 레이어: 음량(RMS) 립싱크 · 눈 깜빡임 · 바운스/기울기
-  · Google Cloud TTS(Chirp3-HD) 음성 + 하단 자막 + BGM 덕킹
+  · TTS(Cloud Chirp3-HD 또는 Gemini TTS) + 하단 자막 + BGM(일정 볼륨 믹싱)
 
 사용 (워커가 부른다):
     OUT_DIR=<작업>/out python3 render_longform.py job.json
@@ -22,7 +22,9 @@ job.json 주요 필드
     voice       "ko-KR-Chirp3-HD-Algenib"(기본) — 실패 시 Gemini Algenib 으로 자동 대체
     speed       1.10(기본) — Cloud TTS speakingRate, Gemini 대체 시 atempo(피치 유지)
     tts_style   Gemini TTS 감정 지시문(기본: 슬픔·허탈·쓰라린 중저음 독백)
-    bgm         {track:"the_last_message"(기본)|"none", volume:0.11, duck:true}
+    tts_engine  "gemini" 면 Cloud TTS 를 건너뛰고 Gemini TTS 로만 합성한다(감정 지시문 반영)
+    bgm         {track:"the_last_message"(기본)|"none", volume:0.11, duck:false}
+                duck=false(기본) 면 BGM 을 일정 볼륨으로 amix 한다 — 장면 전환 덕킹 펌핑('띠익') 없음
     subtitle    true, font:"Pretendard-Bold.otf"
 
 출력: <OUT_DIR>/longform_final.mp4, <OUT_DIR>/thumb.png
@@ -549,6 +551,22 @@ def sprite_cache_rotate(sprite: Image.Image, ang: float) -> Image.Image:
 
 
 # ──────────────────────────── 오디오 ────────────────────────────
+def clean_tts_wav(wav_path: Path) -> None:
+    """Gemini TTS 출력 정리 — 저역 럼블(60Hz 이하)과 초고역 히스(11kHz 이상)를 걷어낸다.
+
+    24kHz PCM 출력에서 측정된 잔여 히스는 -72dBFS 수준이라 과한 afftdn 은 쓰지 않는다
+    (목소리가 몰리는 부작용만 생긴다). 필터가 실패하면 원본을 그대로 둔다.
+    """
+    tmp = wav_path.with_suffix(".clean.wav")
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path),
+                        "-af", "highpass=f=70,lowpass=f=11000", "-ar", "24000", "-ac", "1",
+                        str(tmp)], capture_output=True, text=True)
+    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1000:
+        tmp.replace(wav_path)
+    elif tmp.exists():
+        tmp.unlink()
+
+
 def _audio_graphs(bgm_vol: float) -> Tuple[List[str], List[str]]:
     """(덕킹 그래프, 단순 amix 그래프) — 둘 다 라벨을 정상 분기한다.
 
@@ -763,7 +781,11 @@ def render(job: dict, out_dir: Path) -> int:
     tts_speed = max(0.75, min(1.6, tts_speed))
     tts_style = str(job.get("tts_style") or DEFAULT_TTS_STYLE)
     channel = str(job.get("channel") or "rescenews")
-    log(f"[tts] voice={voice} speed={tts_speed:.2f} style={'custom' if job.get('tts_style') else 'default'}")
+    # TTS 엔진 선택 — "gemini" 면 Cloud TTS(Chirp3-HD) 를 건너뛰고 Gemini TTS 로만 합성한다.
+    #   Gemini TTS 만 tts_style 감정·억양 지시문을 연기에 반영한다(2026-12-04 v4 드라마 연기 테스트).
+    tts_engine = str(job.get("tts_engine") or "").strip().lower()
+    log(f"[tts] voice={voice} speed={tts_speed:.2f} engine={tts_engine or 'auto'} "
+        f"style={'custom' if job.get('tts_style') else 'default'}")
     scene_wavs: List[Optional[Path]] = []
     for i, sc in enumerate(scenes):
         wav: Optional[Path] = None
@@ -791,11 +813,22 @@ def render(job: dict, out_dir: Path) -> int:
             except (TypeError, ValueError):
                 sc_speed = tts_speed
             sc_speed = max(0.75, min(1.6, sc_speed))
+            # 'gemini:ko-KR-Chirp3-HD-Algenib' 처럼 앞에 붙이면 Gemini TTS 로만 합성한다.
+            #   (8788 서버가 job 의 tts_engine 필드를 걸러내므로 voice 접두어로도 지정할 수 있게 한다)
+            sc_engine = str(sc.get("tts_engine") or tts_engine).strip().lower()
+            if sc_voice.lower().startswith("gemini:"):
+                sc_voice = sc_voice.split(":", 1)[1].strip()
+                sc_engine = "gemini"
+            if sc_engine == "gemini" and "-" in sc_voice:
+                # ko-KR-Chirp3-HD-Algenib → Algenib : Cloud TTS 로 가지 않고 Gemini 음성으로 합성
+                sc_voice = sc_voice.rsplit("-", 1)[-1]
             try:
                 log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
-                    f"style={'custom' if sc.get('tts_style') else 'default'}")
-                synthesize_tts(str(sc.get("text")), sc_voice, channel, wav, style=sc_style,
-                               speaking_rate=sc_speed, gemini_speed=sc_speed)
+                    f"engine={sc_engine or 'auto'} style={'custom' if sc.get('tts_style') else 'default'}")
+                used = synthesize_tts(str(sc.get("text")), sc_voice, channel, wav, style=sc_style,
+                                      speaking_rate=sc_speed, gemini_speed=sc_speed)
+                if used == "gemini" and job.get("tts_clean", True) is not False:
+                    clean_tts_wav(wav)
                 if not (wav.exists() and wav.stat().st_size > 1000):
                     wav = None
             except Exception as e:  # noqa: BLE001
@@ -854,7 +887,7 @@ def render(job: dict, out_dir: Path) -> int:
     fc = []
     if has_narr and bgm_path:
         duck_fc, plain_fc = _audio_graphs(bgm_vol)
-        if bgm.get("duck", True):
+        if bgm.get("duck", False):  # 기본은 덕킹 없이 일정 볼륨 (2026-12-04 사용자 지시: 전환 펌핑 제거)
             if graph_supported(duck_fc):
                 fc = duck_fc
             else:

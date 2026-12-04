@@ -512,7 +512,7 @@
       title: S.title || '롱폼',
       channel: 'rescenews',
       subtitle: !!S.subtitle,
-      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: true },
+      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
       character: { side: S.charSide, scale: Number(S.charScale), frames: frames }
     };
     var timeline = S.scenes.map(function (sc, i) {

@@ -23,7 +23,7 @@
   "title": "1,500원 커피 창업한 점주의 삶",
   "voice": "ko-KR-Chirp3-HD-Enceladus",
   "subtitle": true,
-  "bgm": {"track": "calm_soft_piano", "volume": 0.14, "duck": true},
+  "bgm": {"track": "calm_soft_piano", "volume": 0.11, "duck": false},
   "character": {
     "side": "right", "scale": 0.62,
     "frames": {"base": "https://…/base.png", "smile": "…", "surprise": "…", "sad": "…",
@@ -86,9 +86,11 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 1. 장면별 TTS: `Google Cloud TTS`(Chirp3-HD) → 실패하면 `Gemini TTS` 로 자동 대체.
    태블릿에 `GOOGLE_TTS_SA_FILE=~/tablet-render/tts-sa.json` 과 `PyJWT`·`cryptography` 가 있어야 Cloud TTS 가 돈다.
 2. 장면 오디오를 그대로 받으려면 `audio: [url|path, …]`.
-3. BGM: `bgm.track`(render_shorts 의 `BGM_TRACKS`) + `duck=true` 면 `sidechaincompress` 로 말소리에 맞춰 줄인다.
-   그래프는 `asplit` 으로 내레이션을 두 갈래로 나눈다(라벨 재사용 금지). 기기가 그래프를 못 받으면
-   렌더 전 0.3초 무음 점검(`graph_supported`) 후 `amix` 단순 믹스로 자동 대체한다.
+3. BGM: `bgm.track`(render_shorts 의 `BGM_TRACKS`) + `bgm.volume` 로 일정 볼륨을 깔고 `amix` 로 섞는다.
+   `duck` 기본값은 **false**(2026-12-04) — 장면 전환 엔에 BGM 이 다시 올라오는 펌핑('띠익')을 막는다.
+   `duck: true` 를 명시할 때만 `sidechaincompress` 로 말소리에 맞춰 줄인다(그래프는 `asplit` 으로
+   내레이션을 두 갈래로 나눈다 — 라벨 재사용 금지). 기기가 그래프를 못 받으면 렌더 전 0.3초
+   무음 점검(`graph_supported`) 후 `amix` 단순 믹스로 자동 대체한다.
 
 ## 화면
 
