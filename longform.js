@@ -301,7 +301,7 @@
     var thumbs = [['base', '기본'], ['smile', '웃음'], ['surprise', '놀람'], ['sad', '억울']];
     box.innerHTML = thumbs.map(function (t) {
       return '<button type="button" class="lf-char" data-char="' + t[0] + '" aria-pressed="' +
-        (S.charMode === 'builtin' ? 'true' : 'false') + '" title="기본 백수탈 캐릭터 · ' + t[1] + '">' +
+        (S.charMode === 'builtin' && t[0] === 'base' ? 'true' : 'false') + '" title="기본 백수탈 캐릭터 · ' + t[1] + '">' +
         '<img src="' + BASE_FRAMES[t[0]] + '" alt="' + t[1] + '" loading="lazy" /></button>';
     }).join('') +
       (S.charMode === 'custom' && S.customFrames.base
@@ -504,7 +504,7 @@
         toast('태블릿 렌더 실패 — 상태를 확인하세요.');
         return;
       }
-      S.job = { id: j.jobId, key: j.key, video: j.bridgeVideoUrl || j.videoUrl, startedAt: Date.now() };
+      S.job = { id: j.jobId, key: j.key, video: j.videoUrl || j.bridgeVideoUrl, startedAt: Date.now() };
       setProgress(5, '렌더 시작 — 장면 배경을 만들고 음성을 합성합니다…');
       poll();
     }).catch(function (e) {

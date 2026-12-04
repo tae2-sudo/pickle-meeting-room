@@ -152,7 +152,7 @@ class Store:
             "key": key,
             "kind": kind,
             "channel": job.get("channel"),
-            "title": (job.get("top_line1") or "")[:80],
+            "title": (job.get("top_line1") or job.get("title") or "")[:80],
             "created_at": now_iso(),
             "progress": 0,
             "stage": "대기 중",
