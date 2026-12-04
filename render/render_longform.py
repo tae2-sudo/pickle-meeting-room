@@ -85,8 +85,11 @@ DEFAULT_BGM = "the_last_message"
 # 영상 장면 경계와 목소리·자막이 끝까지 어긋나지 않는다(2026-12-04).
 SCENE_TAIL = 0.45
 # 장면 WAV 앞/뒤 페이드(초) — 경계 클릭('띡') 제거. 시작은 0에서, 끝은 0으로.
-FADE_IN_S = 0.012
-FADE_OUT_S = 0.015
+# 12ms 선형 램프는 모서리가 각져 TTS 어택과 만나면 '띡'이 남아 45ms 코사인 램프로 늘렸다(2026-12-04 v6).
+FADE_IN_S = 0.045
+FADE_OUT_S = 0.030
+# 장면이 바뀐 직후 목소리가 열리기 전 무음 여유(초) — 전환 지점 파형을 완전히 평평하게 둔다.
+SCENE_LEAD = 0.04
 # 배경 AI 프롬프트에 항상 붙는 한국 웹툰 배경 일러스트 스타일
 WEBTOON_STYLE = (
     "Korean webtoon background illustration, clean crisp line art, cel shaded, "
@@ -621,10 +624,12 @@ def to_wav_24k(src: Path, dst: Path) -> bool:
 
 def fade_pcm16(data: bytes, params: Tuple[int, int, int],
                fade_in_s: float = FADE_IN_S, fade_out_s: float = FADE_OUT_S) -> bytes:
-    """16-bit PCM 앞/뒤를 0부터/0까지 선형 램프한다 — 장면 경계 클릭 노이즈 제거.
+    """16-bit PCM 앞/뒤를 0부터/0까지 코사인(raised-cosine)으로 열고 닫는다 — 경계 클릭 제거.
 
     TTS 는 앞뒤 무음을 깎아 쓰기 때문에 첫·마지막 샘플이 0 이 아니다. 그 상태로
     장면을 이어 붙이면 파형이 계단처럼 튀어 '띡' 소리가 난다(2026-12-04 v2 결함).
+    선형 램프는 시작점 기울기가 0이 아니라 여전히 꺾여 들리므로, 양끝 기울기가 0인
+    `0.5*(1-cos(pi*t))` 곡선을 쓴다(2026-12-04 v6).
     """
     ch, sw, rate = params
     if sw != 2 or not data:
@@ -637,13 +642,13 @@ def fade_pcm16(data: bytes, params: Tuple[int, int, int],
     fi = min(n, max(1, int(round(rate * fade_in_s))))
     fo = min(n, max(1, int(round(rate * fade_out_s))))
     for i in range(fi):  # 0 → 1
-        g = i / float(fi)
+        g = 0.5 * (1.0 - math.cos(math.pi * i / float(fi)))
         for c in range(ch):
             j = i * ch + c
             a[j] = int(a[j] * g)
     for k in range(fo):  # 마지막 샘플이 정확히 0
         i = n - 1 - k
-        g = k / float(fo)
+        g = 0.5 * (1.0 - math.cos(math.pi * k / float(fo)))
         for c in range(ch):
             j = i * ch + c
             a[j] = int(a[j] * g)
@@ -653,7 +658,13 @@ def fade_pcm16(data: bytes, params: Tuple[int, int, int],
 
 
 def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
-    """장면별 WAV 를 순서대로 이어 붙이고 장면별 길이(초)를 돌려준다."""
+    """장면별 WAV 를 순서대로 이어 붙이고 장면별 길이(초)를 돌려준다.
+
+    각 장면 앞에는 SCENE_LEAD 만큼의 무음을 먼저 넣는다 — 장면이 바뀐 지점에서
+    파형이 정확히 0으로 평평하게 있다가 목소리가 코사인 램프로 열린다.
+    돌려주는 길이는 **앞 무음까지 포함한 실제 장면 길이**라서, 렌더 쪽
+    `d = aud_len + SCENE_TAIL` 이 오디오 타임라인과 1샘플도 어긋나지 않는다.
+    """
     lens: List[float] = []
     frames_all = b""
     params = None
@@ -664,10 +675,14 @@ def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
         try:
             with wave.open(str(p), "rb") as wf:
                 params = wf_params = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
+                ch, sw, rate = wf_params
                 n = wf.getnframes()
                 data = fade_pcm16(wf.readframes(n), wf_params)
-                lens.append(n / float(wf.getframerate()))
-                frames_all += data + b"\x00\x00" * int(wf_params[2] * SCENE_TAIL)  # 장면 사이 여유(SCENE_TAIL)
+                bpf = max(1, ch) * max(1, sw)  # 한 프레임 바이트 수
+                lead = b"\x00" * int(round(rate * SCENE_LEAD)) * bpf
+                tail = b"\x00" * int(round(rate * SCENE_TAIL)) * bpf
+                lens.append(SCENE_LEAD + n / float(rate))
+                frames_all += lead + data + tail  # 장면 앞 무음(SCENE_LEAD) + 장면 사이 여유(SCENE_TAIL)
         except Exception as e:  # noqa: BLE001
             log(f"[warn] WAV 읽기 실패 {p.name}: {e}")
             lens.append(0.0)
