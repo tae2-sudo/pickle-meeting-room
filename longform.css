@@ -182,7 +182,7 @@
 .lf-stage { font-size: 12px; color: #8b98ab; margin-top: 4px; }
 
 .lf-result { padding: 12px 14px; border-top: 1px solid #1e2430; background: #0b0f16; }
-.lf-result video { width: 100%; max-height: 46vh; border-radius: 12px; background: #000; }
+.lf-result video { width: 100%; max-height: 46vh; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 12px; background: #000; }
 .lf-result[hidden] { display: none; }
 .lf-result-bar { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 

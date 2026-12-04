@@ -20,17 +20,17 @@
   };
 
   var BG_PRESETS = [
-    { id: 'cafe', label: '저가 커피 가게', en: 'a tiny cheap takeout coffee shop interior, yellow walls, espresso machine, menu board, hand drawn ink illustration, korean webtoon style, flat colors, no text, no people' },
-    { id: 'room', label: '원룸', en: 'a small korean one-room studio apartment at night, desk, bed, window, hand drawn ink illustration, muted colors, no text, no people' },
-    { id: 'gosiwon', label: '고시원 복도', en: 'a narrow korean gosiwon hallway with many doors, dim light, hand drawn ink illustration, muted colors, no text, no people' },
-    { id: 'office', label: '사무실', en: 'a korean office meeting room, desks and chairs, fluorescent lights, hand drawn ink illustration, muted blue gray, no text, no people' },
-    { id: 'bank', label: '은행 창구', en: 'a korean bank counter interior, glass windows and teller desks, hand drawn ink illustration, muted colors, no text, no people' },
-    { id: 'court', label: '법원', en: 'a korean courtroom interior, wooden benches and judge desk, hand drawn ink illustration, muted colors, no text, no people' },
-    { id: 'street', label: '밤거리', en: 'a korean city street at night, convenience store lights, parked cars, hand drawn ink illustration, dark muted colors, no text, no people' },
-    { id: 'warehouse', label: '물류창고', en: 'a cold logistics warehouse interior, tall shelves and boxes, hand drawn ink illustration, cold blue gray, no text, no people' },
-    { id: 'restaurant', label: '식당', en: 'a small korean restaurant interior, tables and chairs, hand drawn ink illustration, warm muted colors, no text, no people' },
-    { id: 'subway', label: '지하철', en: 'a korean subway platform, tiled walls, hand drawn ink illustration, muted colors, no text, no people' },
-    { id: 'hospital', label: '병원 복도', en: 'a korean hospital hallway, hand drawn ink illustration, pale colors, no text, no people' },
+    { id: 'cafe', label: '저가 커피 가게', en: 'a tiny cheap takeout coffee shop interior, yellow walls, espresso machine, menu board, hand drawn ink illustration, korean webtoon style, flat colors, no text, no lettering, no signs, no people' },
+    { id: 'room', label: '원룸', en: 'a small korean one-room studio apartment at night, desk, bed, window, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
+    { id: 'gosiwon', label: '고시원 복도', en: 'a narrow korean gosiwon hallway with many doors, dim light, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
+    { id: 'office', label: '사무실', en: 'a korean office meeting room, desks and chairs, fluorescent lights, hand drawn ink illustration, muted blue gray, no text, no lettering, no signs, no people' },
+    { id: 'bank', label: '은행 창구', en: 'a korean bank counter interior, glass windows and teller desks, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
+    { id: 'court', label: '법원', en: 'a korean courtroom interior, wooden benches and judge desk, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
+    { id: 'street', label: '밤거리', en: 'a korean city street at night, convenience store lights, parked cars, hand drawn ink illustration, dark muted colors, no text, no lettering, no signs, no people' },
+    { id: 'warehouse', label: '물류창고', en: 'a cold logistics warehouse interior, tall shelves and boxes, hand drawn ink illustration, cold blue gray, no text, no lettering, no signs, no people' },
+    { id: 'restaurant', label: '식당', en: 'a small korean restaurant interior, tables and chairs, hand drawn ink illustration, warm muted colors, no text, no lettering, no signs, no people' },
+    { id: 'subway', label: '지하철', en: 'a korean subway platform, tiled walls, hand drawn ink illustration, muted colors, no text, no lettering, no signs, no people' },
+    { id: 'hospital', label: '병원 복도', en: 'a korean hospital hallway, hand drawn ink illustration, pale colors, no text, no lettering, no signs, no people' },
     { id: 'none', label: '단색 배경', en: '' }
   ];
 
@@ -407,7 +407,7 @@
     if (sc.prompt && sc.prompt.trim()) {
       var p = sc.prompt.trim();
       if (/[가-힣]/.test(p)) {
-        return p + ', hand drawn ink illustration, korean webtoon style, flat colors, no text, no people';
+        return p + ', hand drawn ink illustration, korean webtoon style, flat colors, no text, no lettering, no signs, no people';
       }
       return p;
     }
