@@ -19,6 +19,37 @@
     mouth_open: asset('mouth_open'), eyes_closed: asset('eyes_closed')
   };
 
+  /* ── 기본 캐릭터 프리셋 (assets/wojak/*.png) — PNG 업로드 없이 클릭 한 번
+     파트가 없는 캐릭터는 렌더가 그 캐릭터의 base 로 대신 채운다. */
+  var CHAR_PRESETS = [
+    { id: 'default', label: '기본 점주', frames: BASE_FRAMES },
+    { id: 'hero', label: '주인공 재킷', frames: {
+      base: asset('hero_base'), mouth_half: asset('hero_mouth_half'), mouth_open: asset('hero_mouth_open'),
+      sad: asset('hero_sad'), surprise: asset('hero_surprise'), eyes_closed: asset('hero_eyes_closed') } },
+    { id: 'hero_store', label: '주인공 편의점 조끼', frames: {
+      base: asset('hero_store_base'), sad: asset('hero_store_sad'), surprise: asset('hero_store_surprise') } },
+    { id: 'boss', label: '본사 아저씨', frames: {
+      base: asset('boss_base'), mouth_half: asset('boss_mouth_half'), mouth_open: asset('boss_mouth_open') } },
+    { id: 'villain1', label: '빌런 가죽자켓', frames: {
+      base: asset('villain1_base'), mouth_half: asset('villain1_mouth_half'), mouth_open: asset('villain1_mouth_open') } },
+    { id: 'villain2', label: '빌런 체크조끼', frames: {
+      base: asset('villain2_base'), mouth_half: asset('villain2_mouth_half'), mouth_open: asset('villain2_mouth_open') } },
+    { id: 'villain3', label: '빌런 점퍼', frames: {
+      base: asset('villain3_base'), mouth_half: asset('villain3_mouth_half'), mouth_open: asset('villain3_mouth_open') } }
+  ];
+  function presetById(id) {
+    for (var k = 0; k < CHAR_PRESETS.length; k++) {
+      if (CHAR_PRESETS[k].id === id) return CHAR_PRESETS[k];
+    }
+    return CHAR_PRESETS[0];
+  }
+  function presetFrames(id) {
+    return Object.assign({}, presetById(id).frames);
+  }
+  function presetLabel(id) {
+    return id === 'none' ? '캐릭터 없음' : presetById(id).label;
+  }
+
   /* ── 배경 프롬프트 — 한국 웹툰 배경 일러스트 ─────────────── */
   var WEBTOON_STYLE = 'Korean webtoon background illustration, clean crisp line art, cel shaded, ' +
     'detailed anime/webtoon interior or street scene, atmospheric lighting, 16:9 wide angle, empty and uncluttered, ' +
@@ -87,12 +118,12 @@
   }
 
   var VOICES = [
-    { id: 'ko-KR-Chirp3-HD-Algenib', label: 'Algenib · 슬픔 묻은 중저음 (롱폼 기본 · 1.1배속)' },
-    { id: 'ko-KR-Chirp3-HD-Charon', label: 'Charon · 더 낮은 남성' },
-    { id: 'ko-KR-Chirp3-HD-Enceladus', label: 'Enceladus · 차분한 남성' },
-    { id: 'ko-KR-Chirp3-HD-Puck', label: 'Puck · 밝은 남성' },
-    { id: 'ko-KR-Chirp3-HD-Aoede', label: 'Aoede · 여성' },
-    { id: 'ko-KR-Chirp3-HD-Kore', label: 'Kore · 여성' }
+    { id: 'ko-KR-Chirp3-HD-Algenib', label: 'Algenib · 슬픔 묻은 중저음 (롱폼 기본 · 1.1배속)', short: '화자: Algenib 주인공' },
+    { id: 'ko-KR-Chirp3-HD-Charon', label: 'Charon · 더 낮은 남성', short: '화자: Charon 낮은 남성' },
+    { id: 'ko-KR-Chirp3-HD-Enceladus', label: 'Enceladus · 차분한 남성', short: '화자: Enceladus 차분' },
+    { id: 'ko-KR-Chirp3-HD-Puck', label: 'Puck · 밝은 남성', short: '화자: Puck 빌런' },
+    { id: 'ko-KR-Chirp3-HD-Aoede', label: 'Aoede · 여성', short: '화자: Aoede 여성' },
+    { id: 'ko-KR-Chirp3-HD-Kore', label: 'Kore · 여성', short: '화자: Kore 여성' }
   ];
 
   /* 기본 BGM 은 어두운 썰 톤만 — 신나는·코믹·트렌디 곡은 목록에서 뺐다. */
@@ -115,7 +146,7 @@
     resolution: '1080p', voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
     ttsStyle: DEFAULT_TTS_STYLE, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
-    charMode: 'builtin', customFrames: {},
+    charMode: 'builtin', charId: 'default', customFrames: {},
     scenes: [], job: null, polling: null, version: 2
   };
 
@@ -154,9 +185,11 @@
         title: S.title, topic: S.topic, script: S.script, resolution: S.resolution,
         voice: S.voice, speed: S.speed, ttsStyle: S.ttsStyle,
         bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
-        charScale: S.charScale, charMode: S.charMode, customFrames: S.customFrames,
+        charScale: S.charScale, charMode: S.charMode, charId: S.charId || 'default',
+        customFrames: S.customFrames,
         scenes: S.scenes.map(function (x) {
-          return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image };
+          return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image,
+            char: x.char || '', side: x.side || '', voice: x.voice || '' };
         })
       };
       localStorage.setItem(LS_KEY, JSON.stringify(copy));
@@ -174,6 +207,7 @@
         d.version = 2;
       }
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
+      if (!S.charId) S.charId = 'default';
     } catch (e) { /* ignore */ }
   }
 
@@ -293,8 +327,8 @@
               '<button type="button" class="lf-btn" data-lf="uploadChar">캐릭터 PNG 올리기</button>' +
               '<button type="button" class="lf-btn" data-lf="resetChar">기본으로</button>' +
             '</div>' +
-            '<div class="lf-hint">투명 PNG를 올리면 그 캐릭터로 렌더합니다. 눈·입 파츠를 따로 올리려면 아래 “파츠별 올리기”를 펼치세요.</div>' +
-            '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:#8b98ab">파츠별 올리기(눈·입·표정)</summary>' +
+            '<div class="lf-hint">캐릭터를 누르면 그 캐릭터로 렌더합니다. 장면 카드마다 다른 캐릭터·배치·화자를 따로 고를 수 있습니다.</div>' +
+            '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:#8b98ab">내 PNG · 파츠별 올리기(눈·입·표정)</summary>' +
               '<div id="lfParts" style="margin-top:6px;display:grid;gap:6px"></div></details>' +
           '</div>' +
           '<div class="lf-field"><label>캐릭터 위치·크기</label>' +
@@ -363,15 +397,18 @@
 
   function renderChars() {
     var box = el('lfChars');
-    var thumbs = [['base', '기본'], ['smile', '웃음'], ['surprise', '놀람'], ['sad', '억울']];
-    box.innerHTML = thumbs.map(function (t) {
-      return '<button type="button" class="lf-char" data-char="' + t[0] + '" aria-pressed="' +
-        (S.charMode === 'builtin' && t[0] === 'base' ? 'true' : 'false') + '" title="기본 백수탈 캐릭터 · ' + t[1] + '">' +
-        '<img src="' + BASE_FRAMES[t[0]] + '" alt="' + t[1] + '" loading="lazy" /></button>';
+    var cur = S.charId || 'default';
+    var customOn = S.charMode === 'custom';
+    box.innerHTML = CHAR_PRESETS.map(function (p) {
+      var on = !customOn && cur === p.id;
+      return '<button type="button" class="lf-char lf-char-tile" data-char="' + p.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+        ' title="' + esc(p.label) + ' 출연">' +
+        '<img src="' + p.frames.base + '" alt="' + esc(p.label) + '" loading="lazy" />' +
+        '<span>' + esc(p.label) + '</span></button>';
     }).join('') +
-      (S.charMode === 'custom' && S.customFrames.base
-        ? '<button type="button" class="lf-char" data-char="custom" aria-pressed="true" title="내 캐릭터">' +
-          '<img src="' + S.customFrames.base + '" alt="내 캐릭터" /></button>'
+      (customOn && S.customFrames.base
+        ? '<button type="button" class="lf-char lf-char-tile" data-char="custom" aria-pressed="true" title="내가 올린 캐릭터">' +
+          '<img src="' + S.customFrames.base + '" alt="내 캐릭터" /><span>내 PNG</span></button>'
         : '');
   }
 
@@ -400,8 +437,13 @@
     box.innerHTML = S.scenes.map(function (sc, i) {
       var bg = BG_PRESETS.filter(function (b) { return b.id === sc.bg; })[0] || BG_PRESETS[0];
       var img = sc.image ? '<img src="' + sc.image + '" alt="" />' : esc(bg.label);
+      var charTag = sc.char ? '<span class="lf-char-badge">' + esc(presetLabel(sc.char)) +
+        (sc.side === 'left' ? ' · 좌' : (sc.side === 'right' ? ' · 우' : '')) + '</span>' : '';
+      var curChar = sc.char || '';
+      var curSide = sc.side || '';
+      var curVoice = sc.voice || '';
       return '<div class="lf-scene" data-i="' + i + '">' +
-        '<div class="lf-thumb" data-thumb="' + i + '">' + img + '</div>' +
+        '<div class="lf-thumb" data-thumb="' + i + '">' + img + charTag + '</div>' +
         '<div>' +
           '<div class="lf-scene-head"><span class="lf-idx">' + (i + 1) + '</span>' +
             '<select class="lf-select" data-f="bg" data-i="' + i + '" style="max-width:180px">' +
@@ -423,6 +465,26 @@
                 return '<option value="' + k[0] + '"' + (k[0] === sc.kenburns ? ' selected' : '') + '>' + k[1] + '</option>';
               }).join('') + '</select>' +
             '<input class="lf-in" data-f="prompt" data-i="' + i + '" placeholder="배경 프롬프트(영문 권장)" value="' + esc(sc.prompt || '') + '" />' +
+          '</div>' +
+          '<div class="lf-scene-foot lf-scene-cast">' +
+            '<select data-f="char" data-i="' + i + '" class="lf-select" title="이 장면에 나오는 캐릭터">' +
+              '<option value=""' + (curChar ? '' : ' selected') + '>캐릭터: 기본 따라가기</option>' +
+              CHAR_PRESETS.map(function (p) {
+                return '<option value="' + p.id + '"' + (curChar === p.id ? ' selected' : '') + '>캐릭터: ' + esc(p.label) + '</option>';
+              }).join('') +
+              '<option value="none"' + (curChar === 'none' ? ' selected' : '') + '>캐릭터: 없음</option>' +
+            '</select>' +
+            '<select data-f="side" data-i="' + i + '" class="lf-select" title="이 장면의 캐릭터 배치(왼쪽은 자동 좌우 반전)">' +
+              [['', '배치: 기본 따라가기'], ['right', '배치: 오른쪽'], ['left', '배치: 왼쪽(반전)']].map(function (o) {
+                return '<option value="' + o[0] + '"' + (curSide === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+              }).join('') +
+            '</select>' +
+            '<select data-f="voice" data-i="' + i + '" class="lf-select" title="이 장면을 읽는 목소리">' +
+              '<option value=""' + (curVoice ? '' : ' selected') + '>화자: 기본 따라가기</option>' +
+              VOICES.map(function (v) {
+                return '<option value="' + v.id + '"' + (curVoice === v.id ? ' selected' : '') + '>' + esc(v.short) + '</option>';
+              }).join('') +
+            '</select>' +
           '</div>' +
         '</div></div>';
     }).join('');
@@ -503,7 +565,7 @@
   function buildPayload() {
     var frames = S.charMode === 'custom'
       ? Object.assign({}, S.customFrames)
-      : Object.assign({}, BASE_FRAMES);
+      : presetFrames(S.charId || 'default');
     var cfg = {
       resolution: S.resolution,
       voice: S.voice,
@@ -515,15 +577,39 @@
       bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
       character: { side: S.charSide, scale: Number(S.charScale), frames: frames }
     };
+    /* 장면별 캐릭터 — 렌더 서버는 characters{id:{frames,scale,side}} 를 받고,
+       side 가 left 면 그 세트를 좌우 반전한다. 그래서 (캐릭터×배치) 조합마다 세트를 만든다. */
+    var extra = {};
+    function charSetId(pid, side) {
+      var key = pid + '__' + side;
+      if (!extra[key]) {
+        extra[key] = {
+          side: side, scale: Number(S.charScale),
+          frames: pid === 'custom' ? Object.assign({}, S.customFrames) : presetFrames(pid)
+        };
+      }
+      return key;
+    }
     var timeline = S.scenes.map(function (sc, i) {
-      return {
+      var pid = sc.char || (S.charMode === 'custom' ? 'custom' : (S.charId || 'default'));
+      var side = sc.side || S.charSide;
+      var charId = 'default';
+      if (pid === 'none') charId = 'none';
+      else if (pid !== (S.charMode === 'custom' ? 'custom' : (S.charId || 'default')) || side !== S.charSide) {
+        charId = charSetId(pid, side);
+      }
+      var row = {
         text: sc.text || '',
         image: sceneImageSpec(sc),
         expression: sc.expression || 'base',
         kenburns: sc.kenburns || 'in',
+        char: charId,
         seconds: Math.max(2, Math.min(30, Math.round((sc.text || '').length / 4.6) + 1))
       };
+      if (sc.voice) row.voice = sc.voice;
+      return row;
     });
+    if (Object.keys(extra).length) cfg.characters = extra;
     return {
       mode: 'longform',
       action: 'render_start',
@@ -689,8 +775,9 @@
       if (ch) {
         var c = ch.getAttribute('data-char');
         if (c === 'custom') { S.charMode = 'custom'; }
-        else { S.charMode = 'builtin'; }
+        else { S.charMode = 'builtin'; S.charId = c; }
         renderChars(); save();
+        toast(S.charMode === 'custom' ? '내 캐릭터로 바꿨습니다.' : presetById(c).label + ' 캐릭터를 고릅니다.');
       }
     });
 
@@ -717,6 +804,16 @@
       if (t.id === 'lfSub') { S.subtitle = t.checked; save(); }
       if (t.id === 'lfSide') { S.charSide = t.value; save(); }
       if (t.id === 'lfScale') { S.charScale = Number(t.value); save(); }
+      var si = t.getAttribute && t.getAttribute('data-i');
+      var sf = t.getAttribute && t.getAttribute('data-f');
+      if (si != null && sf) {
+        var ssc = S.scenes[Number(si)];
+        if (ssc) {
+          ssc[sf] = t.value;
+          if (sf === 'char' || sf === 'side') renderScenes();
+          save();
+        }
+      }
       if (t.getAttribute && t.getAttribute('data-part')) {
         var key = t.getAttribute('data-part');
         var file = t.files && t.files[0];
