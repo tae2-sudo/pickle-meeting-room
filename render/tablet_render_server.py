@@ -701,6 +701,13 @@ class Handler(BaseHTTPRequestHandler):
 ALLOWED_CHANNELS = {"kr", "jp", "sk", "shortkkatte", "rescenews"}
 
 
+def _num_or(v, default: float, lo: float, hi: float) -> float:
+    try:
+        return max(lo, min(hi, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
 def _cap(v, n: int) -> str:
     return str(v if v is not None else "").strip()[:n]
 
@@ -751,7 +758,7 @@ def build_longform_job(body: dict) -> dict:
     elif isinstance(merged.get("config"), dict):
         cfg = dict(merged["config"])
     for k in ("resolution", "character", "characters", "voice", "channel", "bgm", "subtitle",
-              "font", "title", "speed", "tts_style", "fps", "tts"):
+              "font", "title", "speed", "tts_style", "fps", "tts", "speaker_color", "sub_scale"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -778,6 +785,11 @@ def build_longform_job(body: dict) -> dict:
             # 장면별 캐릭터 · 정보카드 · 좌우반전 지정 (2026-12-04)
             "char": _cap(sc.get("char") or "", 32),
             "card": sc.get("card") if isinstance(sc.get("card"), dict) else {},
+            # 장면별 목소리 분리 — 빌런(본사 담당자) 대사는 장면마다 다른 음성·속도·지시문을 쓴다
+            # (2026-12-04 v3: v2 는 13장면 전부 기본 음성이라 빌런이 주인공 목소리였음)
+            "voice": _cap(sc.get("voice") or "", 60),
+            "tts_style": _cap(sc.get("tts_style") or "", 600),
+            "speed": (_num_or(sc.get("speed"), 0.0, 0.75, 1.6) or None) if sc.get("speed") not in (None, "") else None,
             "flip": sc.get("flip") if isinstance(sc.get("flip"), bool) else None,
         })
     if not clean:
@@ -801,6 +813,8 @@ def build_longform_job(body: dict) -> dict:
         "subtitle": cfg.get("subtitle", True) is not False,
         "tts": cfg.get("tts"),
         "font": _cap(cfg.get("font") or "Pretendard-Bold.otf", 60),
+        "speaker_color": _cap(cfg.get("speaker_color") or "", 10),
+        "sub_scale": _num_or(cfg.get("sub_scale"), 1.0, 0.6, 2.0),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
     job.pop("tts") if job["tts"] is None else None

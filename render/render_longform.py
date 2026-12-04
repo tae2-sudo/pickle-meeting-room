@@ -79,6 +79,12 @@ DEFAULT_TTS_STYLE = (
 )
 # BGM 기본은 어두운 썰 톤 — 신나는/코믹/트렌디 곡은 절대 기본으로 쓰지 않는다.
 DEFAULT_BGM = "the_last_message"
+# 장면 끝에 붙는 여유(초) — 내레이션 wav 장면 사이 침묵도 같은 값으로 맞춰야
+# 영상 장면 경계와 목소리·자막이 끝까지 어긋나지 않는다(2026-12-04).
+SCENE_TAIL = 0.45
+# 장면 WAV 앞/뒤 페이드(초) — 경계 클릭('띡') 제거. 시작은 0에서, 끝은 0으로.
+FADE_IN_S = 0.012
+FADE_OUT_S = 0.015
 # 배경 AI 프롬프트에 항상 붙는 한국 웹툰 배경 일러스트 스타일
 WEBTOON_STYLE = (
     "Korean webtoon background illustration, clean crisp line art, cel shaded, "
@@ -332,20 +338,43 @@ def split_lines(text: str, font: ImageFont.FreeTypeFont, max_w: int, max_lines: 
     return lines[:max_lines] if len(lines) <= max_lines else lines
 
 
+UNIT_WORDS = ("원", "만", "억", "천", "년", "월", "일", "개", "명", "시", "분", "초", "번", "%", "개월", "시간")
+_UNIT_RE = re.compile(r"^(원|만|억|천|년|월|일|개|명|시|분|초|번|개월|시간)(만|도|씩|째|짜리)?$|^%$")
+
+
+def _balanced_cut(p: str, max_chars: int) -> int:
+    """긴 한 줄을 띄어쓰기에서 자른다 — 두 줄이면 가운데, 아니면 32자 근처.
+
+    "2,200만 | 원만" 처럼 숫자와 단위 사이가 갈라지지 않게 그런 띄어쓰기는 피한다.
+    (2026-12-04: 예전엔 32자에서 그대로 잘라 "않았다." 같은 꼬리 조각이 남았다)
+    """
+    target = len(p) // 2 if len(p) <= max_chars * 2 else max_chars
+    cands = [i for i, ch in enumerate(p) if ch == " " and 6 <= i <= max_chars]
+    if not cands:
+        return max_chars
+    good = []
+    for i in cands:
+        nxt = p[i + 1:].split(" ", 1)[0]
+        if _UNIT_RE.match(nxt):
+            continue
+        good.append(i)
+    pool = good or cands
+    return min(pool, key=lambda i: abs(i - target))
+
+
 def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
-    """장면 대사를 자막 조각으로 — 문장/쉼표 우선, 너무 길면 글자 수로."""
+    """장면 대사를 자막 조각으로 — 문장/쉼표 우선, 너무 길면 띄어쓰기에서 균등하게."""
     text = re.sub(r"\s+", " ", (text or "").strip())
     if not text:
         return []
-    parts = re.split(r"(?<=[.!?。？！])\s+|(?<=,)\s+|(?<=다)\s+", text)
+    parts = re.split(r"(?<=[.!?。？！])\s+|(?<=,)\s+", text)
     out: List[str] = []
     for p in parts:
         p = p.strip()
         if not p:
             continue
         while len(p) > max_chars:
-            cut = p.rfind(" ", 0, max_chars)
-            cut = cut if cut > 12 else max_chars
+            cut = _balanced_cut(p, max_chars)
             out.append(p[:cut].strip())
             p = p[cut:].strip()
         if p:
@@ -530,7 +559,7 @@ def _audio_graphs(bgm_vol: float) -> Tuple[List[str], List[str]]:
     duck = [
         "[1:a]aresample=48000,volume=1.0,asplit=2[nar][nar_side]",
         f"[2:a]aresample=48000,volume={bgm_vol:.3f}[bg]",
-        "[bg][nar_side]sidechaincompress=threshold=0.02:ratio=6:attack=12:release=280[duck]",
+        "[bg][nar_side]sidechaincompress=threshold=0.06:ratio=3:attack=20:release=350[duck]",
         "[nar][duck]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]",
     ]
     plain = [
@@ -572,6 +601,39 @@ def to_wav_24k(src: Path, dst: Path) -> bool:
         return False
 
 
+def fade_pcm16(data: bytes, params: Tuple[int, int, int],
+               fade_in_s: float = FADE_IN_S, fade_out_s: float = FADE_OUT_S) -> bytes:
+    """16-bit PCM 앞/뒤를 0부터/0까지 선형 램프한다 — 장면 경계 클릭 노이즈 제거.
+
+    TTS 는 앞뒤 무음을 깎아 쓰기 때문에 첫·마지막 샘플이 0 이 아니다. 그 상태로
+    장면을 이어 붙이면 파형이 계단처럼 튀어 '띡' 소리가 난다(2026-12-04 v2 결함).
+    """
+    ch, sw, rate = params
+    if sw != 2 or not data:
+        return data
+    a = array.array("h")
+    a.frombytes(data)
+    if sys.byteorder != "little":
+        a.byteswap()
+    n = len(a) // max(1, ch)
+    fi = min(n, max(1, int(round(rate * fade_in_s))))
+    fo = min(n, max(1, int(round(rate * fade_out_s))))
+    for i in range(fi):  # 0 → 1
+        g = i / float(fi)
+        for c in range(ch):
+            j = i * ch + c
+            a[j] = int(a[j] * g)
+    for k in range(fo):  # 마지막 샘플이 정확히 0
+        i = n - 1 - k
+        g = k / float(fo)
+        for c in range(ch):
+            j = i * ch + c
+            a[j] = int(a[j] * g)
+    if sys.byteorder != "little":
+        a.byteswap()
+    return a.tobytes()
+
+
 def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
     """장면별 WAV 를 순서대로 이어 붙이고 장면별 길이(초)를 돌려준다."""
     lens: List[float] = []
@@ -585,9 +647,9 @@ def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
             with wave.open(str(p), "rb") as wf:
                 params = wf_params = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
                 n = wf.getnframes()
-                data = wf.readframes(n)
+                data = fade_pcm16(wf.readframes(n), wf_params)
                 lens.append(n / float(wf.getframerate()))
-                frames_all += data + b"\x00\x00" * int(wf_params[2] * 0.28)  # 장면 사이 0.28초
+                frames_all += data + b"\x00\x00" * int(wf_params[2] * SCENE_TAIL)  # 장면 사이 여유(SCENE_TAIL)
         except Exception as e:  # noqa: BLE001
             log(f"[warn] WAV 읽기 실패 {p.name}: {e}")
             lens.append(0.0)
@@ -720,10 +782,20 @@ def render(job: dict, out_dir: Path) -> int:
                     wav = None
         if wav is None and tts_on and (sc.get("text") or "").strip():
             wav = work / f"tts_{i:02d}.wav"
+            # 장면별 화자 분리 — scenes[].voice / tts_style / speed 가 있으면 그 장면만 바꿔 합성한다.
+            # (v2 결함: 13장면 전부 job 기본 음성 → 본사 담당자도 주인공 목소리였음, 2026-12-04 v3)
+            sc_voice = str(sc.get("voice") or "").strip() or voice
+            sc_style = str(sc.get("tts_style") or "").strip() or tts_style
             try:
-                log(f"[tts] scene {i+1}/{len(scenes)} voice={voice} speed={tts_speed:.2f}")
-                synthesize_tts(str(sc.get("text")), voice, channel, wav, style=tts_style,
-                               speaking_rate=tts_speed, gemini_speed=tts_speed)
+                sc_speed = float(sc.get("speed")) if sc.get("speed") not in (None, "") else tts_speed
+            except (TypeError, ValueError):
+                sc_speed = tts_speed
+            sc_speed = max(0.75, min(1.6, sc_speed))
+            try:
+                log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
+                    f"style={'custom' if sc.get('tts_style') else 'default'}")
+                synthesize_tts(str(sc.get("text")), sc_voice, channel, wav, style=sc_style,
+                               speaking_rate=sc_speed, gemini_speed=sc_speed)
                 if not (wav.exists() and wav.stat().st_size > 1000):
                     wav = None
             except Exception as e:  # noqa: BLE001
@@ -739,7 +811,7 @@ def render(job: dict, out_dir: Path) -> int:
     for i, sc in enumerate(scenes):
         a = aud_lens[i] if i < len(aud_lens) else 0.0
         base = float(sc.get("seconds") or 0) or 4.5
-        d = (a + 0.45) if a > 0.2 else base
+        d = (a + SCENE_TAIL) if a > 0.2 else base
         durations.append(max(2.0, round(d, 2)))
     total = sum(durations)
     log(f"[audio] duration={total:.2f}s scenes={len(scenes)} narration={'yes' if has_narr else 'no'}")
@@ -758,6 +830,11 @@ def render(job: dict, out_dir: Path) -> int:
         if track in BGM_TRACKS:
             bgm_path = BGM_DIR / BGM_TRACKS[track][0]
             bgm_vol = float(BGM_TRACKS[track][3])
+            if bgm.get("volume") not in (None, ""):
+                try:
+                    bgm_vol = max(0.02, min(1.0, float(bgm["volume"])))
+                except (TypeError, ValueError):
+                    pass
         elif track == "auto":
             pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "calm_soft_piano"
             bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick in BGM_TRACKS else None
@@ -869,9 +946,10 @@ def render(job: dict, out_dir: Path) -> int:
                         key = "mouth_half"
                 sprite = sprites.get(key) or sprites["base"]
 
-                amp = 4.0 if prev_mouth != "closed" else 2.0
-                bounce = math.sin(t * 2 * math.pi * 0.85) * amp
-                tilt = math.sin(t * 2 * math.pi * 0.33) * 1.1 + (0.4 if prev_mouth != "closed" else 0.0)
+                # 몸통 고정 — 예전엔 말할 때마다 amp/bounce/tilt 가 튀어 캐릭터가
+                # 부르르 떨렸다. 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
+                bounce = 0.0
+                tilt = 0.0
                 if not hide_char:
                     frame = paste_char(frame, sprite, (char_x, char_bottom), bounce, tilt)
                 if card:
