@@ -7,6 +7,10 @@
 //  · OAuth 클라이언트 ID/Secret 과 세 채널의 리프레시 토큰은 이 함수의
 //    Edge Function Secrets (YT_CLIENT_ID / YT_CLIENT_SECRET /
 //    YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SK) 에만 있다.
+//  · v1.2.0 쿼터 풀: 주력 프로젝트 쿼터가 차면 여분 풀 클라이언트로 자동 전환한다.
+//    풀 Secrets: YT_POOL_<B|C|D|E>_CLIENT_ID / _CLIENT_SECRET /
+//    YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SK|RESCENEWS|GT>
+//    (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰)
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다(피클 토큰도 쓰지 않음).
 //  · 전용 토큰이 아직 없는 채널은 다른 채널의 토큰으로 '공개 데이터'(채널 정보·영상·댓글)만 읽는다.
 //    7일 분석(Analytics)은 채널 주인 토큰이 있어야 해서 그동안은 '—'로 둔다.
@@ -110,8 +114,8 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
     return json(req, { ok: false, error: "text_too_long", message: `답글은 ${REPLY_MAX_CHARS}자 이내여야 합니다.` }, 400);
   }
 
-  const rt = (Deno.env.get(meta.env) || "").trim();
-  if (!rt) {
+  const sets = poolSetsFor(meta);
+  if (!sets.length) {
     return json(req, {
       ok: false,
       error: "channel_token_missing",
@@ -119,58 +123,81 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
     }, 409);
   }
 
-  try {
-    const token = await accessToken(rt, meta.key, meta.clientEnv);
-    // 토큰 주인이 이 채널인지 확인 — 아니면 답글이 다른 채널 명의로 나간다
-    const who = await apiGet(token, `${DATA_API}/channels`, { part: "id", mine: "true" });
-    const ownerId = who.items?.[0]?.id || "";
-    if (ownerId !== meta.channelId) {
-      return json(req, {
-        ok: false,
-        error: "channel_token_mismatch",
-        message: `${meta.label} 채널 계정이 아닌 토큰이라 답글을 달지 않았습니다(다른 채널 명의로 나갈 수 있음).`,
-      }, 409);
-    }
+  // 쿼터가 찬 세트는 다음 풀로 넘어간다 (업로드 API 와 같은 풀 구조)
+  let lastQuota: { status: number; reason: string } | null = null;
+  for (const set of sets) {
+    const key = `${meta.key}:${set.label}`;
+    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
+    try {
+      const token = await accessToken(set.refreshToken, meta.key + `:reply-${set.label}`, set.clientEnv);
+      // 토큰 주인이 이 채널인지 확인 — 아니면 답글이 다른 채널 명의로 나간다
+      const who = await apiGet(token, `${DATA_API}/channels`, { part: "id", mine: "true" });
+      const ownerId = who.items?.[0]?.id || "";
+      if (ownerId !== meta.channelId) {
+        return json(req, {
+          ok: false,
+          error: "channel_token_mismatch",
+          message: `${meta.label} 채널 계정이 아닌 토큰이라 답글을 달지 않았습니다(다른 채널 명의로 나갈 수 있음).`,
+        }, 409);
+      }
 
-    const res = await fetchJson(`${DATA_API}/comments?part=snippet`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8" },
-      body: JSON.stringify({ snippet: { parentId: commentId, textOriginal: text } }),
-    });
-    if (res.status !== 200) {
-      const reason = googleError(res.body);
-      const quota = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(reason);
-      const perm = /forbidden|insufficient|commentsDisabled|accessNotConfigured/i.test(reason) || res.status === 403;
-      return json(req, {
-        ok: false,
-        error: quota ? "quota_exceeded" : (perm ? "reply_forbidden" : "youtube_api_error"),
-        message: quota
-          ? `${meta.label} 답글 — YouTube API 일일 쿼터가 소진되었습니다. 내일 0시(태평양시) 이후 다시 시도하세요.`
-          : (perm
+      const res = await fetchJson(`${DATA_API}/comments?part=snippet`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8" },
+        body: JSON.stringify({ snippet: { parentId: commentId, textOriginal: text } }),
+      });
+      if (res.status !== 200) {
+        const reason = googleError(res.body);
+        if (QUOTA_RE.test(reason)) {
+          poolExhaustedUntil.set(key, nextQuotaResetMs());
+          lastQuota = { status: res.status, reason };
+          continue;
+        }
+        const perm = /forbidden|insufficient|commentsDisabled|accessNotConfigured/i.test(reason) || res.status === 403;
+        return json(req, {
+          ok: false,
+          error: perm ? "reply_forbidden" : "youtube_api_error",
+          message: perm
             ? `${meta.label} 답글 — 이 채널 토큰에 댓글 쓰기 권한(youtube.force-ssl)이 없거나 답글이 막혀 있습니다. (${reason || res.status})`
-            : `${meta.label} 답글 — ${reason || "요청 실패"}`),
-        httpStatus: res.status,
-      }, 502);
-    }
+            : `${meta.label} 답글 — ${reason || "요청 실패"}`,
+          httpStatus: res.status,
+        }, 502);
+      }
 
-    const replyId = res.body.id || null;
-    cache = null;   // 다음 새로고침이 미응답 목록을 새로 계산하게
-    return json(req, {
-      ok: true,
-      action: "reply",
-      channel: { key: meta.key, label: meta.label, channelId: meta.channelId },
-      commentId,
-      replyId,
-      videoId: videoId || null,
-      url: replyId
-        ? `https://www.youtube.com/${videoId ? `watch?v=${videoId}&` : ""}lc=${replyId}`
-        : null,
-      text: res.body.snippet?.textDisplay || text,
-      publishedAt: res.body.snippet?.publishedAt || null,
-    }, 200);
-  } catch (err) {
-    return json(req, { ok: false, error: "internal_error", message: (err as Error).message || "알 수 없는 오류" }, 500);
+      const replyId = res.body.id || null;
+      cache = null;   // 다음 새로고침이 미응답 목록을 새로 계산하게
+      return json(req, {
+        ok: true,
+        action: "reply",
+        channel: { key: meta.key, label: meta.label, channelId: meta.channelId },
+        commentId,
+        replyId,
+        videoId: videoId || null,
+        url: replyId
+          ? `https://www.youtube.com/${videoId ? `watch?v=${videoId}&` : ""}lc=${replyId}`
+          : null,
+        text: res.body.snippet?.textDisplay || text,
+        publishedAt: res.body.snippet?.publishedAt || null,
+      }, 200);
+    } catch (err) {
+      const msg = (err as Error).message || "";
+      if (QUOTA_RE.test(msg) || /invalid_grant|unauthorized_client|액세스 토큰 발급 실패/i.test(msg)) {
+        poolExhaustedUntil.set(key, nextQuotaResetMs());
+        lastQuota = { status: 403, reason: msg };
+        continue;
+      }
+      return json(req, { ok: false, error: "internal_error", message: msg || "알 수 없는 오류" }, 500);
+    }
   }
+  if (lastQuota) {
+    return json(req, {
+      ok: false,
+      error: "quota_exceeded",
+      message: `${meta.label} 답글 — YouTube API 일일 쿼터가 소진되었습니다. 모든 인증 세트의 쿼터가 찼습니다. 내일 0시(태평양시) 이후 다시 시도하세요.`,
+      httpStatus: lastQuota.status,
+    }, 502);
+  }
+  return json(req, { ok: false, error: "internal_error", message: "답글을 달 수 있는 인증 세트가 없습니다." }, 500);
 }
 
 const CACHE_TTL_MS = 60_000;
@@ -244,6 +271,98 @@ const staleByChannel: Dict = {};
 
 let cache: { at: number; payload: Dict } | null = null;
 const tokenCache: Dict = {}; // key → { token, exp }
+
+// ────────────────────────────── 쿼터 풀 (자동 전환) ──────────────────────────────
+// 주력 프로젝트 쿼터가 차면 여분 풀 클라이언트(pickle-yt-pool-B/C/D/E)로 자동 전환한다.
+// 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰이어야 한다.
+const POOL_ORDER = ["B", "C", "D", "E"] as const;
+const POOL_TOKEN_SUFFIX: Record<string, string> = { kr: "KR", jp: "JP", sk: "SK", rs: "RESCENEWS", gt: "GT" };
+const QUOTA_RE = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i;
+const poolExhaustedUntil = new Map<string, number>(); // "channel:label" → 다음 17:00 KST 리셋 시각(ms)
+
+function nextQuotaResetMs(now = Date.now()): number {
+  // 일일 쿼터 리셋: 태평양시 자정 = 한국 17:00 = UTC 08:00
+  const d = new Date(now);
+  const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0);
+  return reset > now ? reset : reset + 86_400_000;
+}
+
+type PoolSet = {
+  label: string; // "main" | "pool-B" ...
+  refreshToken: string;
+  clientEnv: { id: string; secret: string };
+  publicTokenEnv: string;
+};
+
+function poolSetsFor(meta: Dict): PoolSet[] {
+  const sets: PoolSet[] = [];
+  const mainRt = (Deno.env.get(meta.env) || "").trim();
+  if (mainRt) {
+    sets.push({
+      label: "main",
+      refreshToken: mainRt,
+      clientEnv: meta.clientEnv || { id: "YT_CLIENT_ID", secret: "YT_CLIENT_SECRET" },
+      publicTokenEnv: meta.publicEnv || "YT_REFRESH_TOKEN_KR",
+    });
+  }
+  const suffix = POOL_TOKEN_SUFFIX[meta.key] || meta.key.toUpperCase();
+  for (const letter of POOL_ORDER) {
+    const rt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || "").trim();
+    const id = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || "").trim();
+    const secret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || "").trim();
+    if (rt && id && secret) {
+      sets.push({
+        label: `pool-${letter}`,
+        refreshToken: rt,
+        clientEnv: { id: `YT_POOL_${letter}_CLIENT_ID`, secret: `YT_POOL_${letter}_CLIENT_SECRET` },
+        publicTokenEnv: `YT_POOL_${letter}_REFRESH_TOKEN_KR`,
+      });
+    }
+  }
+  return sets;
+}
+
+// 채널 하나를 주력→풀 순서로 시도한다. 쿼터·인증 실패면 다음 세트로 넘어간다.
+async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
+  const sets = poolSetsFor(meta);
+  let last: Dict | null = null;
+  for (const set of sets) {
+    const key = `${meta.key}:${set.label}`;
+    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
+    let out: Dict;
+    try {
+      out = await buildChannel(meta, set.refreshToken, debug, set);
+    } catch (err) {
+      out = {
+        key: meta.key, label: meta.label, flag: meta.flag, channelId: meta.channelId,
+        url: `https://www.youtube.com/channel/${meta.channelId}`,
+        stats: { subscribers: null, views: null, videos: null, hiddenSubscribers: false },
+        videos: [], avgViews: 0, hotCount: 0,
+        comments: { ok: false, scanned: 0, unanswered: 0, items: [], error: (err as Error).message },
+        analytics: { ok: false, days: [], views7d: null, prevViews7d: null, changePct: null, minutesWatched7d: null, error: (err as Error).message },
+        error: (err as Error).message,
+      };
+    }
+    const errText = [out.error, out.videosError, out.comments?.error, out.analytics?.error].filter(Boolean).join(" ");
+    const isQuota = QUOTA_RE.test(errText);
+    const isAuthFail = /액세스 토큰|리프레시 토큰|invalid_grant|unauthorized_client|invalid_client/i.test(errText);
+    if (out.error && (isQuota || isAuthFail)) {
+      if (isQuota) poolExhaustedUntil.set(key, nextQuotaResetMs());
+      last = out;
+      continue;
+    }
+    return { ...out, quotaPool: set.label };
+  }
+  return last || {
+    key: meta.key, label: meta.label, flag: meta.flag, channelId: meta.channelId,
+    url: `https://www.youtube.com/channel/${meta.channelId}`,
+    stats: { subscribers: null, views: null, videos: null, hiddenSubscribers: false },
+    videos: [], avgViews: 0, hotCount: 0,
+    comments: { ok: false, scanned: 0, unanswered: 0, items: [], error: `${meta.env} 시크릿이 없습니다.` },
+    analytics: { ok: false, days: [], views7d: null, prevViews7d: null, changePct: null, minutesWatched7d: null, error: `${meta.env} 시크릿이 없습니다.` },
+    error: `${meta.env} 시크릿이 없습니다.`,
+  };
+}
 
 // ────────────────────────────── 공통 도우미 ──────────────────────────────
 function sleep(ms: number) {
@@ -379,7 +498,7 @@ function median(nums: number[]): number {
 }
 
 // ────────────────────────────── 채널 하나 ──────────────────────────────
-async function buildChannel(meta: Dict, refreshToken: string, debug: boolean): Promise<Dict> {
+async function buildChannel(meta: Dict, refreshToken: string, debug: boolean, pool?: { label: string; clientEnv: Dict; publicTokenEnv: string }): Promise<Dict> {
   const out: Dict = {
     key: meta.key,
     label: meta.label,
@@ -401,12 +520,13 @@ async function buildChannel(meta: Dict, refreshToken: string, debug: boolean): P
 
   let token: string;
   let owns = true;   // 이 채널의 전용 토큰으로 읽었는지(분석 API 사용 가능)
+  const cacheSuffix = pool ? `:pool-${pool.label}` : "";
   try {
-    token = await accessToken(refreshToken, meta.key, meta.clientEnv);
+    token = await accessToken(refreshToken, meta.key + cacheSuffix, pool?.clientEnv || meta.clientEnv);
   } catch (err) {
     // 전용 토큰이 없으면 다른 채널의 토큰으로 '공개 데이터'만 읽는다 —
     // 새 채널을 추가하고 시크릿을 아직 넣지 않아도 카드·최근 영상·댓글이 채워진다.
-    const pub = (Deno.env.get(meta.publicEnv || "YT_REFRESH_TOKEN_KR") || "").trim();
+    const pub = (Deno.env.get(pool?.publicTokenEnv || meta.publicEnv || "YT_REFRESH_TOKEN_KR") || "").trim();
     if (!pub) {
       out.error = (err as Error).message;
       out.comments.error = out.error;
@@ -414,7 +534,7 @@ async function buildChannel(meta: Dict, refreshToken: string, debug: boolean): P
       return out;
     }
     try {
-      token = await accessToken(pub, "public-read");
+      token = await accessToken(pub, "public-read" + cacheSuffix, pool?.clientEnv);
       owns = false;
       out.publicOnly = true;
     } catch (err2) {
@@ -539,9 +659,10 @@ async function buildChannel(meta: Dict, refreshToken: string, debug: boolean): P
   // 3) 최근 댓글 25건 → 채널 주인 답글이 없는 미응답 댓글
   //    전용 토큰에 댓글 스코프가 없을 수 있어(숏까뜨), 공개 댓글은 공개 토큰으로 읽는다.
   let commentToken = token;
-  const pubEnv = meta.publicEnv ? (Deno.env.get(meta.publicEnv) || "").trim() : "";
+  const pubEnvName = pool?.publicTokenEnv || meta.publicEnv || "";
+  const pubEnv = pubEnvName ? (Deno.env.get(pubEnvName) || "").trim() : "";
   if (owns && pubEnv) {
-    try { commentToken = await accessToken(pubEnv, "public-read"); } catch { /* 실패하면 전용 토큰으로 시도 */ }
+    try { commentToken = await accessToken(pubEnv, "public-read" + cacheSuffix, pool?.clientEnv); } catch { /* 실패하면 전용 토큰으로 시도 */ }
   }
   try {
     const ct = await apiGet(commentToken, `${DATA_API}/commentThreads`, {
@@ -733,8 +854,7 @@ Deno.serve(async (req: Request) => {
   const started = Date.now();
   const results = await Promise.all(
     CHANNELS.map((meta) => {
-      const rt = Deno.env.get(meta.env) || "";
-      return buildChannel(meta, rt, debug).catch((err) => ({
+      return buildChannelWithPool(meta, debug).catch((err) => ({
         key: meta.key,
         label: meta.label,
         flag: meta.flag,
