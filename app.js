@@ -9312,6 +9312,7 @@
     { id: 'office', icon: '🏢', label: '오피스', short: '오피스' },
     { id: 'intake', icon: '📥', label: '소재 & 접수', short: '소재·접수' },
     { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
+    { id: 'longform', icon: '🎥', label: '롱폼 제작실', short: '롱폼' },
     { id: 'yt', icon: '📺', label: '채널 분석', short: '채널 분석' },
     { id: 'real', icon: '📊', label: '실측 분석', short: '실측 분석' },
     { id: 'chat', icon: '💬', label: '비서실', short: '비서실' }
@@ -9348,6 +9349,7 @@
 
   /* 지금 보고 있는 화면 → 셸의 활성 탭 */
   function pnActiveId() {
+    if (window.LongformStudio && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
     if (ui.intakeOpen) return 'intake';
     if (ui.formulaOpen) return 'yt';      /* 🔥 대박 공식은 📺 채널 분석 안 */
@@ -9456,6 +9458,11 @@
 
   /* 탭 이동 — 방 자료가 아직 없으면 pendingSlug 로 이어 받는다 */
   function pnGo(id) {
+    if (id === 'longform') {
+      if (window.LongformStudio) window.LongformStudio.open();
+      pnSync();
+      return;
+    }
     if (id === 'office') {
       openOffice();
       return;

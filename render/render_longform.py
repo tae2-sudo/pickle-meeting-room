@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""롱폼(16:9) 렌더 엔진 v1.0.0 — 태블릿 8788 워커용.
+
+쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
+  · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
+  · 장면별 배경 이미지 + Ken Burns(줌·팬)
+  · 투명 워잭 캐릭터 레이어: 음량(RMS) 립싱크 · 눈 깜빡임 · 바운스/기울기
+  · Google Cloud TTS(Chirp3-HD) 음성 + 하단 자막 + BGM 덕킹
+
+사용 (워커가 부른다):
+    OUT_DIR=<작업>/out python3 render_longform.py job.json
+
+job.json 주요 필드
+    resolution  "1080p"(기본) | "720p"        fps 30
+    scenes[]    {text, image, seconds, expression, kenburns}
+                image: https://… | data:image/png;base64,… | pollinations:<프롬프트> | 로컬경로
+    character   {frames:{base,smile,surprise,sad,mouth_half,mouth_open,eyes_closed}, side, scale}
+                frames 값이 없으면 builtin(assets/wojak/*.png) 사용
+    tts         true 면 scenes[].text 로 음성 합성, audio[] 가 있으면 그 파일 사용
+    voice       "ko-KR-Chirp3-HD-Enceladus" 등
+    bgm         {track:"calm_soft_piano"|"none", volume:0.14, duck:true}
+    subtitle    true, font:"Pretendard-Bold.otf"
+
+출력: <OUT_DIR>/longform_final.mp4, <OUT_DIR>/thumb.png
+"""
+from __future__ import annotations
+
+import array
+import base64
+import json
+import math
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import wave
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+try:  # 쇼츠 엔진의 Cloud TTS·BGM 목록을 그대로 쓴다(중복 구현 금지)
+    from render_shorts import (  # type: ignore
+        BGM_DIR, BGM_TRACKS, FONT_DIR, probe_duration, synthesize_tts,
+    )
+except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽지 않게
+    print(f"[warn] render_shorts import 실패: {e}", flush=True)
+    FONT_DIR = HERE / "fonts"
+    BGM_DIR = HERE / "bgm"
+    BGM_TRACKS = {}
+
+    def probe_duration(p) -> float:  # type: ignore
+        return 0.0
+
+    def synthesize_tts(*a, **k) -> None:  # type: ignore
+        raise RuntimeError("TTS 엔진을 불러오지 못했습니다")
+
+UA = "Mozilla/5.0 (Linux; Android 13; tablet-render)"
+BUILTIN_DIRS = [HERE.parent / "assets" / "wojak", HERE / "assets" / "wojak"]
+FRAME_KEYS = ("base", "smile", "surprise", "sad", "mouth_half", "mouth_open", "eyes_closed")
+
+
+# ──────────────────────────── 유틸 ────────────────────────────
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def fetch(url: str, dst: Path, timeout: int = 60) -> bool:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = r.read()
+        if len(data) < 200:
+            return False
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 받기 실패 {url[:90]} — {type(e).__name__}: {e}")
+        return False
+
+
+def pollinations_url(prompt: str, w: int, h: int, seed: int = 0) -> str:
+    """무료·키없음 이미지 생성(Pollinations) — 워터마크가 붙어 폴백으로만 쓴다."""
+    q = urllib.parse.quote(prompt.strip()[:600])
+    return (f"https://image.pollinations.ai/prompt/{q}"
+            f"?width={w}&height={h}&nologo=true&seed={seed}")
+
+
+def cf_image(prompt: str, dst: Path, timeout: int = 180) -> bool:
+    """Cloudflare Workers AI(flux-1-schnell) — 백수탈 잉크 화풍 배경 생성. 키는 태블릿 env 에만 있다."""
+    acc = (os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    tok = (os.environ.get("CF_API_TOKEN") or "").strip()
+    if not acc or not tok:
+        return False
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    body = json.dumps({"prompt": prompt.strip()[:1800], "steps": 4}).encode()
+    try:
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Authorization": f"Bearer {tok}",
+                                              "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+        b64 = (d.get("result") or {}).get("image") or ""
+        if not b64:
+            log(f"[warn] CF 이미지 응답에 image 없음: {str(d.get('errors'))[:160]}")
+            return False
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(base64.b64decode(b64))
+        return dst.stat().st_size > 5000
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] CF 이미지 실패: {type(e).__name__}: {e}")
+        return False
+
+
+def resolve_image(spec: str, work: Path, idx: int, w: int, h: int) -> Optional[Path]:
+    spec = (spec or "").strip()
+    if not spec:
+        return None
+    if spec.startswith("data:image/"):
+        try:
+            head, b64 = spec.split(",", 1)
+            raw = base64.b64decode(b64)
+            ext = "png" if "png" in head else "jpg"
+            out = work / f"scene_{idx:02d}.{ext}"
+            out.write_bytes(raw)
+            return out
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] data URL 해석 실패: {e}")
+            return None
+    if spec.startswith(("ai:", "pollinations:")):
+        prompt = spec.split(":", 1)[1]
+        out = work / f"scene_{idx:02d}_ai.png"
+        if out.exists() and out.stat().st_size > 5000:
+            return out
+        if cf_image(prompt, out):
+            log(f"[image] scene {idx+1} Cloudflare flux")
+            return out
+        log(f"[image] scene {idx+1} Cloudflare 불가 → Pollinations 폴백")
+        return out if fetch(pollinations_url(prompt, w, h, seed=idx * 97), out, timeout=90) else None
+    if spec.startswith(("http://", "https://")):
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", urllib.parse.urlparse(spec).path.split("/")[-1]) or f"img{idx}"
+        out = work / f"s{idx:02d}_{name[:60]}"
+        if out.exists() and out.stat().st_size > 500:
+            return out
+        return out if fetch(spec, out) else None
+    p = Path(spec).expanduser()
+    return p if p.exists() else None
+
+
+def builtin_frame(name: str) -> Optional[Path]:
+    for d in BUILTIN_DIRS:
+        p = d / f"{name}.png"
+        if p.exists():
+            return p
+    return None
+
+
+def fit_cover(img: Image.Image, w: int, h: int) -> Image.Image:
+    iw, ih = img.size
+    scale = max(w / iw, h / ih)
+    return img.resize((max(1, int(iw * scale + 0.5)), max(1, int(ih * scale + 0.5))), Image.Resampling.BILINEAR)
+
+
+def kenburns(src: Image.Image, t: float, dur: float, mode: str, w: int, h: int) -> Image.Image:
+    """cover-fit 후 1.0~1.08 배율로 천천히 줌/팬. 매 프레임 크롭→리사이즈."""
+    iw, ih = src.size
+    p = 0.0 if dur <= 0 else min(1.0, max(0.0, t / dur))
+    ease = p * p * (3 - 2 * p)  # smoothstep — 시작/끝이 부드럽다
+    base = fit_cover(src, w, h) if max(w / iw, h / ih) > 0.999 else src
+    bw, bh = base.size
+
+    zmax = 1.085
+    if mode == "out":
+        z = zmax - (zmax - 1.0) * ease
+    elif mode == "left" or mode == "right":
+        z = 1.05
+    else:
+        z = 1.0 + (zmax - 1.0) * ease
+    cw, ch = bw / z, bh / z
+
+    # 팬: 가로로 남는 여백을 이동
+    span_x, span_y = bw - cw, bh - ch
+    if mode == "left":
+        cx = span_x * (1.0 - ease)
+    elif mode == "right":
+        cx = span_x * ease
+    else:
+        cx = span_x / 2
+    cy = span_y / 2
+    frame = base.crop((cx, cy, cx + cw, cy + ch))
+    if frame.size != (w, h):
+        frame = frame.resize((w, h), Image.Resampling.BILINEAR)
+    return frame
+
+
+def rms_curve(wav_path: Path, fps: int) -> List[float]:
+    """16bit PCM WAV → 프레임별 0..1 음량(말소리 게이트 포함)."""
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            nch, width, rate, n = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+            raw = wf.readframes(n)
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] RMS 실패 {wav_path.name}: {e}")
+        return []
+    if width != 2:
+        return []
+    samples = array.array("h")
+    samples.frombytes(raw[: (len(raw) // 2) * 2])
+    if nch > 1:
+        samples = array.array("h", samples[::nch])
+    per = max(1, int(rate / fps))
+    out: List[float] = []
+    peak = 1.0
+    for i in range(0, len(samples) - per, per):
+        block = samples[i:i + per]
+        s = 0
+        for v in block:
+            s += v * v
+        rms = math.sqrt(s / len(block)) / 32768.0
+        out.append(rms)
+    if out:
+        peak = max(peak, max(out))
+        out = [min(1.0, (v / peak) ** 0.75) for v in out]
+    return out
+
+
+def mouth_state(rms: float, prev: str, hold: int) -> Tuple[str, int]:
+    if hold > 0:
+        return prev, hold - 1
+    if rms > 0.42:
+        return "open", 2
+    if rms > 0.16:
+        return "half", 2
+    return "closed", 0
+
+
+def blink_times(dur: float, rng: random.Random) -> List[Tuple[float, float]]:
+    out, t = [], rng.uniform(1.2, 2.8)
+    while t < dur:
+        out.append((t, t + 0.12))
+        if rng.random() < 0.22 and t + 0.34 < dur:
+            out.append((t + 0.20, t + 0.32))
+            t += 0.36
+        t += rng.uniform(2.6, 5.2)
+    return out
+
+
+def split_lines(text: str, font: ImageFont.FreeTypeFont, max_w: int, max_lines: int = 2) -> List[str]:
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return []
+    words, lines, cur = text.split(" "), [], ""
+    for word in words:
+        test = (cur + " " + word).strip()
+        if font.getlength(test) <= max_w or not cur:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:  # 넘치면 글자 단위로 다시 나눈다
+        lines, cur = [], ""
+        for ch in text:
+            if font.getlength(cur + ch) <= max_w:
+                cur += ch
+            else:
+                lines.append(cur)
+                cur = ch
+        if cur:
+            lines.append(cur)
+    return lines[:max_lines] if len(lines) <= max_lines else lines
+
+
+def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
+    """장면 대사를 자막 조각으로 — 문장/쉼표 우선, 너무 길면 글자 수로."""
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return []
+    parts = re.split(r"(?<=[.!?。？！])\s+|(?<=,)\s+|(?<=다)\s+", text)
+    out: List[str] = []
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        while len(p) > max_chars:
+            cut = p.rfind(" ", 0, max_chars)
+            cut = cut if cut > 12 else max_chars
+            out.append(p[:cut].strip())
+            p = p[cut:].strip()
+        if p:
+            out.append(p)
+    return out or [text]
+
+
+def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: int,
+                  speaker: str = "") -> Image.Image:
+    if not text.strip():
+        return canvas
+    fs = int(h * 0.046)
+    try:
+        font = ImageFont.truetype(str(font_path), fs)
+        sfont = ImageFont.truetype(str(font_path), int(fs * 0.62))
+    except Exception:
+        font = sfont = ImageFont.load_default()
+    max_w = int(w * 0.80)
+    lines = split_lines(text, font, max_w)
+    if not lines:
+        return canvas
+    lh = int(fs * 1.28)
+    pad_x, pad_y = int(fs * 0.85), int(fs * 0.48)
+    label_w = 0
+    if speaker:
+        label_w = int(sfont.getlength(speaker) + fs * 0.8)
+    box_w = max(int(max(font.getlength(l) for l in lines)) + pad_x * 2 + label_w, int(w * 0.22))
+    box_h = lh * len(lines) + pad_y * 2
+    x0 = (w - box_w) // 2
+    y0 = h - box_h - int(h * 0.055)
+
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=int(fs * 0.34),
+                        fill=(12, 12, 14, 214))
+    tx = x0 + pad_x + label_w
+    ty = y0 + pad_y
+    if speaker:
+        d.rounded_rectangle([x0 + int(fs * 0.28), ty + int(fs * 0.16),
+                             x0 + int(fs * 0.28) + label_w - int(fs * 0.3), ty + lh - int(fs * 0.28)],
+                            radius=int(fs * 0.18), fill=(58, 96, 170, 235))
+        d.text((x0 + int(fs * 0.42), ty + int(fs * 0.20)), speaker, font=sfont, fill=(255, 255, 255, 240))
+    for i, line in enumerate(lines):
+        d.text((tx, ty + i * lh), line, font=font, fill=(255, 255, 255, 250))
+    return Image.alpha_composite(canvas.convert("RGBA"), layer)
+
+
+def paste_char(bg: Image.Image, sprite: Image.Image, anchor: Tuple[int, int],
+               bounce: float, tilt: float) -> Image.Image:
+    """바닥 중앙을 고정한 채 살짝 회전·바운스시켜 얹는다."""
+    ang = round(tilt * 2) / 2.0
+    if abs(ang) > 0.01:
+        rot = sprite_cache_rotate(sprite, ang)
+    else:
+        rot = sprite
+    rw, rh = rot.size
+    rad = math.radians(ang)
+    dx = -(sprite.height / 2.0) * math.sin(rad)
+    dy = (sprite.height / 2.0) * math.cos(rad)
+    left = int(round(anchor[0] - (rw / 2.0 + dx)))
+    top = int(round(anchor[1] + bounce - (rh / 2.0 + dy)))
+    out = bg.copy()
+    out.paste(rot, (left, top), rot)
+    return out
+
+
+_ROT_CACHE: Dict[Tuple[int, float], Image.Image] = {}
+
+
+def sprite_cache_rotate(sprite: Image.Image, ang: float) -> Image.Image:
+    key = (id(sprite), ang)
+    hit = _ROT_CACHE.get(key)
+    if hit is not None:
+        return hit
+    rot = sprite.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True)
+    _ROT_CACHE[key] = rot
+    return rot
+
+
+# ──────────────────────────── 오디오 ────────────────────────────
+def to_wav_24k(src: Path, dst: Path) -> bool:
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ar", "24000", "-ac", "1",
+           "-c:a", "pcm_s16le", str(dst)]
+    try:
+        subprocess.run(cmd, check=True, timeout=300)
+        return dst.exists() and dst.stat().st_size > 1000
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 오디오 변환 실패 {src.name}: {e}")
+        return False
+
+
+def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
+    """장면별 WAV 를 순서대로 이어 붙이고 장면별 길이(초)를 돌려준다."""
+    lens: List[float] = []
+    frames_all = b""
+    params = None
+    for p in paths:
+        if not p:
+            lens.append(0.0)
+            continue
+        try:
+            with wave.open(str(p), "rb") as wf:
+                params = wf_params = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
+                n = wf.getnframes()
+                data = wf.readframes(n)
+                lens.append(n / float(wf.getframerate()))
+                frames_all += data + b"\x00\x00" * int(wf_params[2] * 0.28)  # 장면 사이 0.28초
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] WAV 읽기 실패 {p.name}: {e}")
+            lens.append(0.0)
+    if params and frames_all:
+        with wave.open(str(out), "wb") as wf:
+            wf.setnchannels(params[0])
+            wf.setsampwidth(params[1])
+            wf.setframerate(params[2])
+            wf.writeframes(frames_all)
+    return lens
+
+
+# ──────────────────────────── 본체 ────────────────────────────
+def render(job: dict, out_dir: Path) -> int:
+    t_start = time.time()
+    res = str(job.get("resolution") or "1080p")
+    W, H = (1920, 1080) if res != "720p" else (1280, 720)
+    fps = int(job.get("fps") or 30)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work = out_dir / "_src"
+    work.mkdir(exist_ok=True)
+
+    scenes = job.get("scenes") or []
+    if not scenes:
+        log("[longform] ❌ scenes 가 비어 있습니다")
+        return 2
+
+    # ── 자막 폰트
+    font_name = str(job.get("font") or "Pretendard-Bold.otf")
+    font_path = FONT_DIR / font_name
+    if not font_path.exists():
+        cands = sorted(FONT_DIR.glob("*.otf")) + sorted(FONT_DIR.glob("*.ttf"))
+        font_path = cands[0] if cands else Path("/system/fonts/DroidSans.ttf")
+
+    # ── 캐릭터 프레임
+    ch = job.get("character") or {}
+    frames_spec: dict = ch.get("frames") or {}
+    sprites: Dict[str, Image.Image] = {}
+    char_h = int(H * float(ch.get("scale") or 0.60))
+    for key in FRAME_KEYS:
+        src = frames_spec.get(key)
+        path = resolve_image(src, work, 90 + FRAME_KEYS.index(key), W, H) if src else builtin_frame(key)
+        if not path and key == "base":
+            path = builtin_frame("base")
+        if not path:
+            continue
+        try:
+            im = Image.open(path).convert("RGBA")
+            ratio = char_h / im.height
+            sprites[key] = im.resize((max(1, int(im.width * ratio)), char_h), Image.Resampling.LANCZOS)
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] 캐릭터 {key} 열기 실패: {e}")
+    if "base" not in sprites:
+        log("[longform] ❌ 기본 캐릭터 이미지가 없습니다")
+        return 2
+    if "eyes_closed" not in sprites:
+        sprites["eyes_closed"] = sprites["base"]
+    side = str(ch.get("side") or "right")
+    char_x = int(W * (0.755 if side == "right" else 0.245))
+    char_bottom = int(H * 1.02)
+    log(f"[layout] {W}x{H} char={side} scale={char_h/H:.2f} frames={','.join(sprites)}")
+
+    # ── 장면별 오디오 (TTS 또는 넘겨받은 파일)
+    audio_specs = job.get("audio") or []
+    tts_on = job.get("tts")
+    if tts_on is None:
+        tts_on = not audio_specs
+    voice = str(job.get("voice") or "ko-KR-Chirp3-HD-Enceladus")
+    channel = str(job.get("channel") or "rescenews")
+    scene_wavs: List[Optional[Path]] = []
+    for i, sc in enumerate(scenes):
+        wav: Optional[Path] = None
+        if i < len(audio_specs) and audio_specs[i]:
+            src = resolve_image(audio_specs[i], work, 60 + i, W, H) if str(audio_specs[i]).startswith("data:") else None
+            if src is None:
+                s = str(audio_specs[i])
+                if s.startswith(("http://", "https://")):
+                    src = work / f"a{i:02d}.wav"
+                    fetch(s, src)
+                else:
+                    src = Path(s).expanduser()
+            if src and src.exists():
+                wav = work / f"scene_{i:02d}.wav"
+                if not to_wav_24k(src, wav):
+                    wav = None
+        if wav is None and tts_on and (sc.get("text") or "").strip():
+            wav = work / f"tts_{i:02d}.wav"
+            try:
+                log(f"[tts] scene {i+1}/{len(scenes)} voice={voice}")
+                synthesize_tts(str(sc.get("text")), voice, channel, wav)
+                if not (wav.exists() and wav.stat().st_size > 1000):
+                    wav = None
+            except Exception as e:  # noqa: BLE001
+                log(f"[warn] TTS 실패 scene {i+1}: {type(e).__name__}: {e}")
+                wav = None
+        scene_wavs.append(wav)
+
+    narration = work / "narration.wav"
+    aud_lens = concat_wavs(scene_wavs, narration)
+    has_narr = narration.exists() and narration.stat().st_size > 1000
+
+    durations: List[float] = []
+    for i, sc in enumerate(scenes):
+        a = aud_lens[i] if i < len(aud_lens) else 0.0
+        base = float(sc.get("seconds") or 0) or 4.5
+        d = (a + 0.45) if a > 0.2 else base
+        durations.append(max(2.0, round(d, 2)))
+    total = sum(durations)
+    log(f"[audio] duration={total:.2f}s scenes={len(scenes)} narration={'yes' if has_narr else 'no'}")
+
+    # ── BGM
+    bgm = job.get("bgm") or {}
+    track = str(bgm.get("track") or "auto")
+    bgm_path: Optional[Path] = None
+    bgm_vol = float(bgm.get("volume") or 0.14)
+    if track not in ("none", "off", ""):
+        if track in BGM_TRACKS:
+            bgm_path = BGM_DIR / BGM_TRACKS[track][0]
+            bgm_vol = float(BGM_TRACKS[track][3])
+        elif track == "auto":
+            pick = "calm_soft_piano" if "calm_soft_piano" in BGM_TRACKS else next(iter(BGM_TRACKS), "")
+            bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick else None
+        if bgm_path and not bgm_path.exists():
+            bgm_path = None
+    log(f"[bgm] {bgm_path.name if bgm_path else 'none'} vol={bgm_vol}")
+
+    # ── ffmpeg
+    out_mp4 = out_dir / "longform_final.mp4"
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+           "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+    if has_narr:
+        cmd += ["-i", str(narration)]
+    if bgm_path:
+        cmd += ["-stream_loop", "-1", "-i", str(bgm_path)]
+
+    fc = []
+    if has_narr and bgm_path:
+        fc.append("[1:a]aresample=48000,volume=1.0[nar]")
+        fc.append(f"[2:a]aresample=48000,volume={bgm_vol:.3f}[bg]")
+        if bgm.get("duck", True):
+            fc.append("[bg][nar]sidechaincompress=threshold=0.02:ratio=6:attack=12:release=280[duck]")
+            fc.append("[nar][duck]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]")
+        else:
+            fc.append("[nar][bg]amix=inputs=2:duration=first:dropout_transition=0,apad[aout]")
+    elif has_narr:
+        fc.append("[1:a]aresample=48000,apad[aout]")
+    elif bgm_path:
+        fc.append(f"[1:a]aresample=48000,volume={bgm_vol:.3f},apad[aout]")
+    if fc:
+        cmd += ["-filter_complex", ";".join(fc), "-map", "0:v", "-map", "[aout]",
+                "-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-shortest", "-movflags", "+faststart", str(out_mp4)]
+    if not fc:
+        cmd += ["-an"]
+
+    log(f"[longform] ffmpeg 시작 ({W}x{H}@{fps}, {total:.1f}s)")
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    rng = random.Random(20261204)
+    thumb_done = False
+    frames_total = max(1, int(total * fps))
+    frames_done = 0
+    cache: Dict[Tuple[str, str], Image.Image] = {}
+
+    def scene_src(sc: dict, i: int) -> Image.Image:
+        p = resolve_image(str(sc.get("image") or ""), work, i, W, H)
+        if p:
+            try:
+                return Image.open(p).convert("RGB")
+            except Exception as e:  # noqa: BLE001
+                log(f"[warn] 배경 열기 실패 scene {i+1}: {e}")
+        # 배경이 없으면 잉크 화풍 느낌의 어두운 그라디언트
+        base = Image.new("RGB", (W, H), (18, 24, 36))
+        d = ImageDraw.Draw(base)
+        for y in range(H):
+            k = y / H
+            d.line([(0, y), (W, y)], fill=(int(18 + 16 * k), int(24 + 20 * k), int(36 + 26 * k)))
+        return base
+
+    try:
+        for i, sc in enumerate(scenes):
+            dur = durations[i]
+            nframes = max(1, int(dur * fps))
+            bg_src = scene_src(sc, i)
+            kb = str(sc.get("kenburns") or "in")
+            expr = str(sc.get("expression") or "base")
+            rms_data = rms_curve(scene_wavs[i], fps) if scene_wavs[i] else []
+            blinks = blink_times(dur, rng)
+            chunks = sub_chunks(str(sc.get("text") or ""))
+            cw_tot = sum(max(1, len(c)) for c in chunks) or 1
+            speaker = str(sc.get("speaker") or "")
+            prev_mouth, hold = "closed", 0
+            log(f"[longform] scene {i+1}/{len(scenes)} pct={int(100*frames_done/frames_total)} frames={nframes}")
+
+            for f in range(nframes):
+                t = f / fps
+                frame = kenburns(bg_src, t, dur, kb, W, H)
+                rms = rms_data[f] if f < len(rms_data) else 0.0
+                prev_mouth, hold = mouth_state(rms, prev_mouth, hold)
+                blink = any(a <= t <= b for a, b in blinks)
+
+                # 표정 → 입/눈 프레임 (기본 표정이 아니면 그 표정을 유지)
+                if expr in ("smile", "surprise", "sad") and expr in sprites:
+                    key = expr
+                    if blink and expr != "surprise":
+                        key = "eyes_closed" if prev_mouth == "closed" else expr
+                else:
+                    key = "base"
+                    if blink:
+                        key = "eyes_closed"
+                    elif prev_mouth == "open" and "mouth_open" in sprites:
+                        key = "mouth_open"
+                    elif prev_mouth == "half" and "mouth_half" in sprites:
+                        key = "mouth_half"
+                sprite = sprites.get(key) or sprites["base"]
+
+                amp = 4.0 if prev_mouth != "closed" else 2.0
+                bounce = math.sin(t * 2 * math.pi * 0.85) * amp
+                tilt = math.sin(t * 2 * math.pi * 0.33) * 1.1 + (0.4 if prev_mouth != "closed" else 0.0)
+                frame = paste_char(frame, sprite, (char_x, char_bottom), bounce, tilt)
+
+                if job.get("subtitle", True) and chunks:
+                    idx, acc = 0, 0.0
+                    pos = t / dur * cw_tot
+                    for c in chunks:
+                        acc += max(1, len(c))
+                        if pos <= acc:
+                            break
+                        idx += 1
+                    frame = draw_subtitle(frame, chunks[min(idx, len(chunks) - 1)], font_path, W, H, speaker)
+
+                if not thumb_done and frames_done >= frames_total // 3:
+                    frame.convert("RGB").save(out_dir / "thumb.png")
+                    thumb_done = True
+                if proc.stdin:
+                    proc.stdin.write(frame.convert("RGB").tobytes())
+                frames_done += 1
+                if frames_done % 20 == 0:
+                    log(f"[longform] pct={int(100*frames_done/frames_total)} frame={frames_done}/{frames_total}")
+    finally:
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+        rc = proc.wait()
+
+    if rc != 0 or not out_mp4.exists():
+        log(f"[longform] ❌ ffmpeg 실패 rc={rc}")
+        return rc or 3
+    if not thumb_done:
+        Image.open(out_mp4.parent / "thumb.png").save(out_dir / "thumb.png") if (out_dir / "thumb.png").exists() else None
+    size_mb = out_mp4.stat().st_size / 1048576
+    log(f"[done] longform_final.mp4 ({size_mb:.1f}MB, {total:.1f}s, {time.time()-t_start:.0f}s 걸림)")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("usage: render_longform.py job.json", file=sys.stderr)
+        return 2
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    out = Path(os.environ.get("OUT_DIR") or (HERE / "out")).expanduser()
+    return render(job, out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

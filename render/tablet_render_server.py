@@ -53,12 +53,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SERVICE = "tablet-render"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+KIND_SHORTS = "shorts"
+KIND_LONGFORM = "longform"
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_ENGINE = HERE / "engine"
 DEFAULT_JOBS = HERE / "jobs"
-MAX_BODY = 512 * 1024          # 타임라인 job(TLJOB)까지 넉넉히
+MAX_BODY = 8 * 1024 * 1024     # 롱폼: 장면 이미지(data URL)까지 넉넉히
 MAX_QUEUE = 6
 CHUNK = 256 * 1024
 
@@ -138,7 +140,7 @@ class Store:
     def queue_size(self) -> int:
         return self.q.qsize() + sum(1 for m in self.meta.values() if m.get("status") == "running")
 
-    def create(self, job: dict, origin: str = "") -> dict:
+    def create(self, job: dict, origin: str = "", kind: str = KIND_SHORTS) -> dict:
         job_id = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
         key = secrets.token_hex(12)
         d = self.jobs / job_id
@@ -148,6 +150,7 @@ class Store:
             "job_id": job_id,
             "status": "queued",
             "key": key,
+            "kind": kind,
             "channel": job.get("channel"),
             "title": (job.get("top_line1") or "")[:80],
             "created_at": now_iso(),
@@ -190,7 +193,9 @@ class Store:
         # 태블릿에서는 yt-dlp 자동 업그레이드를 하지 않는다(렌더가 느려짐) — start-render.sh update-ytdlp
         env.setdefault("YTDLP_UPGRADE", "0")
 
-        cmd = [sys.executable, str(self.engine / "render_shorts.py"), str(job_json)]
+        kind = (self.meta.get(job_id) or {}).get("kind") or KIND_SHORTS
+        engine_name = "render_longform.py" if kind == KIND_LONGFORM else "render_shorts.py"
+        cmd = [sys.executable, str(self.engine / engine_name), str(job_json)]
         try:
             with open(log_path, "wb") as lf:
                 lf.write(f"[worker] {now_iso()} start {job_id}\n".encode())
@@ -223,7 +228,9 @@ class Store:
             with self.lock:
                 self.procs.pop(job_id, None)
 
-        out_mp4 = d / "out" / "shorts_final.mp4"
+        out_mp4 = d / "out" / ("longform_final.mp4" if kind == KIND_LONGFORM else "shorts_final.mp4")
+        if kind == KIND_LONGFORM and not out_mp4.exists():
+            out_mp4 = d / "out" / "shorts_final.mp4"
         out_thumb = d / "out" / "thumb.png"
         if rc == 0 and out_mp4.exists() and out_mp4.stat().st_size > 10000:
             self.update(
@@ -269,6 +276,12 @@ class Store:
         dur = 0.0
         frames = 0
         for line in tail:
+            m_pct = re.search(r"\[longform\]\s*pct=(\d+)", line)
+            if "[longform]" in line:
+                stage = "롱폼 렌더"
+                if m_pct:
+                    prog = max(prog, min(99, int(m_pct.group(1))))
+                continue
             if "[layout]" in line:
                 prog, stage = max(prog, 6), "화면 배치"
             elif "[tts]" in line or "TTS" in line:
@@ -430,8 +443,8 @@ class Handler(BaseHTTPRequestHandler):
             if p in ("/", ""):
                 return self.json(200, {
                     "ok": True, "service": SERVICE, "version": VERSION,
-                    "features": ["render", "range", "status", "thumb"],
-                    "hint": "POST /render 로 렌더를 시작하고 GET /status/{job_id} 로 확인합니다.",
+                    "features": ["render", "range", "status", "thumb", "longform"],
+                    "hint": "POST /render (쇼츠) · POST /render-longform (16:9 롱폼) · GET /status/{job_id}",
                 })
             if p == "/health":
                 return self.json(200, self._health(), extra={"Cache-Control": "no-store"})
@@ -448,7 +461,13 @@ class Handler(BaseHTTPRequestHandler):
 
             m = re.match(r"^/output/([A-Za-z0-9_-]{6,64})\.mp4$", p)
             if m:
-                return self._serve_job_file(m.group(1), "out/shorts_final.mp4", "video/mp4")
+                jid = m.group(1)
+                rel = "out/shorts_final.mp4"
+                if (self.store.meta.get(jid) or {}).get("kind") == KIND_LONGFORM:
+                    rel = "out/longform_final.mp4"
+                    if not (self.store.jobs / jid / rel).exists():
+                        rel = "out/shorts_final.mp4"
+                return self._serve_job_file(jid, rel, "video/mp4")
             m = re.match(r"^/thumb/([A-Za-z0-9_-]{6,64})\.png$", p)
             if m:
                 return self._serve_job_file(m.group(1), "out/thumb.png", "image/png")
@@ -529,13 +548,18 @@ class Handler(BaseHTTPRequestHandler):
         eng = self.store.engine
         files = {
             "render_shorts.py": (eng / "render_shorts.py").exists(),
+            "render_longform.py": (eng / "render_longform.py").exists(),
             "shorts_fx.py": (eng / "shorts_fx.py").exists(),
             "fonts": any((eng / "fonts").glob("*")) if (eng / "fonts").is_dir() else False,
             "bgm": len(list((eng / "bgm").glob("*"))) if (eng / "bgm").is_dir() else 0,
+            "wojak": len(list((eng.parent / "assets" / "wojak").glob("*.png")))
+            if (eng.parent / "assets" / "wojak").is_dir() else 0,
         }
         feats = ["render", "range", "status", "thumb"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
+        if files["render_longform.py"]:
+            feats.append("longform")
         try:
             free = shutil.disk_usage(str(self.store.jobs)).free
         except Exception:
@@ -582,8 +606,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self.json(400, {"ok": False, "error": "bad_json"})
         try:
+            if p == "/render-longform":
+                return self._handle_render(body, kind=KIND_LONGFORM)
             if p == "/render":
-                return self._handle_render(body)
+                formed = str(body.get("mode") or "").strip().lower() == "longform"
+                return self._handle_render(body, kind=KIND_LONGFORM if formed else KIND_SHORTS)
             if p == "/report":
                 if not self._auth():
                     return self.json(401, {"ok": False, "error": "unauthorized"})
@@ -609,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self.json(500, {"ok": False, "error": "internal", "detail": f"{type(e).__name__}: {e}"[:300]})
 
-    def _handle_render(self, body: dict) -> None:
+    def _handle_render(self, body: dict, kind: str = KIND_SHORTS) -> None:
         if not self.token:
             return self.json(403, {
                 "ok": False, "error": "token_not_configured",
@@ -617,28 +644,31 @@ class Handler(BaseHTTPRequestHandler):
             })
         if not self._auth():
             return self.json(401, {"ok": False, "error": "unauthorized"})
-        if not (self.store.engine / "render_shorts.py").exists():
+        engine_file = "render_longform.py" if kind == KIND_LONGFORM else "render_shorts.py"
+        if not (self.store.engine / engine_file).exists():
             return self.json(409, {
                 "ok": False, "error": "engine_missing",
-                "message": "렌더 엔진이 없습니다. start-render.sh sync 를 먼저 실행해 주세요.",
+                "message": f"렌더 엔진({engine_file})이 없습니다. start-render.sh sync 를 먼저 실행해 주세요.",
             })
         if self.store.q.qsize() >= MAX_QUEUE:
             return self.json(429, {"ok": False, "error": "queue_full", "message": "대기 작업이 너무 많습니다."})
 
         try:
-            job = build_job(body)
+            job = build_longform_job(body) if kind == KIND_LONGFORM else build_job(body)
         except ValueError as e:
             return self.json(400, {"ok": False, "error": "bad_job", "message": str(e)})
 
-        meta = self.store.create(job, origin=str(body.get("origin") or "app")[:40])
-        print(f"[render] new job {meta['job_id']} channel={job.get('channel')} "
-              f"script={len(job.get('script') or '')}자", flush=True)
+        meta = self.store.create(job, origin=str(body.get("origin") or "app")[:40], kind=kind)
+        print(f"[render] new {kind} job {meta['job_id']}"
+              + (f" scenes={len(job.get('scenes') or [])}" if kind == KIND_LONGFORM
+                 else f" channel={job.get('channel')} script={len(job.get('script') or '')}자"), flush=True)
         return self.json(200, {
             "ok": True,
             "service": SERVICE,
             "version": VERSION,
             "job_id": meta["job_id"],
             "key": meta["key"],
+            "kind": kind,
             "status": meta["status"],
             "queue": self.store.q.qsize(),
             "output_url": f"/output/{meta['job_id']}.mp4?k={meta['key']}",
@@ -698,6 +728,75 @@ def _decode_edit_fragment(src: str) -> tuple[str, dict]:
     except Exception:
         pass
     return base, {}
+
+
+def build_longform_job(body: dict) -> dict:
+    """롱폼 job 정리 — 직접(/render-longform)과 브리지 경유(mode=longform) 둘 다 받는다.
+
+    브리지는 `timeline` 배열과 `script` 문자열을 그대로 넘길 수 있어서,
+    설정 JSON 을 script 에, 장면 배열을 timeline 에 실어 보낸다.
+    """
+    merged = dict(body)
+    raw = body.get("job")
+    if isinstance(raw, dict):
+        merged = {**raw, **{k: v for k, v in body.items() if k != "job"}}
+
+    cfg: dict = {}
+    script = merged.get("script")
+    if isinstance(script, str) and script.strip().startswith("{"):
+        try:
+            cfg = json.loads(script)
+        except Exception:
+            cfg = {}
+    elif isinstance(merged.get("config"), dict):
+        cfg = dict(merged["config"])
+    for k in ("resolution", "character", "voice", "channel", "bgm", "subtitle", "font", "title"):
+        if k in merged and merged[k] not in (None, ""):
+            cfg[k] = merged[k]
+
+    scenes = merged.get("scenes") or merged.get("timeline") or cfg.get("scenes") or []
+    if not isinstance(scenes, list) or not scenes:
+        raise ValueError("장면(scenes)이 비어 있습니다.")
+    if len(scenes) > 40:
+        raise ValueError("장면은 40개까지입니다.")
+
+    clean = []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        image = str(sc.get("image") or "").strip()
+        if len(image) > 6_000_000:
+            raise ValueError(f"{i+1}번 장면 이미지가 너무 큽니다.")
+        clean.append({
+            "text": _cap(sc.get("text") or "", 900),
+            "image": image,
+            "seconds": max(1.0, min(60.0, float(sc.get("seconds") or 0) or 4.5)),
+            "expression": _cap(sc.get("expression") or "base", 12) or "base",
+            "kenburns": _cap(sc.get("kenburns") or "in", 8) or "in",
+            "speaker": _cap(sc.get("speaker") or "", 16),
+        })
+    if not clean:
+        raise ValueError("장면(scenes)이 비어 있습니다.")
+
+    res = str(cfg.get("resolution") or "1080p").lower()
+    job = {
+        "kind": KIND_LONGFORM,
+        "mode": "longform",
+        "title": _cap(cfg.get("title") or merged.get("top_line1") or "롱폼", 120),
+        "resolution": "1080p" if res.startswith("1080") else "720p",
+        "fps": int(cfg.get("fps") or 30),
+        "channel": _cap(cfg.get("channel") or "rescenews", 20),
+        "voice": _cap(cfg.get("voice") or "ko-KR-Chirp3-HD-Enceladus", 60),
+        "scenes": clean,
+        "character": cfg.get("character") if isinstance(cfg.get("character"), dict) else {},
+        "bgm": cfg.get("bgm") if isinstance(cfg.get("bgm"), dict) else {"track": "none"},
+        "subtitle": cfg.get("subtitle", True) is not False,
+        "tts": cfg.get("tts"),
+        "font": _cap(cfg.get("font") or "Pretendard-Bold.otf", 60),
+        "origin": _cap(merged.get("origin") or "app", 40),
+    }
+    job.pop("tts") if job["tts"] is None else None
+    return job
 
 
 def build_job(body: dict) -> dict:

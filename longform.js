@@ -1,0 +1,709 @@
+/* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
+   · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
+   · 캐릭터(기본 워잭 7파츠 / 직접 업로드) · TTS 화자 · 해상도 · BGM
+   · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+*/
+(function () {
+  'use strict';
+
+  var CFG = window.PICKLE_ROOM_CONFIG || {};
+  var APP_VERSION = (CFG.appVersion || '3.3.0');
+
+  /* ── 기본 자산 ─────────────────────────────────────────── */
+  function asset(name) {
+    return new URL('assets/wojak/' + name + '.png', location.href).href;
+  }
+  var BASE_FRAMES = {
+    base: asset('base'), smile: asset('smile'), surprise: asset('surprise'),
+    sad: asset('sad'), mouth_half: asset('mouth_half'),
+    mouth_open: asset('mouth_open'), eyes_closed: asset('eyes_closed')
+  };
+
+  var BG_PRESETS = [
+    { id: 'cafe', label: '저가 커피 가게', en: 'a tiny cheap takeout coffee shop interior, yellow walls, espresso machine, menu board, hand drawn ink illustration, korean webtoon style, flat colors, no text, no people' },
+    { id: 'room', label: '원룸', en: 'a small korean one-room studio apartment at night, desk, bed, window, hand drawn ink illustration, muted colors, no text, no people' },
+    { id: 'gosiwon', label: '고시원 복도', en: 'a narrow korean gosiwon hallway with many doors, dim light, hand drawn ink illustration, muted colors, no text, no people' },
+    { id: 'office', label: '사무실', en: 'a korean office meeting room, desks and chairs, fluorescent lights, hand drawn ink illustration, muted blue gray, no text, no people' },
+    { id: 'bank', label: '은행 창구', en: 'a korean bank counter interior, glass windows and teller desks, hand drawn ink illustration, muted colors, no text, no people' },
+    { id: 'court', label: '법원', en: 'a korean courtroom interior, wooden benches and judge desk, hand drawn ink illustration, muted colors, no text, no people' },
+    { id: 'street', label: '밤거리', en: 'a korean city street at night, convenience store lights, parked cars, hand drawn ink illustration, dark muted colors, no text, no people' },
+    { id: 'warehouse', label: '물류창고', en: 'a cold logistics warehouse interior, tall shelves and boxes, hand drawn ink illustration, cold blue gray, no text, no people' },
+    { id: 'restaurant', label: '식당', en: 'a small korean restaurant interior, tables and chairs, hand drawn ink illustration, warm muted colors, no text, no people' },
+    { id: 'subway', label: '지하철', en: 'a korean subway platform, tiled walls, hand drawn ink illustration, muted colors, no text, no people' },
+    { id: 'hospital', label: '병원 복도', en: 'a korean hospital hallway, hand drawn ink illustration, pale colors, no text, no people' },
+    { id: 'none', label: '단색 배경', en: '' }
+  ];
+
+  var VOICES = [
+    { id: 'ko-KR-Chirp3-HD-Enceladus', label: 'Enceladus · 차분한 남성(리쎈뉴스 기본)' },
+    { id: 'ko-KR-Chirp3-HD-Charon', label: 'Charon · 낮은 남성' },
+    { id: 'ko-KR-Chirp3-HD-Puck', label: 'Puck · 밝은 남성' },
+    { id: 'ko-KR-Chirp3-HD-Algenib', label: 'Algenib · 젊은 남성' },
+    { id: 'ko-KR-Chirp3-HD-Aoede', label: 'Aoede · 여성' },
+    { id: 'ko-KR-Chirp3-HD-Kore', label: 'Kore · 여성' }
+  ];
+
+  var BGM_OPTIONS = [
+    { id: 'none', label: 'BGM 없음' },
+    { id: 'calm_soft_piano', label: '잔잔 · Soft Piano' },
+    { id: 'emotional_piano', label: '감동 · Emotional Piano' },
+    { id: 'tension_suspense', label: '긴장 · Tension Suspense' },
+    { id: 'comedy_quirky', label: '코믹 · Comedy Quirky' },
+    { id: 'modern_times', label: '브금대통령 · Modern Times' },
+    { id: 'lucky7', label: '브금대통령 · Lucky 7' },
+    { id: 'starry_winter_night_3', label: '브금대통령 · Starry Winter Night 3' }
+  ];
+
+  var LS_KEY = 'pickle_longform_v1';
+
+  var S = {
+    title: '', topic: '', script: '',
+    resolution: '1080p', voice: VOICES[0].id, bgm: 'calm_soft_piano',
+    subtitle: true, charSide: 'right', charScale: 0.62,
+    charMode: 'builtin', customFrames: {},
+    scenes: [], job: null, polling: null
+  };
+
+  var root = null;
+
+  /* ── 통신 ──────────────────────────────────────────────── */
+  function bridge() {
+    return CFG.tabletFunctionUrl || ((CFG.supabaseUrl || '') + '/functions/v1/tablet-bridge');
+  }
+  function headers() {
+    var h = { 'Content-Type': 'application/json' };
+    if (CFG.supabaseAnonKey) {
+      h.apikey = CFG.supabaseAnonKey;
+      h.Authorization = 'Bearer ' + CFG.supabaseAnonKey;
+    }
+    try {
+      var key = localStorage.getItem('pickle_app_key');
+      if (key) h['x-app-key'] = key;
+    } catch (e) { /* ignore */ }
+    return h;
+  }
+  function jget(url) {
+    return fetch(url, { headers: headers(), cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); });
+  }
+  function jpost(url, body) {
+    return fetch(url, { method: 'POST', headers: headers(), body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); });
+  }
+
+  /* ── 저장/복원 ─────────────────────────────────────────── */
+  function save() {
+    try {
+      var copy = {
+        title: S.title, topic: S.topic, script: S.script, resolution: S.resolution,
+        voice: S.voice, bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
+        charScale: S.charScale, charMode: S.charMode, customFrames: S.customFrames,
+        scenes: S.scenes.map(function (x) {
+          return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image };
+        })
+      };
+      localStorage.setItem(LS_KEY, JSON.stringify(copy));
+    } catch (e) { /* 용량 초과 등 */ }
+  }
+  function load() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (!raw) return;
+      var d = JSON.parse(raw);
+      Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
+    } catch (e) { /* ignore */ }
+  }
+
+  /* ── 유틸 ──────────────────────────────────────────────── */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function toast(msg) {
+    var el = root && root.querySelector('.lf-toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.dataset.on = '1';
+    clearTimeout(el._t);
+    el._t = setTimeout(function () { el.dataset.on = '0'; }, 2600);
+  }
+  function estMinutes(scenes) {
+    var chars = scenes.reduce(function (n, s) { return n + (s.text || '').length; }, 0);
+    return Math.max(0.2, chars / 300);
+  }
+  function fmtDur(m) {
+    var sec = Math.round(m * 60);
+    return Math.floor(sec / 60) + '분 ' + String(sec % 60).padStart(2, '0') + '초';
+  }
+
+  /* ── 장면 나누기 (대본 → 장면) ──────────────────────────── */
+  var EXPR_RULES = [
+    { re: /(놀라|충격|소름|갑자기|어이|헉|경악|믿을 수 없|날벼락|청천벽력)/, ex: 'surprise' },
+    { re: /(억울|울컥|눈물|서럽|절망|막막|한숨|무력|포기|빚|사기|당했|피해)/, ex: 'sad' },
+    { re: /(다행|웃|즐겁|좋았|감사|기뻐|희망|해냈|성공)/, ex: 'smile' }
+  ];
+  function pickExpr(text, i) {
+    for (var k = 0; k < EXPR_RULES.length; k++) {
+      if (EXPR_RULES[k].re.test(text)) return EXPR_RULES[k].ex;
+    }
+    return i % 3 === 1 ? 'sad' : 'base';
+  }
+  function defaultBg(text, i) {
+    if (/(커피|카페|매장|가게|손님|창업|사장)/.test(text)) return 'cafe';
+    if (/(원룸|자취|월세|전세|집주인|집)/.test(text)) return 'room';
+    if (/(은행|대출|계좌|이자|송금|통장)/.test(text)) return 'bank';
+    if (/(법원|판결|소송|변호사|고소)/.test(text)) return 'court';
+    if (/(회사|사무실|부서|과장|퇴사|구조조정)/.test(text)) return 'office';
+    if (/(창고|물류|상하차|센터|택배)/.test(text)) return 'warehouse';
+    if (/(식당|밥|음식|배달|라면)/.test(text)) return 'restaurant';
+    if (/(지하철|버스|출근|퇴근|거리|골목)/.test(text)) return 'subway';
+    if (/(병원|응급|진료|수술)/.test(text)) return 'hospital';
+    if (/(고시원|복도|방)/.test(text)) return 'gosiwon';
+    return BG_PRESETS[i % 6].id;
+  }
+
+  function planScenes(script, count) {
+    var text = String(script || '').trim();
+    if (!text) return [];
+    var parts = text.split(/\n+/).filter(Boolean);
+    var sents = [];
+    parts.forEach(function (p) {
+      p.split(/(?<=[.!?。？！])\s+/).forEach(function (s) {
+        s = s.trim();
+        if (s) sents.push(s);
+      });
+    });
+    if (!sents.length) return [];
+    count = Math.max(1, Math.min(12, count || 6));
+    var total = sents.join(' ').length;
+    var target = total / count;
+    var groups = [], cur = '';
+    sents.forEach(function (s) {
+      if (cur && (cur.length + s.length) > target * 1.35 && groups.length < count - 1) {
+        groups.push(cur.trim());
+        cur = s;
+      } else {
+        cur = cur ? cur + ' ' + s : s;
+      }
+    });
+    if (cur) groups.push(cur.trim());
+    return groups.map(function (g, i) {
+      return {
+        text: g, expression: pickExpr(g, i),
+        kenburns: ['in', 'right', 'out', 'left'][i % 4],
+        bg: defaultBg(g, i), prompt: '', image: ''
+      };
+    });
+  }
+
+  /* ── 화면 ──────────────────────────────────────────────── */
+  function build() {
+    root = document.createElement('div');
+    root.className = 'lf-shell';
+    root.id = 'longformView';
+    root.hidden = true;
+    root.innerHTML =
+      '<header class="lf-top">' +
+        '<button type="button" class="lf-back" data-lf="close">← 나가기</button>' +
+        '<h2>🎬 롱폼 제작실</h2>' +
+        '<span class="lf-sub">16:9 · 백수탈 스타일</span>' +
+        '<span class="lf-spacer"></span>' +
+        '<span class="lf-pill" id="lfTablet" data-state="none">태블릿 확인 중…</span>' +
+      '</header>' +
+      '<div class="lf-body">' +
+        '<aside class="lf-left">' +
+          '<div class="lf-field"><label>영상 제목</label>' +
+            '<input class="lf-in" id="lfTitle" placeholder="예: 1,500원 커피 창업한 점주의 삶" /></div>' +
+          '<div class="lf-field"><label>대본</label>' +
+            '<textarea class="lf-text" id="lfScript" placeholder="4~6분 분량 대본을 붙여넣으세요. 문장 단위로 장면이 나뉩니다."></textarea>' +
+            '<div class="lf-hint">장면 나누기를 누르면 문장을 묶어 장면별 자막·표정·배경을 자동으로 잡습니다.</div></div>' +
+          '<div class="lf-field"><label>장면 수</label>' +
+            '<div class="lf-row"><select class="lf-select" id="lfCount">' +
+              [4, 5, 6, 7, 8, 9, 10, 12].map(function (n) { return '<option value="' + n + '"' + (n === 6 ? ' selected' : '') + '>' + n + '장면</option>'; }).join('') +
+            '</select><button type="button" class="lf-btn" data-lf="plan">장면 나누기</button></div></div>' +
+          '<div class="lf-field"><label>캐릭터</label>' +
+            '<div class="lf-chars" id="lfChars"></div>' +
+            '<div class="lf-row" style="margin-top:8px">' +
+              '<button type="button" class="lf-btn" data-lf="uploadChar">캐릭터 PNG 올리기</button>' +
+              '<button type="button" class="lf-btn" data-lf="resetChar">기본으로</button>' +
+            '</div>' +
+            '<div class="lf-hint">투명 PNG를 올리면 그 캐릭터로 렌더합니다. 눈·입 파츠를 따로 올리려면 아래 “파츠별 올리기”를 펼치세요.</div>' +
+            '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:#8b98ab">파츠별 올리기(눈·입·표정)</summary>' +
+              '<div id="lfParts" style="margin-top:6px;display:grid;gap:6px"></div></details>' +
+          '</div>' +
+          '<div class="lf-field"><label>캐릭터 위치·크기</label>' +
+            '<div class="lf-row"><select class="lf-select" id="lfSide">' +
+              '<option value="right">오른쪽</option><option value="left">왼쪽</option></select>' +
+              '<select class="lf-select" id="lfScale">' +
+              [['0.50', '작게(50%)'], ['0.62', '보통(62%)'], ['0.72', '크게(72%)']].map(function (x) {
+                return '<option value="' + x[0] + '"' + (x[0] === '0.62' ? ' selected' : '') + '>' + x[1] + '</option>';
+              }).join('') + '</select></div></div>' +
+          '<div class="lf-field"><label>TTS 화자 (Google Cloud Chirp3-HD)</label>' +
+            '<select class="lf-select" id="lfVoice">' + VOICES.map(function (v) {
+              return '<option value="' + v.id + '">' + v.label + '</option>';
+            }).join('') + '</select>' +
+            '<div class="lf-hint">용량이 막히면 자동으로 Gemini TTS로 대체합니다.</div></div>' +
+          '<div class="lf-field"><label>해상도 · BGM</label>' +
+            '<div class="lf-row"><select class="lf-select" id="lfRes"><option value="1080p">1920×1080</option><option value="720p">1280×720</option></select>' +
+            '<select class="lf-select" id="lfBgm">' + BGM_OPTIONS.map(function (b) {
+              return '<option value="' + b.id + '">' + b.label + '</option>';
+            }).join('') + '</select></div></div>' +
+          '<div class="lf-field"><label><input type="checkbox" id="lfSub" checked /> 자막 표시</label></div>' +
+        '</aside>' +
+        '<main class="lf-main">' +
+          '<div class="lf-toolbar">' +
+            '<span class="lf-sum" id="lfSum">장면 없음</span>' +
+            '<button type="button" class="lf-btn" data-lf="bgAll">🎨 배경 AI 일괄 생성</button>' +
+            '<button type="button" class="lf-btn" data-lf="addScene">＋ 장면 추가</button>' +
+          '</div>' +
+          '<div class="lf-scenes" id="lfScenes"></div>' +
+          '<div class="lf-result" id="lfResult" hidden>' +
+            '<video id="lfVideo" controls playsinline></video>' +
+            '<div class="lf-result-bar">' +
+              '<a class="lf-btn green" id="lfDownload" download="longform.mp4">⬇ MP4 다운로드</a>' +
+              '<a class="lf-btn" id="lfYT" target="_blank" rel="noopener">📤 유튜브 스튜디오 열기</a>' +
+              '<button type="button" class="lf-btn" data-lf="copyTitle">제목 복사</button>' +
+            '</div>' +
+          '</div>' +
+          '<footer class="lf-foot">' +
+            '<div class="lf-progress"><div class="lf-bar"><i id="lfBar"></i></div>' +
+              '<div class="lf-stage" id="lfStage">대본을 넣고 장면을 나눈 뒤 렌더를 누르세요.</div></div>' +
+            '<button type="button" class="lf-btn primary" data-lf="render" id="lfRender">🎬 태블릿으로 렌더</button>' +
+          '</footer>' +
+        '</main>' +
+      '</div>' +
+      '<div class="lf-toast" id="lfToast"></div>';
+    document.body.appendChild(root);
+    bind();
+    hydrate();
+  }
+
+  function el(id) { return root.querySelector('#' + id); }
+
+  function hydrate() {
+    el('lfTitle').value = S.title || '';
+    el('lfScript').value = S.script || '';
+    el('lfRes').value = S.resolution;
+    el('lfVoice').value = S.voice;
+    el('lfBgm').value = S.bgm;
+    el('lfSub').checked = !!S.subtitle;
+    el('lfSide').value = S.charSide;
+    el('lfScale').value = String(S.charScale);
+    el('lfCount').value = String(Math.max(4, Math.min(12, S.scenes.length || 6)));
+    renderChars();
+    renderParts();
+    renderScenes();
+  }
+
+  function renderChars() {
+    var box = el('lfChars');
+    var thumbs = [['base', '기본'], ['smile', '웃음'], ['surprise', '놀람'], ['sad', '억울']];
+    box.innerHTML = thumbs.map(function (t) {
+      return '<button type="button" class="lf-char" data-char="' + t[0] + '" aria-pressed="' +
+        (S.charMode === 'builtin' ? 'true' : 'false') + '" title="기본 백수탈 캐릭터 · ' + t[1] + '">' +
+        '<img src="' + BASE_FRAMES[t[0]] + '" alt="' + t[1] + '" loading="lazy" /></button>';
+    }).join('') +
+      (S.charMode === 'custom' && S.customFrames.base
+        ? '<button type="button" class="lf-char" data-char="custom" aria-pressed="true" title="내 캐릭터">' +
+          '<img src="' + S.customFrames.base + '" alt="내 캐릭터" /></button>'
+        : '');
+  }
+
+  var PART_LABELS = {
+    base: '기본(눈 뜸·입 닫힘)', smile: '웃음', surprise: '놀람', sad: '억울',
+    mouth_half: '입 반열림', mouth_open: '입 열림', eyes_closed: '눈 감음'
+  };
+  function renderParts() {
+    var box = el('lfParts');
+    box.innerHTML = Object.keys(PART_LABELS).map(function (k) {
+      var has = S.customFrames[k] ? '✅ ' : '';
+      return '<label style="font-size:12px;color:#9aa7ba;display:flex;gap:6px;align-items:center">' +
+        '<span style="flex:1">' + has + PART_LABELS[k] + '</span>' +
+        '<input type="file" accept="image/png" data-part="' + k + '" style="font-size:11px;max-width:150px" /></label>';
+    }).join('');
+  }
+
+  function renderScenes() {
+    var box = el('lfScenes');
+    if (!S.scenes.length) {
+      box.innerHTML = '<div style="color:#5b6779;font-size:13px;padding:24px;text-align:center">' +
+        '대본을 붙여넣고 “장면 나누기”를 누르면 장면 카드가 생깁니다.</div>';
+      updateSum();
+      return;
+    }
+    box.innerHTML = S.scenes.map(function (sc, i) {
+      var bg = BG_PRESETS.filter(function (b) { return b.id === sc.bg; })[0] || BG_PRESETS[0];
+      var img = sc.image ? '<img src="' + sc.image + '" alt="" />' : esc(bg.label);
+      return '<div class="lf-scene" data-i="' + i + '">' +
+        '<div class="lf-thumb" data-thumb="' + i + '">' + img + '</div>' +
+        '<div>' +
+          '<div class="lf-scene-head"><span class="lf-idx">' + (i + 1) + '</span>' +
+            '<select class="lf-select" data-f="bg" data-i="' + i + '" style="max-width:180px">' +
+              BG_PRESETS.map(function (b) {
+                return '<option value="' + b.id + '"' + (b.id === sc.bg ? ' selected' : '') + '>' + b.label + '</option>';
+              }).join('') + '</select>' +
+            '<button type="button" class="lf-mini" data-lf="genBg" data-i="' + i + '">🎨 AI 생성</button>' +
+            '<button type="button" class="lf-mini" data-lf="upBg" data-i="' + i + '">🖼 업로드</button>' +
+            '<button type="button" class="lf-mini" data-lf="delScene" data-i="' + i + '">✕</button>' +
+          '</div>' +
+          '<textarea class="lf-text" data-f="text" data-i="' + i + '" placeholder="이 장면의 자막·대사">' + esc(sc.text) + '</textarea>' +
+          '<div class="lf-scene-foot">' +
+            '<select data-f="expression" data-i="' + i + '" class="lf-select">' +
+              [['base', '표정: 기본'], ['smile', '표정: 웃음'], ['surprise', '표정: 놀람'], ['sad', '표정: 억울']].map(function (e) {
+                return '<option value="' + e[0] + '"' + (e[0] === sc.expression ? ' selected' : '') + '>' + e[1] + '</option>';
+              }).join('') + '</select>' +
+            '<select data-f="kenburns" data-i="' + i + '" class="lf-select">' +
+              [['in', '카메라: 줌인'], ['out', '줌아웃'], ['left', '좌로 팬'], ['right', '우로 팬']].map(function (k) {
+                return '<option value="' + k[0] + '"' + (k[0] === sc.kenburns ? ' selected' : '') + '>' + k[1] + '</option>';
+              }).join('') + '</select>' +
+            '<input class="lf-in" data-f="prompt" data-i="' + i + '" placeholder="배경 프롬프트(영문 권장)" value="' + esc(sc.prompt || '') + '" />' +
+          '</div>' +
+        '</div></div>';
+    }).join('');
+    updateSum();
+  }
+
+  function updateSum() {
+    var s = el('lfSum');
+    if (!s) return;
+    var chars = S.scenes.reduce(function (n, x) { return n + (x.text || '').length; }, 0);
+    s.textContent = S.scenes.length
+      ? S.scenes.length + '장면 · 약 ' + fmtDur(estMinutes(S.scenes)) + ' · 자막 ' + chars + '자'
+      : '장면 없음';
+  }
+
+  /* ── 이미지/파일 ───────────────────────────────────────── */
+  function fileToDataURL(file, maxW, maxH) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        var scale = Math.min(1, maxW / img.width, maxH / img.height);
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        var ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/png'));
+      };
+      img.onerror = reject;
+      img.src = url;
+    });
+  }
+
+  function pickFile(accept) {
+    return new Promise(function (resolve) {
+      var inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = accept || 'image/*';
+      inp.onchange = function () { resolve(inp.files && inp.files[0] || null); };
+      inp.click();
+    });
+  }
+
+  function bgPrompt(sc) {
+    if (sc.prompt && sc.prompt.trim()) {
+      var p = sc.prompt.trim();
+      if (/[가-힣]/.test(p)) {
+        return p + ', hand drawn ink illustration, korean webtoon style, flat colors, no text, no people';
+      }
+      return p;
+    }
+    var preset = BG_PRESETS.filter(function (b) { return b.id === sc.bg; })[0];
+    return preset ? preset.en : '';
+  }
+
+  function sceneImageSpec(sc) {
+    if (sc.image) return sc.image;
+    var p = bgPrompt(sc);
+    return p ? 'ai:' + p : '';
+  }
+
+  /* ── 태블릿 상태 ───────────────────────────────────────── */
+  function tabletStatus() {
+    var pill = el('lfTablet');
+    jget(bridge() + '?action=render_status').then(function (r) {
+      var j = r.j || {};
+      if (j.available) {
+        pill.dataset.state = j.busy ? 'busy' : 'ok';
+        pill.textContent = '태블릿 ' + (j.version || '') + (j.busy ? ' · 렌더 중' : ' · 대기') +
+          (j.queue ? ' · 대기 ' + j.queue : '');
+      } else {
+        pill.dataset.state = 'off';
+        pill.textContent = '태블릿 렌더 서버 꺼짐';
+      }
+    }).catch(function () {
+      pill.dataset.state = 'off';
+      pill.textContent = '태블릿 연결 실패';
+    });
+  }
+
+  /* ── 렌더 ──────────────────────────────────────────────── */
+  function buildPayload() {
+    var frames = S.charMode === 'custom'
+      ? Object.assign({}, S.customFrames)
+      : Object.assign({}, BASE_FRAMES);
+    var cfg = {
+      resolution: S.resolution,
+      voice: S.voice,
+      title: S.title || '롱폼',
+      channel: 'rescenews',
+      subtitle: !!S.subtitle,
+      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.14, duck: true },
+      character: { side: S.charSide, scale: Number(S.charScale), frames: frames }
+    };
+    var timeline = S.scenes.map(function (sc, i) {
+      return {
+        text: sc.text || '',
+        image: sceneImageSpec(sc),
+        expression: sc.expression || 'base',
+        kenburns: sc.kenburns || 'in',
+        seconds: Math.max(2, Math.min(30, Math.round((sc.text || '').length / 4.6) + 1))
+      };
+    });
+    return {
+      mode: 'longform',
+      action: 'render_start',
+      script: JSON.stringify(cfg),
+      timeline: timeline,
+      top_line1: S.title || '롱폼',
+      channel: 'rescenews',
+      voice: S.voice,
+      bgm: S.bgm,
+      origin: 'pickle-meeting-room'
+    };
+  }
+
+  function setProgress(p, stage) {
+    el('lfBar').style.width = Math.max(0, Math.min(100, p || 0)) + '%';
+    if (stage) el('lfStage').textContent = stage;
+  }
+
+  function startRender() {
+    if (!S.scenes.length) { toast('먼저 대본을 넣고 장면을 나누세요.'); return; }
+    S.title = el('lfTitle').value.trim();
+    S.script = el('lfScript').value;
+    S.resolution = el('lfRes').value;
+    S.voice = el('lfVoice').value;
+    S.bgm = el('lfBgm').value;
+    S.subtitle = el('lfSub').checked;
+    S.charSide = el('lfSide').value;
+    S.charScale = Number(el('lfScale').value);
+    save();
+
+    var btn = el('lfRender');
+    btn.disabled = true;
+    setProgress(2, '태블릿에 작업을 걸고 있습니다…');
+    jpost(bridge() + '?action=render_start', buildPayload()).then(function (r) {
+      var j = r.j || {};
+      if (!j.ok || !j.jobId) {
+        btn.disabled = false;
+        setProgress(0, '렌더를 걸지 못했습니다: ' + (j.message || j.error || '알 수 없는 오류'));
+        toast('태블릿 렌더 실패 — 상태를 확인하세요.');
+        return;
+      }
+      S.job = { id: j.jobId, key: j.key, video: j.bridgeVideoUrl || j.videoUrl, startedAt: Date.now() };
+      setProgress(5, '렌더 시작 — 장면 배경을 만들고 음성을 합성합니다…');
+      poll();
+    }).catch(function (e) {
+      btn.disabled = false;
+      setProgress(0, '렌더 요청 실패: ' + e.message);
+    });
+  }
+
+  function poll() {
+    if (!S.job) return;
+    clearTimeout(S.polling);
+    jget(bridge() + '?action=render_job&id=' + encodeURIComponent(S.job.id)).then(function (r) {
+      var j = r.j || {};
+      var st = j.status || 'unknown';
+      setProgress(j.progress || 3, j.stage || '렌더 중…');
+      if (st === 'done') {
+        el('lfRender').disabled = false;
+        setProgress(100, '완료 — 아래에서 미리보기·다운로드하세요.');
+        showResult();
+        tabletStatus();
+        return;
+      }
+      if (st === 'error') {
+        el('lfRender').disabled = false;
+        setProgress(j.progress || 0, '오류: ' + (j.error || '렌더 실패'));
+        return;
+      }
+      S.polling = setTimeout(poll, 3000);
+    }).catch(function () {
+      S.polling = setTimeout(poll, 5000);
+    });
+  }
+
+  function showResult() {
+    if (!S.job) return;
+    var box = el('lfResult');
+    var v = el('lfVideo');
+    v.src = S.job.video;
+    box.hidden = false;
+    el('lfDownload').href = S.job.video;
+    el('lfDownload').setAttribute('download', (S.title || 'longform') + '.mp4');
+    el('lfYT').href = 'https://studio.youtube.com/channel/UC/videos/upload';
+    v.load();
+  }
+
+  /* ── 이벤트 ────────────────────────────────────────────── */
+  function bind() {
+    root.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-lf]');
+      if (b) {
+        var act = b.getAttribute('data-lf');
+        var i = Number(b.getAttribute('data-i'));
+        if (act === 'close') { close(); return; }
+        if (act === 'plan') {
+          S.script = el('lfScript').value;
+          S.scenes = planScenes(S.script, Number(el('lfCount').value));
+          renderScenes(); save();
+          toast(S.scenes.length + '장면으로 나눴습니다.');
+          return;
+        }
+        if (act === 'addScene') {
+          S.scenes.push({ text: '', expression: 'base', kenburns: 'in', bg: 'cafe', prompt: '', image: '' });
+          renderScenes(); save(); return;
+        }
+        if (act === 'delScene') {
+          S.scenes.splice(i, 1); renderScenes(); save(); return;
+        }
+        if (act === 'genBg') {
+          var sc = S.scenes[i];
+          var p = bgPrompt(sc);
+          if (!p) { toast('배경 프리셋을 고르거나 프롬프트를 넣으세요.'); return; }
+          sc.image = 'ai:' + p;
+          renderScenes(); save();
+          toast('이 장면은 렌더할 때 AI가 배경을 그립니다.');
+          return;
+        }
+        if (act === 'upBg') {
+          pickFile('image/*').then(function (f) {
+            if (!f) return;
+            fileToDataURL(f, 960, 540).then(function (url) {
+              S.scenes[i].image = url;
+              renderScenes(); save();
+            });
+          });
+          return;
+        }
+        if (act === 'bgAll') {
+          S.scenes.forEach(function (sc) {
+            var p = bgPrompt(sc);
+            if (p) sc.image = 'ai:' + p;
+          });
+          renderScenes(); save();
+          toast('모든 장면 배경을 AI 생성으로 바꿨습니다.');
+          return;
+        }
+        if (act === 'render') { startRender(); return; }
+        if (act === 'copyTitle') {
+          var t = S.title || '';
+          if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('제목을 복사했습니다.'); });
+          return;
+        }
+        if (act === 'uploadChar') {
+          pickFile('image/png').then(function (f) {
+            if (!f) return;
+            fileToDataURL(f, 900, 1400).then(function (url) {
+              S.charMode = 'custom';
+              S.customFrames = { base: url };
+              renderChars(); save();
+              toast('내 캐릭터로 바꿨습니다(표정은 기본 이미지로 유지).');
+            });
+          });
+          return;
+        }
+        if (act === 'resetChar') {
+          S.charMode = 'builtin'; S.customFrames = {};
+          renderChars(); save(); toast('기본 백수탈 캐릭터로 돌렸습니다.');
+          return;
+        }
+      }
+      var ch = ev.target.closest('[data-char]');
+      if (ch) {
+        var c = ch.getAttribute('data-char');
+        if (c === 'custom') { S.charMode = 'custom'; }
+        else { S.charMode = 'builtin'; }
+        renderChars(); save();
+      }
+    });
+
+    root.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (t.id === 'lfTitle') S.title = t.value;
+      if (t.id === 'lfScript') S.script = t.value;
+      var i = t.getAttribute && t.getAttribute('data-i');
+      var f = t.getAttribute && t.getAttribute('data-f');
+      if (i != null && f) {
+        var sc = S.scenes[Number(i)];
+        if (!sc) return;
+        sc[f] = t.value;
+        if (f === 'bg') { sc.image = ''; renderScenes(); }
+        updateSum(); save();
+      }
+    });
+
+    root.addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (t.id === 'lfRes') { S.resolution = t.value; save(); }
+      if (t.id === 'lfVoice') { S.voice = t.value; save(); }
+      if (t.id === 'lfBgm') { S.bgm = t.value; save(); }
+      if (t.id === 'lfSub') { S.subtitle = t.checked; save(); }
+      if (t.id === 'lfSide') { S.charSide = t.value; save(); }
+      if (t.id === 'lfScale') { S.charScale = Number(t.value); save(); }
+      if (t.getAttribute && t.getAttribute('data-part')) {
+        var key = t.getAttribute('data-part');
+        var file = t.files && t.files[0];
+        if (!file) return;
+        fileToDataURL(file, 900, 1400).then(function (url) {
+          S.charMode = 'custom';
+          S.customFrames[key] = url;
+          renderParts(); renderChars(); save();
+          toast(PART_LABELS[key] + ' 파츠를 넣었습니다.');
+        });
+      }
+    });
+  }
+
+  /* ── 열기/닫기 ─────────────────────────────────────────── */
+  function open() {
+    if (!root) build();
+    load();
+    hydrate();
+    root.hidden = false;
+    document.body.style.overflow = 'hidden';
+    try { history.replaceState(null, '', location.pathname + '?view=longform'); } catch (e) { /* ignore */ }
+    tabletStatus();
+  }
+
+  function close() {
+    if (!root) return;
+    root.hidden = true;
+    document.body.style.overflow = '';
+    clearTimeout(S.polling);
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    if (window.PickleShell && window.PickleShell.go) window.PickleShell.go('shorts');
+  }
+
+  load();
+  window.LongformStudio = {
+    open: open,
+    close: close,
+    isOpen: function () { return !!root && !root.hidden; }
+  };
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var p = null;
+    try { p = new URLSearchParams(location.search); } catch (e) { p = null; }
+    if (p && p.get('view') === 'longform') setTimeout(open, 120);
+  });
+  try {
+    var p2 = new URLSearchParams(location.search);
+    if (p2.get('view') === 'longform') setTimeout(open, 400);
+  } catch (e) { /* ignore */ }
+})();
