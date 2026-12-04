@@ -35,13 +35,16 @@
 //      YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|RESCENEWS>
 //      (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰.
 //       세 가지가 다 있는 풀만 후보가 된다. quotaExceeded 를 받은 풀은 그날 17:00 KST까지 건너뛴다.)
+//    · v1.2.1: 풀 시크릿의 레거시 이름 폴백 — YT_POOL_<L>_* 가 비어 있으면
+//    · v1.2.2: v1.2.0 풀 패치 배포가 v1.2.1을 덮은 것을 복구 (v1.2.0 풀 로직 + v1.2.1 레거시 폴백 합본, 2026-12-04).
+//      YT_CLIENT_ID_P2~P5 · YT_REFRESH_TOKEN_<CH>_P2~P5 를 읽는다(B←P2, C←P3, D←P4, E←P5).
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.2.0";
+const API_VERSION = "1.2.2";
 const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
@@ -305,6 +308,10 @@ async function verifyInviteToken(token: string): Promise<boolean> {
 // 자동 전환한다. 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시
 // 토큰이어야 한다. quotaExceeded 를 받은 풀은 그날 17:00 KST 리셋까지 건너뛴다.
 const POOL_ORDER = ["B", "C", "D", "E"] as const;
+// v1.2.1 레거시 폴백: 2026-12-03 에 이미 발급된 풀 시크릿은 YT_CLIENT_ID_P2~P5 /
+// YT_REFRESH_TOKEN_<CH>_P2~P5 이름으로 들어 있다. Supabase 는 시크릿 값을 digest 로만
+// 보여줘 이름을 바꿔 옮길 수 없으므로, 새 이름(YT_POOL_*)이 비어 있으면 이 이름을 읽는다.
+const POOL_LEGACY: Record<string, string> = { B: "P2", C: "P3", D: "P4", E: "P5" };
 
 type CredentialSet = {
   label: string; // "main(YT_CLIENT_ID)" | "pool-B" ...
@@ -353,9 +360,10 @@ function credentialSets(c: ChannelMeta): CredentialSet[] {
   }
   const suffix = POOL_TOKEN_SUFFIX[c.key] || c.key.toUpperCase();
   for (const letter of POOL_ORDER) {
-    const id = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || "").trim();
-    const secret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || "").trim();
-    const rt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || "").trim();
+    const legacy = POOL_LEGACY[letter];
+    const id = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || Deno.env.get(`YT_CLIENT_ID_${legacy}`) || "").trim();
+    const secret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || Deno.env.get(`YT_CLIENT_SECRET_${legacy}`) || "").trim();
+    const rt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || Deno.env.get(`YT_REFRESH_TOKEN_${suffix}_${legacy}`) || "").trim();
     if (id && secret && rt) sets.push({ label: `pool-${letter}`, clientId: id, clientSecret: secret, refreshToken: rt });
   }
   return sets;
@@ -1001,11 +1009,17 @@ Deno.serve(async (req: Request) => {
         secretSk: (Deno.env.get("YT_REFRESH_TOKEN_SHORTKKATTE") || "").length > 0,
         secretSkOld: (Deno.env.get("YT_REFRESH_TOKEN_SK") || "").length > 0,
         secretRescenews: (Deno.env.get("YT_REFRESH_TOKEN_RESCENEWS") || "").length > 0,
-        pools: (["B", "C", "D", "E"] as const).map((l) => ({
-          pool: l,
-          client: (Deno.env.get(`YT_POOL_${l}_CLIENT_ID`) || "").length > 0,
-          tokens: ["KR", "JP", "SHORTKKATTE", "RESCENEWS"].filter((s) => (Deno.env.get(`YT_POOL_${l}_REFRESH_TOKEN_${s}`) || "").length > 0),
-        })),
+        pools: (["B", "C", "D", "E"] as const).map((l) => {
+          const legacy = POOL_LEGACY[l];
+          const newClient = (Deno.env.get(`YT_POOL_${l}_CLIENT_ID`) || "").length > 0;
+          const oldClient = (Deno.env.get(`YT_CLIENT_ID_${legacy}`) || "").length > 0;
+          return {
+            pool: l,
+            source: newClient ? `YT_POOL_${l}` : (oldClient ? `YT_*_${legacy}` : null),
+            client: newClient || oldClient,
+            tokens: ["KR", "JP", "SHORTKKATTE", "RESCENEWS"].filter((s) => ((Deno.env.get(`YT_POOL_${l}_REFRESH_TOKEN_${s}`) || Deno.env.get(`YT_REFRESH_TOKEN_${s}_${legacy}`) || "").trim().length > 0)),
+          };
+        }),
       },
     });
   }
