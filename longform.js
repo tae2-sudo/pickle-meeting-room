@@ -600,7 +600,7 @@
   }
 
   /* ── 렌더 ──────────────────────────────────────────────── */
-  function buildPayload() {
+  function buildPayload(opts) {
     var frames = S.charMode === 'custom'
       ? Object.assign({}, S.customFrames)
       : presetFrames(S.charId || 'default');
@@ -658,6 +658,9 @@
       return row;
     });
     if (Object.keys(extra).length) cfg.characters = extra;
+    /* 프리뷰는 설정 JSON(script) 안에도 실어 보낸다 — 태블릿 중계(Edge Function)가
+       본문의 임의 필드는 걸러내지만 script·timeline 은 그대로 넘기기 때문이다. */
+    if (opts && opts.preview) cfg.preview_sample = true;
     return {
       mode: 'longform',
       action: 'render_start',
@@ -699,7 +702,7 @@
     btn.disabled = true;
     if (pbtn) pbtn.disabled = true;
     setProgress(2, isPreview ? '샘플 4장면을 뽑을 준비 중…' : '태블릿에 작업을 걸고 있습니다…');
-    var payload = buildPayload();
+    var payload = buildPayload({ preview: isPreview });
     if (isPreview) payload.preview_sample = true;
     jpost(bridge() + '?action=render_start', payload).then(function (r) {
       var j = r.j || {};
