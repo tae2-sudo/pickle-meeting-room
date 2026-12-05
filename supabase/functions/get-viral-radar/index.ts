@@ -180,7 +180,9 @@ function escapeRegExp(s: string): string {
 
 // ────────────────────────────── Gemini 요약(선택) ──────────────────────────────
 function geminiKeys(): string[] {
-  return ["GEMINI_API_KEY", "GEMINI_FREE_4_API_KEY", "GEMINI_FREE_3_API_KEY", "GEMINI_BACKUP_API_KEY"]
+  return ["GEMINI_API_KEY", "GEMINI_FREE_4_API_KEY", "GEMINI_FREE_3_API_KEY", "GEMINI_BACKUP_API_KEY",
+    "GEMINI_FREE_5_API_KEY", "GEMINI_FREE_6_API_KEY", "GEMINI_FREE_7_API_KEY", "GEMINI_FREE_8_API_KEY",
+    "GEMINI_FREE_9_API_KEY", "GEMINI_FREE_10_API_KEY"]
     .map((k) => (Deno.env.get(k) || "").trim())
     .filter(Boolean);
 }

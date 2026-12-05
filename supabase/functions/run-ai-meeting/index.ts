@@ -607,6 +607,13 @@ function leaderKeys(leader: Leader): string[] {
     push(Deno.env.get("GEMINI_BACKUP_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_3_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_4_API_KEY"));
+    // 2026-12-05 정식 10개 풀 — 5~10번도 이어 쓴다
+    push(Deno.env.get("GEMINI_FREE_5_API_KEY"));
+    push(Deno.env.get("GEMINI_FREE_6_API_KEY"));
+    push(Deno.env.get("GEMINI_FREE_7_API_KEY"));
+    push(Deno.env.get("GEMINI_FREE_8_API_KEY"));
+    push(Deno.env.get("GEMINI_FREE_9_API_KEY"));
+    push(Deno.env.get("GEMINI_FREE_10_API_KEY"));
   }
   return out;
 }
@@ -3663,7 +3670,9 @@ const ADV_SCAN_TIMEOUT_MS = 60_000;        // 1단계(하이라이트 훑기)
 const ADV_WATCH_TIMEOUT_MS = 100_000;      // 2단계(구간 정밀 시청 + 대본)
 const ADV_REWRITE_TIMEOUT_MS = 18_000;     // 재작성 1회
 const ADV_MAX_TRIES = 3;                   // 도파민 재작성 포함 전체 시도 횟수
-const ADV_GEMINI_SECRETS = ["GEMINI_API_KEY", "GEMINI_BACKUP_API_KEY", "GEMINI_FREE_3_API_KEY", "GEMINI_FREE_4_API_KEY"];
+const ADV_GEMINI_SECRETS = ["GEMINI_API_KEY", "GEMINI_BACKUP_API_KEY", "GEMINI_FREE_3_API_KEY", "GEMINI_FREE_4_API_KEY",
+  "GEMINI_FREE_5_API_KEY", "GEMINI_FREE_6_API_KEY", "GEMINI_FREE_7_API_KEY", "GEMINI_FREE_8_API_KEY",
+  "GEMINI_FREE_9_API_KEY", "GEMINI_FREE_10_API_KEY"];
 
 function advIdOf(v: unknown): string {
   const s = String(v == null ? "" : v).trim();
