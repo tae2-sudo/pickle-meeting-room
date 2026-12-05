@@ -997,8 +997,13 @@ def cache_put(root: Path, kind: str, key: str, files: dict, meta: dict) -> dict:
         return dict(meta or {})
 
 
-def prune_cache(root: Path, max_entries: int, max_bytes: int) -> None:
-    """최근 max_entries 개·max_bytes 이하만 남기고 오래된 항목을 지운다(디스크 보호)."""
+def prune_cache(root: Path, max_entries: int, max_bytes: int, keep: Optional[set] = None) -> None:
+    """최근 max_entries 개·max_bytes 이하만 남기고 오래된 항목을 지운다(디스크 보호).
+
+    keep 에 든 키(지금 렌더 중인 장면·TTS)는 절대 지우지 않는다 — 조각을 지운 뒤
+    이어 붙이면 합성이 실패하기 때문이다.
+    """
+    keep = keep or set()
     removed = 0
     for kind in ("tts", "scene"):
         base = root / kind
@@ -1021,6 +1026,9 @@ def prune_cache(root: Path, max_entries: int, max_bytes: int) -> None:
         entries.sort(key=lambda x: x[0], reverse=True)      # 최근 사용이 앞
         total = 0
         for idx, (mt, size, d) in enumerate(entries):
+            if d.name in keep:
+                total += size
+                continue
             if idx < max_entries and total + size <= max_bytes:
                 total += size
                 continue
@@ -1535,8 +1543,6 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[cache] scene {i+1}/{len(scenes)} 저장 ({time.time()-scene_started:.0f}s 경과)")
     log(f"[cache] 장면 영상 재사용 {scene_hits}/{len(scenes)}장면 · TTS 재사용 {tts_hits}/{len(scenes)}장면 "
         f"· 디렉터리 {croot}")
-    prune_cache(croot, int(job.get("cache_max_entries") or CACHE_MAX_ENTRIES),
-                int(job.get("cache_max_mb") or CACHE_MAX_MB) * 1024 * 1024)
 
     # ── 조각 이어 붙이기 → 소리 섞기 ───────────────────────────
     out_mp4 = out_dir / "longform_final.mp4"
@@ -1630,7 +1636,8 @@ def render(job: dict, out_dir: Path) -> int:
         rc = assemble(copy_video, duck_on)
         if rc == 0 and out_mp4.exists() and out_mp4.stat().st_size >= 10000:
             break
-        log(f"[longform] 합성 재시도 (video={'copy' if not copy_video else 'copy'}, 덕킹={'on' if duck_on else 'off'})")
+        log(f"[longform] 합성 재시도 (video={'copy' if copy_video else 're-encode'}, "
+            f"덕킹={'on' if duck_on else 'off'})")
     if rc != 0 or not out_mp4.exists():
         log(f"[longform] ❌ ffmpeg 실패 rc={rc}")
         return rc or 3
@@ -1649,6 +1656,11 @@ def render(job: dict, out_dir: Path) -> int:
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{total*0.4:.2f}",
                         "-i", str(out_mp4), "-frames:v", "1", str(out_dir / "thumb.png")],
                        capture_output=True)
+    # 캐시 정리 — 이번 작업에서 쓴 조각은 반드시 남긴다(조립이 끝난 뒤 실행)
+    used_keys = {p.parent.name for p in video_parts}
+    used_keys |= {w.parent.name for w in scene_wavs if w and str(w).startswith(str(croot))}
+    prune_cache(croot, int(job.get("cache_max_entries") or CACHE_MAX_ENTRIES),
+                int(job.get("cache_max_mb") or CACHE_MAX_MB) * 1024 * 1024, keep=used_keys)
     if preview:
         (out_dir / "preview.json").write_text(json.dumps(
             {"preview": True, "count": len(scenes), "scenes": preview_scenes}, ensure_ascii=False),
