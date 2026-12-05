@@ -89,7 +89,8 @@ const HTTP_TIMEOUT = 20_000;
 
 const CHANNEL_META: Dict = {
   kr: { key: "kr", label: "별별해외이슈", flag: "🇰🇷", short: "KR" },
-  jp: { key: "jp", label: "쇼츠 좀 봐", flag: "🇯🇵", short: "JP", alias: "ショッと見て" },
+  // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 노션 06의 옛 표기는 alias로 계속 읽는다.
+  jp: { key: "jp", label: "엑스의 고백", flag: "🇯🇵", short: "JP", alias: "ショッと見て" },
   sk: { key: "sk", label: "숏까뜨", flag: "🎬", short: "SK" },
   rs: { key: "rs", label: "리센뉴스", flag: "🎤", short: "RS" },
   etc: { key: "etc", label: "기타", flag: "🗓", short: "ETC" },
@@ -296,6 +297,7 @@ function channelOf(text: string): { key: string; episode: string; rest: string }
   if (/숏\s*까뜨/.test(first)) key = "sk";
   if (/별별\s*해외\s*이슈|별별해외이슈/.test(first) || /별별/.test(s) && !/ショッと/.test(first) && key === "etc") key = "kr";
   if (/ショッと|ショット見て/.test(first)) key = "jp";
+  if (/엑스의\s*고백|엑스고백|xgo\s*back/i.test(first)) key = "jp";
   if (key === "etc" && /별별해외이슈/.test(s)) key = "kr";
   if (/JP\s*\d+/i.test(s) && key === "etc") key = "jp";
   if (/SK\s*\d+/i.test(s) && key === "etc") key = "sk";

@@ -83,7 +83,7 @@ function notionUrl(pageId: string, tag: string): string {
 
 const CARDS: Dict[] = [
   { key: "kr", label: "별별해외이슈", flag: "🇰🇷", badge: "KR", pageId: PAGE_02, section: "별별해외이슈", tag: "02", subtitle: "해외에서 화제가 된 한국·세계 이슈" },
-  { key: "jp", label: "ショッと見て", flag: "🇯🇵", badge: "JP", pageId: PAGE_02, section: "ショッと見て", tag: "02", subtitle: "일본 시청자용 18~30초 초단타" },
+  { key: "jp", label: "엑스의 고백", flag: "🇯🇵", badge: "JP", pageId: PAGE_02, section: "ショッと見て", tag: "02", subtitle: "일본 시청자용 18~30초 초단타" },
   /* 같은 문서(02)를 쓰는 두 채널은 문서 전체를 주고, Gemini 프롬프트에서 채널을 구분한다 */
   { key: "sk", label: "숏까뜨", flag: "🎬", badge: "숏까뜨", pageId: PAGE_SK, section: "", tag: "숏까뜨", subtitle: "연예 핫이슈 · 리센느 시리즈" },
   { key: "resc", label: "리센뉴스", flag: "▣", badge: "리센뉴스", pageId: PAGE_RESC, section: "", tag: "VER2", subtitle: "리센느 소식 · 이슈 속보형" },

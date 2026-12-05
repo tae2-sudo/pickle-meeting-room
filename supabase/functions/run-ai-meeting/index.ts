@@ -1176,7 +1176,7 @@ async function runCommentReplyDraft(input: Dict): Promise<Dict> {
   const text = txt(comment.text, 600);
   const videoTitle = txt(comment.videoTitle, 120);
   const channelName = txt(input.channelLabel, 40) ||
-    (lang === "ja" ? "ショッと見て" : "별별해외이슈");
+    (lang === "ja" ? "엑스의 고백" : "별별해외이슈");
 
   const system = REPLY_DRAFT_SYSTEM;
   const user = [
@@ -1368,7 +1368,7 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
   {
     key: "jp",
     flag: "🇯🇵",
-    name: "ショッと見て",
+    name: "엑스의 고백",
     sub: "일본어 · 일본 시청자용 18~30초 초단타",
     lang: "일본어",
     ytLang: "ja",
@@ -4441,7 +4441,7 @@ function kstParts(iso: string): Dict | null {
 }
 
 function ssChannelKorean(teamChannel: string): string {
-  return teamChannel === "kr" ? "별별해외이슈" : teamChannel === "jp" ? "ショッと見て" : "숏까뜨";
+  return teamChannel === "kr" ? "별별해외이슈" : teamChannel === "jp" ? "엑스의 고백" : "숏까뜨";
 }
 
 /** 노션 표에 예약/공개 기록 1행을 추가한다. */

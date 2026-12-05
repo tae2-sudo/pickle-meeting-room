@@ -45,7 +45,7 @@ type Channel = {
 
 const CHANNELS: Channel[] = [
   { key: "kr", label: "별별해외이슈", flag: "🇰🇷", channelId: "UCA0fpRtikPT2CsjmiRgJwOQ", tokenEnvs: ["YT_REFRESH_TOKEN_KR"], lang: "ko" },
-  { key: "jp", label: "ショッと見て", flag: "🇯🇵", channelId: "UCQTPE4JD2ER8pSS034VWO-Q", tokenEnvs: ["YT_REFRESH_TOKEN_JP"], lang: "ja" },
+  { key: "jp", label: "엑스의 고백", flag: "🇯🇵", channelId: "UCQTPE4JD2ER8pSS034VWO-Q", tokenEnvs: ["YT_REFRESH_TOKEN_JP"], lang: "ja" },
   { key: "sk", label: "숏까뜨", flag: "🎬", channelId: "UCfxVHXwRxYGGInnytvCb2FA", tokenEnvs: ["YT_REFRESH_TOKEN_SHORTKKATTE", "YT_REFRESH_TOKEN_SK"], clientIdEnv: "YT_CLIENT_ID_SK", clientSecretEnv: "YT_CLIENT_SECRET_SK", lang: "ko" },
   { key: "resc", label: "리센뉴스", flag: "▣", channelId: "UC9J24L1HvgClSOSLo_oyLIA", tokenEnvs: ["YT_REFRESH_TOKEN_RESCENEWS"], lang: "ko" },
 ];

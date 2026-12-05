@@ -140,14 +140,15 @@ const CHANNELS: ChannelMeta[] = [
     aliases: ["kr", "korean", "ko", "별별해외이슈", "별별", "해외이슈"],
   },
   {
+    // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 채널 ID·토큰은 그대로다.
     key: "jp",
-    label: "ショッと見て",
+    label: "엑스의 고백",
     channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
-    handle: "@shottomite",
+    handle: "@xgoback",
     tokenEnvs: ["YT_REFRESH_TOKEN_JP"],
     defaultLanguage: "ja",
     defaultCategoryId: "24",
-    aliases: ["jp", "japanese", "ja", "ショッと見て", "쇼츠좀봐", "쇼츠 좀 봐", "shottomite"],
+    aliases: ["jp", "japanese", "ja", "엑스의 고백", "엑스고백", "xgoback", "ショッと見て", "쇼츠좀봐", "쇼츠 좀 봐", "shottomite"],
   },
   {
     key: "shortkkatte",
@@ -173,6 +174,18 @@ const CHANNELS: ChannelMeta[] = [
     defaultLanguage: "ko",
     defaultCategoryId: "24",
     aliases: ["rescenews", "rescenew", "리센뉴스", "리쎈뉴스", "rescene_news"],
+  },
+  {
+    // 📺 방구석테레비 — 2026-12-03 개설, 12-05 그때시네에서 이름을 바꿈(@room_TV21).
+    // 전용 토큰(YT_REFRESH_TOKEN_GT)은 2026-12-05 발급. "그때시네" 옛 이름도 계속 받는다.
+    key: "gt",
+    label: "방구석테레비",
+    channelId: "UCWcC6Acggc8xgf17RqcVEHQ",
+    handle: "@room_TV21",
+    tokenEnvs: ["YT_REFRESH_TOKEN_GT"],
+    defaultLanguage: "ko",
+    defaultCategoryId: "24",
+    aliases: ["gt", "roomtv", "room_tv21", "방구석테레비", "방구석", "그때시네"],
   },
 ];
 

@@ -100,8 +100,8 @@ const CHANNELS: Dict[] = [
   },
   {
     key: "jp",
-    label: "ショッと見て",
-    nameKo: "쇼츠 좀 봐",
+    label: "엑스의 고백",
+    nameKo: "엑스의 고백",
     flag: "🇯🇵",
     cls: "jp",
     channelId: "UCQTPE4JD2ER8pSS034VWO-Q",

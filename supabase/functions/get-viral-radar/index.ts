@@ -83,7 +83,7 @@ const CHANNELS: Dict = {
     ],
   },
   jp: {
-    key: "jp", label: "ショッと見て", short: "JP", flag: "🇯🇵",
+    key: "jp", label: "엑스의 고백", short: "JP", flag: "🇯🇵",
     queries: [
       { q: "韓国 話題", hl: "ja", gl: "JP", ceid: "JP:ja" },
       { q: "韓国 人気 日本", hl: "ja", gl: "JP", ceid: "JP:ja" },

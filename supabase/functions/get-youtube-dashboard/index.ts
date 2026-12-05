@@ -2,7 +2,7 @@
 //  Supabase Edge Function · get-youtube-dashboard
 //  # 📺 유튜브-대시보드 채널방이 호출하는 함수.
 //
-//  · 별별해외이슈(kr) · 쇼츠 좀 봐(jp · ショッと見て) · 숏까뜨(sk) 세 채널의 YouTube Data API v3 /
+//  · 별별해외이슈(kr) · 엑스의 고백(jp · 구 ショッと見て) · 숏까뜨(sk) · 리센뉴스(rs) · 방구석테레비(gt) 채널의 YouTube Data API v3 /
 //    YouTube Analytics API v2 통계를 한 번에 모아 JSON 으로 돌려준다.
 //  · OAuth 클라이언트 ID/Secret 과 세 채널의 리프레시 토큰은 이 함수의
 //    Edge Function Secrets (YT_CLIENT_ID / YT_CLIENT_SECRET /
@@ -218,11 +218,13 @@ const CHANNELS: Dict[] = [
     env: "YT_REFRESH_TOKEN_KR",
   },
   {
+    // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 채널 ID·토큰은 그대로.
     key: "jp",
-    label: "쇼츠 좀 봐",
+    label: "엑스의 고백",
     flag: "🇯🇵",
     channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
     env: "YT_REFRESH_TOKEN_JP",
+    url: "https://www.youtube.com/@xgoback",
   },
   {
     // 한국 연예·핫이슈 쇼츠 채널 — 전용 토큰(YT_REFRESH_TOKEN_SK)이 생기면 분석까지 채워진다
@@ -250,18 +252,16 @@ const CHANNELS: Dict[] = [
     url: "https://www.youtube.com/@리센뉴스",
   },
   {
-    // 🕰️ 그때시네 — 2026-12-03 태희님이 테스트 중인 5번째 채널.
-    // 전용 토큰(YT_REFRESH_TOKEN_GT)이 아직 없어도 kr 토큰으로 '공개 정보'만 읽어 카드가 비지 않는다.
-    // 토큰을 Secrets 에 넣기만 하면 분석(7일 조회수)까지 자동으로 채워진다.
+    // 📺 방구석테레비 — 그때시네에서 이름을 바꾼 5번째 채널(@room_TV21).
+    // 2026-12-05 에 채널 전용 토큰(YT_REFRESH_TOKEN_GT)을 발급해 실측 통계·분석까지 읽는다.
+    // 토큰이 비면 kr 토큰으로 '공개 정보'만 읽어 카드가 비지 않는다.
     key: "gt",
-    label: "그때시네",
-    flag: "🕰️",
+    label: "방구석테레비",
+    flag: "📺",
     channelId: "UCWcC6Acggc8xgf17RqcVEHQ",
     env: "YT_REFRESH_TOKEN_GT",
     publicEnv: "YT_REFRESH_TOKEN_KR",
-    url: "https://www.youtube.com/@그때시네",
-    // 아직 테스트 중인 채널 — 읽기 실패를 경고로 올리지 않는다(기존 4채널 화면을 방해하지 않게)
-    optional: true,
+    url: "https://www.youtube.com/@room_TV21",
   },
 ];
 

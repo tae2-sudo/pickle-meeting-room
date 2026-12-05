@@ -1202,10 +1202,10 @@
   /* ── 📅 업로드-캘린더 채널방 (노션 일정 · Edge Function이 노션을 읽는다) ── */
   var CAL_SLUG = 'upload-calendar';
   var CAL_DOW = ['일', '월', '화', '수', '목', '금', '토'];
-  /* 화면에 보이는 이름은 한글 — 일본어 채널 ショッと見て(쇼츠+ちょっと見て)는 '쇼츠 좀 봐' 로 옮긴다 */
+  /* 화면에 보이는 이름은 한글 — ショッと見て는 2026-12-05에 '엑스의 고백'(@xgoback)으로 이름을 바꿨다 */
   var CAL_CH = {
     kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
-    jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '쇼츠 좀 봐', orig: 'ショッと見て' },
+    jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '엑스의 고백', orig: 'ショッと見て' },
     sk: { flag: '🎬', name: '숏까뜨' },
     rs: { flag: '🎤', name: '리센뉴스' },
     etc: { flag: '🗓', name: '기타' }
@@ -1533,13 +1533,14 @@
   /* ── 📺 유튜브-대시보드 채널방 (YouTube Data·Analytics · Edge Function이 직접 읽는다) ── */
   var YT_SLUG = 'youtube-dashboard';
   /* 채널 이름표 — 일본어 채널은 한글로 옮겨 적는다(핸들 @shottomite 는 그대로) */
-  var YT_CH_LABEL = { kr: '별별해외이슈', jp: '쇼츠 좀 봐', sk: '숏까뜨', rs: '리센뉴스' };
-  var YT_CH_ORIG = { jp: 'ショッと見て' };
+  var YT_CH_LABEL = { kr: '별별해외이슈', jp: '엑스의 고백', sk: '숏까뜨', rs: '리센뉴스', gt: '방구석테레비' };
+  var YT_CH_ORIG = { jp: 'ショッと見て (구 이름)' };
   var YT_FALLBACK = {
     kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
-    jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '쇼츠 좀 봐' },
+    jp: { flag: '<img src="https://flagcdn.com/w20/jp.png" alt="JP" class="flag-img">', name: '엑스의 고백' },
     sk: { flag: '🎬', name: '숏까뜨' },
-    rs: { flag: '🎤', name: '리센뉴스' }
+    rs: { flag: '🎤', name: '리센뉴스' },
+    gt: { flag: '📺', name: '방구석테레비' }
   };
   var ytState = {
     data: null, fetchedAt: 0, lastAttempt: 0, error: null, snapAt: 0,
@@ -1802,7 +1803,7 @@
   }
 
   function ytCleanTitle(t) {
-    return String(t || '').replace(/\s*[|｜]\s*(별별해외이슈|ショッと見て|쇼츠 좀 봐|숏까뜨|리센뉴스)\s*$/, '').trim() || String(t || '');
+    return String(t || '').replace(/\s*[|｜]\s*(별별해외이슈|ショッと見て|엑스의 고백|쇼츠 좀 봐|숏까뜨|리센뉴스|방구석테레비|그때시네)\s*$/, '').trim() || String(t || '');
   }
 
   function ytVideoRowHTML(ch, v) {
@@ -2105,12 +2106,12 @@
      ══════════════════════════════════════════════════════════════ */
   var YS_CHANNELS = [
     { key: 'kr', name: '별별해외이슈', flag: '🇰🇷', channelId: 'UCA0fpRtikPT2CsjmiRgJwOQ', keyword: '별별해외이슈', target: 3 },
-    { key: 'jp', name: 'ショッと見て', flag: '🇯🇵', channelId: 'UCQTPE4JD2ER8pSS034VWO-Q', keyword: 'ショッと見て', target: 3 },
+    { key: 'jp', name: '엑스의 고백', flag: '🇯🇵', channelId: 'UCQTPE4JD2ER8pSS034VWO-Q', keyword: '엑스의 고백', target: 3 },
     { key: 'sk', name: '숏까뜨', flag: '🎬', channelId: 'UCfxVHXwRxYGGInnytvCb2FA', keyword: '숏까뜨', target: 3 },
     { key: 'rs', name: '리센뉴스', flag: '🎤', channelId: 'UC9J24L1HvgClSOSLo_oyLIA', keyword: '리센뉴스', target: 3 },
-    /* 5번째 채널(테스트 중) — 전용 리프레시 토큰이 없어도 카드·스튜디오 바로가기는 보인다.
-       토큰(YT_REFRESH_TOKEN_GT)을 넣으면 다음 새로고침부터 통계·영상이 자동으로 채워진다. */
-    { key: 'gt', name: '그때시네', flag: '🕰️', channelId: 'UCWcC6Acggc8xgf17RqcVEHQ', keyword: '그때시네', target: 1, test: true }
+    /* 5번째 채널 — 그때시네에서 이름을 바꾼 방구석테레비(@room_TV21).
+       전용 토큰 YT_REFRESH_TOKEN_GT 를 Secrets 에 넣어 실측 통계가 채워진다(2026-12-05). */
+    { key: 'gt', name: '방구석테레비', flag: '📺', channelId: 'UCWcC6Acggc8xgf17RqcVEHQ', keyword: '방구석테레비', target: 1 }
   ];
   var YT_SNAP_KEY = 'pickle.ytSnap.v3';
 
@@ -2343,7 +2344,7 @@
       var st = (d && d.stats) || {};
       var bits = [];
       if (c.test && (!d || !((d.videos || []).length) || st.videos === 0)) {
-        bits.push('테스트 중 · 전용 토큰 연결 전');
+        bits.push('연결 전 · 아직 읽은 자료가 없습니다');
       } else {
         if (st.subscribers != null) bits.push('구독 ' + ytNum(st.subscribers));
         if (st.videos != null) bits.push('영상 ' + ytNum(st.videos));
@@ -2358,7 +2359,7 @@
       var emptyHTML = t.unknown
         ? '<li class="ys-empty">지금은 유튜브·노션 모두 읽지 못했습니다 · 새로고침을 눌러 주세요</li>'
         : (c.test
-          ? '<li class="ys-empty">🕰️ 테스트 중인 채널입니다 · 전용 토큰을 넣으면 최근 업로드·조회수가 자동으로 채워집니다.<br>' +
+          ? '<li class="ys-empty">📺 아직 읽은 자료가 없습니다 · 새로고침을 누르면 최근 업로드·조회수가 채워집니다.<br>' +
             '<a class="ys-studio" href="https://studio.youtube.com/channel/' + esc(c.channelId) + '/videos" target="_blank" rel="noopener noreferrer">유튜브 스튜디오 열기 ↗</a></li>'
           : '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>');
       return '<article class="ys-card" data-chcard="' + esc(c.key) + '">' +
@@ -3290,7 +3291,7 @@
 
   /* ──────────────────────────────────────────────────────────────
      🎬 쇼츠 제작실 — 채널 규칙(노션 최신 지침서)대로 한 편 세트를 만든다
-     · 채널 3개: 🇰🇷 별별해외이슈 / 🇯🇵 ショッと見て / 🎬 숏까뜨
+     · 채널 3개: 🇰🇷 별별해외이슈 / 🇯🇵 엑스의 고백 / 🎬 숏까뜨
      · 주제만 넣으면 썸네일 문구·제목·상단 고정 제목·내레이션 대본·고정 댓글·설명란을
        한 세트로 뽑고, 도파민 검수 점수와 유튜브 클립 후보까지 함께 보여 준다.
      · API 키는 Supabase Secrets 에만 있고 브라우저로 오지 않는다(피클 토큰 0).
@@ -3334,7 +3335,7 @@
   var SS_TIMEOUT_MS = 120_000;  var SS_CLIP_TIMEOUT_MS = 75_000;
   var SS_CHANNELS = [
     { key: 'kr', flag: '🇰🇷', name: '별별해외이슈', hint: '한국어 · 25초 도파민', short: 'KR' },
-    { key: 'jp', flag: '🇯🇵', name: 'ショッと見て', hint: '일본어 · 18~30초', short: 'JP' },
+    { key: 'jp', flag: '🇯🇵', name: '엑스의 고백', hint: '일본어 · 18~30초', short: 'JP' },
     { key: 'sk', flag: '🎬', name: '숏까뜨', hint: '한국어 · 30~45초', short: 'SK' },
     { key: 'rescenews', flag: '🎤', name: '리센뉴스', hint: '리센느·K팝 뉴스', short: 'RS' }
   ];
@@ -4537,7 +4538,7 @@
         '<ul>' +
         '<li><b>1단계</b> 🔍 주제를 넣으면 실제 유튜브 클립 후보 6~8개를 찾습니다</li>' +
         '<li><b>2단계</b> 후보를 고르면 📤 영상 올리기로 이어집니다 — <b>영상 파일을 올려야만</b> AI가 화면·소리를 직접 보고 대본·제목·썸네일·고정 댓글을 씁니다</li>' +
-        '<li><b>🇰🇷 별별해외이슈</b> 25초 도파민 · <b>🇯🇵 ショッと見て</b> 18~30초 · <b>🎬 숏까뜨</b> 30~45초 · <b>🎤 리센뉴스</b> 리센느·K팝 뉴스</li>' +
+        '<li><b>🇰🇷 별별해외이슈</b> 25초 도파민 · <b>🇯🇵 엑스의 고백</b> 18~30초 · <b>🎬 숏까뜨</b> 30~45초 · <b>🎤 리센뉴스</b> 리센느·K팝 뉴스</li>' +
         '</ul>' +
         '<p class="ss-empty-foot">채널 규칙은 노션 <b>02 - 채널 규칙 요약</b>·<b>숏까뜨 지침서</b>를 서버가 직접 읽어 씁니다(10분 캐시).</p>' +
         '</div>';
@@ -6608,13 +6609,13 @@
      ─────────────────────────────────────────────────────────────── */
   var RADAR_CH = {
     kr: { flag: '🇰🇷', label: '별별해외이슈', short: 'KR', cls: 'kr' },
-    jp: { flag: '🇯🇵', label: 'ショッと見て', short: 'JP', cls: 'jp' },
+    jp: { flag: '🇯🇵', label: '엑스의 고백', short: 'JP', cls: 'jp' },
     sk: { flag: '🎬', label: '숏까뜨', short: '숏까뜨', cls: 'sk' },
     resc: { flag: '▣', label: '리센뉴스', short: '리센뉴스', cls: 'resc' }
   };
   var INTAKE_CH_LABEL = {
     kr: '별별해외이슈 KR',
-    jp: 'ショッと見て JP',
+    jp: '엑스의 고백 JP',
     sk: '숏까뜨',
     resc: '리센뉴스'
   };
@@ -7433,7 +7434,7 @@
      ─────────────────────────────────────────────────────────────── */
   var FORMULA_CH = {
     kr: { flag: '🇰🇷', label: '별별해외이슈', intake: 'kr', cls: 'kr' },
-    jp: { flag: '🇯🇵', label: 'ショッと見て', intake: 'jp', cls: 'jp' },
+    jp: { flag: '🇯🇵', label: '엑스의 고백', intake: 'jp', cls: 'jp' },
     sk: { flag: '🎬', label: '숏까뜨', intake: 'sk', cls: 'sk' },
     rs: { flag: '🎤', label: '리센뉴스', intake: 'resc', cls: 'resc' }
   };
