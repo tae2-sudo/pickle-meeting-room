@@ -20,9 +20,24 @@
   };
 
   /* ── 기본 캐릭터 프리셋 (assets/wojak/*.png) — PNG 업로드 없이 클릭 한 번
-     파트가 없는 캐릭터는 렌더가 그 캐릭터의 base 로 대신 채운다. */
+     파트가 없는 캐릭터는 렌더가 그 캐릭터의 base 로 대신 채운다.
+     scale·bottom 은 상반신 확대용 기본 배치값. */
+  function bust(name) {
+    return { base: asset(name + '_base'), mouth_half: asset(name + '_mouth_half'),
+      mouth_open: asset(name + '_mouth_open'), eyes_closed: asset(name + '_eyes_closed') };
+  }
+  var BUST_SCALE = 1.28, BUST_BOTTOM = 1.31;
   var CHAR_PRESETS = [
     { id: 'default', label: '기본 점주', frames: BASE_FRAMES },
+    { id: 'narak_apron', label: '나락 · 앞치마', scale: BUST_SCALE, bottom: BUST_BOTTOM,
+      frames: Object.assign(bust('narak_apron'), { sad: asset('narak_apron_cry') }) },
+    { id: 'narak_tee', label: '나락 · 라운드 티', scale: BUST_SCALE, bottom: BUST_BOTTOM,
+      frames: Object.assign(bust('narak_tee'), { sad: asset('narak_tee_cry') }) },
+    { id: 'narak_suit', label: '나락 · 정장', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: bust('narak_suit') },
+    { id: 'char_wife', label: '아내 · 평상복', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
+      base: asset('char_wife_base'), mouth_open: asset('char_wife_mouth_open') } },
+    { id: 'char_park', label: '박 팀장 · 정장', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
+      base: asset('char_park_base'), mouth_open: asset('char_park_mouth_open') } },
     { id: 'hero', label: '주인공 재킷', frames: {
       base: asset('hero_base'), mouth_half: asset('hero_mouth_half'), mouth_open: asset('hero_mouth_open'),
       sad: asset('hero_sad'), surprise: asset('hero_surprise'), eyes_closed: asset('hero_eyes_closed') } },
@@ -139,15 +154,24 @@
 
   var DEFAULT_TTS_STYLE = '30대 후반 한국인 남성이 인생의 큰 실패를 겪고 난 뒤, 깊은 중저음 목소리에 참았던 슬픔과 허탈함, 씁쓸함이 짙게 묻어나는 톤으로 담담하게 독백하듯 말하세요';
 
+  var SFX_OPTIONS = [
+    { id: '', label: '현장음: 없음' },
+    { id: 'crowd', label: '현장음: 손님 웅성웅성' },
+    { id: 'fry', label: '현장음: 튀김 지글지글' },
+    { id: 'phone_ring', label: '현장음: 전화 연결음' },
+    { id: 'msg', label: '현장음: 톡 알림음' }
+  ];
+
   var LS_KEY = 'pickle_longform_v1';
 
   var S = {
     title: '', topic: '', script: '',
-    resolution: '1080p', voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
+    resolution: '720p', fps: 20, voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
     ttsStyle: DEFAULT_TTS_STYLE, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
     charMode: 'builtin', charId: 'default', customFrames: {},
-    scenes: [], job: null, polling: null, version: 2
+    highlightNumbers: true, autoTtsNumbers: true,
+    scenes: [], job: null, polling: null, version: 3
   };
 
   var root = null;
@@ -181,15 +205,16 @@
   function save() {
     try {
       var copy = {
-        version: 2,
-        title: S.title, topic: S.topic, script: S.script, resolution: S.resolution,
+        version: 3,
+        title: S.title, topic: S.topic, script: S.script, resolution: S.resolution, fps: S.fps,
         voice: S.voice, speed: S.speed, ttsStyle: S.ttsStyle,
         bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
         charScale: S.charScale, charMode: S.charMode, charId: S.charId || 'default',
+        highlightNumbers: S.highlightNumbers !== false, autoTtsNumbers: S.autoTtsNumbers !== false,
         customFrames: S.customFrames,
         scenes: S.scenes.map(function (x) {
           return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image,
-            char: x.char || '', side: x.side || '', voice: x.voice || '' };
+            char: x.char || '', side: x.side || '', voice: x.voice || '', sfx: x.sfx || '' };
         })
       };
       localStorage.setItem(LS_KEY, JSON.stringify(copy));
@@ -208,6 +233,8 @@
       }
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
       if (!S.charId) S.charId = 'default';
+      if (!d.fps) S.fps = 20;
+      if (!d.resolution) S.resolution = '720p';
     } catch (e) { /* ignore */ }
   }
 
@@ -343,12 +370,15 @@
               return '<option value="' + v.id + '">' + v.label + '</option>';
             }).join('') + '</select>' +
             '<div class="lf-hint">기본 Algenib · 슬픔이 묻은 중저음 · 1.1배속(피치 유지). 용량이 막히면 같은 음성의 Gemini TTS로 자동 대체합니다.</div></div>' +
-          '<div class="lf-field"><label>해상도 · BGM</label>' +
-            '<div class="lf-row"><select class="lf-select" id="lfRes"><option value="1080p">1920×1080</option><option value="720p">1280×720</option></select>' +
+          '<div class="lf-field"><label>해상도 · 프레임 · BGM</label>' +
+            '<div class="lf-row"><select class="lf-select" id="lfRes"><option value="720p">1280×720 (기본)</option><option value="1080p">1920×1080</option></select>' +
+            '<select class="lf-select" id="lfFps"><option value="20">20fps (기본)</option><option value="30">30fps</option></select>' +
             '<select class="lf-select" id="lfBgm">' + BGM_OPTIONS.map(function (b) {
               return '<option value="' + b.id + '">' + b.label + '</option>';
-            }).join('') + '</select></div></div>' +
-          '<div class="lf-field"><label><input type="checkbox" id="lfSub" checked /> 자막 표시</label></div>' +
+            }).join('') + '</select></div>' +
+            '<div class="lf-hint">720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다.</div></div>' +
+          '<div class="lf-field"><label><input type="checkbox" id="lfSub" checked /> 자막 표시</label>' +
+            '<label style="display:block;margin-top:4px"><input type="checkbox" id="lfNum" checked /> 자막 숫자·금액 노란색 강조 · 숫자 한글 발음 자동</label></div>' +
         '</aside>' +
         '<main class="lf-main">' +
           '<div class="lf-toolbar">' +
@@ -368,6 +398,7 @@
           '<footer class="lf-foot">' +
             '<div class="lf-progress"><div class="lf-bar"><i id="lfBar"></i></div>' +
               '<div class="lf-stage" id="lfStage">대본을 넣고 장면을 나눈 뒤 렌더를 누르세요.</div></div>' +
+            '<button type="button" class="lf-btn preview" data-lf="preview" id="lfPreview">⚡ 샘플 4장면</button>' +
             '<button type="button" class="lf-btn primary" data-lf="render" id="lfRender">🎬 태블릿으로 렌더</button>' +
           '</footer>' +
         '</main>' +
@@ -384,9 +415,11 @@
     el('lfTitle').value = S.title || '';
     el('lfScript').value = S.script || '';
     el('lfRes').value = S.resolution;
+    if (el('lfFps')) el('lfFps').value = String(S.fps || 20);
     el('lfVoice').value = S.voice;
     el('lfBgm').value = S.bgm;
     el('lfSub').checked = !!S.subtitle;
+    if (el('lfNum')) el('lfNum').checked = S.highlightNumbers !== false;
     el('lfSide').value = S.charSide;
     el('lfScale').value = String(S.charScale);
     el('lfCount').value = String(Math.max(4, Math.min(12, S.scenes.length || 6)));
@@ -485,6 +518,11 @@
                 return '<option value="' + v.id + '"' + (curVoice === v.id ? ' selected' : '') + '>' + esc(v.short) + '</option>';
               }).join('') +
             '</select>' +
+            '<select data-f="sfx" data-i="' + i + '" class="lf-select" title="이 장면에 깔 현장 효과음(전환음 아님)">' +
+              SFX_OPTIONS.map(function (o) {
+                return '<option value="' + o.id + '"' + ((sc.sfx || '') === o.id ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+              }).join('') +
+            '</select>' +
           '</div>' +
         '</div></div>';
     }).join('');
@@ -568,14 +606,22 @@
       : presetFrames(S.charId || 'default');
     var cfg = {
       resolution: S.resolution,
+      fps: Number(S.fps || 20),
       voice: S.voice,
       speed: Number(S.speed || 1.10),
       tts_style: S.ttsStyle || DEFAULT_TTS_STYLE,
       title: S.title || '롱폼',
       channel: 'rescenews',
       subtitle: !!S.subtitle,
+      highlight_numbers: S.highlightNumbers !== false,
+      auto_tts_numbers: S.autoTtsNumbers !== false,
+      end_tail_s: 2.0,   // 엔딩 여운 — 마지막 화면을 2초 유지하며 BGM 만 페이드아웃
       bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
-      character: { side: S.charSide, scale: Number(S.charScale), frames: frames }
+      character: (function () {
+        var pr = presetById(S.charId || 'default');
+        return { side: S.charSide, scale: Number(pr.scale || S.charScale),
+          bottom_ratio: Number(pr.bottom || 1.02), frames: frames };
+      })()
     };
     /* 장면별 캐릭터 — 렌더 서버는 characters{id:{frames,scale,side}} 를 받고,
        side 가 left 면 그 세트를 좌우 반전한다. 그래서 (캐릭터×배치) 조합마다 세트를 만든다. */
@@ -583,8 +629,9 @@
     function charSetId(pid, side) {
       var key = pid + '__' + side;
       if (!extra[key]) {
+        var pr = presetById(pid);
         extra[key] = {
-          side: side, scale: Number(S.charScale),
+          side: side, scale: Number(pr.scale || S.charScale), bottom_ratio: Number(pr.bottom || 1.02),
           frames: pid === 'custom' ? Object.assign({}, S.customFrames) : presetFrames(pid)
         };
       }
@@ -607,6 +654,7 @@
         seconds: Math.max(2, Math.min(30, Math.round((sc.text || '').length / 4.6) + 1))
       };
       if (sc.voice) row.voice = sc.voice;
+      if (sc.sfx) row.sfx = sc.sfx;
       return row;
     });
     if (Object.keys(extra).length) cfg.characters = extra;
@@ -628,34 +676,48 @@
     if (stage) el('lfStage').textContent = stage;
   }
 
-  function startRender() {
+  function startRender(opts) {
+    var isPreview = !!(opts && opts.preview);
     if (!S.scenes.length) { toast('먼저 대본을 넣고 장면을 나누세요.'); return; }
     S.title = el('lfTitle').value.trim();
     S.script = el('lfScript').value;
     S.resolution = el('lfRes').value;
+    if (el('lfFps')) S.fps = Number(el('lfFps').value) || 20;
     S.voice = el('lfVoice').value;
     S.bgm = el('lfBgm').value;
     S.subtitle = el('lfSub').checked;
+    if (el('lfNum')) {
+      S.highlightNumbers = el('lfNum').checked;
+      S.autoTtsNumbers = el('lfNum').checked;
+    }
     S.charSide = el('lfSide').value;
     S.charScale = Number(el('lfScale').value);
     save();
 
     var btn = el('lfRender');
+    var pbtn = el('lfPreview');
     btn.disabled = true;
-    setProgress(2, '태블릿에 작업을 걸고 있습니다…');
-    jpost(bridge() + '?action=render_start', buildPayload()).then(function (r) {
+    if (pbtn) pbtn.disabled = true;
+    setProgress(2, isPreview ? '샘플 4장면을 뽑을 준비 중…' : '태블릿에 작업을 걸고 있습니다…');
+    var payload = buildPayload();
+    if (isPreview) payload.preview_sample = true;
+    jpost(bridge() + '?action=render_start', payload).then(function (r) {
       var j = r.j || {};
       if (!j.ok || !j.jobId) {
         btn.disabled = false;
+        if (pbtn) pbtn.disabled = false;
         setProgress(0, '렌더를 걸지 못했습니다: ' + (j.message || j.error || '알 수 없는 오류'));
         toast('태블릿 렌더 실패 — 상태를 확인하세요.');
         return;
       }
-      S.job = { id: j.jobId, key: j.key, video: j.videoUrl || j.bridgeVideoUrl, startedAt: Date.now() };
-      setProgress(5, '렌더 시작 — 장면 배경을 만들고 음성을 합성합니다…');
+      S.job = { id: j.jobId, key: j.key, video: j.videoUrl || j.bridgeVideoUrl,
+        startedAt: Date.now(), preview: isPreview };
+      setProgress(5, isPreview ? '샘플 4장면 렌더 시작 — 발음·자막·배치를 확인하세요…'
+        : '렌더 시작 — 장면 배경을 만들고 음성을 합성합니다…');
       poll();
     }).catch(function (e) {
       btn.disabled = false;
+      if (pbtn) pbtn.disabled = false;
       setProgress(0, '렌더 요청 실패: ' + e.message);
     });
   }
@@ -669,13 +731,17 @@
       setProgress(j.progress || 3, j.stage || '렌더 중…');
       if (st === 'done') {
         el('lfRender').disabled = false;
-        setProgress(100, '완료 — 아래에서 미리보기·다운로드하세요.');
+        if (el('lfPreview')) el('lfPreview').disabled = false;
+        setProgress(100, (S.job && S.job.preview) || j.preview
+          ? '샘플 프리뷰 완료 — 확인했으면 🎬 본편 렌더를 누르세요(같은 장면은 캐시로 바로).'
+          : '완료 — 아래에서 미리보기·다운로드하세요.');
         showResult();
         tabletStatus();
         return;
       }
       if (st === 'error') {
         el('lfRender').disabled = false;
+        if (el('lfPreview')) el('lfPreview').disabled = false;
         setProgress(j.progress || 0, '오류: ' + (j.error || '렌더 실패'));
         return;
       }
@@ -748,6 +814,7 @@
           return;
         }
         if (act === 'render') { startRender(); return; }
+        if (act === 'preview') { startRender({ preview: true }); return; }
         if (act === 'copyTitle') {
           var t = S.title || '';
           if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('제목을 복사했습니다.'); });
@@ -799,6 +866,10 @@
     root.addEventListener('change', function (ev) {
       var t = ev.target;
       if (t.id === 'lfRes') { S.resolution = t.value; save(); }
+      if (t.id === 'lfFps') { S.fps = Number(t.value) || 20; save(); }
+      if (t.id === 'lfNum') {
+        S.highlightNumbers = t.checked; S.autoTtsNumbers = t.checked; save();
+      }
       if (t.id === 'lfVoice') { S.voice = t.value; save(); }
       if (t.id === 'lfBgm') { S.bgm = t.value; save(); }
       if (t.id === 'lfSub') { S.subtitle = t.checked; save(); }

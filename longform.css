@@ -103,6 +103,11 @@
   border-color: #248a50;
   color: #fff;
 }
+.lf-btn.preview {
+  background: linear-gradient(180deg, #b98a2b, #8a6318);
+  border-color: #8a6318;
+  color: #fff;
+}
 .lf-btn.wide { width: 100%; }
 
 .lf-chars { display: flex; gap: 8px; flex-wrap: wrap; }

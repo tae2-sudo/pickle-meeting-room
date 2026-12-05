@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SERVICE = "tablet-render"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 KIND_SHORTS = "shorts"
 KIND_LONGFORM = "longform"
 
@@ -233,10 +233,17 @@ class Store:
             out_mp4 = d / "out" / "shorts_final.mp4"
         out_thumb = d / "out" / "thumb.png"
         if rc == 0 and out_mp4.exists() and out_mp4.stat().st_size > 10000:
+            extra = {}
+            prev_json = d / "out" / "preview.json"
+            if kind == KIND_LONGFORM and prev_json.exists():
+                try:
+                    extra["preview"] = bool(json.loads(prev_json.read_text(encoding="utf-8")).get("preview"))
+                except Exception:  # noqa: BLE001
+                    extra["preview"] = True
             self.update(
                 job_id, status="done", progress=100, stage="완료", rc=rc,
                 size=out_mp4.stat().st_size, has_output=True,
-                has_thumb=out_thumb.exists(), finished_at=now_iso(), error="",
+                has_thumb=out_thumb.exists(), finished_at=now_iso(), error="", **extra,
             )
             self.cleanup(keep_this=job_id)
         else:
@@ -443,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
             if p in ("/", ""):
                 return self.json(200, {
                     "ok": True, "service": SERVICE, "version": VERSION,
-                    "features": ["render", "range", "status", "thumb", "longform"],
+                    "features": ["render", "range", "status", "thumb", "longform", "longform_preview", "longform_cache"],
                     "hint": "POST /render (쇼츠) · POST /render-longform (16:9 롱폼) · GET /status/{job_id}",
                 })
             if p == "/health":
@@ -549,6 +556,7 @@ class Handler(BaseHTTPRequestHandler):
         files = {
             "render_shorts.py": (eng / "render_shorts.py").exists(),
             "render_longform.py": (eng / "render_longform.py").exists(),
+            "sfx": len(list((eng / "sfx").glob("*"))) if (eng / "sfx").is_dir() else 0,
             "shorts_fx.py": (eng / "shorts_fx.py").exists(),
             "fonts": any((eng / "fonts").glob("*")) if (eng / "fonts").is_dir() else False,
             "bgm": len(list((eng / "bgm").glob("*"))) if (eng / "bgm").is_dir() else 0,
@@ -559,7 +567,25 @@ class Handler(BaseHTTPRequestHandler):
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
-            feats.append("longform")
+            feats.extend(["longform", "longform_preview", "longform_cache"])
+        # 장면 캐시 현황 — 웹앱이 "캐시 준비됨"을 보여 줄 수 있게 크기·개수를 같이 돌려준다
+        cache = {"dir": os.path.expanduser("~/longform_cache"), "scenes": 0, "mb": 0}
+        try:
+            cdir = Path(cache["dir"]) / "scene"
+            if cdir.is_dir():
+                n, tot = 0, 0
+                for e in cdir.iterdir():
+                    if e.is_dir():
+                        n += 1
+                        for f in e.glob("*"):
+                            try:
+                                tot += f.stat().st_size
+                            except Exception:  # noqa: BLE001
+                                pass
+                cache["scenes"] = n
+                cache["mb"] = round(tot / 1048576.0, 1)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             free = shutil.disk_usage(str(self.store.jobs)).free
         except Exception:
@@ -585,6 +611,7 @@ class Handler(BaseHTTPRequestHandler):
                        "render_shorts_mb": round((eng / "render_shorts.py").stat().st_size / 1048576, 2)
                        if (eng / "render_shorts.py").exists() else 0},
             "tts_keys": keys,
+            "cache": cache,
             "token_set": bool(self.token),
             "disk_free": human_mb(free),
             "uptime_s": int(time.time() - self.store.started),
@@ -737,6 +764,28 @@ def _decode_edit_fragment(src: str) -> tuple[str, dict]:
     return base, {}
 
 
+def _clean_sfx(v) -> dict:
+    """장면 현장 효과음 설정 정리 — 문자열은 이름만, dict 는 이름·볼륨·시작·길이만 남긴다."""
+    if isinstance(v, str):
+        n = re.sub(r"[^A-Za-z0-9_-]", "", v).strip()[:24]
+        return {"name": n} if n else {}
+    if isinstance(v, dict):
+        n = re.sub(r"[^A-Za-z0-9_-]", "", str(v.get("name") or v.get("sfx") or "")).strip()[:24]
+        if not n:
+            return {}
+        out = {"name": n}
+        for k in ("volume", "start", "duration"):
+            if v.get(k) not in (None, ""):
+                try:
+                    out[k] = float(v[k])
+                except (TypeError, ValueError):
+                    pass
+        if v.get("loop") is False:
+            out["loop"] = False
+        return out
+    return {}
+
+
 def build_longform_job(body: dict) -> dict:
     """롱폼 job 정리 — 직접(/render-longform)과 브리지 경유(mode=longform) 둘 다 받는다.
 
@@ -758,15 +807,16 @@ def build_longform_job(body: dict) -> dict:
     elif isinstance(merged.get("config"), dict):
         cfg = dict(merged["config"])
     for k in ("resolution", "character", "characters", "voice", "channel", "bgm", "subtitle",
-              "font", "title", "speed", "tts_style", "fps", "tts", "speaker_color", "sub_scale"):
+              "font", "title", "speed", "tts_style", "fps", "tts", "speaker_color", "sub_scale",
+              "highlight_numbers", "auto_tts_numbers", "retry_missing_images", "end_tail_s"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
     scenes = merged.get("scenes") or merged.get("timeline") or cfg.get("scenes") or []
     if not isinstance(scenes, list) or not scenes:
         raise ValueError("장면(scenes)이 비어 있습니다.")
-    if len(scenes) > 40:
-        raise ValueError("장면은 40개까지입니다.")
+    if len(scenes) > 120:
+        raise ValueError("장면은 120개까지입니다.")
 
     clean = []
     for i, sc in enumerate(scenes):
@@ -791,17 +841,25 @@ def build_longform_job(body: dict) -> dict:
             "tts_style": _cap(sc.get("tts_style") or "", 600),
             "speed": (_num_or(sc.get("speed"), 0.0, 0.75, 1.6) or None) if sc.get("speed") not in (None, "") else None,
             "flip": sc.get("flip") if isinstance(sc.get("flip"), bool) else None,
+            # 장면 현장 효과음 — "crowd" 또는 {name, volume, start, duration}
+            "sfx": _clean_sfx(sc.get("sfx")),
         })
     if not clean:
         raise ValueError("장면(scenes)이 비어 있습니다.")
 
-    res = str(cfg.get("resolution") or "1080p").lower()
+    res = str(cfg.get("resolution") or "720p").lower()
+    try:
+        fps = int(cfg.get("fps") or 20)
+    except (TypeError, ValueError):
+        fps = 20
+    if fps not in (15, 20, 24, 25, 30):
+        fps = 20
     job = {
         "kind": KIND_LONGFORM,
         "mode": "longform",
         "title": _cap(cfg.get("title") or merged.get("top_line1") or "롱폼", 120),
         "resolution": "1080p" if res.startswith("1080") else "720p",
-        "fps": int(cfg.get("fps") or 30),
+        "fps": fps,
         "channel": _cap(cfg.get("channel") or "rescenews", 20),
         "voice": _cap(cfg.get("voice") or "ko-KR-Chirp3-HD-Algenib", 60),
         "speed": max(0.75, min(1.6, float(cfg.get("speed") or 1.10))),
@@ -815,8 +873,30 @@ def build_longform_job(body: dict) -> dict:
         "font": _cap(cfg.get("font") or "Pretendard-Bold.otf", 60),
         "speaker_color": _cap(cfg.get("speaker_color") or "", 10),
         "sub_scale": _num_or(cfg.get("sub_scale"), 1.0, 0.6, 2.0),
+        # 자막 숫자 노란 강조 · 숫자 한글 발음 자동 변환 — 둘 다 기본 켜짐(2026-12-05)
+        "highlight_numbers": cfg.get("highlight_numbers", True) is not False,
+        "auto_tts_numbers": cfg.get("auto_tts_numbers", True) is not False,
+        "end_tail_s": _num_or(cfg.get("end_tail_s"), 2.0, 0.0, 8.0),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
+    # 샘플 4장면 프리뷰 — 본편 전에 20~30초로 결을 확인한다 (본문·설정 JSON 둘 다 인정)
+    if merged.get("preview_sample") or merged.get("preview") or cfg.get("preview_sample") or cfg.get("preview"):
+        job["preview_sample"] = True
+    sel = merged.get("preview_scenes") or cfg.get("preview_scenes")
+    if isinstance(sel, list) and sel:
+        idxs = []
+        for v in sel[:8]:
+            try:
+                i = int(v)
+            except (TypeError, ValueError):
+                continue
+            if i >= 0:
+                idxs.append(i)
+        if idxs:
+            job["preview_sample"] = True
+            job["preview_scenes"] = idxs
+    if merged.get("retry_missing_images") is True:
+        job["retry_missing_images"] = True
     job.pop("tts") if job["tts"] is None else None
     return job
 
