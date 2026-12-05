@@ -387,8 +387,45 @@ def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
     return out or [text]
 
 
+# 자막 안 숫자 강조색 — 밝은 노란색 (2026-12-05 사용자 지시)
+SUB_NUM_COLOR = (255, 224, 51, 255)
+_SUB_UNIT_CHARS = ("억", "만", "천", "원", "년", "개월", "월", "일", "시간", "분", "초", "마리",
+                   "평", "미터", "킬로그램", "퍼센트", "대", "곳", "개", "명", "페이지", "조",
+                   "째", "짜리", "%")
+# 숫자 + 바로 붙은 쉼표·소수점·물결·단위까지 한 토큰으로
+_SUB_NUM_RE = re.compile(
+    r"\d[\d,.]*(?:\s*~\s*\d[\d,.]*)?"
+    r"(?:" + "|".join(sorted(_SUB_UNIT_CHARS, key=len, reverse=True)) + r")*"
+)
+# '8,200만 원' 처럼 억/만/천 뒤에 띄어 쓴 단위도 같은 토큰으로 묶는다
+_SUB_UNIT_WORD_RE = re.compile(
+    r"^\s(원|명|마리|개|곳|평|미터|킬로그램|퍼센트|시간|분|초|년|개월|가지)"
+    r"(짜리|어치|까지|부터|이나|정도|만큼)?")
+
+
+def sub_segments(line: str) -> List[Tuple[str, bool]]:
+    """자막 한 줄 → (글자, 숫자인가) 조각 목록. 숫자·금액·수치 단위만 True."""
+    out: List[Tuple[str, bool]] = []
+    pos = 0
+    for m in _SUB_NUM_RE.finditer(line):
+        if m.start() > pos:
+            out.append((line[pos:m.start()], False))
+        tok, end = m.group(0), m.end()
+        if tok[-1] in "억만천":                      # 8,200만 + " 원"
+            mw = _SUB_UNIT_WORD_RE.match(line[end:])
+            if mw:
+                tok = tok + line[end:end + mw.end()]
+                end += mw.end()
+        out.append((tok, True))
+        pos = end
+    if pos < len(line):
+        out.append((line[pos:], False))
+    return [(t, n) for t, n in out if t]
+
+
 def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: int,
-                  speaker: str = "", speaker_color=None, sub_scale: float = 1.0) -> Image.Image:
+                  speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
+                  hl_numbers: bool = False) -> Image.Image:
     if not text.strip():
         return canvas
     fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
@@ -424,7 +461,15 @@ def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: in
                             radius=int(fs * 0.18), fill=label_rgb + (235,))
         d.text((x0 + int(fs * 0.42), ty + int(fs * 0.20)), speaker, font=sfont, fill=(255, 255, 255, 240))
     for i, line in enumerate(lines):
-        d.text((tx, ty + i * lh), line, font=font, fill=(255, 255, 255, 250))
+        if not hl_numbers:
+            d.text((tx, ty + i * lh), line, font=font, fill=(255, 255, 255, 250))
+            continue
+        # 숫자 토큰만 노란색 — 조각 폭을 계산해 이어 붙여 그린다(간격 어긋남 방지)
+        cx = tx
+        for seg, is_num in sub_segments(line):
+            d.text((cx, ty + i * lh), seg, font=font,
+                   fill=SUB_NUM_COLOR if is_num else (255, 255, 255, 250))
+            cx += font.getlength(seg)
     return Image.alpha_composite(canvas.convert("RGBA"), layer)
 
 
@@ -725,6 +770,7 @@ def render(job: dict, out_dir: Path) -> int:
         except ValueError:
             speaker_color = None
     sub_scale = float(job.get("sub_scale") or 1.0)
+    hl_numbers = bool(job.get("highlight_numbers"))
 
     # ── 캐릭터 프레임 (job.character + job.characters{id:...} — 장면별 선택)
     def load_charset(spec: dict, tag: str) -> Optional[dict]:
@@ -840,7 +886,8 @@ def render(job: dict, out_dir: Path) -> int:
             try:
                 log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
                     f"engine={sc_engine or 'auto'} style={'custom' if sc.get('tts_style') else 'default'}")
-                used = synthesize_tts(str(sc.get("text")), sc_voice, channel, wav, style=sc_style,
+                # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 sc["tts_text"](한글 발음)를 읽는다
+                used = synthesize_tts(str(sc.get("tts_text") or sc.get("text")), sc_voice, channel, wav, style=sc_style,
                                       speaking_rate=sc_speed, gemini_speed=sc_speed)
                 if used == "gemini" and job.get("tts_clean", True) is not False:
                     clean_tts_wav(wav)
@@ -1012,7 +1059,7 @@ def render(job: dict, out_dir: Path) -> int:
                             break
                         idx += 1
                     frame = draw_subtitle(frame, chunks[min(idx, len(chunks) - 1)], font_path, W, H,
-                                          speaker, speaker_color, sub_scale)
+                                          speaker, speaker_color, sub_scale, hl_numbers)
 
                 if not thumb_done and frames_done >= frames_total // 3:
                     frame.convert("RGB").save(out_dir / "thumb.png")
