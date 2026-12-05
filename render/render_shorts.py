@@ -225,6 +225,10 @@ WHITE = (255, 255, 255)
 SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B = 1592, 1560, 1668
 SUB_MAX_CHARS = 14
 TTS_MODEL = "gemini-2.5-flash-preview-tts"
+# 한 편에 말하는 컷이 여러 개여도 같은 화자면 TTS는 1회만 부른다(2026-12-05 사용자 확정).
+#   이 키로 묶인 컷들은 대본을 통으로 합성한 뒤 무음 구간으로 경계를 나눈다.
+NARRATION_KEY = "_narration"
+TTS_CALLS: list[str] = []   # 이 프로세스에서 실제로 나간 TTS 호출 기록(편당 호출 수 확인용)
 # 리쎈뉴스는 01~05편과 같은 Google Cloud TTS(Chirp3-HD Enceladus) 음성으로 합성한다.
 #   Chirp3-HD 이름이 들어오면 synthesize_tts() 가 Cloud TTS 로 보낸다(나머지 채널은 Gemini TTS).
 CHANNEL_VOICE = {
@@ -582,9 +586,11 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
             fallback = cloud_voice.rsplit("-", 1)[-1]
             print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
             voice = fallback
-    # Gemini TTS 무료 키 5개를 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·401/403(키 오류)면
-    # 곧바로 다음 키로 넘어간다 (2026-12-02: 키 5까지 확장 — 하루 최대 50회)
-    keys = [
+    # Gemini TTS 무료 키 9개 풀(1~4 · 6~10)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
+    # 401/403(키 오류)면 곧바로 다음 키로 넘어간다. 2026-12-05 정식 풀: 4번 다음은 6번(5번 없음).
+    # GEMINI_TTS_KEYS 에 쉼표로 구분해 넣어도 된다(태블릿·다른 비서가 한 줄로 넘길 때).
+    keys = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
+    keys += [
         os.environ.get("GEMINI_TTS_KEY", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_2", "").strip(),
         os.environ.get("GEMINI_TTS_KEY_3", "").strip(),
@@ -598,7 +604,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     ]
     keys = [k for k in keys if k]
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY(1~5)가 하나도 설정되지 않았습니다.")
+        raise RuntimeError("GEMINI_TTS_KEY(1~4·6~10) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
 
     if style:
         pass  # 호출자가 준 감정·톤 지시문을 그대로 쓴다(롱폼 Algenib 슬픔·중저음 등)
@@ -620,6 +626,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
 
     last_err = None
     for idx, key in enumerate(keys, 1):
+        TTS_CALLS.append(f"gemini#{idx} {len(script)}자")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{TTS_MODEL}:generateContent?key={key}"
         req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
         try:
@@ -670,6 +677,52 @@ def probe_duration(path: Path) -> float:
         capture_output=True, text=True, check=True,
     )
     return float(r.stdout.strip())
+
+
+def detect_silence_gaps(wav_path: Path, noise_db: int = -38, min_gap: float = 0.08) -> list[tuple[float, float]]:
+    """ffmpeg silencedetect 로 무음 구간 [(start, end)] 목록을 얻는다."""
+    r = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(wav_path),
+         "-af", f"silencedetect=noise={noise_db}dB:d={min_gap}", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    gaps: list[tuple[float, float]] = []
+    cur = None
+    for line in (r.stderr or "").splitlines():
+        m = re.search(r"silence_start:\s*(-?[0-9.]+)", line)
+        if m:
+            cur = max(0.0, float(m.group(1)))
+        m = re.search(r"silence_end:\s*(-?[0-9.]+)", line)
+        if m and cur is not None:
+            gaps.append((cur, float(m.group(1))))
+            cur = None
+    return gaps
+
+
+def split_by_silence(wav_path: Path, count: int, total: float | None = None,
+                     noise_db: int = -38, min_gap: float = 0.08) -> list[tuple[float, float]]:
+    """통으로 합성한 나레이션 WAV 를 count 개 구간으로 나눈다.
+
+    경계는 문장 사이 무음의 가운데를 쓴다(Whisper 없이도 문장 싱크가 맞는다).
+    무음이 모자라면(한 호흡으로 읽힌 경우) 남은 경계는 글자 수 비례 위치로 채운다.
+    """
+    dur = total if total and total > 0 else probe_duration(wav_path)
+    if count <= 1:
+        return [(0.0, dur)]
+    mids = [(a + b) / 2 for a, b in detect_silence_gaps(wav_path, noise_db=noise_db, min_gap=min_gap)
+            if 0.2 < (a + b) / 2 < dur - 0.2]
+    picks: list[float] = []
+    for k in range(1, count):
+        target = dur * k / count
+        cand = [m for m in mids if all(abs(m - p) > 0.25 for p in picks)]
+        best = min(cand, key=lambda m: abs(m - target)) if cand else None
+        picks.append(best if (best is not None and abs(best - target) <= dur * 0.18) else target)
+    picks.sort()
+    bounds = [0.0]
+    for p in picks:                      # 최소 0.3초는 남도록 단조 보정
+        bounds.append(max(p, bounds[-1] + 0.3))
+    bounds.append(max(dur, bounds[-1] + 0.3))
+    return [(bounds[i], bounds[i + 1]) for i in range(count)]
 
 
 def has_audio_stream(path: Path) -> bool:
@@ -1611,11 +1664,41 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
     intro_dur = 0.0
     outro_dur = 0.0
 
-    if intro_txt:
+    def _cut_wav(src_wav: Path, st: float, en: float, dst: Path) -> None:
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{st:.3f}", "-to", f"{en:.3f}",
+                        "-i", str(src_wav), "-af", "aresample=48000,aformat=channel_layouts=stereo",
+                        "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", str(dst)], check=True)
+
+    # 도입·마무리도 '한 편 1회 통호출' 원칙(2026-12-05) — 두 문단을 한 번에 읽혀 무음 경계로 나눈다.
+    #   무음 경계를 못 찾으면(한 호흡으로 읽힘) 잘못 자르지 않고 기존처럼 2회 호출로 되돌린다.
+    used_one_call = False
+    if intro_txt and outro_txt:
+        both_wav = work / "sk_tts.wav"
+        joined = intro_txt.strip()
+        if joined and joined[-1] not in ".!?。！？…":
+            joined += "."
+        joined += "\n\n" + outro_txt.strip()
+        synthesize_tts(joined, voice, channel, both_wav, trim=True)
+        total = probe_duration(both_wav)
+        mids = [(a + b) / 2 for a, b in detect_silence_gaps(both_wav)]
+        cand = [m for m in mids if abs(m - total / 2) <= max(0.6, total * 0.25)]
+        if cand:
+            cut = min(cand, key=lambda m: abs(m - total / 2))
+            _cut_wav(both_wav, 0.0, cut, intro_wav)
+            _cut_wav(both_wav, cut, total, outro_wav)
+            used_one_call = True
+            print(f"[tts] 숏까뜨 도입+마무리 1회 통호출 → 무음 경계 {cut:.2f}s 로 분리 "
+                  f"(도입 {cut:.2f}s · 마무리 {total - cut:.2f}s)")
+        else:
+            print("[tts] 도입·마무리 무음 경계를 못 찾아 2회 호출로 분리 합성", file=sys.stderr)
+
+    if intro_txt and not used_one_call:
         synthesize_tts(intro_txt, voice, channel, intro_wav, trim=True)
+    if outro_txt and not used_one_call:
+        synthesize_tts(outro_txt, voice, channel, outro_wav, trim=True)
+    if intro_txt:
         intro_dur = probe_duration(intro_wav)
     if outro_txt:
-        synthesize_tts(outro_txt, voice, channel, outro_wav, trim=True)
         outro_dur = probe_duration(outro_wav)
 
     sources = download_sources(source_url, work, allow_placeholder, 30.0)
@@ -3154,19 +3237,33 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     sources = download_sources(job.get("source_url", ""), work,
                                str(job.get("allow_placeholder", "false")).lower() == "true", 30.0)
 
-    # ── 나레이션 그룹 합성 (TTS 호출은 그룹당 1회) ─────────────────
+    # ── 나레이션 그룹 합성 — TTS 호출은 '화자(그룹)당 1회' ───────────
+    #  2026-12-05 사용자 확정: 문장별·컷별 개별 호출 금지. 말하는 컷이 9개여도 대본 전체를
+    #  1회 통호출로 합성하고, 합성 뒤 무음 구간으로 컷 경계를 나눈다(split_by_silence).
     groups: dict[str, dict] = {}
     for e in entries:
         if e["voice"]:
             groups.setdefault(e["voice"], {"items": []})["items"].append(e)
         elif e["say"]:
-            key = f"_single_{e['i']}"
-            groups[key] = {"items": [e]}
-            e["voice"] = key
+            groups.setdefault(NARRATION_KEY, {"items": []})["items"].append(e)
+            e["voice"] = NARRATION_KEY
 
     tracks = job.get("voice_tracks") or {}
+
+    def _join_say(items: list[dict]) -> str:
+        """컷 문장들을 한 번에 읽힐 대본으로 잇는다 — 문장 끝에 마침표가 없으면 붙여 호흡을 만든다."""
+        parts = []
+        for x in items:
+            t = (x.get("say") or "").strip()
+            if not t:
+                continue
+            if t[-1] not in ".!?。！？…":
+                t += "."
+            parts.append(t)
+        return " ".join(parts)
+
     for key, g in groups.items():
-        text = voices.get(key) or " ".join(x["say"] for x in g["items"] if x["say"])
+        text = voices.get(key) or _join_say(g["items"])
         raw = work / f"tl_tts_{key}.wav"
         track = str(tracks.get(key, "")).strip()
         if track:  # 이미 만들어 둔 나레이션(드라이브) — TTS 한도와 무관하게 그대로 쓴다
@@ -3185,6 +3282,18 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             synthesize_tts(text, voice, channel, raw, trim=True)
         g["len"] = probe_duration(raw) / max(0.01, tempo)
         g["raw"] = raw
+        segs = None
+        # 통호출한 나레이션을 무음으로 문장 경계에 맞춰 자른다(작성자가 dur 를 지정한 컷은 그 값을 존중).
+        if key == NARRATION_KEY and len(g["items"]) > 1 and all(x["dur"] is None for x in g["items"]):
+            segs = split_by_silence(raw, len(g["items"]))   # 합성 WAV 실제 시간 기준
+            for x, (st, en) in zip(g["items"], segs):
+                x["dur"] = round(max(0.4, (en - st) / max(0.01, tempo)), 3)
+            # 마지막 컷은 합성 길이에 정확히 맞춰 atempo 없이 경계를 유지한다
+            used = sum(x["dur"] for x in g["items"][:-1])
+            g["items"][-1]["dur"] = round(max(0.4, g["len"] - used), 3)
+            print("[tl:align] 무음 경계로 컷 길이 배분: " +
+                  " · ".join(f"{x['dur']:.2f}s" for x in g["items"]))
+        g["align"] = segs
         total_w = sum(x["w"] for x in g["items"]) or 1.0
         for x in g["items"]:
             if x["dur"] is None:
