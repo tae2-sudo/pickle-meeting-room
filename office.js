@@ -392,7 +392,6 @@
           '<div class="o-p-head">' +
             '<div><span class="o-kicker">WORKSPACE / CONTROL</span>' +
             '<h2>업무 관제 <span class="o-livepill">LIVE</span></h2></div>' +
-            '<button type="button" class="o-iconbtn" data-o="refresh" title="새로고침" aria-label="새로고침">↻</button>' +
           '</div>' +
           '<div class="o-simrow">' +
             '<div><span class="lab"><i data-o="simdot" aria-hidden="true"></i>시뮬레이션 모드</span>' +

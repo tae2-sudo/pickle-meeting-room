@@ -2973,9 +2973,7 @@
       });
     }
     var refresh = $('#ytRefresh');
-    if (refresh) refresh.addEventListener('click', function () { ytFetch(true); });
-    var srefresh = $('#ytStatusRefresh');
-    if (srefresh) srefresh.addEventListener('click', function () { ytFetch(true); calFetch(true); });
+    if (refresh) refresh.addEventListener('click', function () { ytFetch(true); calFetch(true); });
     var theme = $('#ytTheme');
     if (theme) theme.addEventListener('click', ytToggleTheme);
     var box = $('#youtubeView');
@@ -3921,8 +3919,6 @@
     out.push('<section class="ss-card ss-clips" id="ssClips" aria-live="polite">');
     out.push('<div class="ss-card-head"><h3>🎞️ 실제 클립 후보 ' +
       (list.length ? '<small>' + list.length + '개 · ' + esc(shortsState.clipsTopic || '') + '</small>' : '') + '</h3>' +
-      (shortsState.clipsBusy ? '<small>찾는 중…</small>' :
-        '<button type="button" class="ss-mini" data-ss="findclips"' + (ssBusy() && !shortsState.clipsBusy ? ' disabled' : '') + '>🔍 다시 찾기</button>') +
       '</div>');
     if (shortsState.clipsBusy) {
       out.push('<p class="ss-note">유튜브 + 인스타·X·틱톡·페북·레딧·네이버에서 실제 클립을 찾고 있어요… 보통 5~12초</p>');
@@ -4777,8 +4773,6 @@
             ? '<a class="ss-mini" href="' + esc(rnd.bridgeVideoUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🔁 서버 경유로 받기</a>' : '') +
           (rnd.thumbUrl ? '<a class="ss-mini" href="' + esc(rnd.thumbUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">🖼️ 썸네일 받기</a>' : '') +
           '<button type="button" class="ss-mini primary" data-ss="publish_open">🚀 유튜브 예약 + 노션 등록</button>' +
-          '<button type="button" class="ss-mini primary" data-ss="sendroom"' + (shortsState.sending ? ' disabled' : '') + '>' +
-            (shortsState.sending ? '📨 보내는 중…' : '📨 완성본 회의실로 보내기') + '</button>' +
         '</div>' + ssPublishPanelHtml(r, p, rnd) : '') +
       '</div></div>');
     if (dopa.fixes && dopa.fixes.length) {
@@ -4900,10 +4894,6 @@
           : '① 클립 후보 고르기 → ② 영상 올리면 AI가 직접 보고 대본 쓰기')) + '</p>' +
       '</div>' +
       '<div class="ai-head-actions">' +
-      '<button type="button" class="ai-btn primary" data-ss="analyze_video"' + ((shortsState.analyze && shortsState.analyze.busy) ? ' disabled' : '') + ' title="드라이브에 올렸거나 폰에서 올린 영상을 AI가 직접 보고(화면+소리) 대본을 씨다">' +
-        ((shortsState.analyze && shortsState.analyze.busy) ? '🧠 영상 보는 중…' : '🎥 올린 영상으로 바로 대본 짜기') + '</button>' +
-      '<button type="button" class="ai-btn ghost" data-ss="drive_upload"' + ((shortsState.render && shortsState.render.uploading) ? ' disabled' : '') + '>' +
-        ((shortsState.render && shortsState.render.uploading) ? '⏳ 올리는 중…' : '📤 폰에서 영상 올리기') + '</button>' +
       '<input id="ssDriveFileInput" type="file" accept="video/*" style="display:none" />' +
       ((shortsState.render && shortsState.render.mp4Url)
         ? '<a class="ai-btn ghost" href="' + esc(shortsState.render.mp4Url) + '" target="_blank" rel="noopener">⬇️ 완성 영상</a>'
@@ -7078,8 +7068,8 @@
       relTime(tabletRadarState.fetchedAt) + ' 기준 · 태블릿 토큰 0';
   }
 
-  function tabletToIntake(id) {
-    var it = tabletRadarState.items.filter(function (x) { return x.id === id; })[0];
+  /* 레이더(바이럴·태블릿) 후보를 📥 접수 폼에 채우는 공통 헬퍼 — 입구만 다르다 */
+  function intakeFillFromItem(it, noteText, statusText) {
     if (!it) return;
     ui.intakeOpen = true;
     ui.guideOpen = false;
@@ -7090,14 +7080,22 @@
     var urlEl = $('#intakeUrl');
     if (urlEl) urlEl.value = it.url || '';
     var noteEl = $('#intakeNote');
-    if (noteEl) noteEl.value = it.title + (it.uploader ? '\n' + it.uploader : '') + (it.views ? ' · 조회 ' + tabletViews(it.views) : '');
+    if (noteEl) noteEl.value = noteText || '';
     var panel = $('#intakePanel');
     if (panel && panel.scrollIntoView) {
       try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { panel.scrollIntoView(); }
     }
-    intakeSetStatus('태블릿 레이더에서 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.', 'ok');
+    intakeSetStatus(statusText || '레이더에서 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.', 'ok');
     var focusEl = $('#intakeNote');
     if (focusEl && focusEl.focus) { try { focusEl.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+  }
+
+  function tabletToIntake(id) {
+    var it = tabletRadarState.items.filter(function (x) { return x.id === id; })[0];
+    if (!it) return;
+    intakeFillFromItem(it,
+      it.title + (it.uploader ? '\n' + it.uploader : '') + (it.views ? ' · 조회 ' + tabletViews(it.views) : ''),
+      '태블릿 레이더에서 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.');
   }
 
   /* ── 접수함 ──────────────────────────────────────────────── */
@@ -7136,25 +7134,9 @@
   function intakeFillFromRadar(id) {
     var it = radarState.items.filter(function (x) { return x.id === id; })[0];
     if (!it) return;
-    ui.intakeOpen = true;
-    ui.guideOpen = false;
-    applyRoomMode();
-    renderTop();
-    var chInput = $('input[name="intakeChannel"][value="' + it.channel + '"]');
-    if (chInput) chInput.checked = true;
-    var urlEl = $('#intakeUrl');
-    if (urlEl) urlEl.value = it.url || '';
-    var noteEl = $('#intakeNote');
-    if (noteEl) {
-      noteEl.value = it.title + (it.summary ? '\n' + it.summary : '');
-    }
-    var panel = $('#intakePanel');
-    if (panel && panel.scrollIntoView) {
-      try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { panel.scrollIntoView(); }
-    }
-    intakeSetStatus('레이더에서 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.', 'ok');
-    var focusEl = $('#intakeNote');
-    if (focusEl && focusEl.focus) { try { focusEl.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    intakeFillFromItem(it,
+      it.title + (it.summary ? '\n' + it.summary : ''),
+      '레이더에서 채웠습니다 · 채널·담당 비서를 확인하고 「접수 등록」을 누르세요.');
   }
 
   function intakeTodayCount(room) {
@@ -7991,108 +7973,6 @@
       roomsEl.appendChild(b);
     });
 
-    /* ── 채널방 목록 (비서 회의실과 명확히 구분) ── */
-    var chEl = $('#channelList');
-    if (chEl) {
-      chEl.innerHTML = '';
-      var qc = quotaCounts();
-      /* 📥 제작 접수 & 레이더 · 📋 5채널 지침서 — DB 방이 아니라 화면 안의 도구라서 목록 맨 앞에 고정 */
-      var inBtn = document.createElement('button');
-      inBtn.type = 'button';
-      inBtn.className = 'room-item channel intake' + (ui.intakeOpen ? ' active' : '');
-      var inBadge = radarState.loading && !radarState.items.length
-        ? '불러오는 중'
-        : (radarState.error && !radarState.items.length ? '읽기 실패'
-          : (radarState.items.length ? radarState.items.length + '건 뜨는 중' : '레이더'));
-      inBtn.innerHTML = '<span class="hash">#</span><span class="rname">📥 제작 접수 &amp; 레이더</span>' +
-        '<small>' + esc(inBadge) + '</small>';
-      inBtn.addEventListener('click', function () { openTool('intake'); });
-      chEl.appendChild(inBtn);
-
-      /* 🔥 대박 공식 분석 & 소재 추천 — 스튜디오 Top3 + 공식 3 + 다음 소재 3 */
-      var fmBtn = document.createElement('button');
-      fmBtn.type = 'button';
-      fmBtn.className = 'room-item channel formula' + (ui.formulaOpen ? ' active' : '');
-      var fmBadge = formulaState.loading && !formulaState.data
-        ? '분석 중'
-        : (formulaState.error && !formulaState.data ? '읽기 실패'
-          : (formulaState.data
-            ? ((formulaState.data.channels || []).length + '채널 공식')
-            : 'Top3 · 공식 3'));
-      fmBtn.innerHTML = '<span class="hash">#</span><span class="rname">🔥 대박 공식 분석</span>' +
-        '<small>' + esc(fmBadge) + '</small>';
-      fmBtn.addEventListener('click', function () { openTool('formula'); });
-      chEl.appendChild(fmBtn);
-
-      var gdBtn = document.createElement('button');
-      gdBtn.type = 'button';
-      gdBtn.className = 'room-item channel guide' + (ui.guideOpen ? ' active' : '');
-      var gdBadge = guideState.loading && !guideState.cards.length
-        ? '읽는 중'
-        : (guideState.error && !guideState.cards.length ? '읽기 실패'
-          : (guideState.cards.length ? '5채널 규격' : '지침서'));
-      gdBtn.innerHTML = '<span class="hash">#</span><span class="rname">📋 5채널 지침서</span>' +
-        '<small>' + esc(gdBadge) + '</small>';
-      gdBtn.addEventListener('click', function () { openTool('guide'); });
-      chEl.appendChild(gdBtn);
-      /* 🎬 쇼츠 제작실 — AI 회의실과 같은 '화면 안의 도구'라 DB 방이 필요 없다 */
-      var ssBtn = document.createElement('button');
-      ssBtn.type = 'button';
-      ssBtn.className = 'room-item channel ss' + (ui.shortsOpen ? ' active' : '');
-      var ssBadge = shortsState.running
-        ? '만드는 중'
-        : (shortsState.result
-          ? ssChannel(shortsState.result.channel).name + ' · ' + (shortsState.result.dopamine && shortsState.result.dopamine.score != null
-            ? '🔥 ' + shortsState.result.dopamine.score + '/10'
-            : '세트 있음')
-          : '대본·제목·클립');
-      ssBtn.innerHTML = '<span class="hash">#</span><span class="rname">🎬 쇼츠 제작실</span>' +
-        '<small>' + esc(ssBadge) + '</small>';
-      ssBtn.addEventListener('click', function () { openShortsRoom(); });
-      chEl.appendChild(ssBtn);
-      /* 🏢 AI 오피스 — 오피스 판 + 업무 관제 (DB 방이 필요 없는 화면) */
-      var ofBtn = document.createElement('button');
-      ofBtn.type = 'button';
-      ofBtn.className = 'room-item channel' + (ui.officeOpen ? ' active' : '');
-      var ofBadge = (window.PickleOffice && window.PickleOffice.summary)
-        ? window.PickleOffice.summary() : '9명 · 업무 관제';
-      ofBtn.innerHTML = '<span class="hash">#</span><span class="rname">🏢 AI 오피스</span>' +
-        '<small>' + esc(ofBadge) + '</small>';
-      ofBtn.addEventListener('click', function () { openOffice(); });
-      chEl.appendChild(ofBtn);
-      state.rooms.filter(function (r) { return r.slug === QUOTA_SLUG || r.slug === CAL_SLUG || r.slug === YT_SLUG; }).forEach(function (r) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'room-item channel' + (r.id === state.activeRoomId ? ' active' : '') +
-          (r.slug === CAL_SLUG ? ' cal' : '') + (r.slug === YT_SLUG ? ' yt' : '');
-        var badge;
-        if (r.slug === CAL_SLUG) {
-          if (!calState.started && !calState.loading) badge = '달력';
-          else if (calState.loading && !calState.items.length) badge = '동기화 중';
-          else if (calState.error && !calState.items.length) badge = '읽기 실패';
-          else {
-            var cs = calMonthStats();
-            badge = cs.total ? (+cs.month.slice(5, 7)) + '월 ' + cs.total + '건' : '일정 없음';
-          }
-        } else if (r.slug === YT_SLUG) {
-          var ysum = ytState.data && ytState.data.summary;
-          if (!ytState.started && !ytState.loading) badge = '대시보드';
-          else if (ytState.loading && !ysum) badge = '불러오는 중';
-          else if (ytState.error && !ysum) badge = '읽기 실패';
-          else if (ysum) {
-            badge = ysum.unanswered ? '미응답 ' + ysum.unanswered : '구독 ' + ytNum(ysum.subscribers);
-          } else badge = '대시보드';
-        } else {
-          var warn = qc.limited + qc.error;
-          badge = !qc.total ? '실측 전' : (warn > 0 ? warn + ' 주의' : qc.total + '개 API');
-        }
-        b.innerHTML = '<span class="hash">#</span><span class="rname">' + esc(r.name) + '</span>' +
-          '<small>' + esc(badge) + '</small>';
-        b.addEventListener('click', function () { goRoom(r); });
-        chEl.appendChild(b);
-      });
-    }
-
     var listEl = $('#drawerAssistants');
     listEl.innerHTML = '';
     var room = currentRoom();
@@ -8140,47 +8020,6 @@
         row.innerHTML = '<span class="dot" data-state="' + (c.pills.length ? 'ok' : 'unknown') + '"></span>' +
           '<span class="da-name">' + esc(c.flag) + ' ' + esc(c.label) + '</span>' +
           '<span class="da-pct">' + c.pills.length + '개 규격</span>';
-        listEl.appendChild(row);
-      });
-      return;
-    }
-    if (isCalendarRoom()) {
-      var todayList = calItemsOn(calTodayKey());
-      if (lbl) lbl.textContent = '오늘 업로드';
-      $('#drawerMemberCount').textContent = todayList.length;
-      if (!todayList.length) {
-        listEl.innerHTML = '<p class="set-hint">오늘 예정된 업로드가 없습니다.</p>';
-      }
-      todayList.forEach(function (it) {
-        var row = document.createElement('div');
-        row.className = 'da-row';
-        var chMeta = CAL_CH[it.channel] || CAL_CH.etc;
-        var stMeta = CAL_STATUS[it.status] || CAL_STATUS.unknown;
-        row.innerHTML = '<span class="dot" data-state="' + (CAL_DRAWER_STATE[it.status] || 'unknown') + '"></span>' +
-          '<span class="da-name">' + esc(it.time) + ' ' + flagHTML(chMeta.flag) + ' ' + esc(it.episode || it.title) + '</span>' +
-          '<span class="da-pct">' + esc(stMeta.short) + '</span>';
-        listEl.appendChild(row);
-      });
-      return;
-    }
-    if (isYoutubeRoom()) {
-      var ytRows = [];
-      ((ytState.data && ytState.data.channels) || []).forEach(function (c) {
-        ((c.comments && c.comments.items) || []).forEach(function (cm) { ytRows.push({ ch: c, cm: cm }); });
-      });
-      ytRows.sort(function (a, b) { return ytParse(b.cm.publishedAt) - ytParse(a.cm.publishedAt); });
-      if (lbl) lbl.textContent = '미응답 댓글';
-      $('#drawerMemberCount').textContent = ytRows.length;
-      if (!ytRows.length) {
-        listEl.innerHTML = '<p class="set-hint">' + (ytState.data ? '답글 없는 새 댓글이 없습니다.' : '유튜브 통계를 불러오는 중…') + '</p>';
-      }
-      ytRows.slice(0, 8).forEach(function (r) {
-        var row = document.createElement('div');
-        row.className = 'da-row';
-        var meta = ytMetaOf(r.ch.key);
-        row.innerHTML = '<span class="dot" data-state="risk"></span>' +
-          '<span class="da-name">' + flagHTML(r.ch.flag || meta.flag) + ' ' + esc(r.cm.author || '익명') + ' — ' + esc(String(r.cm.text || '').slice(0, 34)) + '</span>' +
-          '<span class="da-pct">' + esc(relTime(ytParse(r.cm.publishedAt))) + '</span>';
         listEl.appendChild(row);
       });
       return;
@@ -9165,7 +9004,6 @@
       state.settings.enterSend = this.checked; saveSettings();
     });
     $('#manageAdd').addEventListener('click', function () { closeModal('settingsModal'); openAssistantModal(null); });
-    $('#settingsNewRoom').addEventListener('click', function () { closeModal('settingsModal'); promptCreateRoom(); });
     $('#settingsDeleteRoom').addEventListener('click', deleteRoom);
     $('#exportBtn2').addEventListener('click', exportData);
     $('#refreshBtn2').addEventListener('click', function () { reload(true); });
@@ -9179,8 +9017,6 @@
       });
     }
 
-    $('#exportBtn').addEventListener('click', function () { closeModal('moreModal'); exportData(); });
-    $('#refreshBtn').addEventListener('click', function () { closeModal('moreModal'); reload(true); });
     $('#installBtn').addEventListener('click', function () {
       closeModal('moreModal');
       if (!installEvent) { toast('브라우저 메뉴에서 "홈 화면에 추가"를 선택해 주세요.'); return; }
