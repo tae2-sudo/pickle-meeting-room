@@ -1396,7 +1396,7 @@
         (key === today ? ' today' : '') + (key === calState.selected ? ' sel' : '');
       var label = (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
       var chips = '';
-      ['kr', 'jp', 'sk', 'rs', 'etc'].forEach(function (ch) {
+      ['kr', 'jp', 'sk', 'rs', 'gt', 'etc'].forEach(function (ch) {
         if (calState.filter !== 'all' && calState.filter !== ch) return;
         var part = list.filter(function (it) { return it.channel === ch; });
         if (!part.length) return;
