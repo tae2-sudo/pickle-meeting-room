@@ -165,6 +165,8 @@
   var S = {
     title: '', topic: '', script: '',
     resolution: '720p', fps: 20, voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
+    /* ⚡ 인코딩 프리셋 · 🧩 중단 캐시/자막만 교체 (태블릿 렌더 · 롱폼은 speed 가 TTS 속도라 encode_speed 로 따로 넘긴다) */
+    encodeSpeed: 'hw', baseCache: true, reuseBase: false,
     ttsStyle: DEFAULT_TTS_STYLE, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
     charMode: 'builtin', charId: 'default', customFrames: {},
@@ -206,6 +208,7 @@
         version: 3,
         title: S.title, topic: S.topic, script: S.script, resolution: S.resolution, fps: S.fps,
         voice: S.voice, speed: S.speed, ttsStyle: S.ttsStyle,
+        encodeSpeed: S.encodeSpeed || 'hw', baseCache: S.baseCache !== false, reuseBase: !!S.reuseBase,
         bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
         charScale: S.charScale, charMode: S.charMode, charId: S.charId || 'default',
         highlightNumbers: S.highlightNumbers !== false, autoTtsNumbers: S.autoTtsNumbers !== false,
@@ -375,6 +378,16 @@
               return '<option value="' + b.id + '">' + b.label + '</option>';
             }).join('') + '</select></div>' +
             '<div class="lf-hint">720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다.</div></div>' +
+          '<div class="lf-field"><label>⚡ 인코딩 속도 (태블릿)</label>' +
+            '<div class="lf-row"><select class="lf-select" id="lfEncode">' +
+              '<option value="hw">⚡ hw 고속 — 하드웨어 1080p (기본)</option>' +
+              '<option value="fast">🏆 fast 고화질 — crf18</option>' +
+              '<option value="qc">🔍 qc 검수 — 540p 초고속</option>' +
+              '<option value="normal">🛡 normal 기존</option>' +
+            '</select></div>' +
+            '<label style="display:block;margin-top:6px"><input type="checkbox" id="lfBaseCache" checked /> 🧩 중단 캐시 남기기 (수정 재렌더용)</label>' +
+            '<label style="display:block;margin-top:4px"><input type="checkbox" id="lfReuseBase" /> 🔄 자막·제목만 교체 (장면·음성이 같을 때)</label>' +
+            '<div class="lf-hint">TTS 말하기 속도(1.1배)는 그대로 — 여기는 영상 인코딩 모드만 고릅니다. 자막만 교체는 캐시가 있을 때만 동작합니다.</div></div>' +
           '<div class="lf-field"><label><input type="checkbox" id="lfSub" checked /> 자막 표시</label>' +
             '<label style="display:block;margin-top:4px"><input type="checkbox" id="lfNum" checked /> 자막 숫자·금액 노란색 강조 · 숫자 한글 발음 자동</label></div>' +
         '</aside>' +
@@ -414,6 +427,9 @@
     el('lfScript').value = S.script || '';
     el('lfRes').value = S.resolution;
     if (el('lfFps')) el('lfFps').value = String(S.fps || 20);
+    if (el('lfEncode')) el('lfEncode').value = S.encodeSpeed || 'hw';
+    if (el('lfBaseCache')) el('lfBaseCache').checked = S.baseCache !== false;
+    if (el('lfReuseBase')) el('lfReuseBase').checked = !!S.reuseBase;
     el('lfVoice').value = S.voice;
     el('lfBgm').value = S.bgm;
     el('lfSub').checked = !!S.subtitle;
@@ -614,6 +630,10 @@
       highlight_numbers: S.highlightNumbers !== false,
       auto_tts_numbers: S.autoTtsNumbers !== false,
       end_tail_s: 2.0,   // 엔딩 여운 — 마지막 화면을 2초 유지하며 BGM 만 페이드아웃
+      /* ⚡ 인코딩 프리셋 — speed(1.1배 TTS)와 섞이지 않게 encode_speed 로 넘긴다 */
+      encode_speed: S.encodeSpeed || 'hw',
+      base_cache: S.baseCache !== false,
+      reuse_base: !!S.reuseBase,
       bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
       character: (function () {
         var pr = presetById(S.charId || 'default');
@@ -684,6 +704,9 @@
     S.script = el('lfScript').value;
     S.resolution = el('lfRes').value;
     if (el('lfFps')) S.fps = Number(el('lfFps').value) || 20;
+    if (el('lfEncode')) S.encodeSpeed = el('lfEncode').value || 'hw';
+    if (el('lfBaseCache')) S.baseCache = !!el('lfBaseCache').checked;
+    if (el('lfReuseBase')) S.reuseBase = !!el('lfReuseBase').checked;
     S.voice = el('lfVoice').value;
     S.bgm = el('lfBgm').value;
     S.subtitle = el('lfSub').checked;
@@ -868,6 +891,9 @@
       var t = ev.target;
       if (t.id === 'lfRes') { S.resolution = t.value; save(); }
       if (t.id === 'lfFps') { S.fps = Number(t.value) || 20; save(); }
+      if (t.id === 'lfEncode') { S.encodeSpeed = t.value; save(); }
+      if (t.id === 'lfBaseCache') { S.baseCache = t.checked; save(); }
+      if (t.id === 'lfReuseBase') { S.reuseBase = t.checked; save(); }
       if (t.id === 'lfNum') {
         S.highlightNumbers = t.checked; S.autoTtsNumbers = t.checked; save();
       }

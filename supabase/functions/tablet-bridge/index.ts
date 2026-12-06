@@ -31,7 +31,7 @@
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -541,6 +541,12 @@ Deno.serve(async (req: Request) => {
         mode: String(body.mode || body.skMode || "").slice(0, 30),
         topic: String(body.topic || "").slice(0, 200),
         voice: String(body.voice || "").slice(0, 40),
+        /* ⚡ 인코딩 프리셋 · 🧩 캐시/자막만 교체 (태블릿 렌더 v1.4.0)
+           쇼츠는 speed, 롱폼은 TTS 속도(speed)와 겹치지 않게 encode_speed 를 따로 쓴다. */
+        speed: String(body.speed || "").slice(0, 12),
+        encode_speed: String(body.encode_speed || "").slice(0, 12),
+        base_cache: body.base_cache === true || body.base_cache === "true",
+        reuse_base: body.reuse_base === true || body.reuse_base === "true",
         origin: "pickle-meeting-room",
       };
       if (Array.isArray(body.timeline)) payload.timeline = body.timeline;

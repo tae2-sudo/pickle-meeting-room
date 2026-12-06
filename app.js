@@ -3397,6 +3397,11 @@
     render: { busy: false, mode: '', jobId: '', progress: 0, stage: '', runId: null, status: '', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '', error: '', sourceUrl: '', startTime: '' },
     /* 5-0) 렌더 엔진 선택 — auto | tablet | github (기기에 남긴다) */
     renderMode: 'auto',
+    /* 5-0a) ⚡ 인코딩 속도 프리셋 — hw | fast | qc | normal (태블릿 렌더 v1.4.0 · 기기에 남긴다) */
+    renderSpeed: 'hw',
+    /* 5-0b) 🧩 중단 캐시(base_cache) · 자막·제목만 교체(reuse_base) (기기에 남긴다) */
+    baseCache: true,
+    reuseBase: false,
     /* 5-1) ✂️ 편집 패널 — 컷 구간 · 크롭/확대 · 원본 소리 (기기에 남긴다) */
     editPanel: { open: false, cuts: [], crop: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 1, orig: 0 },
     /* 5-1b) ✍️ 채팅에서 만든 대본 붙여넣기 칸 열림 여부 */
@@ -3494,7 +3499,10 @@
           bridgeVideoUrl: String(d.render.bridgeVideoUrl || ''),
           error: '',
           sourceUrl: String(d.render.sourceUrl || ''),
-          startTime: String(d.render.startTime || '')
+          startTime: String(d.render.startTime || ''),
+          speed: String(d.render.speed || ''),
+          baseCache: !!d.render.baseCache,
+          reuseBase: !!d.render.reuseBase
         };
         /* 태블릿 렌더가 아직 돌고 있었으면 이어서 진행률을 본다 */
         if (shortsState.render.mode === 'tablet' && shortsState.render.jobId && !shortsState.render.mp4Url) {
@@ -3506,6 +3514,11 @@
       if (d.renderMode === 'tablet' || d.renderMode === 'github' || d.renderMode === 'auto') {
         shortsState.renderMode = d.renderMode;
       }
+      if (d.renderSpeed === 'hw' || d.renderSpeed === 'fast' || d.renderSpeed === 'qc' || d.renderSpeed === 'normal') {
+        shortsState.renderSpeed = d.renderSpeed;
+      }
+      if (typeof d.baseCache === 'boolean') shortsState.baseCache = d.baseCache;
+      if (typeof d.reuseBase === 'boolean') shortsState.reuseBase = d.reuseBase;
       /* 저장된 후보가 다른 채널 것이면 버린다 */
       if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
         shortsState.candidates = [];
@@ -3544,6 +3557,9 @@
         titlesAt: shortsState.titlesAt,
         editPanel: shortsState.editPanel,
         renderMode: shortsState.renderMode || 'auto',
+        renderSpeed: shortsState.renderSpeed || 'hw',
+        baseCache: shortsState.baseCache !== false,
+        reuseBase: !!shortsState.reuseBase,
         render: shortsState.render ? {
           mode: shortsState.render.mode || '',
           jobId: shortsState.render.jobId || '',
@@ -3556,7 +3572,10 @@
           thumbUrl: shortsState.render.thumbUrl || '',
           bridgeVideoUrl: shortsState.render.bridgeVideoUrl || '',
           sourceUrl: shortsState.render.sourceUrl || '',
-          startTime: shortsState.render.startTime || ''
+          startTime: shortsState.render.startTime || '',
+          speed: shortsState.render.speed || '',
+          baseCache: !!shortsState.render.baseCache,
+          reuseBase: !!shortsState.render.reuseBase
         } : null
       }));
     } catch (e) { /* 저장 실패는 조용히 */ }
@@ -4659,8 +4678,9 @@
             (ssTabletRender.checking ? ' disabled' : '') + '>' +
             (ssTabletRender.checking ? '⏳ 확인 중…' : '📱 태블릿 확인') + '</button>' +
         '</div>' +
+        ssSpeedUiHtml() +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-          '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
+          '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' + +
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
             (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
@@ -4763,7 +4783,9 @@
           (rnd.htmlUrl ? '<a href="' + esc(rnd.htmlUrl) + '" target="_blank" rel="noopener">로그 보기 ↗</a>' : '') + '</div>' : '') +
         (rnd.error && rnd.logTail && rnd.logTail.length ? '<pre style="margin-top:4px;font-size:10.5px;line-height:1.45;max-height:110px;overflow:auto;background:rgba(0,0,0,.4);padding:6px 8px;border-radius:8px">' + esc(rnd.logTail.join('\n')) + '</pre>' : '') +
         (rnd.mp4Url ? '<div style="margin-top:10px">' +
-          '<div style="font-size:11px;opacity:.7;margin-bottom:4px">' + (rnd.mode === 'tablet' ? '📱 태블릿이 만든 영상' : '▶️ 완성 영상') + ' 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
+          '<div style="font-size:11px;opacity:.7;margin-bottom:4px">' + (rnd.mode === 'tablet' ? '📱 태블릿이 만든 영상' : '▶️ 완성 영상') +
+            (rnd.speed ? ' · ' + ssSpeedTag(rnd.speed) : '') + (rnd.reuseBase ? ' · 🧩 자막만 교체' : '') +
+            ' 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
           '<video controls playsinline preload="metadata"' + (rnd.thumbUrl ? ' poster="' + esc(rnd.thumbUrl) + '"' : '') +
             ' style="width:100%;max-height:420px;border-radius:12px;background:#000;display:block" src="' + esc(rnd.mp4Url) + '"></video>' +
           '</div>' : '') +
@@ -5397,6 +5419,80 @@
     m = m || ssRenderMode();
     return m === 'tablet' ? '📱 태블릿' : (m === 'github' ? '☁️ GitHub' : '🔀 자동');
   }
+
+  /* ── ⚡ 인코딩 속도 프리셋 · 🧩 자막만 교체 (태블릿 렌더 v1.4.0) ──
+     speed: normal(기존과 동일) · hw(퀄컴 HW·1080p) · fast(veryfast crf18) · qc(540p 검수)
+     base_cache: 제목·자막을 얹기 전 '중단 영상+오디오'를 태블릿에 남긴다
+     reuse_base: 그 캐시로 다운로드·컷·TTS를 건너뛰고 제목·자막만 다시 얹는다(실측 29초) */
+  var SS_SPEEDS = [
+    { id: 'hw', tag: '⚡ hw 고속', tip: '퀄컴 하드웨어 인코딩 · 1080p · 인코딩 2.9배 빠름 (기본)' },
+    { id: 'fast', tag: '🏆 fast 고화질', tip: 'libx264 veryfast crf18 · 1080p · 화질 최우선' },
+    { id: 'qc', tag: '🔍 qc 검수', tip: '540×960 초고속 · 검수·초안용 (최종 업로드는 hw/fast 권장)' },
+    { id: 'normal', tag: '🛡 normal 기존', tip: 'libx264 medium crf22 · 지금까지와 똑같은 결과' }
+  ];
+  function ssRenderSpeedId() {
+    var s = String(shortsState.renderSpeed || '');
+    for (var i = 0; i < SS_SPEEDS.length; i++) if (SS_SPEEDS[i].id === s) return s;
+    return 'hw';
+  }
+  function ssSpeedTag(id) {
+    for (var i = 0; i < SS_SPEEDS.length; i++) if (SS_SPEEDS[i].id === id) return SS_SPEEDS[i].tag;
+    return '';
+  }
+  function ssSpeedUiHtml() {
+    var cur = ssRenderSpeedId();
+    var segs = SS_SPEEDS.map(function (s) {
+      var on = s.id === cur;
+      return '<button type="button" class="ss-mini' + (on ? ' strong' : '') + '" data-ss="render_speed" data-speed="' + s.id + '"' +
+        ' aria-pressed="' + (on ? 'true' : 'false') + '" title="' + s.tip + '" style="white-space:nowrap">' + s.tag + '</button>';
+    }).join('');
+    var baseOn = shortsState.baseCache !== false;
+    var reuseOn = !!shortsState.reuseBase;
+    return '<div id="ssSpeedRow" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+        '<b style="font-size:11.5px;white-space:nowrap">⚡ 인코딩 속도</b>' + segs +
+        '<span style="font-size:10.5px;opacity:.6">태블릿 전용</span>' +
+      '</div>' +
+      '<div id="ssCacheRow" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+        '<button type="button" class="ss-mini' + (baseOn ? ' strong' : '') + '" data-ss="toggle_base" aria-pressed="' + (baseOn ? 'true' : 'false') + '"' +
+          ' title="첫 렌더 때 제목·자막을 얹기 전 상태(중단 영상+오디오)를 태블릿에 저장합니다. 이후 자막만 고쳐 다시 뽑을 때 씁니다.">' +
+          '🧩 중단 캐시 남기기 ' + (baseOn ? 'ON' : 'OFF') + '</button>' +
+        '<button type="button" class="ss-mini' + (reuseOn ? ' strong' : '') + '" data-ss="toggle_reuse" aria-pressed="' + (reuseOn ? 'true' : 'false') + '"' +
+          ' title="저장된 중단 캐시로 다운로드·컷 편집·TTS를 건너뛰고 상단 제목·하단 자막만 다시 얹습니다(실측 29초). 컷·나레이션이 바뀌면 자동으로 전체 렌더로 돌아갑니다.">' +
+          '🔄 자막·제목만 교체 ' + (reuseOn ? 'ON' : 'OFF') + '</button>' +
+        '<span id="ssReuseHint" style="font-size:10.5px;line-height:1.45;opacity:.7">' + (reuseOn
+          ? '컷·나레이션이 그대로일 때만 · 캐시가 없으면 자동 전체 렌더 (약 29초)'
+          : '수정할 때 자막만 29초 만에 교체하려면 켜세요') + '</span>' +
+      '</div>';
+  }
+  /* 다시 그리지 않고 선택 상태만 칠한다 — BGM·URL 입력이 날아가지 않게 */
+  function ssPaintSpeedUi() {
+    var row = document.getElementById('ssSpeedRow');
+    if (row) {
+      Array.prototype.forEach.call(row.querySelectorAll('[data-ss="render_speed"]'), function (b) {
+        var on = b.getAttribute('data-speed') === ssRenderSpeedId();
+        b.className = 'ss-mini' + (on ? ' strong' : '');
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+    var baseBtn = document.querySelector('[data-ss="toggle_base"]');
+    if (baseBtn) {
+      var onB = shortsState.baseCache !== false;
+      baseBtn.className = 'ss-mini' + (onB ? ' strong' : '');
+      baseBtn.setAttribute('aria-pressed', onB ? 'true' : 'false');
+      baseBtn.textContent = '🧩 중단 캐시 남기기 ' + (onB ? 'ON' : 'OFF');
+    }
+    var reuseBtn = document.querySelector('[data-ss="toggle_reuse"]');
+    if (reuseBtn) {
+      var onR = !!shortsState.reuseBase;
+      reuseBtn.className = 'ss-mini' + (onR ? ' strong' : '');
+      reuseBtn.setAttribute('aria-pressed', onR ? 'true' : 'false');
+      reuseBtn.textContent = '🔄 자막·제목만 교체 ' + (onR ? 'ON' : 'OFF');
+      var hint = document.getElementById('ssReuseHint');
+      if (hint) hint.textContent = onR
+        ? '컷·나레이션이 그대로일 때만 · 캐시가 없으면 자동 전체 렌더 (약 29초)'
+        : '수정할 때 자막만 29초 만에 교체하려면 켜세요';
+    }
+  }
   function ssTabletChip() {
     var t = ssTabletRender;
     if (t.available) return '🟢 태블릿 준비됨' + (t.busy ? ' · 렌더 중' : '') + (t.queue ? ' · 대기 ' + t.queue : '');
@@ -5530,6 +5626,11 @@
       allow_placeholder: false,
       fx: 'fancy',
       theme: theme,
+      /* ⚡ 태블릿 인코딩 프리셋 · 🧩 중단 캐시/자막만 교체 (v1.4.0)
+         GitHub 경로에는 ssStartRenderGithub 에서 이 세 필드를 빼고 보낸다 */
+      speed: ssRenderSpeedId(),
+      base_cache: shortsState.baseCache !== false,
+      reuse_base: !!shortsState.reuseBase,
       /* 위아래 띠는 엔진에서 클래식 고정 — 제목·자막 테마는 보내지 않는다 */
       title_theme: '',
       stat_theme: partsTheme.stat,
@@ -5576,6 +5677,7 @@
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
       bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
+      speed: payload.speed || '', baseCache: payload.base_cache !== false, reuseBase: !!payload.reuse_base,
       partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
@@ -5681,11 +5783,19 @@
   async function ssStartRenderGithub(payload) {
     var url = ssFnUrl();
     if (!url) { toast('AI 함수 주소가 설정되지 않았습니다.'); return; }
+    /* 🧩 speed·base_cache·reuse_base 는 태블릿 엔진 전용 — GitHub(옛 엔진)에는 보내지 않는다 */
+    var ghPayload = {};
+    for (var gk in payload) { if (payload.hasOwnProperty(gk)) ghPayload[gk] = payload[gk]; }
+    delete ghPayload.speed;
+    delete ghPayload.base_cache;
+    delete ghPayload.reuse_base;
+    payload = ghPayload;
     shortsState.render = {
       busy: true, mode: 'github', jobId: '', progress: 0, stage: '', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
       bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
+      speed: '', baseCache: false, reuseBase: false,
       partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
@@ -6250,6 +6360,28 @@
       if (act === 'analyze_video') { ssAnalyzeVideo(btn.getAttribute('data-id') || '', btn.getAttribute('data-name') || ''); return; }
       if (act === 'render') { ssStartRender(); return; }
       if (act === 'tablet_check') { ssTabletRenderCheck(true); return; }
+      if (act === 'render_speed') {
+        var sp = btn.getAttribute('data-speed') || 'hw';
+        shortsState.renderSpeed = (sp === 'hw' || sp === 'fast' || sp === 'qc' || sp === 'normal') ? sp : 'hw';
+        ssSaveSoon();
+        ssPaintSpeedUi();
+        toast('인코딩 속도: ' + ssSpeedTag(ssRenderSpeedId()).replace(/^[^ ]+ /, ''));
+        return;
+      }
+      if (act === 'toggle_base') {
+        shortsState.baseCache = shortsState.baseCache === false;
+        ssSaveSoon();
+        ssPaintSpeedUi();
+        toast(shortsState.baseCache ? '🧩 중단 캐시를 남깁니다 — 다음 수정은 자막만 교체 가능' : '🧩 중단 캐시를 남기지 않습니다');
+        return;
+      }
+      if (act === 'toggle_reuse') {
+        shortsState.reuseBase = !shortsState.reuseBase;
+        ssSaveSoon();
+        ssPaintSpeedUi();
+        toast(shortsState.reuseBase ? '🔄 자막·제목만 다시 얹습니다 (컷이 같을 때)' : '🔄 전체 렌더로 돌아갑니다');
+        return;
+      }
       if (act === 'editpanel') {
         var epNow = ssEp();
         epNow.open = !epNow.open;
