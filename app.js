@@ -4680,7 +4680,7 @@
         '</div>' +
         ssSpeedUiHtml() +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-          '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' + +
+          '<button type="button" class="ss-mini strong" data-ss="drive_upload"' + (rnd.uploading ? ' disabled' : '') + '>' +
             (rnd.uploading ? '⏳ 올리는 중…' : '📤 폰에서 영상 바로 올리기') + '</button>' +
           '<button type="button" class="ss-mini" data-ss="drive_list"' + (dl.busy ? ' disabled' : '') + '>' +
             (dl.busy ? '⏳ 불러오는 중…' : '📁 드라이브 최신 영상 고르기') + '</button>' +
@@ -5450,7 +5450,6 @@
     var reuseOn = !!shortsState.reuseBase;
     return '<div id="ssSpeedRow" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
         '<b style="font-size:11.5px;white-space:nowrap">⚡ 인코딩 속도</b>' + segs +
-        '<span style="font-size:10.5px;opacity:.6">태블릿 전용</span>' +
       '</div>' +
       '<div id="ssCacheRow" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
         '<button type="button" class="ss-mini' + (baseOn ? ' strong' : '') + '" data-ss="toggle_base" aria-pressed="' + (baseOn ? 'true' : 'false') + '"' +
@@ -5460,8 +5459,8 @@
           ' title="저장된 중단 캐시로 다운로드·컷 편집·TTS를 건너뛰고 상단 제목·하단 자막만 다시 얹습니다(실측 29초). 컷·나레이션이 바뀌면 자동으로 전체 렌더로 돌아갑니다.">' +
           '🔄 자막·제목만 교체 ' + (reuseOn ? 'ON' : 'OFF') + '</button>' +
         '<span id="ssReuseHint" style="font-size:10.5px;line-height:1.45;opacity:.7">' + (reuseOn
-          ? '컷·나레이션이 그대로일 때만 · 캐시가 없으면 자동 전체 렌더 (약 29초)'
-          : '수정할 때 자막만 29초 만에 교체하려면 켜세요') + '</span>' +
+          ? '태블릿 전용 · 컷·나레이션이 그대로일 때만 · 캐시가 없으면 자동 전체 렌더 (약 29초)'
+          : '태블릿 전용 · 수정할 때 자막만 29초 만에 교체하려면 켜세요') + '</span>' +
       '</div>';
   }
   /* 다시 그리지 않고 선택 상태만 칠한다 — BGM·URL 입력이 날아가지 않게 */
@@ -5489,8 +5488,8 @@
       reuseBtn.textContent = '🔄 자막·제목만 교체 ' + (onR ? 'ON' : 'OFF');
       var hint = document.getElementById('ssReuseHint');
       if (hint) hint.textContent = onR
-        ? '컷·나레이션이 그대로일 때만 · 캐시가 없으면 자동 전체 렌더 (약 29초)'
-        : '수정할 때 자막만 29초 만에 교체하려면 켜세요';
+        ? '태블릿 전용 · 컷·나레이션이 그대로일 때만 · 캐시가 없으면 자동 전체 렌더 (약 29초)'
+        : '태블릿 전용 · 수정할 때 자막만 29초 만에 교체하려면 켜세요';
     }
   }
   function ssTabletChip() {

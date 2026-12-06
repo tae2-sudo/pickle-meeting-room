@@ -34,5 +34,5 @@ window.PICKLE_ROOM_CONFIG = {
      「대박 공식 3 + 다음 소재 3」을 만드는 Edge Function.
      OAuth 토큰·Gemini 키는 이 함수의 Secrets 에만 있습니다(피클 토큰 0). */
   formulaFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-studio-formula',
-  appVersion: '3.8.0'
+  appVersion: '3.8.1'
 };
