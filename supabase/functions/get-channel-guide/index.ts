@@ -84,11 +84,11 @@ function notionUrl(pageId: string, tag: string): string {
 
 const CARDS: Dict[] = [
   { key: "kr", label: "별별해외이슈", flag: "🇰🇷", badge: "KR", pageId: PAGE_02, section: "별별해외이슈", tag: "02", subtitle: "해외에서 화제가 된 한국·세계 이슈" },
-  { key: "jp", label: "엑스의 고백", flag: "🗣", badge: "XG", pageId: PAGE_02, section: "엑스의 고백", tag: "02", subtitle: "40대 퇴직·자영업 현실 고백 (한국어)" },
+  { key: "jp", label: "엑스의 고백", flag: "🗣", badge: "XG", pageId: PAGE_02, section: "엑스의 고백", tag: "02", subtitle: "40대 퇴직·자영업 현실 고백 (한국어)", block: /일본|일본어|초단타|18\s*[~∼\-–]\s*30|하루\s*3편|07:30|JST|예약/, static: [{ icon: "🎬", label: "포맷", value: "한국어 · 40대 현실 고백" }, { icon: "📝", label: "규격", value: "노션 정리 중" }] },
   /* 같은 문서(02)를 쓰는 두 채널은 문서 전체를 주고, Gemini 프롬프트에서 채널을 구분한다 */
   { key: "sk", label: "숏까뜨", flag: "🎬", badge: "숏까뜨", pageId: PAGE_SK, section: "", tag: "숏까뜨", subtitle: "연예 핫이슈 · 리센느 시리즈" },
   { key: "resc", label: "리센뉴스", flag: "▣", badge: "리센뉴스", pageId: PAGE_RESC, section: "", tag: "VER2", subtitle: "리센느 소식 · 이슈 속보형" },
-  { key: "gt", label: "방구석테레비", flag: "📺", badge: "GT", pageId: PAGE_02, section: "방구석테레비", tag: "02", subtitle: "추억의 드라마·명장면 (구 그때시네)" },
+  { key: "gt", label: "방구석테레비", flag: "📺", badge: "GT", pageId: PAGE_02, section: "방구석테레비", tag: "02", subtitle: "추억의 드라마·명장면 (구 그때시네)", static: [{ icon: "📺", label: "포맷", value: "추억의 드라마 명장면" }, { icon: "📝", label: "규격", value: "노션 정리 중" }] },
 ];
 
 const CACHE_TTL_MS = 10 * 60_000;
@@ -259,13 +259,15 @@ async function geminiPills(card: Dict, text: string): Promise<Dict[] | null> {
 }
 
 /** 카드에 그대로 못 쓰는 값(채널 ID·구독자 수·긴 설명)을 걸러 낸다 */
-function cleanPills(pills: Dict[]): Dict[] {
+function cleanPills(pills: Dict[], block?: RegExp): Dict[] {
   const seen = new Set<string>();
   const out: Dict[] = [];
   for (const p of pills || []) {
     const label = String(p?.label || "").trim();
     const value = String(p?.value || "").trim();
     if (!value || value.length > 26) continue;
+    // 옛 일본어 채널 시절 규격(18~30초·일본어 등)은 새 채널 카드에 쓰지 않는다
+    if (block && block.test(`${label} ${value}`)) continue;
     if (/채널\s*ID|구독자|조회수|^U[A-Za-z0-9_-]{16,}$/.test(value)) continue;
     if (label === "화면" && !/\d{3,4}\s*[×x]\s*\d{3,4}/.test(value)) continue;
     if (label === "예약" && !/\d{1,2}:\d{2}/.test(value)) continue;      // 시각이 없으면 규격이 아니다
@@ -303,12 +305,15 @@ async function buildPayload(key: string): Promise<Dict> {
     const scoped = !cfg.section ? full : (hasSection ? sliceSection(full, cfg.section) : "");
     let pills: Dict[] = [];
     let source = "gemini";
-    if (scoped.trim()) {
-      pills = cleanPills((await geminiPills(cfg, scoped)) || []);
-      if (pills.length < 2) { pills = cleanPills(heuristicPills(scoped)); source = "regex"; }
+    if (hasSection || !cfg.section) {
+      // AI 에는 문서 전문을 준다(절만 주면 규격이 거의 없어 '원문 없음'이 나온다).
+      // 채널별 금지어(block)로 다른 채널·옛 규격 값을 걸러 낸다.
+      pills = cleanPills((await geminiPills(cfg, full)) || [], cfg.block);
+      if (pills.length < 2) { pills = cleanPills(heuristicPills(scoped || full), cfg.block); source = "regex"; }
     } else {
       source = "none";
     }
+    if (!pills.length && cfg.static) { pills = cfg.static; source = "static"; }
     cards.push({
       key: cfg.key,
       label: cfg.label,
