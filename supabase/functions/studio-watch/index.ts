@@ -16,6 +16,7 @@
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 import { CHANNELS_ORDERED } from "../_shared/channels.ts";
+import { DATA_API, ytData, ytPool } from "../_shared/yt-pool.ts";
 
 type Dict = Record<string, any>;
 
@@ -32,8 +33,6 @@ const GH_TOKEN = (Deno.env.get("GH_PAT_PICKLE") || Deno.env.get("GH_WORKFLOW_PAT
 const GH_REPO = (Deno.env.get("TABLET_GH_REPO") || "tae2-sudo/pickle-meeting-room").trim();
 const STATE_VAR = (Deno.env.get("STUDIO_WATCH_STATE_VAR") || "STUDIO_WATCH_STATE").trim();
 
-const DATA_API = "https://www.googleapis.com/youtube/v3";
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const HTTP_TIMEOUT = 20_000;
 
 const HOUR = 3600_000;
@@ -183,49 +182,18 @@ async function saveState(state: Dict): Promise<Dict> {
 }
 
 // ───────────────────────── YouTube ─────────────────────────
-const tokenCache: Dict = {};
-
-async function accessToken(ch: Channel): Promise<string> {
-  if (tokenCache[ch.key] && tokenCache[ch.key].exp > Date.now() + 60_000) return tokenCache[ch.key].token;
-  const refreshToken = ch.tokenEnvs.map((n) => (Deno.env.get(n) || "").trim()).find(Boolean) || "";
-  if (!refreshToken) throw new Error(`no_refresh_token:${ch.key}`);
-  const clients: Dict[] = [];
-  if (ch.clientIdEnv && ch.clientSecretEnv) {
-    const id = (Deno.env.get(ch.clientIdEnv) || "").trim();
-    const secret = (Deno.env.get(ch.clientSecretEnv) || "").trim();
-    if (id && secret) clients.push({ id, secret });
+// 토큰 교환·쿼터 전환은 공용 풀(_shared/yt-pool.ts)이 한다 — 주력 쿼터가 차면 pool-B~E 로 넘어간다.
+async function ytGet(ch: Channel, path: string, params: Dict): Promise<Dict> {
+  const res = await ytData(ch.key, `/${path}`, params);
+  if (res.status !== 200) {
+    const body = res.body;
+    throw new Error(`yt_${path}_${res.status}:${JSON.stringify(body?.error?.errors?.[0] || body).slice(0, 180)}`);
   }
-  const gid = (Deno.env.get("YT_CLIENT_ID") || "").trim();
-  const gsec = (Deno.env.get("YT_CLIENT_SECRET") || "").trim();
-  if (gid && gsec) clients.push({ id: gid, secret: gsec });
-
-  let lastErr = "";
-  for (const c of clients) {
-    const r = await timedFetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, refresh_token: refreshToken, grant_type: "refresh_token" }),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok && d.access_token) {
-      tokenCache[ch.key] = { token: d.access_token, exp: Date.now() + (Number(d.expires_in || 3600) * 1000) };
-      return d.access_token;
-    }
-    lastErr = `${r.status} ${d.error || ""}`.trim();
-  }
-  throw new Error(`token_refresh_failed:${ch.key}:${lastErr}`);
+  return res.body;
 }
 
-async function ytGet(path: string, params: Dict, token: string): Promise<Dict> {
-  const q = new URLSearchParams(params);
-  const r = await timedFetch(`${DATA_API}/${path}?${q}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`yt_${path}_${r.status}:${JSON.stringify(d?.error?.errors?.[0] || d).slice(0, 180)}`);
-  return d;
-}
-
-async function channelUploads(ch: Channel, token: string): Promise<string> {
-  const d = await ytGet("channels", { part: "contentDetails", id: ch.channelId }, token);
+async function channelUploads(ch: Channel): Promise<string> {
+  const d = await ytGet(ch, "channels", { part: "contentDetails", id: ch.channelId });
   return d?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads || "";
 }
 
@@ -285,11 +253,10 @@ async function run(dryRun: boolean): Promise<Dict> {
   for (const ch of CHANNELS) {
     const row: Dict = { key: ch.key, label: ch.label, ok: false };
     try {
-      const token = await accessToken(ch);
-      const uploads = await channelUploads(ch, token);
+      const uploads = await channelUploads(ch);
       if (!uploads) throw new Error("no_uploads_playlist");
 
-      const pl = await ytGet("playlistItems", { part: "snippet,contentDetails", playlistId: uploads, maxResults: "8" }, token);
+      const pl = await ytGet(ch, "playlistItems", { part: "snippet,contentDetails", playlistId: uploads, maxResults: "8" });
       const items = (pl.items || []).map((it: Dict) => ({
         videoId: it?.contentDetails?.videoId || it?.snippet?.resourceId?.videoId,
         title: it?.snippet?.title || "",
@@ -299,7 +266,7 @@ async function run(dryRun: boolean): Promise<Dict> {
       if (!items.length) { result.channels.push({ ...row, ok: true, videos: 0 }); continue; }
 
       const ids = items.map((x: Dict) => x.videoId).join(",");
-      const vd = await ytGet("videos", { part: "snippet,statistics,status", id: ids }, token);
+      const vd = await ytGet(ch, "videos", { part: "snippet,statistics,status", id: ids });
       const stats = new Map<string, Dict>((vd.items || []).map((v: Dict) => [v.id, v]));
 
       let checked = 0;
@@ -349,7 +316,7 @@ async function run(dryRun: boolean): Promise<Dict> {
         if (isPublic && ageMs <= 24 * HOUR && comments > 0) {
           const seen = Date.parse(state.commentsSeen[it.videoId] || 0) || 0;
           const floor = seen || (now - 3 * HOUR);
-          const ct = await ytGet("commentThreads", { part: "snippet", videoId: it.videoId, maxResults: "20", order: "time", textFormat: "plainText" }, token).catch(() => null);
+          const ct = await ytGet(ch, "commentThreads", { part: "snippet", videoId: it.videoId, maxResults: "20", order: "time", textFormat: "plainText" }).catch(() => null);
           let newest = seen;
           const fresh: Dict[] = [];
           for (const th of ct?.items || []) {
@@ -394,14 +361,16 @@ async function run(dryRun: boolean): Promise<Dict> {
       continue;
     }
     try {
-      const token = await accessToken(ch);
-      const r = await timedFetch(`${DATA_API}/commentThreads?part=snippet`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ snippet: { videoId: hit.videoId, topLevelComment: { snippet: { textOriginal: text } } } }),
+      const r = await ytPool.rawCall(ch.key, {
+        url: `${DATA_API}/commentThreads?part=snippet`,
+        buildInit: (token) => ({
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ snippet: { videoId: hit.videoId, topLevelComment: { snippet: { textOriginal: text } } } }),
+        }),
       });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(`comment_${r.status}:${JSON.stringify(d?.error?.errors?.[0] || d).slice(0, 160)}`);
+      const d = r.body;
+      if (r.status < 200 || r.status >= 300) throw new Error(`comment_${r.status}:${JSON.stringify(d?.error?.errors?.[0] || d).slice(0, 160)}`);
       state.commented[hit.videoId] = new Date(now).toISOString();
       result.commented.push({ ...hit, text, commentId: d?.id || null });
     } catch (e) {

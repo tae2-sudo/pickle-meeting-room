@@ -21,6 +21,12 @@
 // deno-lint-ignore-file no-explicit-any
 
 import { CHANNELS_ORDERED } from "../_shared/channels.ts";
+import {
+  credentialSets,
+  isRotatableError,
+  ytPool,
+  type YtSet,
+} from "../_shared/yt-pool.ts";
 
 type Dict = Record<string, any>;
 
@@ -77,7 +83,6 @@ function rejectUnauthorized(req: Request): Response | null {
 
 const DATA_API = "https://www.googleapis.com/youtube/v3";
 const ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2";
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
 const CACHE_TTL_MS = 3 * 3600 * 1000;   // 3시간 — 무료 한도 보호
@@ -105,7 +110,6 @@ const CHANNELS: Dict[] = CHANNELS_ORDERED.map((c) => ({
 
 
 let cache: { at: number; payload: Dict } | null = null;
-const tokenCache: Dict = {}; // key → { token, exp }
 const aiModelCache: Dict = { ok: {}, bad: {} };
 
 // ────────────────────────────── 공통 도우미 ──────────────────────────────
@@ -149,42 +153,9 @@ function googleError(body: Dict): string {
   return scrub(`${reason}${reason && message ? ": " : ""}${message}`).slice(0, 300);
 }
 
-// ────────────────────────────── OAuth ──────────────────────────────
-async function accessToken(refreshToken: string, cacheKey: string, clientEnv?: Dict): Promise<string> {
-  const hit = tokenCache[cacheKey];
-  if (hit && hit.exp > Date.now() + 90_000) return hit.token;
-
-  const clientId = (clientEnv?.id ? Deno.env.get(clientEnv.id) : "") || Deno.env.get("YT_CLIENT_ID");
-  const clientSecret = (clientEnv?.secret ? Deno.env.get(clientEnv.secret) : "") || Deno.env.get("YT_CLIENT_SECRET");
-  if (!clientId || !clientSecret) throw new Error("YouTube OAuth 클라이언트 시크릿이 없습니다.");
-  if (!refreshToken) throw new Error("리프레시 토큰이 없습니다.");
-
-  const form = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: refreshToken,
-    grant_type: "refresh_token",
-  });
-
-  let last = "";
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { status, body } = await fetchJson(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    });
-    if (status === 200 && body.access_token) {
-      const ttl = Math.max(60, (Number(body.expires_in) || 3600) - 60);
-      tokenCache[cacheKey] = { token: body.access_token, exp: Date.now() + ttl * 1000 };
-      return body.access_token;
-    }
-    last = googleError(body) || `HTTP ${status}`;
-    if (body?.error === "invalid_grant") throw new Error("invalid_grant: 리프레시 토큰이 만료되었습니다(재승인 필요)");
-    await sleep(350 * (attempt + 1));
-  }
-  throw new Error(`액세스 토큰 발급 실패 — ${last}`);
-}
-
+// ────────────────────────────── OAuth (공용 쿼터 풀이 맡는다) ──────────────────────────────
+// 토큰 교환·쿼터 자동 전환은 `_shared/yt-pool.ts` 하나를 쓴다 — 주력 쿼터가 차면 pool-B~E 로 넘어간다.
+// (apiGet 은 받은 토큰으로 실제 요청만 보낸다 · 권한·소유자 검사는 그대로)
 async function apiGet(token: string, url: string, params: Dict): Promise<Dict> {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -259,8 +230,38 @@ const num = (v: any): number | null => {
 };
 
 // ────────────────────────────── 채널 하나 ──────────────────────────────
+// 주력 → pool-B → C → D → E 중 설정된 세트를 순서대로 돌린다.
+// 쿼터·토큰·소유자 문제로 실패한 세트는 다음 세트로 넘기고, 성공한 세트의 결과를 쓴다.
 async function buildChannel(meta: Dict, range: Dict): Promise<Dict> {
-  const out: Dict = {
+  const sets = credentialSets(meta.key, Deno.env.toObject());
+  if (!sets.length) {
+    const empty = emptyChannel(meta, range);
+    empty.error = `${meta.env} 시크릿이 없습니다.`;
+    empty.analytics.error = empty.error;
+    return empty;
+  }
+  let last: Dict | null = null;
+  for (const set of sets) {
+    if (ytPool.isSkipped(meta.key, set.label)) continue;
+    const out = await buildChannelOnce(meta, range, set);
+    if (out.error) {
+      const text = [out.error, out.videosError, out.analytics?.error].filter(Boolean).join(" ");
+      if (isRotatableError(text)) {
+        if (/quotaExceeded|dailyLimitExceeded/i.test(text)) ytPool.markSetQuota(meta.key, set.label);
+        else if (/액세스 토큰|invalid_grant|unauthorized|invalid_client/i.test(text)) ytPool.markSetAuth(meta.key, set.label);
+        last = out;
+        continue;
+      }
+      return { ...out, quotaPool: set.label };
+    }
+    ytPool.markSetOk(meta.key, set.label);
+    return { ...out, quotaPool: set.label };
+  }
+  return last || emptyChannel(meta, range);
+}
+
+function emptyChannel(meta: Dict, range: Dict): Dict {
+  return {
     key: meta.key,
     label: meta.label,
     nameKo: meta.nameKo || meta.label,
@@ -286,17 +287,14 @@ async function buildChannel(meta: Dict, range: Dict): Promise<Dict> {
     ai: { ok: false, provider: null, model: null, error: null },
     error: null,
   };
+}
 
-  const rt = (Deno.env.get(meta.env) || "").trim();
-  if (!rt) {
-    out.error = `${meta.env} 시크릿이 없습니다.`;
-    out.analytics.error = out.error;
-    return out;
-  }
+async function buildChannelOnce(meta: Dict, range: Dict, set: YtSet): Promise<Dict> {
+  const out: Dict = emptyChannel(meta, range);
 
   let token: string;
   try {
-    token = await accessToken(rt, meta.key, meta.clientEnv);
+    token = await ytPool.accessToken(set);
   } catch (err) {
     out.error = scrub((err as Error).message || "토큰 발급 실패");
     out.analytics.error = out.error;
@@ -688,7 +686,7 @@ function ruleFormulas(ch: Dict): { formulas: Dict[]; recommendations: Dict[] } {
       detail: "댓글로 의견이 갈리는 질문을 영상 끝에 한 줄 남긴다.",
     },
   ];
-  const recommendations = t.slice(0, TOP_N).map((v, i) => ({
+  const recommendations = t.slice(0, TOP_N).map((v: Dict, i: number) => ({
     title: `${ch.label} · ${v.title} 후속편`,
     hook: i === 0 ? "이게 진짜라고? 지금 바로 보여드립니다." : "아직도 이걸 모르는 사람이 많습니다.",
     reason: `조회수 ${v.views ?? "?"}를 낸 "${v.title}"의 패턴을 그대로 이어받는 후속 소재입니다.`,

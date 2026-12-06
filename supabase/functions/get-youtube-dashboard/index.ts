@@ -114,7 +114,7 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
     return json(req, { ok: false, error: "text_too_long", message: `답글은 ${REPLY_MAX_CHARS}자 이내여야 합니다.` }, 400);
   }
 
-  const sets = poolSetsFor(meta);
+  const sets = setsFor(meta);
   if (!sets.length) {
     return json(req, {
       ok: false,
@@ -123,13 +123,12 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
     }, 409);
   }
 
-  // 쿼터가 찬 세트는 다음 풀로 넘어간다 (업로드 API 와 같은 풀 구조)
+  // 쿼터가 찬 세트는 다음 풀로 넘어간다 (업로드 API 와 같은 풀 구조 — _shared/yt-pool.ts)
   let lastQuota: { status: number; reason: string } | null = null;
   for (const set of sets) {
-    const key = `${meta.key}:${set.label}`;
-    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
+    if (ytPool.isSkipped(meta.key, set.label)) continue;
     try {
-      const token = await accessToken(set.refreshToken, meta.key + `:reply-${set.label}`, set.clientEnv);
+      const token = await ytPool.accessToken(set);
       // 토큰 주인이 이 채널인지 확인 — 아니면 답글이 다른 채널 명의로 나간다
       const who = await apiGet(token, `${DATA_API}/channels`, { part: "id", mine: "true" });
       const ownerId = who.items?.[0]?.id || "";
@@ -149,7 +148,7 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
       if (res.status !== 200) {
         const reason = googleError(res.body);
         if (QUOTA_RE.test(reason)) {
-          poolExhaustedUntil.set(key, nextQuotaResetMs());
+          ytPool.markSetQuota(meta.key, set.label);
           lastQuota = { status: res.status, reason };
           continue;
         }
@@ -182,7 +181,8 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
     } catch (err) {
       const msg = (err as Error).message || "";
       if (QUOTA_RE.test(msg) || /invalid_grant|unauthorized_client|액세스 토큰 발급 실패/i.test(msg)) {
-        poolExhaustedUntil.set(key, nextQuotaResetMs());
+        if (QUOTA_RE.test(msg)) ytPool.markSetQuota(meta.key, set.label);
+        else ytPool.markSetAuth(meta.key, set.label);
         lastQuota = { status: 403, reason: msg };
         continue;
       }
@@ -210,6 +210,12 @@ const HOT_CAP = 2;               // 채널당 🔥 급상승 최대 개수
 const KST_MS = 9 * 3600 * 1000;
 
 import { CHANNELS as SHARED_CHANNELS } from "../_shared/channels.ts";
+import {
+  credentialSets,
+  isRotatableError,
+  ytPool,
+  type YtSet,
+} from "../_shared/yt-pool.ts";
 
 const CHANNELS: Dict[] = SHARED_CHANNELS.map((c) => ({
   key: c.key,
@@ -229,85 +235,26 @@ const CHANNELS: Dict[] = SHARED_CHANNELS.map((c) => ({
 const staleByChannel: Dict = {};
 
 let cache: { at: number; payload: Dict } | null = null;
-const tokenCache: Dict = {}; // key → { token, exp }
 
 // ────────────────────────────── 쿼터 풀 (자동 전환) ──────────────────────────────
 // 주력 프로젝트 쿼터가 차면 여분 풀 클라이언트(pickle-yt-pool-B/C/D/E)로 자동 전환한다.
-// 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰이어야 한다.
-const POOL_ORDER = ["B", "C", "D", "E"] as const;
-const POOL_TOKEN_SUFFIX: Record<string, string> = { kr: "KR", jp: "JP", sk: "SK", rs: "RESCENEWS", gt: "GT" };
-// v1.2.2: v1.2.0 풀 패치 배포가 v1.2.1을 덮은 것을 복구 (합본, 2026-12-04).
-// v1.2.1 레거시 폴백: 2026-12-03 에 이미 발급된 풀 시크릿은 YT_CLIENT_ID_P2~P5 /
-// YT_REFRESH_TOKEN_<CH>_P2~P5 이름으로 들어 있다(숏까뜨는 SHORTKKATTE 로 발급됨).
-// Supabase 가 시크릿 값을 digest 로만 보여줘 이름 변경이 불가능해, 새 이름이 비면 이 이름을 읽는다.
-const POOL_LEGACY: Record<string, string> = { B: "P2", C: "P3", D: "P4", E: "P5" };
-const POOL_LEGACY_SUFFIX: Record<string, string> = { kr: "KR", jp: "JP", sk: "SHORTKKATTE", rs: "RESCENEWS", gt: "GT" };
+// 순서·시크릿 이름·소진 기억은 공용 모듈 `_shared/yt-pool.ts` 한 곳에서 정한다
+// (업로드 youtube-team-api · 대박 공식 · 캘린더 · 스튜디오 워치 · 쇼츠 제작실과 같은 풀).
 const QUOTA_RE = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i;
-const poolExhaustedUntil = new Map<string, number>(); // "channel:label" → 다음 17:00 KST 리셋 시각(ms)
 
-function nextQuotaResetMs(now = Date.now()): number {
-  // 일일 쿼터 리셋: 태평양시 자정 = 한국 17:00 = UTC 08:00
-  const d = new Date(now);
-  const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0);
-  return reset > now ? reset : reset + 86_400_000;
-}
-
-type PoolSet = {
-  label: string; // "main" | "pool-B" ...
-  refreshToken: string;
-  clientEnv: { id: string; secret: string };
-  publicTokenEnv: string;
-};
-
-function poolSetsFor(meta: Dict): PoolSet[] {
-  const sets: PoolSet[] = [];
-  const mainRt = (Deno.env.get(meta.env) || "").trim();
-  if (mainRt) {
-    sets.push({
-      label: "main",
-      refreshToken: mainRt,
-      clientEnv: meta.clientEnv || { id: "YT_CLIENT_ID", secret: "YT_CLIENT_SECRET" },
-      publicTokenEnv: meta.publicEnv || "YT_REFRESH_TOKEN_KR",
-    });
-  }
-  const suffix = POOL_TOKEN_SUFFIX[meta.key] || meta.key.toUpperCase();
-  const legacySuffix = POOL_LEGACY_SUFFIX[meta.key] || suffix;
-  for (const letter of POOL_ORDER) {
-    const legacy = POOL_LEGACY[letter];
-    const newRt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || "").trim();
-    const oldRt = (Deno.env.get(`YT_REFRESH_TOKEN_${legacySuffix}_${legacy}`) || "").trim();
-    const newId = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || "").trim();
-    const oldId = (Deno.env.get(`YT_CLIENT_ID_${legacy}`) || "").trim();
-    const newSecret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || "").trim();
-    const oldSecret = (Deno.env.get(`YT_CLIENT_SECRET_${legacy}`) || "").trim();
-    const rt = newRt || oldRt;
-    const id = newId || oldId;
-    const secret = newSecret || oldSecret;
-    if (rt && id && secret) {
-      const useLegacy = !(newRt && newId && newSecret);
-      sets.push({
-        label: `pool-${letter}`,
-        refreshToken: rt,
-        clientEnv: useLegacy
-          ? { id: `YT_CLIENT_ID_${legacy}`, secret: `YT_CLIENT_SECRET_${legacy}` }
-          : { id: `YT_POOL_${letter}_CLIENT_ID`, secret: `YT_POOL_${letter}_CLIENT_SECRET` },
-        publicTokenEnv: useLegacy ? `YT_REFRESH_TOKEN_KR_${legacy}` : `YT_POOL_${letter}_REFRESH_TOKEN_KR`,
-      });
-    }
-  }
-  return sets;
+function setsFor(meta: Dict): YtSet[] {
+  return credentialSets(meta.key, Deno.env.toObject());
 }
 
 // 채널 하나를 주력→풀 순서로 시도한다. 쿼터·인증 실패면 다음 세트로 넘어간다.
 async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
-  const sets = poolSetsFor(meta);
+  const sets = setsFor(meta);
   let last: Dict | null = null;
   for (const set of sets) {
-    const key = `${meta.key}:${set.label}`;
-    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
+    if (ytPool.isSkipped(meta.key, set.label)) continue;
     let out: Dict;
     try {
-      out = await buildChannel(meta, set.refreshToken, debug, set);
+      out = await buildChannel(meta, set, debug);
     } catch (err) {
       out = {
         key: meta.key, label: meta.label, flag: meta.flag, channelId: meta.channelId,
@@ -320,13 +267,13 @@ async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
       };
     }
     const errText = [out.error, out.videosError, out.comments?.error, out.analytics?.error].filter(Boolean).join(" ");
-    const isQuota = QUOTA_RE.test(errText);
-    const isAuthFail = /액세스 토큰|리프레시 토큰|invalid_grant|unauthorized_client|invalid_client/i.test(errText);
-    if (out.error && (isQuota || isAuthFail)) {
-      if (isQuota) poolExhaustedUntil.set(key, nextQuotaResetMs());
+    if (out.error && isRotatableError(errText)) {
+      if (QUOTA_RE.test(errText)) ytPool.markSetQuota(meta.key, set.label);
+      else if (/액세스 토큰|invalid_grant|unauthorized|invalid_client/i.test(errText)) ytPool.markSetAuth(meta.key, set.label);
       last = out;
       continue;
     }
+    if (!out.error) ytPool.markSetOk(meta.key, set.label);
     return { ...out, quotaPool: set.label };
   }
   return last || {
@@ -371,42 +318,17 @@ function googleError(body: Dict): string {
   return `${reason}${reason && message ? ": " : ""}${message}`.slice(0, 300);
 }
 
-// ────────────────────────────── OAuth ──────────────────────────────
-async function accessToken(refreshToken: string, cacheKey: string, clientEnv?: Dict): Promise<string> {
-  const hit = tokenCache[cacheKey];
-  if (hit && hit.exp > Date.now() + 90_000) return hit.token;
-
-  // 채널별 OAuth 클라이언트 override (예: 숏까뜨는 별도 데스크톱 클라이언트로 발급한 토큰)
-  // 지정된 시크릿이 없으면 기존 전역 YT_CLIENT_ID / YT_CLIENT_SECRET 를 쓴다.
-  const clientId = (clientEnv?.id ? Deno.env.get(clientEnv.id) : "") || Deno.env.get("YT_CLIENT_ID");
-  const clientSecret = (clientEnv?.secret ? Deno.env.get(clientEnv.secret) : "") || Deno.env.get("YT_CLIENT_SECRET");
-  if (!clientId || !clientSecret) throw new Error("YouTube OAuth 클라이언트 시크릿이 없습니다.");
-  if (!refreshToken) throw new Error("리프레시 토큰이 없습니다.");
-
-  const form = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: refreshToken,
-    grant_type: "refresh_token",
+// ────────────────────────────── OAuth (공용 쿼터 풀) ──────────────────────────────
+// 토큰 교환·캐시·쿼터 전환은 `_shared/yt-pool.ts` 가 맡는다 — 이 파일에는 토큰 값을 다루는 코드가 없다.
+function borrowedToken(meta: Dict, set: YtSet, envName: string, label: string): Promise<string> {
+  const refreshToken = (Deno.env.get(envName) || "").trim();
+  if (!refreshToken) throw new Error(`${envName} 시크릿이 없습니다.`);
+  return ytPool.accessTokenOf({
+    clientId: set.clientId,
+    clientSecret: set.clientSecret,
+    refreshToken,
+    label: `${meta.key}:borrowed:${label}`,
   });
-
-  let last = "";
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { status, body } = await fetchJson(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    });
-    if (status === 200 && body.access_token) {
-      const ttl = Math.max(60, (Number(body.expires_in) || 3600) - 60);
-      tokenCache[cacheKey] = { token: body.access_token, exp: Date.now() + ttl * 1000 };
-      return body.access_token;
-    }
-    last = googleError(body) || `HTTP ${status}`;
-    if (body?.error === "invalid_grant") throw new Error("invalid_grant: 리프레시 토큰이 만료되었습니다(재승인 필요)");
-    await sleep(350 * (attempt + 1));
-  }
-  throw new Error(`액세스 토큰 발급 실패 — ${last}`);
 }
 
 async function apiGet(token: string, url: string, params: Dict): Promise<Dict> {
@@ -474,7 +396,7 @@ function median(nums: number[]): number {
 }
 
 // ────────────────────────────── 채널 하나 ──────────────────────────────
-async function buildChannel(meta: Dict, refreshToken: string, debug: boolean, pool?: { label: string; clientEnv: Dict; publicTokenEnv: string }): Promise<Dict> {
+async function buildChannel(meta: Dict, set: YtSet, debug: boolean): Promise<Dict> {
   const out: Dict = {
     key: meta.key,
     label: meta.label,
@@ -496,21 +418,14 @@ async function buildChannel(meta: Dict, refreshToken: string, debug: boolean, po
 
   let token: string;
   let owns = true;   // 이 채널의 전용 토큰으로 읽었는지(분석 API 사용 가능)
-  const cacheSuffix = pool ? `:pool-${pool.label}` : "";
   try {
-    token = await accessToken(refreshToken, meta.key + cacheSuffix, pool?.clientEnv || meta.clientEnv);
+    token = await ytPool.accessToken(set);
   } catch (err) {
     // 전용 토큰이 없으면 다른 채널의 토큰으로 '공개 데이터'만 읽는다 —
     // 새 채널을 추가하고 시크릿을 아직 넣지 않아도 카드·최근 영상·댓글이 채워진다.
-    const pub = (Deno.env.get(pool?.publicTokenEnv || meta.publicEnv || "YT_REFRESH_TOKEN_KR") || "").trim();
-    if (!pub) {
-      out.error = (err as Error).message;
-      out.comments.error = out.error;
-      out.analytics.error = out.error;
-      return out;
-    }
+    // (풀 세트는 같은 풀에서 발급된 토큰을 빌린다 — 다른 클라이언트면 invalid_client)
     try {
-      token = await accessToken(pub, "public-read" + cacheSuffix, pool?.clientEnv);
+      token = await ytPool.borrowedAccessToken(set, meta.publicEnv || "YT_REFRESH_TOKEN_KR", `${meta.key}:public:${set.label}`);
       owns = false;
       out.publicOnly = true;
     } catch (err2) {
@@ -635,10 +550,9 @@ async function buildChannel(meta: Dict, refreshToken: string, debug: boolean, po
   // 3) 최근 댓글 25건 → 채널 주인 답글이 없는 미응답 댓글
   //    전용 토큰에 댓글 스코프가 없을 수 있어(숏까뜨), 공개 댓글은 공개 토큰으로 읽는다.
   let commentToken = token;
-  const pubEnvName = pool?.publicTokenEnv || meta.publicEnv || "";
-  const pubEnv = pubEnvName ? (Deno.env.get(pubEnvName) || "").trim() : "";
+  const pubEnv = meta.publicEnv || "";
   if (owns && pubEnv) {
-    try { commentToken = await accessToken(pubEnv, "public-read" + cacheSuffix, pool?.clientEnv); } catch { /* 실패하면 전용 토큰으로 시도 */ }
+    try { commentToken = await ytPool.borrowedAccessToken(set, pubEnv, `${meta.key}:comments:${set.label}`); } catch { /* 실패하면 전용 토큰으로 시도 */ }
   }
   try {
     const ct = await apiGet(commentToken, `${DATA_API}/commentThreads`, {

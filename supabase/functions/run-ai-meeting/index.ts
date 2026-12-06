@@ -21,6 +21,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import { CHANNELS, channelByTeamKey, nextEpisodeText, type ChannelDef } from "../_shared/channels.ts";
+import { credentialSets, ytData } from "../_shared/yt-pool.ts";
 
 type Dict = Record<string, any>;
 
@@ -1991,45 +1992,27 @@ async function ssCallStructured(
 }
 
 /* ── 유튜브 클립 후보 (시크릿이 없으면 검색 링크만) ───────────── */
-const ssTokenCache: Dict = {};
+// 토큰 교환·쿼터 전환은 공용 풀(_shared/yt-pool.ts)이 한다 — 주력 쿼터가 차면 pool-B~E 로 넘어간다.
+// 여기서는 '별별해외이슈(kr)' 토큰 세트가 하나라도 설정돼 있는지만 본다.
 const ssSearchCache: Dict = {};
 
-async function ssYoutubeToken(): Promise<string> {
-  const hit = ssTokenCache.kr;
-  if (hit && hit.exp > Date.now() + 60_000) return hit.token;
-  const rt = (Deno.env.get("YT_REFRESH_TOKEN_KR") || "").trim();
-  const cid = (Deno.env.get("YT_CLIENT_ID") || "").trim();
-  const csec = (Deno.env.get("YT_CLIENT_SECRET") || "").trim();
-  if (!rt || !cid || !csec) throw new Error("유튜브 OAuth 시크릿 미설정");
-  const form = new URLSearchParams({ client_id: cid, client_secret: csec, refresh_token: rt, grant_type: "refresh_token" });
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form.toString(),
-    signal: AbortSignal.timeout(12_000),
-  });
-  const body = await res.json();
-  if (!res.ok || !body?.access_token) throw new Error(`유튜브 토큰 발급 실패 (HTTP ${res.status})`);
-  ssTokenCache.kr = { token: body.access_token, exp: Date.now() + (Number(body.expires_in) || 3_600) * 1_000 };
-  return body.access_token;
+function ssYoutubeReady(): boolean {
+  return credentialSets("kr", Deno.env.toObject()).length > 0;
 }
 
-async function ssYtSearch(query: string, lang: string, token: string, shortOnly: boolean): Promise<Dict[]> {
-  const q = new URLSearchParams({
+async function ssYtSearch(query: string, lang: string, shortOnly: boolean): Promise<Dict[]> {
+  const q: Dict = {
     part: "snippet",
     q: query,
     type: "video",
     maxResults: "6",
     order: "relevance",
     relevanceLanguage: lang,
-  });
-  if (shortOnly) q.set("videoDuration", "short");
-  const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${q.toString()}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(14_000),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
+  };
+  if (shortOnly) q.videoDuration = "short";
+  const res = await ytData("kr", "/search", q, { timeoutMs: 14_000 });
+  if (res.status !== 200) throw new Error(String(res.errorText || `HTTP ${res.status}`).slice(0, 180));
+  const body = res.body;
   return arr(body.items).map((it: Dict) => {
     const id = String(it?.id?.videoId || "");
     const sn = it?.snippet || {};
@@ -2052,12 +2035,12 @@ async function ssSearchClips(query: string, lang: string): Promise<Dict> {
   const hit = ssSearchCache[key];
   if (hit && Date.now() - hit.at < SS_CLIP_TTL_MS) return hit.data;
   try {
-    const token = await ssYoutubeToken();
-    let videos = await ssYtSearch(query, lang, token, false);
+    if (!ssYoutubeReady()) throw new Error("유튜브 OAuth 시크릿 미설정");
+    let videos = await ssYtSearch(query, lang, false);
     let filter = "원본 영상 우선";
     let note: string | null = null;
     if (!videos.length) {
-      videos = await ssYtSearch(query, lang, token, true);
+      videos = await ssYtSearch(query, lang, true);
       filter = "짧은 영상";
       note = "일반 영상 검색 결과가 없어 짧은 영상에서 다시 찾았습니다.";
     }
@@ -2122,19 +2105,14 @@ function ssYtUrlsIn(text: string): string[] {
   return out;
 }
 
-async function ssYtVideosByIds(ids: string[], token: string): Promise<Dict[]> {
+async function ssYtVideosByIds(ids: string[]): Promise<Dict[]> {
   const keep = ids.map((x) => String(x || "").trim()).filter((x) => /^[A-Za-z0-9_-]{11}$/.test(x));
   if (!keep.length) return [];
   const out: Dict[] = [];
   for (let i = 0; i < keep.length; i += 25) {
-    const q = new URLSearchParams({ part: "snippet,contentDetails,statistics", id: keep.slice(i, i + 25).join(",") });
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?${q.toString()}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
-    });
-    const body = await res.json();
-    if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
-    out.push(...arr(body.items));
+    const res = await ytData("kr", "/videos", { part: "snippet,contentDetails,statistics", id: keep.slice(i, i + 25).join(",") }, { timeoutMs: 15_000 });
+    if (res.status !== 200) throw new Error(String(res.errorText || `HTTP ${res.status}`).slice(0, 180));
+    out.push(...arr(res.body.items));
   }
   return out;
 }
@@ -2747,29 +2725,25 @@ async function ssYtPublicSearchIds(query: string, lang: string, max: number): Pr
   }
 }
 
-async function ssYtSearchIds(query: string, lang: string, token: string, shortOnly: boolean, max: number): Promise<string[]> {
+async function ssYtSearchIds(query: string, lang: string, shortOnly: boolean, max: number): Promise<string[]> {
   // 1순위: 유튜브 공개 검색 (API 할당량 0포인트 소모)
   if (!shortOnly) {
     const pub = await ssYtPublicSearchIds(query, lang, max);
     if (pub.length >= 3) return pub;
   }
   // 2순위(예비): 공개 검색 실패/부족 시 공식 search.list API 사용
-  const q = new URLSearchParams({
+  const q: Dict = {
     part: "snippet",
     q: query,
     type: "video",
     maxResults: String(Math.max(1, Math.min(20, max))),
     order: "relevance",
     relevanceLanguage: lang,
-  });
-  if (shortOnly) q.set("videoDuration", "short");
-  const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${q.toString()}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(15_000),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(String(body?.error?.message || `HTTP ${res.status}`).slice(0, 180));
-  return arr(body.items).map((it: Dict) => String(it?.id?.videoId || "")).filter(Boolean);
+  };
+  if (shortOnly) q.videoDuration = "short";
+  const res = await ytData("kr", "/search", q, { timeoutMs: 15_000 });
+  if (res.status !== 200) throw new Error(String(res.errorText || `HTTP ${res.status}`).slice(0, 180));
+  return arr(res.body.items).map((it: Dict) => String(it?.id?.videoId || "")).filter(Boolean);
 }
 
 /* 후보들의 제목·설명만 보고 한국어 한 줄 요약을 붙인다(한 번의 무료 AI 호출) */
@@ -2828,14 +2802,9 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
       }
     } catch (_e) { /* 검색어 뽑기 실패 → 기본 검색어로 */ }
   }
-  let token = "";
-  let tokenError: string | null = null;
-  try {
-    token = await ssYoutubeToken();
-  } catch (e) {
-    tokenError = scrubKeys((e as Error)?.message || "유튜브 토큰 발급 실패");
-  }
-  if (!token) {
+  const ytReady = ssYoutubeReady();
+  const tokenError: string | null = ytReady ? null : "유튜브 OAuth 시크릿이 설정되지 않았습니다.";
+  if (!ytReady) {
     return {
       ok: false,
       action: "clip_search",
@@ -2863,7 +2832,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     // 1차: 롱폼 + 쇼츠를 함께 받는다(예전엔 검색어에 -shorts 를 붙여 쇼츠를 통째로 빼버려 롱폼만 나왔다)
     for (const q of queries.slice(0, 2)) {
       try {
-        pushIds(await ssYtSearchIds(q, lang, token, false, 12));
+        pushIds(await ssYtSearchIds(q, lang, false, 12));
         used.push(q);
       } catch (e) {
         searchError = scrubKeys((e as Error)?.message || "검색 실패");
@@ -2884,7 +2853,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
     if (ids.length < 6) {
       for (const q of queries.slice(0, 1)) {
         try {
-          pushIds(await ssYtSearchIds(q, lang, token, false, 10));
+          pushIds(await ssYtSearchIds(q, lang, false, 10));
           if (!used.includes(q)) used.push(q);
         } catch (e) {
           searchError = searchError || scrubKeys((e as Error)?.message || "검색 실패");
@@ -2899,7 +2868,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   const wanted = ids.slice(0, 20);
   let details: Dict[] = [];
   try {
-    details = await ssYtVideosByIds(wanted, token);
+    details = await ssYtVideosByIds(wanted);
   } catch (e) {
     // 할당량 초과 등 API 실패 시 공개 검색에서 캐시한 메타(0포인트)로 폴백
     details = wanted.map((id) => ssPublicMetaCache[id]).filter((v): v is Dict => !!v);
@@ -2942,7 +2911,7 @@ async function ssClipSearch(spec: ShortsChannelSpec, topic: string, notes: strin
   }
   if (directIds.length) {
     try {
-      const dv = await ssYtVideosByIds(directIds.slice(0, 3), token);
+      const dv = await ssYtVideosByIds(directIds.slice(0, 3));
       const cards = dv.map((v: Dict) => ssClipCard(v, { source: "direct", badge: "직접 입력한 영상" }));
       const directSet = cards.map((c) => c.videoId);
       candidates = cards.concat(candidates.filter((c) => !directSet.includes(c.videoId)));
@@ -3102,18 +3071,17 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
     } catch (_e) { /* 쇼츠 보강 실패는 무시 — 롱폼 풀만으로 진행 */ }
   }
   // 공개 검색이 막히거나 결과가 적으면(유튜브가 서버 IP를 잠깐 막는 경우) 공식 API 검색으로 한 번 보충한다
-  let tokenForSearch = "";
-  if (ids.length < 10) {
-    try {
-      tokenForSearch = await ssYoutubeToken();
+  const apiSearchReady = ssYoutubeReady();
+  if (ids.length < 10 && apiSearchReady) {
+    {
       for (const q of seeds.slice(0, 2)) {
         try {
-          const more = await ssYtSearchIds(q, lang, tokenForSearch, false, 10);
+          const more = await ssYtSearchIds(q, lang, false, 10);
           for (const id of more) if (id && !ids.includes(id)) ids.push(id);
         } catch (_e) { /* 보충 실패는 무시 */ }
         if (ids.length >= 14) break;
       }
-    } catch (_e) { /* 토큰 발급 실패 — 공개 검색 결과만으로 진행 */ }
+    }
   }
   if (!ids.length) {
     return { ok: false, queries, videos: [], error: "유튜브 공개 검색에서 영상을 찾지 못했습니다." };
@@ -3123,8 +3091,7 @@ async function ssIdeaSourcePool(spec: ShortsChannelSpec): Promise<Dict> {
   let details: Dict[] = [];
   let tokenError: string | null = null;
   try {
-    const token = tokenForSearch || await ssYoutubeToken();
-    details = await ssYtVideosByIds(ids.slice(0, 40), token);
+    details = await ssYtVideosByIds(ids.slice(0, 40));
   } catch (e) {
     tokenError = scrubKeys((e as Error)?.message || "영상 정보를 읽지 못했습니다.");
   }
@@ -3396,8 +3363,7 @@ function publicCount(topics: string[] | undefined): number {
 
 /* ── 선택한 영상의 실제 내용 읽기 (제목·설명·태그·자막) ───────── */
 async function ssVideoSource(videoId: string): Promise<Dict> {
-  const token = await ssYoutubeToken();
-  const items = await ssYtVideosByIds([videoId], token);
+  const items = await ssYtVideosByIds([videoId]);
   const v = items[0];
   if (!v) throw new Error("선택한 영상 정보를 찾지 못했습니다(삭제·비공개일 수 있습니다).");
   const sn = v.snippet || {};

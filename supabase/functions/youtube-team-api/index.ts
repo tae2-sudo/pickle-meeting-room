@@ -42,9 +42,16 @@
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 
+import {
+  credentialSets as sharedCredentialSets,
+  poolDiag,
+  ytPool as sharedYtPool,
+  type YtSet,
+} from "../_shared/yt-pool.ts";
+
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.2.2";
+const API_VERSION = "1.2.3";
 const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
@@ -315,147 +322,40 @@ async function verifyInviteToken(token: string): Promise<boolean> {
   return ok;
 }
 
-// ────────────────────────────── OAuth + 쿼터 풀 ──────────────────────────────
-// v1.2.0: YouTube 일일 쿼터(프로젝트당 10,000)는 OAuth 클라이언트가 속한 Google Cloud
-// 프로젝트에 부과된다. 주력 클라이언트(Default Gemini Project) 쿼터가 차면 여분 풀
-// 클라이언트(Gemini 001·​suji-free-ai·taxi-log·tube 프로젝트의 pickle-yt-pool-B/C/D/E)로
-// 자동 전환한다. 풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시
-// 토큰이어야 한다. quotaExceeded 를 받은 풀은 그날 17:00 KST 리셋까지 건너뛴다.
-const POOL_ORDER = ["B", "C", "D", "E"] as const;
-// v1.2.1 레거시 폴백: 2026-12-03 에 이미 발급된 풀 시크릿은 YT_CLIENT_ID_P2~P5 /
-// YT_REFRESH_TOKEN_<CH>_P2~P5 이름으로 들어 있다. Supabase 는 시크릿 값을 digest 로만
-// 보여줘 이름을 바꿔 옮길 수 없으므로, 새 이름(YT_POOL_*)이 비어 있으면 이 이름을 읽는다.
-const POOL_LEGACY: Record<string, string> = { B: "P2", C: "P3", D: "P4", E: "P5" };
+// ────────────────────────────── OAuth + 쿼터 풀 (공용 모듈) ──────────────────────────────
+// v1.2.3: 토큰 교환·쿼터 자동 전환·소진 기억을 `_shared/yt-pool.ts` 하나로 옮겼다.
+// 웹앱의 다른 함수(대시보드·캘린더·대박 공식·스튜디오 워치·쇼츠 제작실)가 쓰는 것과 **같은 풀**이라
+// 한 곳에서 소진된 세트가 다른 화면에서도 같은 규칙(main → pool-B → C → D → E)으로 넘어간다.
+// 여기서는 기존 응답 모양({ status, body, headers, quotaSetsTried })을 그대로 유지한다.
+type CredentialSet = YtSet;
 
-type CredentialSet = {
-  label: string; // "main(YT_CLIENT_ID)" | "pool-B" ...
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
-};
-
-const POOL_TOKEN_SUFFIX: Record<string, string> = {
-  kr: "KR",
-  jp: "JP",
-  shortkkatte: "SHORTKKATTE",
-  rescenews: "RESCENEWS",
-};
-
-const accessTokenCache: Dict = {}; // "channel:label" → { token, exp }
-const poolExhaustedUntil = new Map<string, number>(); // "channel:label" → 다음 17:00 KST 리셋 시각(ms)
-
-function nextQuotaResetMs(now = Date.now()): number {
-  // 일일 쿼터 리셋: 태평양시 자정 = 한국 17:00 = UTC 08:00
-  const d = new Date(now);
-  const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0);
-  return reset > now ? reset : reset + 86_400_000;
-}
-
-function isQuotaBody(body: Dict): boolean {
-  const g = googleError(body);
-  return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(g.reason + g.message);
-}
-
-// 채널이 쓸 인증 세트 목록 — 주력 먼저, 여분 풀은 시크릿이 다 있을 때만 후보에 넣는다.
 function credentialSets(c: ChannelMeta): CredentialSet[] {
-  const sets: CredentialSet[] = [];
-  const mainToken = c.tokenEnvs.map((n) => (Deno.env.get(n) || "").trim()).find(Boolean) || "";
-  const clients: { id: string; secret: string; label: string }[] = [];
-  if (c.clientIdEnv && c.clientSecretEnv) {
-    const id = (Deno.env.get(c.clientIdEnv) || "").trim();
-    const secret = (Deno.env.get(c.clientSecretEnv) || "").trim();
-    if (id && secret) clients.push({ id, secret, label: c.clientIdEnv });
-  }
-  const gid = (Deno.env.get("YT_CLIENT_ID") || "").trim();
-  const gsecret = (Deno.env.get("YT_CLIENT_SECRET") || "").trim();
-  if (gid && gsecret && !clients.some((x) => x.id === gid)) clients.push({ id: gid, secret: gsecret, label: "YT_CLIENT_ID" });
-  for (const client of clients) {
-    if (mainToken) sets.push({ label: `main(${client.label})`, clientId: client.id, clientSecret: client.secret, refreshToken: mainToken });
-  }
-  const suffix = POOL_TOKEN_SUFFIX[c.key] || c.key.toUpperCase();
-  for (const letter of POOL_ORDER) {
-    const legacy = POOL_LEGACY[letter];
-    const id = (Deno.env.get(`YT_POOL_${letter}_CLIENT_ID`) || Deno.env.get(`YT_CLIENT_ID_${legacy}`) || "").trim();
-    const secret = (Deno.env.get(`YT_POOL_${letter}_CLIENT_SECRET`) || Deno.env.get(`YT_CLIENT_SECRET_${legacy}`) || "").trim();
-    const rt = (Deno.env.get(`YT_POOL_${letter}_REFRESH_TOKEN_${suffix}`) || Deno.env.get(`YT_REFRESH_TOKEN_${suffix}_${legacy}`) || "").trim();
-    if (id && secret && rt) sets.push({ label: `pool-${letter}`, clientId: id, clientSecret: secret, refreshToken: rt });
-  }
-  return sets;
-}
-
-async function accessTokenAt(c: ChannelMeta, set: CredentialSet): Promise<string> {
-  const key = `${c.key}:${set.label}`;
-  const hit = accessTokenCache[key];
-  if (hit && hit.exp > Date.now() + 90_000) return hit.token;
-  const form = new URLSearchParams({
-    client_id: set.clientId,
-    client_secret: set.clientSecret,
-    refresh_token: set.refreshToken,
-    grant_type: "refresh_token",
-  });
-  let last = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const { status, body } = await fetchJson(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    });
-    if (status === 200 && body.access_token) {
-      const ttl = Math.max(60, (Number(body.expires_in) || 3600) - 60);
-      accessTokenCache[key] = { token: body.access_token, exp: Date.now() + ttl * 1000 };
-      return body.access_token;
-    }
-    const g = googleError(body);
-    last = `${set.label} → ${body?.error || "token_error"}${g.message ? `: ${g.message}` : ""}`;
-    if (body?.error === "invalid_grant") {
-      throw new Error(`invalid_grant: ${c.label} 리프레시 토큰이 만료되었습니다(재승인 필요) [${set.label}]`);
-    }
-    // 클라이언트가 토큰 주인이 아니면 다음 세트로 넘어간다
-    if (body?.error === "unauthorized_client" || body?.error === "invalid_client") break;
-    await sleep(400 * (attempt + 1));
-  }
-  throw new Error(`${c.label} 액세스 토큰 발급 실패 — ${last}`);
+  return sharedCredentialSets(c.key, Deno.env.toObject());
 }
 
 // 기존 동작 호환: 주력 세트 토큰만 필요할 때 쓴다.
 async function accessToken(c: ChannelMeta): Promise<string> {
   const sets = credentialSets(c);
   if (!sets.length) throw new Error(`${c.label} YouTube OAuth 시크릿이 없습니다.`);
-  return accessTokenAt(c, sets[0]);
+  return await sharedYtPool.accessToken(sets[0]);
 }
 
 // quotaExceeded 면 다음 인증 세트로 바꿔 같은 요청을 다시 보낸다.
-// 이미 소진된 세트는 그날 17:00 KST 리셋까지 건너뛴다.
 async function ytPool(
   c: ChannelMeta,
   method: string,
   path: string,
   opts: { query?: Dict; body?: unknown; headers?: Dict; timeout?: number } = {},
 ): Promise<{ status: number; body: Dict; headers: Headers; quotaSetsTried?: string[] }> {
-  const sets = credentialSets(c);
-  if (!sets.length) throw new Error(`${c.label} YouTube OAuth 시크릿이 없습니다.`);
-  const tried: string[] = [];
-  let last: { status: number; body: Dict; headers: Headers } | null = null;
-  for (const set of sets) {
-    const key = `${c.key}:${set.label}`;
-    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
-    tried.push(set.label);
-    let token: string;
-    try {
-      token = await accessTokenAt(c, set);
-    } catch (e) {
-      last = { status: 0, body: { error: { message: (e as Error).message } }, headers: new Headers() };
-      continue;
-    }
-    const res = await yt(token, method, path, opts);
-    if (res.status === 403 && isQuotaBody(res.body)) {
-      poolExhaustedUntil.set(key, nextQuotaResetMs());
-      last = res;
-      continue; // 다음 세트로
-    }
-    return { ...res, quotaSetsTried: tried };
-  }
-  return { ...(last || { status: 403, body: {}, headers: new Headers() }), quotaSetsTried: tried };
+  const res = await sharedYtPool.call(c.key, {
+    path,
+    method,
+    query: opts.query,
+    body: opts.body,
+    headers: opts.headers,
+    timeoutMs: opts.timeout,
+  });
+  return { status: res.status, body: res.body, headers: res.headers, quotaSetsTried: res.tried };
 }
 
 // init-upload·upload-caption 같은 raw fetch 도 같은 풀 전환을 쓴다.
@@ -465,66 +365,8 @@ async function fetchPoolJson(
   buildInit: (token: string) => RequestInit,
   timeout = HTTP_TIMEOUT,
 ): Promise<{ status: number; body: Dict; headers: Headers; quotaSetsTried?: string[] }> {
-  const sets = credentialSets(c);
-  if (!sets.length) throw new Error(`${c.label} YouTube OAuth 시크릿이 없습니다.`);
-  const tried: string[] = [];
-  let last: { status: number; body: Dict; headers: Headers } | null = null;
-  for (const set of sets) {
-    const key = `${c.key}:${set.label}`;
-    if ((poolExhaustedUntil.get(key) || 0) > Date.now()) continue;
-    tried.push(set.label);
-    let token: string;
-    try {
-      token = await accessTokenAt(c, set);
-    } catch (e) {
-      last = { status: 0, body: { error: { message: (e as Error).message } }, headers: new Headers() };
-      continue;
-    }
-    const res = await fetchJson(url, buildInit(token), timeout);
-    if (res.status === 403 && isQuotaBody(res.body)) {
-      poolExhaustedUntil.set(key, nextQuotaResetMs());
-      last = res;
-      continue;
-    }
-    return { ...res, quotaSetsTried: tried };
-  }
-  return { ...(last || { status: 403, body: {}, headers: new Headers() }), quotaSetsTried: tried };
-}
-
-// YouTube API 공통 호출 — 429·5xx 는 1회 재시도
-async function yt(
-  token: string,
-  method: string,
-  path: string,
-  opts: { query?: Dict; body?: unknown; headers?: Dict; timeout?: number } = {},
-): Promise<{ status: number; body: Dict; headers: Headers }> {
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(opts.query || {})) {
-    if (v === undefined || v === null || v === "") continue;
-    q.set(k, String(v));
-  }
-  const url = `${DATA_API}${path}${q.toString() ? `?${q}` : ""}`;
-  let last: { status: number; body: Dict; headers: Headers } = { status: 0, body: {}, headers: new Headers() };
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetchJson(
-      url,
-      {
-        method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-          ...(opts.body !== undefined ? { "Content-Type": "application/json; charset=UTF-8" } : {}),
-          ...(opts.headers || {}),
-        },
-        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-      },
-      opts.timeout ?? HTTP_TIMEOUT,
-    );
-    last = res;
-    if (res.status < 500 && res.status !== 429) return res;
-    await sleep(500 * (attempt + 1));
-  }
-  return last;
+  const res = await sharedYtPool.rawCall(c.key, { url, buildInit, timeoutMs: timeout });
+  return { status: res.status, body: res.body, headers: res.headers, quotaSetsTried: res.tried };
 }
 
 function googleFailure(req: Request, res: { status: number; body: Dict }, label: string) {
@@ -1023,17 +865,13 @@ Deno.serve(async (req: Request) => {
         secretSk: (Deno.env.get("YT_REFRESH_TOKEN_SHORTKKATTE") || "").length > 0,
         secretSkOld: (Deno.env.get("YT_REFRESH_TOKEN_SK") || "").length > 0,
         secretRescenews: (Deno.env.get("YT_REFRESH_TOKEN_RESCENEWS") || "").length > 0,
-        pools: (["B", "C", "D", "E"] as const).map((l) => {
-          const legacy = POOL_LEGACY[l];
-          const newClient = (Deno.env.get(`YT_POOL_${l}_CLIENT_ID`) || "").length > 0;
-          const oldClient = (Deno.env.get(`YT_CLIENT_ID_${legacy}`) || "").length > 0;
-          return {
-            pool: l,
-            source: newClient ? `YT_POOL_${l}` : (oldClient ? `YT_*_${legacy}` : null),
-            client: newClient || oldClient,
-            tokens: ["KR", "JP", "SHORTKKATTE", "RESCENEWS"].filter((s) => ((Deno.env.get(`YT_POOL_${l}_REFRESH_TOKEN_${s}`) || Deno.env.get(`YT_REFRESH_TOKEN_${s}_${legacy}`) || "").trim().length > 0)),
-          };
-        }),
+        // 풀 구성 상태(값 없이 이름만) — 공용 모듈이 실제 배포된 시크릿 이름을 그대로 본다
+        pools: poolDiag(Deno.env.toObject()),
+        // 채널별로 실제로 몇 세트까지 도는지(main·pool-B…) — 채널 키만 노출, 토큰 값은 없다
+        channelSets: CHANNELS.map((c) => ({
+          channel: c.key,
+          sets: credentialSets(c).map((s2) => s2.label),
+        })),
       },
     });
   }

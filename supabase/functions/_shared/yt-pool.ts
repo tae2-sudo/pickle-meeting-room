@@ -1,71 +1,147 @@
 // ──────────────────────────────────────────────────────────────
-//  YouTube OAuth 쿼터 풀 (Supabase Edge Function 공용)
+//  YouTube OAuth 쿼터 풀 (Supabase Edge Function 공용) — v2 (2026-12-06)
 //
-//  YouTube Data API 쿼터는 "요청에 쓴 OAuth 클라이언트(=GCP 프로젝트)"에 과금된다.
-//  그래서 프로젝트별 클라이언트/리프레시 토큰을 여러 벌 두고,
-//  403 quotaExceeded / 429 가 나면 다음 프로젝트 자격증명으로 넘겨 재시도한다.
+//  YouTube Data API·Analytics API 의 일일 쿼터는 "요청에 쓴 OAuth 클라이언트(=GCP 프로젝트)"에
+//  과금된다. 그래서 프로젝트별 클라이언트/리프레시 토큰을 여러 벌 두고,
+//  403 quotaExceeded / dailyLimitExceeded 를 받으면 **같은 요청을 다음 프로젝트 자격증명으로
+//  다시 보낸다**. 이 파일 하나를 모든 Edge Function 이 import 한다.
 //
-//  환경변수 규칙
-//    풀1: YT_CLIENT_ID / YT_CLIENT_SECRET
-//    풀2~5: YT_CLIENT_ID_P2 / YT_CLIENT_SECRET_P2 … YT_CLIENT_ID_P5 / YT_CLIENT_SECRET_P5
-//    토큰:  YT_REFRESH_TOKEN_JP, YT_REFRESH_TOKEN_JP_P2, … (풀 접미사로만 짝을 맞춘다)
-//    채널 전용 클라이언트(숏까뜨 등): ChannelSpec.clientIdEnv/clientSecretEnv
+//  · 채널 목록·토큰 시크릿 이름은 `_shared/channels.ts` 한 곳에서 온다.
+//  · 순서: main → pool-B → pool-C → pool-D → pool-E (세트가 모두 설정된 것만)
+//  · quotaExceeded 를 받은 세트는 그날 쿼터 리셋(17:00 KST = 08:00 UTC)까지 건너뛴다.
+//    함수 인스턴스 메모리에만 남는다(다른 함수·다른 인스턴스는 각자 1회씩 확인).
+//  · 토큰·시크릿 값은 로그·응답·오류 메시지에 남기지 않는다. label 만 노출.
 //
-//  · 토큰/시크릿은 로그·응답에 남기지 않는다. label 만 노출.
-//  · 풀이 하나도 없으면 어떤 env 가 필요한지 담아 던진다.
-//  (2026-12-03 · 초안은 무료 AI(Gemini/OpenRouter) 팀장 생성본, 수지 검수·수정)
+//  환경변수 이름(실제 배포된 시크릿과 맞춘다)
+//    주력 클라이언트: 채널 전용(YT_CLIENT_ID_SK …) 이 있으면 그것, 없으면 YT_CLIENT_ID
+//    주력 토큰:      채널의 refreshEnv / refreshEnvLegacy (channels.ts)
+//    풀 클라이언트:  YT_POOL_<B|C|D|E>_CLIENT_ID / _CLIENT_SECRET
+//                    (없으면 2026-12-03 레거시 이름 YT_CLIENT_ID_P2~P5 / YT_CLIENT_SECRET_P2~P5)
+//    풀 토큰:        YT_POOL_<L>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|SK|RESCENEWS|RS|GT>
+//                    (없으면 레거시 이름 YT_REFRESH_TOKEN_<SUFFIX>_P2~P5)
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 
-export type PoolEnv = Record<string, string | undefined>;
+import { CHANNELS, channelByKey, channelByTeamKey } from "./channels.ts";
+import type { ChannelDef, ChannelKey } from "./channels.ts";
 
-export type ChannelSpec = {
-  key: string;
-  tokenEnvs: string[];
-  clientIdEnv?: string;
-  clientSecretEnv?: string;
-};
+export const DATA_API = "https://www.googleapis.com/youtube/v3";
+export const ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2";
+export const UPLOAD_API = "https://www.googleapis.com/upload/youtube/v3";
+export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
-export type Credential = {
+export type Dict = Record<string, any>;
+export type EnvMap = Record<string, string | undefined>;
+
+/** 풀 한 세트 = 클라이언트 + 그 클라이언트로 발급된 채널 리프레시 토큰 */
+export type YtSet = {
+  /** "main" | "pool-B" … — 로그·응답에 쓰는 이름(값 아님) */
   label: string;
+  channelKey: ChannelKey;
+  channelLabel: string;
+  channelId: string;
   clientId: string;
   clientSecret: string;
   refreshToken: string;
 };
 
-const POOL_SUFFIX = ["", "_P2", "_P3", "_P4", "_P5"] as const;
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const QUOTA_TTL_MS = 30 * 60 * 1000; // 쿼터 소진 표시는 30분 뒤 스스로 풀린다
-
-export class MissingEnvError extends Error {
-  missing: string[];
-  constructor(missing: string[]) {
-    super(`YouTube OAuth 환경변수가 없습니다: ${missing.join(", ")}`);
-    this.name = "MissingEnvError";
-    this.missing = missing;
-  }
-}
-
-/** 403 quotaExceeded / 429 류인지 */
-export function isQuotaError(status: number, body: any): boolean {
-  if (status === 429) return true;
-  if (status !== 403) return false;
-  const err = body?.error;
-  const reasons: string[] = [];
-  if (Array.isArray(err?.errors)) for (const e of err.errors) if (e?.reason) reasons.push(String(e.reason));
-  if (err?.status) reasons.push(String(err.status));
-  if (err?.message) reasons.push(String(err.message));
-  return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded/i.test(reasons.join(" "));
-}
-
-type ChannelState = {
-  creds: Credential[];
-  cursor: number;
-  preferred: string | null;
-  quotaUntil: Map<string, number>;
+export type YtCallResult = {
+  status: number;
+  body: Dict;
+  headers: Headers;
+  /** 실제로 응답한 세트 label (자격증명이 없어 못 보냈으면 null) */
+  label: string | null;
+  /** 시도한 세트 label 순서 */
+  tried: string[];
+  /** Google 오류 요약(quotaExceeded: …). 성공이면 빈 문자열 */
+  errorText: string;
 };
 
-function firstNonEmpty(env: PoolEnv, names: string[]): string {
+type Deps = {
+  env: EnvMap;
+  fetch: typeof fetch;
+  now: () => number;
+};
+
+const POOL_LETTERS = ["B", "C", "D", "E"] as const;
+/** 2026-12-03 에 이미 발급된 레거시 시크릿 접미사 */
+const LEGACY_SUFFIX: Record<string, string> = { B: "P2", C: "P3", D: "P4", E: "P5" };
+/** 채널별 토큰 시크릿 접미사 후보(우선순위) */
+const TOKEN_SUFFIXES: Record<ChannelKey, string[]> = {
+  kr: ["KR"],
+  jp: ["JP"],
+  sk: ["SHORTKKATTE", "SK"],
+  rs: ["RESCENEWS", "RS"],
+  gt: ["GT"],
+};
+/** 화면·함수가 쓰는 옛 키 */
+const CHANNEL_ALIASES: Record<string, ChannelKey> = {
+  resc: "rs",
+  rescenews: "rs",
+  shortkkatte: "sk",
+  shortkkatte_channel: "sk",
+  korean: "kr",
+  xgoback: "jp",
+};
+
+const QUOTA_RE = /quotaExceeded|dailyLimitExceeded/i;
+const RATE_RE = /rateLimitExceeded|userRateLimitExceeded/i;
+const AUTH_RE = /invalid_grant|unauthorized_client|invalid_client|invalidCredentials|authError/i;
+
+/** 세트 하나의 상태(메모리) */
+type SetState = {
+  /** 이 시각까지는 건너뛴다 */
+  until: number;
+  /** 마지막으로 실패한 이유 구분 */
+  reason?: "quota" | "rate" | "auth";
+};
+
+function isQuotaStatus(status: number, body: Dict): boolean {
+  if (status !== 403) return false;
+  return QUOTA_RE.test(errorTextOf(body)) || /quota/i.test(String(body?.error?.status || ""));
+}
+
+function isRateStatus(status: number, body: Dict): boolean {
+  if (status === 429) return true;
+  return status === 403 && RATE_RE.test(errorTextOf(body));
+}
+
+/** Google 오류 본문 → "reason: message" (토큰·키 값은 지운다) */
+export function errorTextOf(body: Dict | null | undefined): string {
+  const e = body?.error;
+  if (!e) {
+    if (body?.message) return String(body.message).slice(0, 300);
+    return "";
+  }
+  if (typeof e === "string") return e.slice(0, 300);
+  const reason = e?.errors?.[0]?.reason || e?.status || "";
+  const message = e?.message || "";
+  return scrubSecrets(`${reason}${reason && message ? ": " : ""}${message}`).slice(0, 300);
+}
+
+/** 세트를 바꿔 다시 시도할 만한 오류인가(쿼터·토큰·소유자 불일치) */
+export function isRotatableError(text: string): boolean {
+  return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded|invalid_grant|unauthorized_client|invalid_client|invalidCredentials|authError|액세스 토큰|토큰 주인이|리프레시 토큰|시크릿이 없/i
+    .test(String(text || ""));
+}
+
+/** 혹시 섞일 수 있는 키·토큰 문자열을 응답에서 지운다 */
+export function scrubSecrets(text: string): string {
+  return String(text || "")
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, "***")
+    .replace(/ya29\.[0-9A-Za-z\-_.]+/g, "***")
+    .replace(/1\/\/[0-9A-Za-z\-_.]{20,}/g, "***")
+    .replace(/GOCSPX-[0-9A-Za-z\-_]+/g, "***");
+}
+
+/** 일일 쿼터 리셋: 태평양시 자정 = 한국 17:00 = UTC 08:00 */
+export function nextQuotaResetMs(now = Date.now()): number {
+  const d = new Date(now);
+  const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0);
+  return reset > now ? reset : reset + 86_400_000;
+}
+
+function firstNonEmpty(env: EnvMap, names: string[]): string {
   for (const n of names) {
     const v = (env[n] || "").trim();
     if (v) return v;
@@ -73,184 +149,553 @@ function firstNonEmpty(env: PoolEnv, names: string[]): string {
   return "";
 }
 
-export class YtCredentialPool {
-  private env: PoolEnv;
-  private channels = new Map<string, ChannelState>();
-  private tokens = new Map<string, { token: string; exp: number }>();
+/** 함수·화면이 쓰는 채널 키("kr" · "shortkkatte" · "resc" · "@xgoback" · 채널 ID) 해석 */
+export function resolveChannel(input: unknown): ChannelDef | null {
+  const raw = String(input ?? "").trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase().replace(/^@/, "");
+  const alias = CHANNEL_ALIASES[lower];
+  if (alias) return channelByKey(alias);
+  const byKey = channelByKey(lower);
+  if (byKey) return byKey;
+  const byTeam = channelByTeamKey(lower);
+  if (byTeam) return byTeam;
+  return CHANNELS.find((c) => c.youtubeId.toLowerCase() === lower) || null;
+}
 
-  constructor(channels: ChannelSpec[], env: PoolEnv = Deno.env.toObject()) {
-    this.env = env;
-    const missing: string[] = [];
-    for (const ch of channels) {
-      const state = this.build(ch, missing);
-      this.channels.set(ch.key, state);
-    }
-    if (missing.length && [...this.channels.values()].every((s) => s.creds.length === 0)) {
-      throw new MissingEnvError(missing);
-    }
+/** 모든 채널 key 목록("kr · jp · sk · rs · gt") */
+export function channelKeysText(): string {
+  return CHANNELS.map((c) => c.key).join(" · ");
+}
+
+/** 세트 순서대로 만들기 — 시크릿이 다 있는 것만 */
+export function credentialSets(channel: string | ChannelDef, env: EnvMap): YtSet[] {
+  const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+  if (!ch) return [];
+  const sets: YtSet[] = [];
+  const seen = new Set<string>();
+  const push = (s: YtSet) => {
+    const id = `${s.clientId}|${s.refreshToken}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    sets.push(s);
+  };
+
+  // 주력 — 채널 전용 클라이언트가 있으면 그것(숏까뜨), 없으면 전역 클라이언트
+  const ownId = ch.clientEnv ? (env[ch.clientEnv.id] || "").trim() : "";
+  const ownSecret = ch.clientEnv ? (env[ch.clientEnv.secret] || "").trim() : "";
+  const mainId = ownId || (env["YT_CLIENT_ID"] || "").trim();
+  const mainSecret = ownSecret || (env["YT_CLIENT_SECRET"] || "").trim();
+  const mainToken = firstNonEmpty(env, [ch.refreshEnv, ...(ch.refreshEnvLegacy || [])]);
+  if (mainId && mainSecret && mainToken) {
+    push({
+      label: "main",
+      channelKey: ch.key,
+      channelLabel: ch.label,
+      channelId: ch.youtubeId,
+      clientId: mainId,
+      clientSecret: mainSecret,
+      refreshToken: mainToken,
+    });
   }
 
-  private build(ch: ChannelSpec, missing: string[]): ChannelState {
-    const creds: Credential[] = [];
-    const seen = new Set<string>();
+  // 여분 풀 B~E (새 이름 → 레거시 이름)
+  const suffixes = TOKEN_SUFFIXES[ch.key] || [ch.key.toUpperCase()];
+  for (const letter of POOL_LETTERS) {
+    const legacy = LEGACY_SUFFIX[letter];
+    const clientId = firstNonEmpty(env, [`YT_POOL_${letter}_CLIENT_ID`, `YT_CLIENT_ID_${legacy}`]);
+    const clientSecret = firstNonEmpty(env, [`YT_POOL_${letter}_CLIENT_SECRET`, `YT_CLIENT_SECRET_${legacy}`]);
+    if (!clientId || !clientSecret) continue;
+    const tokenNames: string[] = [];
+    for (const s of suffixes) {
+      tokenNames.push(`YT_POOL_${letter}_REFRESH_TOKEN_${s}`, `YT_REFRESH_TOKEN_${s}_${legacy}`);
+    }
+    const refreshToken = firstNonEmpty(env, tokenNames);
+    if (!refreshToken) continue;
+    push({
+      label: `pool-${letter}`,
+      channelKey: ch.key,
+      channelLabel: ch.label,
+      channelId: ch.youtubeId,
+      clientId,
+      clientSecret,
+      refreshToken,
+    });
+  }
+  return sets;
+}
 
-    const push = (c: Credential) => {
-      const id = `${c.clientId}|${c.refreshToken}`;
-      if (seen.has(id)) return;
-      seen.add(id);
-      creds.push(c);
+/** 채널별 풀 구성 상태(값 없이 이름만) — youtube-team-api diag 용 */
+export function poolDiag(env: EnvMap): Dict[] {
+  return POOL_LETTERS.map((letter) => {
+    const legacy = LEGACY_SUFFIX[letter];
+    const newClient = (env[`YT_POOL_${letter}_CLIENT_ID`] || "").trim() !== "";
+    const oldClient = (env[`YT_CLIENT_ID_${legacy}`] || "").trim() !== "";
+    const tokens: string[] = [];
+    for (const ch of CHANNELS) {
+      const suffixes = TOKEN_SUFFIXES[ch.key] || [];
+      const hit = suffixes.some((s) =>
+        ((env[`YT_POOL_${letter}_REFRESH_TOKEN_${s}`] || "") + (env[`YT_REFRESH_TOKEN_${s}_${legacy}`] || "")).trim() !== ""
+      );
+      if (hit) tokens.push(suffixes[0]);
+    }
+    return {
+      pool: letter,
+      source: newClient ? `YT_POOL_${letter}` : (oldClient ? `YT_*_${legacy}` : null),
+      client: newClient || oldClient,
+      tokens,
     };
+  });
+}
 
-    // 1) 채널 전용 클라이언트(예: 숏까뜨 google-oauth-desktop) — 맨 앞
-    if (ch.clientIdEnv && ch.clientSecretEnv) {
-      const cid = (this.env[ch.clientIdEnv] || "").trim();
-      const csec = (this.env[ch.clientSecretEnv] || "").trim();
-      if (cid && csec) {
-        const rt = firstNonEmpty(this.env, ch.tokenEnvs);
-        if (rt) push({ label: `OWN:${ch.clientIdEnv}`, clientId: cid, clientSecret: csec, refreshToken: rt });
-        else missing.push(ch.tokenEnvs[0]);
-      } else {
-        if ((this.env[ch.clientIdEnv] || "").trim() === "") missing.push(ch.clientIdEnv);
-        if ((this.env[ch.clientSecretEnv] || "").trim() === "") missing.push(ch.clientSecretEnv);
-      }
-    }
+/** 채널 하나에 설정된 세트 수(진단용) */
+export function channelSetLabels(channel: string | ChannelDef, env: EnvMap): string[] {
+  return credentialSets(channel, env).map((s) => s.label);
+}
 
-    // 2) 공용 풀 1~5 — 같은 접미사끼리만 짝을 맞춘다(다른 클라이언트로 만든 토큰은 invalid_grant).
-    for (let i = 0; i < POOL_SUFFIX.length; i++) {
-      const suffix = POOL_SUFFIX[i];
-      const idEnv = `YT_CLIENT_ID${suffix}`;
-      const secEnv = `YT_CLIENT_SECRET${suffix}`;
-      const cid = (this.env[idEnv] || "").trim();
-      const csec = (this.env[secEnv] || "").trim();
-      if (!cid || !csec) continue;
-      const tokenEnvs = ch.tokenEnvs.map((n) => `${n}${suffix}`);
-      const rt = firstNonEmpty(this.env, tokenEnvs);
-      if (!rt) {
-        // 이 풀에는 이 채널 토큰이 아직 없다 — 정상적인 미구성 상태
-        continue;
-      }
-      push({ label: `P${i + 1}:${idEnv}`, clientId: cid, clientSecret: csec, refreshToken: rt });
-    }
+// ────────────────────────────── 풀 본체 ──────────────────────────────
+export class YtQuotaPool {
+  private env: EnvMap;
+  private doFetch: typeof fetch;
+  private now: () => number;
+  private state = new Map<string, SetState>();          // "channel|label"
+  private tokens = new Map<string, { token: string; exp: number }>();
+  private preferred = new Map<string, string>();        // channel → 마지막 성공 label
 
-    return { creds, cursor: 0, preferred: null, quotaUntil: new Map() };
+  constructor(deps: Partial<Deps> = {}) {
+    this.env = deps.env || Deno.env.toObject();
+    this.doFetch = deps.fetch || ((...args: Parameters<typeof fetch>) => fetch(...args));
+    this.now = deps.now || (() => Date.now());
   }
 
-  private state(key: string): ChannelState {
-    const s = this.channels.get(key);
-    if (!s) throw new Error(`알 수 없는 채널 키: ${key}`);
-    return s;
+  /** 이 채널의 세트 목록 */
+  sets(channel: string | ChannelDef): YtSet[] {
+    return credentialSets(channel, this.env);
   }
 
-  private expired(state: ChannelState, label: string): boolean {
-    const until = state.quotaUntil.get(label);
-    if (!until) return false;
-    if (until > Date.now()) return true;
-    state.quotaUntil.delete(label);
+  /** 마지막 성공 세트 label (없으면 null) */
+  preferredLabel(channel: string | ChannelDef): string | null {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    return ch ? (this.preferred.get(ch.key) || null) : null;
+  }
+
+  /** 세트 상태 요약(값 없이) — 진단·검증용 */
+  snapshot(channel: string | ChannelDef): Dict {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    if (!ch) return { channel: null, sets: [] };
+    return {
+      channel: ch.key,
+      preferred: this.preferred.get(ch.key) || null,
+      sets: this.sets(ch).map((s) => {
+        const st = this.state.get(`${ch.key}|${s.label}`);
+        return {
+          label: s.label,
+          skippedUntil: st && st.until > this.now() ? new Date(st.until).toISOString() : null,
+          reason: st?.reason || null,
+        };
+      }),
+    };
+  }
+
+  private key(ch: ChannelDef, label: string): string {
+    return `${ch.key}|${label}`;
+  }
+
+  private skipped(ch: ChannelDef, label: string): boolean {
+    const st = this.state.get(this.key(ch, label));
+    if (!st) return false;
+    if (st.until > this.now()) return true;
+    this.state.delete(this.key(ch, label));
     return false;
   }
 
-  /** 이 채널이 실제로 쓸 수 있는 자격증명 목록(설정된 것만) */
-  list(key: string): Credential[] {
-    return [...this.state(key).creds];
+  /** 다른 함수 코드가 세트를 직접 돌릴 때: 이 세트를 지금 건너뛰어야 하나 */
+  isSkipped(channel: string | ChannelDef, label: string): boolean {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    return ch ? this.skipped(ch, label) : true;
   }
 
-  /** 다음 자격증명. 마지막 성공(preserved) → 커서 순서. 전부 소진이면 표시를 풀고 처음부터. */
-  next(key: string): Credential | null {
-    const s = this.state(key);
-    if (!s.creds.length) return null;
-    const usable = s.creds.filter((c) => !this.expired(s, c.label));
-    if (!usable.length) {
-      s.quotaUntil.clear();
-      s.cursor = 0;
-      return s.creds[0];
-    }
-    if (s.preferred) {
-      const p = usable.find((c) => c.label === s.preferred);
-      if (p) return p;
-    }
-    for (let i = 0; i < s.creds.length; i++) {
-      const idx = (s.cursor + i) % s.creds.length;
-      const c = s.creds[idx];
-      if (!usable.includes(c)) continue;
-      s.cursor = idx;
-      return c;
-    }
-    return usable[0];
+  /** 다른 함수 코드가 세트를 직접 돌릴 때: 성공 표시 */
+  markSetOk(channel: string | ChannelDef, label: string): void {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    if (ch) this.markOk(ch, label);
   }
 
-  markOk(key: string, label: string): void {
-    const s = this.state(key);
-    s.quotaUntil.delete(label);
-    s.preferred = label;
-    const idx = s.creds.findIndex((c) => c.label === label);
-    if (idx >= 0) s.cursor = idx;
+  /** 다른 함수 코드가 세트를 직접 돌릴 때: 일일 쿼터 소진 표시 */
+  markSetQuota(channel: string | ChannelDef, label: string): void {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    if (ch) this.markQuota(ch, label);
   }
 
-  markQuota(key: string, label: string): void {
-    const s = this.state(key);
-    s.quotaUntil.set(label, Date.now() + QUOTA_TTL_MS);
-    if (s.preferred === label) s.preferred = null;
-    const idx = s.creds.findIndex((c) => c.label === label);
-    if (idx >= 0) s.cursor = (idx + 1) % Math.max(1, s.creds.length);
+  /** 다른 함수 코드가 세트를 직접 돌릴 때: 인증 실패 표시 */
+  markSetAuth(channel: string | ChannelDef, label: string): void {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    if (ch) this.markAuth(ch, label);
   }
 
-  /** 액세스 토큰(캐시: 만료 60초 전까지 재사용) */
-  async accessToken(cred: Credential): Promise<string> {
-    const cacheKey = `${cred.label}|${cred.refreshToken.slice(0, 12)}`;
+  markOk(ch: ChannelDef, label: string): void {
+    this.state.delete(this.key(ch, label));
+    this.preferred.set(ch.key, label);
+  }
+
+  private markQuota(ch: ChannelDef, label: string): void {
+    // 일일 쿼터 소진 — 리셋(17:00 KST)까지 건너뛴다
+    this.state.set(this.key(ch, label), { until: nextQuotaResetMs(this.now()), reason: "quota" });
+    if (this.preferred.get(ch.key) === label) this.preferred.delete(ch.key);
+  }
+
+  private markRate(ch: ChannelDef, label: string): void {
+    // 분당 한도·일시 제한 — 5분 뒤 다시 시도
+    this.state.set(this.key(ch, label), { until: this.now() + 5 * 60_000, reason: "rate" });
+  }
+
+  private markAuth(ch: ChannelDef, label: string): void {
+    // 토큰 교환 실패(invalid_grant 등) — 30분 뒤 다시 본다(재승인 전이면 계속 실패)
+    this.state.set(this.key(ch, label), { until: this.now() + 30 * 60_000, reason: "auth" });
+    if (this.preferred.get(ch.key) === label) this.preferred.delete(ch.key);
+  }
+
+  /** 액세스 토큰(만료 60초 전까지 캐시). 실패하면 토큰 값을 담지 않은 오류를 던진다. */
+  async accessToken(set: YtSet): Promise<string> {
+    const cacheKey = `${set.label}|${set.clientId}|${set.refreshToken.slice(0, 10)}`;
     const hit = this.tokens.get(cacheKey);
-    if (hit && hit.exp > Date.now() + 60_000) return hit.token;
+    if (hit && hit.exp > this.now() + 60_000) return hit.token;
 
     const form = new URLSearchParams({
-      client_id: cred.clientId,
-      client_secret: cred.clientSecret,
-      refresh_token: cred.refreshToken,
+      client_id: set.clientId,
+      client_secret: set.clientSecret,
+      refresh_token: set.refreshToken,
       grant_type: "refresh_token",
     });
-    const res = await fetch(TOKEN_URL, {
+    const res = await this.doFetch(TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
     });
-    const body = await res.json().catch(() => ({} as any));
+    const body: Dict = await res.json().catch(() => ({}));
     if (!res.ok || !body?.access_token) {
-      const reason = body?.error || `HTTP ${res.status}`;
-      throw new Error(`${cred.label} 액세스 토큰 발급 실패 — ${reason}`);
+      const reason = String(body?.error || `HTTP ${res.status}`);
+      throw new Error(`${set.channelLabel} [${set.label}] 액세스 토큰 발급 실패 — ${scrubSecrets(reason)}`);
     }
     const ttl = Math.max(60, (Number(body.expires_in) || 3600) - 60);
-    this.tokens.set(cacheKey, { token: body.access_token, exp: Date.now() + ttl * 1000 });
-    return body.access_token;
+    this.tokens.set(cacheKey, { token: String(body.access_token), exp: this.now() + ttl * 1000 });
+    return String(body.access_token);
   }
 
-  /** 채널 자격증명을 하나씩 돌며 fn 실행. 쿼터 오류면 다음 후보로. */
-  async run<T extends { status: number; body: any }>(
-    key: string,
-    fn: (token: string, label: string) => Promise<T>,
-  ): Promise<{ result: T | null; label: string | null; tried: string[]; error?: unknown }> {
+  /**
+   * 공개 데이터만 빌려 읽을 때 쓸 토큰 시크릿 이름.
+   * 주력 세트는 그대로(예: YT_REFRESH_TOKEN_KR), 풀 세트는 같은 풀의 토큰으로 바꾼다
+   * (예: pool-B → YT_POOL_B_REFRESH_TOKEN_KR 또는 레거시 YT_REFRESH_TOKEN_KR_P2).
+   * 다른 클라이언트로 발급된 토큰을 쓰면 invalid_client 가 나므로 짝을 반드시 맞춘다.
+   */
+  publicEnvFor(set: YtSet, primaryEnv: string): string | null {
+    if (!primaryEnv) return null;
+    const m = /^pool-([B-E])$/.exec(set.label);
+    const names = m
+      ? [`YT_POOL_${m[1]}_${primaryEnv}`, `${primaryEnv}_${LEGACY_SUFFIX[m[1]]}`]
+      : [primaryEnv];
+    for (const n of names) if ((this.env[n] || "").trim()) return n;
+    return null;
+  }
+
+  /** 공개 데이터 빌려 읽기용 액세스 토큰(없으면 오류) */
+  async borrowedAccessToken(set: YtSet, primaryEnv: string, label: string): Promise<string> {
+    const envName = this.publicEnvFor(set, primaryEnv);
+    if (!envName) throw new Error(`${primaryEnv} 시크릿이 없습니다.`);
+    return await this.accessTokenOf({
+      clientId: set.clientId,
+      clientSecret: set.clientSecret,
+      refreshToken: (this.env[envName] || "").trim(),
+      label,
+    });
+  }
+
+  /** 미리 정해둔 자격증명(다른 채널 토큰 빌려 읽기 등)으로 액세스 토큰만 받기 */
+  async accessTokenOf(opts: {
+    clientId: string;
+    clientSecret: string;
+    refreshToken: string;
+    label?: string;
+  }): Promise<string> {
+    return await this.accessToken({
+      label: opts.label || "borrowed",
+      channelKey: "kr",
+      channelLabel: opts.label || "borrowed",
+      channelId: "",
+      clientId: opts.clientId,
+      clientSecret: opts.clientSecret,
+      refreshToken: opts.refreshToken,
+    });
+  }
+
+  /**
+   * YouTube 호출 1건 — 세트를 순서대로 시도하고 쿼터·인증 오류면 다음 세트로 넘어간다.
+   * 마지막 성공 세트를 채널별로 기억해 다음 호출에서 먼저 쓴다.
+   */
+  async call(channel: string | ChannelDef, opts: {
+    path?: string;
+    url?: string;
+    base?: string;
+    method?: string;
+    query?: Dict;
+    body?: unknown;
+    rawBody?: boolean;
+    headers?: Dict;
+    timeoutMs?: number;
+    /** 429·5xx 재시도 횟수(같은 세트) — 기본 1 */
+    retryTransient?: number;
+  }): Promise<YtCallResult> {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
     const tried: string[] = [];
-    let last: T | null = null;
-    let lastLabel: string | null = null;
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const cred = this.next(key);
-      if (!cred) break;
-      if (tried.includes(cred.label)) break;
-      tried.push(cred.label);
+    const empty = new Headers();
+    if (!ch) {
+      return { status: 0, body: { error: { message: `알 수 없는 채널: ${String(channel)}` } }, headers: empty, label: null, tried, errorText: "unknown_channel" };
+    }
+    const sets = this.sets(ch);
+    if (!sets.length) {
+      return {
+        status: 0,
+        body: { error: { message: `${ch.label} YouTube OAuth 시크릿이 없습니다.` } },
+        headers: empty,
+        label: null,
+        tried,
+        errorText: "no_credentials",
+      };
+    }
+
+    const preferred = this.preferredLabel(ch);
+    const ordered = preferred
+      ? [...sets.filter((s) => s.label === preferred), ...sets.filter((s) => s.label !== preferred)]
+      : sets;
+
+    let last: YtCallResult | null = null;
+    for (const set of ordered) {
+      if (this.skipped(ch, set.label)) continue;
+      tried.push(set.label);
       let token: string;
       try {
-        token = await this.accessToken(cred);
+        token = await this.accessToken(set);
       } catch (e) {
-        // 토큰 발급 실패(invalid_grant 등)는 그 풀만 건너뛴다
-        this.markQuota(key, cred.label);
+        this.markAuth(ch, set.label);
+        last = {
+          status: 0,
+          body: { error: { message: (e as Error).message } },
+          headers: empty,
+          label: set.label,
+          tried,
+          errorText: quarantine((e as Error).message),
+        };
         continue;
       }
-      const res = await fn(token, cred.label);
-      if (!isQuotaError(res.status, res.body)) {
-        this.markOk(key, cred.label);
-        return { result: res, label: cred.label, tried };
+
+      const retry = opts.retryTransient ?? 1;
+      let res: { status: number; body: Dict; headers: Headers; errorText: string } | null = null;
+      for (let attempt = 0; attempt <= retry; attempt++) {
+        res = await this.once(token, ch, opts);
+        if (!(res.status === 429 || res.status >= 500) || attempt === retry) break;
+        await sleep(400 * (attempt + 1));
       }
-      this.markQuota(key, cred.label);
-      last = res;
-      lastLabel = cred.label;
+      const out: YtCallResult = { ...(res as NonNullable<typeof res>), label: set.label, tried };
+
+      if (isQuotaStatus(out.status, out.body)) {
+        this.markQuota(ch, set.label);
+        last = out;
+        continue;
+      }
+      if (isRateStatus(out.status, out.body)) {
+        this.markRate(ch, set.label);
+        last = out;
+        continue;
+      }
+      if (out.status === 401 || AUTH_RE.test(out.errorText)) {
+        // 만료·무효 토큰이면 다음 세트로 (영상 단위 오류는 여기 해당하지 않는다)
+        this.markAuth(ch, set.label);
+        last = out;
+        continue;
+      }
+      this.markOk(ch, set.label);
+      return out;
     }
-    return { result: last, label: lastLabel, tried, error: tried.length ? undefined : new Error("자격증명 없음") };
+
+    if (last) return last;
+    return {
+      status: 403,
+      body: { error: { message: "사용 가능한 인증 세트가 없습니다(모두 소진·실패)." } },
+      headers: empty,
+      label: null,
+      tried,
+      errorText: "no_usable_credentials",
+    };
   }
+
+  /** 한 세트로 실제 요청 1회 */
+  private async once(
+    token: string,
+    ch: ChannelDef,
+    opts: {
+      path?: string;
+      url?: string;
+      base?: string;
+      method?: string;
+      query?: Dict;
+      body?: unknown;
+      rawBody?: boolean;
+      headers?: Dict;
+      timeoutMs?: number;
+    },
+  ): Promise<{ status: number; body: Dict; headers: Headers; errorText: string }> {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(opts.query || {})) {
+      if (v === undefined || v === null || v === "") continue;
+      q.set(k, String(v));
+    }
+    const base = opts.base || DATA_API;
+    const url = opts.url || `${base}${opts.path || ""}${q.toString() ? `?${q}` : ""}`;
+    const hasBody = opts.body !== undefined;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
+    try {
+      const res = await this.doFetch(url, {
+        method: opts.method || "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+          ...(hasBody && !opts.rawBody ? { "Content-Type": "application/json; charset=UTF-8" } : {}),
+          ...(opts.headers || {}),
+        },
+        body: hasBody ? (opts.rawBody ? (opts.body as BodyInit) : JSON.stringify(opts.body)) : undefined,
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let body: Dict = {};
+      try {
+        body = text ? JSON.parse(text) : {};
+      } catch {
+        body = { raw: text.slice(0, 300) };
+      }
+      return {
+        status: res.status,
+        body,
+        headers: res.headers,
+        errorText: res.ok ? "" : errorTextOf(body),
+      };
+    } catch (e) {
+      return {
+        status: 0,
+        body: { error: { message: (e as Error).message || "network_error" } },
+        headers: new Headers(),
+        errorText: scrubSecrets((e as Error).message || "network_error"),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** upload/captions 처럼 요청 형태(바이너리 본문·헤더)를 직접 만들어야 하는 호출용 */
+  async rawCall(
+    channel: string | ChannelDef,
+    opts: { url: string; buildInit: (token: string) => RequestInit; timeoutMs?: number },
+  ): Promise<YtCallResult> {
+    const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
+    const tried: string[] = [];
+    const empty = new Headers();
+    if (!ch) {
+      return { status: 0, body: { error: { message: `알 수 없는 채널: ${String(channel)}` } }, headers: empty, label: null, tried, errorText: "unknown_channel" };
+    }
+    const sets = this.sets(ch);
+    if (!sets.length) {
+      return { status: 0, body: { error: { message: `${ch.label} YouTube OAuth 시크릿이 없습니다.` } }, headers: empty, label: null, tried, errorText: "no_credentials" };
+    }
+    const preferred = this.preferredLabel(ch);
+    const ordered = preferred
+      ? [...sets.filter((s) => s.label === preferred), ...sets.filter((s) => s.label !== preferred)]
+      : sets;
+
+    let last: YtCallResult | null = null;
+    for (const set of ordered) {
+      if (this.skipped(ch, set.label)) continue;
+      tried.push(set.label);
+      let token: string;
+      try {
+        token = await this.accessToken(set);
+      } catch (e) {
+        this.markAuth(ch, set.label);
+        last = { status: 0, body: { error: { message: (e as Error).message } }, headers: empty, label: set.label, tried, errorText: quarantine((e as Error).message) };
+        continue;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 45_000);
+      try {
+        const init = opts.buildInit(token);
+        const res = await this.doFetch(opts.url, { ...init, signal: ctrl.signal });
+        const text = await res.text();
+        let body: Dict = {};
+        try {
+          body = text ? JSON.parse(text) : {};
+        } catch {
+          body = { raw: text.slice(0, 300) };
+        }
+        const out: YtCallResult = { status: res.status, body, headers: res.headers, label: set.label, tried, errorText: res.ok ? "" : errorTextOf(body) };
+        if (isQuotaStatus(out.status, out.body)) { this.markQuota(ch, set.label); last = out; continue; }
+        if (isRateStatus(out.status, out.body)) { this.markRate(ch, set.label); last = out; continue; }
+        if (out.status === 401 || AUTH_RE.test(out.errorText)) { this.markAuth(ch, set.label); last = out; continue; }
+        this.markOk(ch, set.label);
+        return out;
+      } catch (e) {
+        last = { status: 0, body: { error: { message: (e as Error).message } }, headers: empty, label: set.label, tried, errorText: scrubSecrets((e as Error).message) };
+        continue;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return last || { status: 403, body: { error: { message: "사용 가능한 인증 세트가 없습니다(모두 소진·실패)." } }, headers: empty, label: null, tried, errorText: "no_usable_credentials" };
+  }
+
+}
+
+function quarantine(message: string): string {
+  return scrubSecrets(message).slice(0, 300);
+}
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/** 기본 풀 인스턴스 — 각 Edge Function 이 그대로 import 해 쓴다 */
+export const ytPool = new YtQuotaPool();
+
+/** 편의 함수: 풀 기본 인스턴스로 호출 */
+export function ytCall(
+  channel: string | ChannelDef,
+  opts: Parameters<YtQuotaPool["call"]>[1],
+): Promise<YtCallResult> {
+  return ytPool.call(channel, opts);
+}
+
+/** Data API path 호출 */
+export function ytData(
+  channel: string | ChannelDef,
+  path: string,
+  query?: Dict,
+  extra: Partial<Parameters<YtQuotaPool["call"]>[1]> = {},
+): Promise<YtCallResult> {
+  return ytPool.call(channel, { ...extra, path, query, base: DATA_API });
+}
+
+/** Analytics API path 호출 — 같은 풀을 쓰되 base 만 다르다 */
+export function ytAnalytics(
+  channel: string | ChannelDef,
+  path: string,
+  query?: Dict,
+  extra: Partial<Parameters<YtQuotaPool["call"]>[1]> = {},
+): Promise<YtCallResult> {
+  return ytPool.call(channel, { ...extra, path, query, base: ANALYTICS_API });
+}
+
+/** 바이너리·multipart 처럼 요청을 직접 만드는 호출(업로드 세션·자막 등록) */
+export function ytRaw(
+  channel: string | ChannelDef,
+  opts: { url: string; buildInit: (token: string) => RequestInit; timeoutMs?: number },
+): Promise<YtCallResult> {
+  return ytPool.rawCall(channel, opts);
 }

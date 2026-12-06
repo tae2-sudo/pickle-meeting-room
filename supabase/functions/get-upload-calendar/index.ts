@@ -16,6 +16,7 @@
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 import { CHANNELS, channelByKey, type ChannelDef } from "../_shared/channels.ts";
+import { ytData } from "../_shared/yt-pool.ts";
 
 type Dict = Record<string, any>;
 
@@ -838,41 +839,16 @@ const SYNC_TTL_MS = 5 * 60_000;
 const SYNC_MAX_VIDEOS = 8;
 const SYNC_WINDOW_MS = 2 * 86_400_000; // 오늘 앞뒤 2일 안의 예약만 본다
 const ytStatusCache = new Map<string, { at: number; privacy: string; publishAt: string | null }>();
-const ytTokenCache: Dict = {};
 
-async function ytAccessToken(ch: ChannelDef): Promise<string> {
-  const cacheKey = `${ch.key}:${ch.refreshEnv}`;
-  const hit = ytTokenCache[cacheKey];
-  if (hit && hit.exp > Date.now() + 60_000) return hit.token;
-  const clientId = Deno.env.get(ch.clientEnv?.id || "YT_CLIENT_ID") || "";
-  const clientSecret = Deno.env.get(ch.clientEnv?.secret || "YT_CLIENT_SECRET") || "";
-  const names = [ch.refreshEnv, ...(ch.refreshEnvLegacy || []), ...(ch.publicEnv ? [ch.publicEnv] : [])];
-  const refresh = names.map((n) => (Deno.env.get(n) || "").trim()).find(Boolean) || "";
-  if (!clientId || !clientSecret || !refresh) throw new Error(`토큰 없음(${ch.key})`);
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refresh,
-      grant_type: "refresh_token",
-    }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body?.access_token) throw new Error(`토큰 교환 실패(${ch.key}) ${String(body?.error || res.status)}`);
-  ytTokenCache[cacheKey] = { token: String(body.access_token), exp: Date.now() + Number(body.expires_in || 3600) * 1000 };
-  return String(body.access_token);
-}
-
-/** 영상 상태 한 묶음 조회 — { videoId: {privacy, publishAt} } */
+/** 영상 상태 한 묶음 조회 — { videoId: {privacy, publishAt} }
+ *  토큰 교환·쿼터 전환은 공용 풀(_shared/yt-pool.ts)이 맡는다 — 주력이 차면 pool-B~E 로 넘어간다. */
 async function ytVideoStatuses(ch: ChannelDef, ids: string[]): Promise<Dict> {
-  const token = await ytAccessToken(ch);
-  const url = `https://www.googleapis.com/youtube/v3/videos?part=status&id=${encodeURIComponent(ids.join(","))}&access_token=${encodeURIComponent(token)}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`videos.list 실패(${ch.key}) ${res.status}`);
+  const res = await ytData(ch, "/videos", { part: "status", id: ids.join(",") }, { timeoutMs: 10_000 });
+  const body = res.body;
+  if (res.status !== 200) {
+    const where = res.label ? ` · ${res.label}` : "";
+    throw new Error(`videos.list 실패(${ch.key}${where}) ${res.status}${res.errorText ? ` ${res.errorText}` : ""}`);
+  }
   const out: Dict = {};
   for (const v of arr(body.items)) {
     out[String(v.id)] = {
