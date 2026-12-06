@@ -15,6 +15,7 @@
 //  · 댓글 상단 고정(pin)은 YouTube API 가 지원하지 않는다 → 알림만 보낸다.
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
+import { CHANNELS_ORDERED } from "../_shared/channels.ts";
 
 type Dict = Record<string, any>;
 
@@ -43,15 +44,18 @@ type Channel = {
   lang: "ko" | "ja";
 };
 
-const CHANNELS: Channel[] = [
-  { key: "kr", label: "별별해외이슈", flag: "🇰🇷", channelId: "UCA0fpRtikPT2CsjmiRgJwOQ", tokenEnvs: ["YT_REFRESH_TOKEN_KR"], lang: "ko" },
-  // 2026-12-05 ショッと見て → 엑스의 고백(@xgoback). 2026-12-06부터 한국어 40대 현실 고백 채널.
-  { key: "jp", label: "엑스의 고백", flag: "🗣", channelId: "UCQTPE4JD2ER8pSS034VWO-Q", tokenEnvs: ["YT_REFRESH_TOKEN_JP"], lang: "ko" },
-  { key: "sk", label: "숏까뜨", flag: "🎬", channelId: "UCfxVHXwRxYGGInnytvCb2FA", tokenEnvs: ["YT_REFRESH_TOKEN_SHORTKKATTE", "YT_REFRESH_TOKEN_SK"], clientIdEnv: "YT_CLIENT_ID_SK", clientSecretEnv: "YT_CLIENT_SECRET_SK", lang: "ko" },
-  { key: "resc", label: "리센뉴스", flag: "▣", channelId: "UC9J24L1HvgClSOSLo_oyLIA", tokenEnvs: ["YT_REFRESH_TOKEN_RESCENEWS"], lang: "ko" },
-  // 📺 방구석테레비 — 구 그때시네(@room_TV21). 2026-12-05 전용 토큰 발급.
-  { key: "gt", label: "방구석테레비", flag: "📺", channelId: "UCWcC6Acggc8xgf17RqcVEHQ", tokenEnvs: ["YT_REFRESH_TOKEN_GT"], lang: "ko" },
-];
+// 2026-12-06 — 채널 이름·깃발·채널 ID·토큰 시크릿 이름은 `_shared/channels.ts` 한 곳에서 온다.
+// 화면·템플릿 키는 예전 이름('resc')을 그대로 쓴다.
+const CHANNELS: Channel[] = CHANNELS_ORDERED.map((c) => ({
+  key: c.key === "rs" ? "resc" : c.key,
+  label: c.label,
+  flag: c.flag,
+  channelId: c.youtubeId,
+  tokenEnvs: [c.refreshEnv, ...(c.refreshEnvLegacy || [])],
+  ...(c.clientEnv ? { clientIdEnv: c.clientEnv.id, clientSecretEnv: c.clientEnv.secret } : {}),
+  lang: "ko" as const,
+}));
+
 
 // ── 댓글 문구(마스터 지침서 톤: 짧은 감사 + 참여 질문) ─────────
 const COMMENT_TEMPLATES: Record<string, string[]> = {

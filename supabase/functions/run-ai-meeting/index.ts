@@ -20,6 +20,8 @@
 //    Secrets 에 APP_ACCESS_KEY 가 있으면 x-app-key 헤더가 맞아야 응답한다(아래 '보안' 절).
 // ──────────────────────────────────────────────────────────────
 
+import { CHANNELS, channelByTeamKey, nextEpisodeText, type ChannelDef } from "../_shared/channels.ts";
+
 type Dict = Record<string, any>;
 
 // ────────────────────────────── 보안: CORS · 앱 접근 키 ──────────────────────────────
@@ -4373,7 +4375,10 @@ async function runAnalyzeDriveVideo(
    · 실제 업로드는 사용자가 화면에서 확인 버튼을 누를 때만 실행된다(dryRun 은 업로드 세션까지만). */
 const YT_TEAM_API_URL = (Deno.env.get("YT_TEAM_API_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/youtube-team-api").replace(/\/+$/, "");
 const NOTION_CALENDAR_PAGE_ID = (Deno.env.get("NOTION_UPLOAD_CALENDAR_PAGE") || "42384f0c-8f19-8137-abf1-ea561e37ebcf").trim();
-const YT_PUBLISH_CHANNELS: Dict = { kr: "kr", jp: "jp", sk: "shortkkatte", shortkkatte: "shortkkatte", gt: "gt" };
+// 🎬 쇼츠 에피소드 DB — 2026-12-04부터 업로드 예약·공개의 단일 기준.
+// 2026-12-06: 업로드가 표에만 기록되고 DB에는 안 쌓여 웹앱 캘린더에서 빠지던 문제를 고치기 위해
+// 업로드 성공 직후 이 DB에 행을 자동 생성한다(채널·편 번호 자동 채번·제목·URL·상태·공개 일시).
+const EPISODE_DB_ID = (Deno.env.get("NOTION_EPISODE_DB") || "42a84f0c-8f19-8105-bc25-ef6514c0c910").trim();
 const YT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 async function ytTeamCall(action: string, payload: Dict, timeoutMs = 60_000): Promise<Probe> {
@@ -4476,11 +4481,93 @@ function kstParts(iso: string): Dict | null {
 }
 
 function ssChannelKorean(teamChannel: string): string {
-  return teamChannel === "kr" ? "별별해외이슈"
-    : teamChannel === "jp" ? "엑스의 고백"
-    : teamChannel === "rescenews" ? "리센뉴스"
-    : teamChannel === "gt" ? "방구석테레비"
-    : "숏까뜨";
+  // 채널 이름은 _shared/channels.ts 한 곳에서만 가져온다(2026-12-06 단일 소스화).
+  return channelByTeamKey(teamChannel)?.notionName || "숏까뜨";
+}
+
+/* ── 🎬 쇼츠 에피소드 DB 자동 기록 (2026-12-06) ────────────────────────────
+   업로드가 성공한 직후 DB에 행 1개를 만든다. 편 번호는 그 채널의 기존 최대 번호 + 1.
+   · 표(06 페이지)는 사람이 읽는 기록, DB는 웹앱 캘린더가 읽는 기준이다.
+   · 실패해도 업로드는 성공한 것이므로 응답에 error 만 담고 넘어간다(fail-soft). */
+function episodeStatusName(text: string): string {
+  const s = String(text || "");
+  if (s.includes("⛔")) return "⛔ 미제작";
+  if (s.includes("⚠")) return "⚠️ 보완 필요";
+  if (s.includes("⏳")) return "⏳ 예약";
+  if (s.includes("🔒")) return "🔒 비공개";
+  return "✅ 공개 완료";
+}
+
+/** 그 채널의 DB 행에서 편 번호 문자열들을 모은다(최대 100행). */
+async function episodeNumbersOf(ch: ChannelDef): Promise<string[]> {
+  const res = await notionCall(`/databases/${EPISODE_DB_ID}/query`, {
+    method: "POST",
+    body: {
+      page_size: 100,
+      filter: { property: "채널", select: { equals: ch.notionName } },
+    },
+  });
+  if (!res.ok) throw new Error(`쇼츠 에피소드 DB 조회 실패 (${res.status}) ${String(res.body?.message || "").slice(0, 160)}`.trim());
+  return arr(res.body?.results)
+    .map((r: Dict) => arr(r?.properties?.["편"]?.rich_text).map((x: Dict) => String(x?.plain_text || "")).join(""))
+    .filter(Boolean);
+}
+
+/** DB에 업로드 1행 생성 — 성공하면 만들어진 행 정보를 돌려준다. */
+async function notionCreateEpisodeRow(info: Dict): Promise<Dict> {
+  const props: Dict = {
+    "제목": { title: [{ type: "text", text: { content: String(info.title || "").slice(0, 1_900) } }] },
+    "채널": { select: { name: String(info.channelName || "") } },
+    "편": { rich_text: [{ type: "text", text: { content: String(info.episode || "") } }] },
+    "상태": { select: { name: episodeStatusName(info.statusText) } },
+  };
+  if (info.videoUrl) props["URL"] = { url: String(info.videoUrl) };
+  if (info.publishIso) props["공개 일시"] = { date: { start: String(info.publishIso) } };
+  if (info.owner) props["담당"] = { select: { name: String(info.owner) } };
+  if (info.note) props["소재"] = { rich_text: [{ type: "text", text: { content: String(info.note).slice(0, 1_900) } }] };
+  const res = await notionCall("/pages", {
+    method: "POST",
+    body: { parent: { database_id: EPISODE_DB_ID }, properties: props },
+  });
+  if (!res.ok) {
+    return { ok: false, error: `쇼츠 에피소드 DB 행 생성 실패 (${res.status}) ${String(res.body?.message || "").slice(0, 200)}`.trim() };
+  }
+  return { ok: true, pageId: String(res.body?.id || ""), url: String(res.body?.url || ""), episode: info.episode, status: props["상태"].select.name };
+}
+
+/** 업로드 결과를 DB에 남긴다 — 편 번호 자동 채번 포함. */
+async function recordEpisodeRow(args: {
+  teamChannel: string;
+  episode?: string;
+  title: string;
+  videoUrl: string;
+  publishIso: string;
+  statusText: string;
+  note?: string;
+}): Promise<Dict> {
+  const ch = channelByTeamKey(args.teamChannel);
+  if (!ch) return { ok: false, error: `채널을 알 수 없어 DB에 기록하지 못했습니다: ${args.teamChannel}` };
+  try {
+    let episode = String(args.episode || "").trim();
+    let numbered = false;
+    if (!episode) {
+      const existing = await episodeNumbersOf(ch);
+      episode = nextEpisodeText(ch, existing);
+      numbered = true;
+    }
+    const row = await notionCreateEpisodeRow({
+      channelName: ch.notionName,
+      episode,
+      title: args.title,
+      videoUrl: args.videoUrl,
+      publishIso: args.publishIso,
+      statusText: args.statusText,
+      note: args.note,
+    });
+    return { ...row, autoNumbered: numbered };
+  } catch (e) {
+    return { ok: false, error: scrubKeys((e as Error)?.message || "DB 기록 실패") };
+  }
 }
 
 /** 노션 표에 예약/공개 기록 1행을 추가한다. */
@@ -4578,7 +4665,10 @@ async function resolveShortsSource(body: Dict): Promise<{ url: string; label: st
 
 async function publishShortsYouTube(body: Dict): Promise<Dict> {
   const channelRaw = String(body.channel || "kr").trim().toLowerCase();
-  const teamChannel = YT_PUBLISH_CHANNELS[channelRaw] || "";
+  // 업로드 대상 채널 — _shared/channels.ts 의 코드 키(kr·jp·sk·rs·gt)와
+  // youtube-team-api 키(shortkkatte·rescenews)를 모두 받는다.
+  const publishChannel = channelByTeamKey(channelRaw);
+  const teamChannel = publishChannel && publishChannel.key !== "rs" ? publishChannel.teamKey : "";
   const dryRun = body.dryRun === true || body.dryRun === "true";
   const title = String(body.title || "").trim().slice(0, 100);
   const description = String(body.description || "").slice(0, 4_900);
@@ -4597,7 +4687,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     return {
       ok: false,
       error: "channel_not_supported",
-      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: 별별해외이슈·엑스의 고백·숏까뜨·방구석테레비). 리센뉴스는 유튜브 스튜디오에서 직접 올려 주세요.`,
+      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: ${CHANNELS.filter((c) => c.key !== "rs").map((c) => c.label).join("·")}). 리센뉴스는 유튜브 스튜디오에서 직접 올려 주세요.`,
     };
   }
   if (!title) {
@@ -4721,6 +4811,17 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
             statusText,
           } }
         : { found: false, error: notionFindError },
+      episodeDb: { id: EPISODE_DB_ID, willAutoNumber: !String(body.episode || "").trim() },
+      episodePlan: await (async () => {
+        try {
+          const ch = channelByTeamKey(teamChannel);
+          if (!ch) return null;
+          const existing = await episodeNumbersOf(ch);
+          return { channel: ch.key, nextEpisode: nextEpisodeText(ch, existing), existingCount: existing.length };
+        } catch (e) {
+          return { error: scrubKeys((e as Error)?.message || "") };
+        }
+      })(),
       note: "dryRun — 업로드 세션까지만 확인했습니다. 실제 영상은 올라가지 않았습니다.",
     };
   }
@@ -4761,8 +4862,24 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     }
   }
 
-  // 노션 기록
+  // 노션 기록 (1) 🎬 쇼츠 에피소드 DB — 웹앱 캘린더가 읽는 단일 기준. 업로드 직후 자동 생성.
   const when = kstParts(publishAtRaw || new Date().toISOString());
+  const publishIso = (() => {
+    const raw = String(publishAtRaw || "").trim();
+    if (raw) return /(Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw.replace(" ", "T")}+09:00`;
+    return new Date().toISOString();
+  })();
+  const episodeAfter = await recordEpisodeRow({
+    teamChannel,
+    episode: String(body.episode || "").trim(),
+    title,
+    videoUrl,
+    publishIso,
+    statusText,
+    note: `업로드 자동 기록${runIdNum > 0 ? ` · runId:${runIdNum}` : ""} · ${videoId}${body.topic ? " · " + String(body.topic).slice(0, 60) : ""}`,
+  });
+
+  // 노션 기록 (2) 06 업로드 캘린더 표 — 사람이 읽는 기록(실패해도 DB 기록은 남는다)
   let notion: Dict = { recorded: false };
   if (table) {
     const channelLabel = ssChannelKorean(teamChannel);
@@ -4798,6 +4915,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     title,
     comment,
     notion,
+    episode: episodeAfter,
     source: { label: src.label, bytes: size },
   };
 }
@@ -5181,6 +5299,44 @@ Deno.serve(async (req: Request) => {
   }
 
   // 🚀 원클릭 유튜브 예약 업로드 + 노션 기록 (dryRun 이면 업로드 세션까지만 검증)
+  if (body.action === "episode_probe") {
+    // 🔎 업로드 없이 '🎬 쇼츠 에피소드' DB 읽기/쓰기 권한과 다음 편 번호만 확인하는 진단용.
+    //    쓰기 확인 때 만든 행은 바로 휴지통(in_trash)으로 보낸다 — 캘린더에 남지 않는다.
+    const ch = channelByTeamKey(String(body.channel || "kr"));
+    if (!ch) return jsonResponse(req, { ok: false, error: "channel_not_supported" }, 400);
+    try {
+      const existing = await episodeNumbersOf(ch);
+      const next = nextEpisodeText(ch, existing);
+      const out: Dict = {
+        ok: true,
+        action: "episode_probe",
+        channel: ch.key,
+        notionName: ch.notionName,
+        existingCount: existing.length,
+        lastNumbers: existing.slice(-5),
+        nextEpisode: next,
+      };
+      if (body.writeTest === true) {
+        const created = await notionCreateEpisodeRow({
+          channelName: ch.notionName,
+          episode: "PROBE",
+          title: "PROBE — 자동 기록 권한 확인(자동 삭제)",
+          statusText: "🔒 비공개",
+          publishIso: new Date().toISOString(),
+          note: "episode_probe writeTest — 확인 뒤 휴지통으로 보냄",
+        });
+        out.write = created;
+        if (created.ok && created.pageId) {
+          const del = await notionCall(`/pages/${created.pageId}`, { method: "PATCH", body: { in_trash: true } });
+          out.write = { ...created, archived: del.ok, archiveStatus: del.status };
+        }
+      }
+      return jsonResponse(req, out);
+    } catch (e) {
+      return jsonResponse(req, { ok: false, error: "episode_probe_failed", message: scrubKeys((e as Error)?.message || "") }, 502);
+    }
+  }
+
   if (body.action === "youtube_publish") {
     try {
       const result = await publishShortsYouTube(body);

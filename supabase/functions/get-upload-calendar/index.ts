@@ -15,6 +15,7 @@
 //    (?refresh=1 로 들어와도 5초 안이면 캐시 — 버튼 연타·여러 탭 보호)
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
+import { CHANNELS, channelByKey, type ChannelDef } from "../_shared/channels.ts";
 
 type Dict = Record<string, any>;
 
@@ -96,21 +97,37 @@ const FORCE_MIN_MS = 5_000;
 const HTTP_TIMEOUT = 20_000;
 
 const CHANNEL_META: Dict = {
-  kr: { key: "kr", label: "별별해외이슈", flag: "🇰🇷", short: "KR" },
-  // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 노션 06의 옛 표기는 alias로 계속 읽는다.
-  // 2026-12-06부터는 일본어 채널이 아니라 40대 퇴직·자영업·현실 고백 한국어 채널이다.
-  jp: { key: "jp", label: "엑스의 고백", flag: "🗣", short: "XG", alias: "ショッと見て" },
-  sk: { key: "sk", label: "숏까뜨", flag: "🎬", short: "SK" },
-  rs: { key: "rs", label: "리센뉴스", flag: "🎤", short: "RS" },
-  gt: { key: "gt", label: "방구석테레비", flag: "📺", short: "GT" },
+  // 2026-12-06: 채널 이름·깃발·짧은 코드는 `_shared/channels.ts` 한 곳에서만 가져온다.
+  ...Object.fromEntries(CHANNELS.map((c) => [c.key, {
+    key: c.key,
+    label: c.label,
+    flag: c.flag,
+    short: c.short,
+    // 노션 06 페이지 표의 옛 이름(ショッと見て)도 계속 읽는다.
+    alias: c.aliases.find((a) => /[ぁ-んァ-ヶ一-龥]/.test(a)) || undefined,
+  }])),
   etc: { key: "etc", label: "기타", flag: "🗓", short: "ETC" },
 };
+
+/** 채널 이름·별칭이 글 안에 있는지 보고 채널 키를 찾는다(별칭은 _shared/channels.ts). */
+function matchChannelIn(text: string): string {
+  const low = String(text || "").toLowerCase();
+  if (!low) return "";
+  for (const c of CHANNELS) {
+    for (const name of [c.notionName, c.label, ...c.aliases]) {
+      const n = String(name || "").trim().toLowerCase();
+      if (n && low.includes(n)) return c.key;
+    }
+  }
+  return "";
+}
 
 const STATUS_META: Dict = {
   done: { key: "done", label: "공개 완료", icon: "✅" },
   scheduled: { key: "scheduled", label: "예약됨", icon: "⏳" },
   warn: { key: "warn", label: "보완 필요", icon: "⚠️" },
   missing: { key: "missing", label: "미제작", icon: "⛔" },
+  private: { key: "private", label: "비공개", icon: "🔒" },
   unknown: { key: "unknown", label: "확인 필요", icon: "•" },
 };
 
@@ -324,10 +341,12 @@ function statusOf(text: string): { key: string; raw: string } {
   if (s.includes("⚠")) return { key: "warn", raw: s };
   if (s.includes("⏳")) return { key: "scheduled", raw: s };
   if (s.includes("✅")) return { key: "done", raw: s };
+  if (s.includes("🔒")) return { key: "private", raw: s };
   if (/미제작|비어\s*있|슬롯\s*없/.test(s)) return { key: "missing", raw: s };
   if (/보완|확인\s*필요|미완/.test(s)) return { key: "warn", raw: s };
   if (/예약/.test(s)) return { key: "scheduled", raw: s };
   if (/공개\s*완료|즉시\s*공개|^공개$|전체\s*공개/.test(s)) return { key: "done", raw: s };
+  if (/비공개/.test(s)) return { key: "private", raw: s };
   return { key: "unknown", raw: s };
 }
 
@@ -347,21 +366,12 @@ function channelOf(text: string): { key: string; episode: string; rest: string }
   const s = squash(text);
   const segs = s.split(/[·•|]/).map((x) => x.trim()).filter(Boolean);
   const first = segs[0] || s;
-  let key = "etc";
-  if (/리센\s*뉴스|리센뉴스/.test(first)) key = "rs";
-  if (/숏\s*까뜨/.test(first)) key = "sk";
-  if (/별별\s*해외\s*이슈|별별해외이슈/.test(first) || /별별/.test(s) && !/ショッと/.test(first) && key === "etc") key = "kr";
-  if (/ショッと|ショット見て/.test(first)) key = "jp";
-  if (/엑스의\s*고백|엑스고백|xgo\s*back/i.test(first)) key = "jp";
-  if (/방구석\s*테레비|방구석테레비|room\s*tv|room_tv21/i.test(first)) key = "gt";
-  if (/그때시네/.test(first)) key = "gt";
-  if (key === "etc" && /별별해외이슈/.test(s)) key = "kr";
-  if (key === "etc" && /방구석\s*테레비|그때시네/.test(s)) key = "gt";
-  if (/JP\s*\d+/i.test(s) && key === "etc") key = "jp";
-  if (/GT\s*\d+/i.test(s) && key === "etc") key = "gt";
-  if (/SK\s*\d+/i.test(s) && key === "etc") key = "sk";
-  if (key === "etc" && /리센\s*뉴스/.test(s)) key = "rs";
-  if (/RS\s*\d+/i.test(s) && key === "etc") key = "rs";
+  // 채널 이름·별칭은 _shared/channels.ts 에서 온다(옛 이름 ショッと見て·그때시네 포함).
+  let key = matchChannelIn(first) || matchChannelIn(s) || "etc";
+  if (key === "etc" && /JP\s*\d+/i.test(s)) key = "jp";
+  if (key === "etc" && /GT\s*\d+/i.test(s)) key = "gt";
+  if (key === "etc" && /SK\s*\d+/i.test(s)) key = "sk";
+  if (key === "etc" && /RS\s*\d+/i.test(s)) key = "rs";
   let episode = segs.length > 1 ? segs.slice(1).join(" · ") : "";
   if (!episode) {
     const m = s.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+|리센\s*뉴스\s*\d+|RS\s*\d+)/i);
@@ -817,6 +827,181 @@ function buildSummary(items: Item[]): Dict {
   };
 }
 
+// ────────────────────────────── 예약 → 공개 자동 보정 (2026-12-06) ──────────────────────────────
+// 문제: 예약(⏳)으로 DB·표에 들어간 항목이 실제로 공개된 뒤에도 '예약됨'으로 남아
+//       캘린더가 "업로드 안 됨"처럼 보였다.
+// 해결: 응답을 만들 때 **상태가 '예약'인 항목만** 유튜브 videos.list(part=status)로 실제
+//       privacyStatus 를 확인해 public 이면 '공개 완료', publishAt 없이 private 이면 '비공개'로 보정한다.
+//       · 호출량 제한: 1회 최대 8개 영상 · 결과는 영상별 5분 캐시 · 노션은 다시 부르지 않는다.
+//       · 토큰이 없는 채널은 건너뛰고 그대로 둔다(실패해도 응답은 정상).
+const SYNC_TTL_MS = 5 * 60_000;
+const SYNC_MAX_VIDEOS = 8;
+const SYNC_WINDOW_MS = 2 * 86_400_000; // 오늘 앞뒤 2일 안의 예약만 본다
+const ytStatusCache = new Map<string, { at: number; privacy: string; publishAt: string | null }>();
+const ytTokenCache: Dict = {};
+
+async function ytAccessToken(ch: ChannelDef): Promise<string> {
+  const cacheKey = `${ch.key}:${ch.refreshEnv}`;
+  const hit = ytTokenCache[cacheKey];
+  if (hit && hit.exp > Date.now() + 60_000) return hit.token;
+  const clientId = Deno.env.get(ch.clientEnv?.id || "YT_CLIENT_ID") || "";
+  const clientSecret = Deno.env.get(ch.clientEnv?.secret || "YT_CLIENT_SECRET") || "";
+  const names = [ch.refreshEnv, ...(ch.refreshEnvLegacy || []), ...(ch.publicEnv ? [ch.publicEnv] : [])];
+  const refresh = names.map((n) => (Deno.env.get(n) || "").trim()).find(Boolean) || "";
+  if (!clientId || !clientSecret || !refresh) throw new Error(`토큰 없음(${ch.key})`);
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refresh,
+      grant_type: "refresh_token",
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body?.access_token) throw new Error(`토큰 교환 실패(${ch.key}) ${String(body?.error || res.status)}`);
+  ytTokenCache[cacheKey] = { token: String(body.access_token), exp: Date.now() + Number(body.expires_in || 3600) * 1000 };
+  return String(body.access_token);
+}
+
+/** 영상 상태 한 묶음 조회 — { videoId: {privacy, publishAt} } */
+async function ytVideoStatuses(ch: ChannelDef, ids: string[]): Promise<Dict> {
+  const token = await ytAccessToken(ch);
+  const url = `https://www.googleapis.com/youtube/v3/videos?part=status&id=${encodeURIComponent(ids.join(","))}&access_token=${encodeURIComponent(token)}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`videos.list 실패(${ch.key}) ${res.status}`);
+  const out: Dict = {};
+  for (const v of arr(body.items)) {
+    out[String(v.id)] = {
+      privacy: String(v?.status?.privacyStatus || ""),
+      publishAt: v?.status?.publishAt || null,
+    };
+  }
+  return out;
+}
+
+function arr(v: unknown): Dict[] {
+  return Array.isArray(v) ? (v as Dict[]) : [];
+}
+
+/** 공개 여부만 무료로 확인(oEmbed) — API 쿼터를 쓰지 않는다. 공개면 true, 아니면 null. */
+async function oembedPublic(videoId: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&format=json`, {
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (res.ok) return true;
+    return null; // 401·404 — 비공개·삭제이거나 아직 공개 전
+  } catch {
+    return null;
+  }
+}
+
+/** 예약 항목만 실제 유튜브 상태로 보정한 새 payload 를 돌려준다. */
+async function withStatusSync(payload: Dict): Promise<Dict> {
+  const items: Dict[] = Array.isArray(payload?.items) ? payload.items.map((x: Dict) => ({ ...x })) : [];
+  const nowMs = Date.now();
+  const targets = items.filter((it) => {
+    if (it.status !== "scheduled") return false;
+    const vid = videoIdOf(it.url);
+    if (!vid) return false;
+    const ts = Date.parse(`${it.date}T00:00:00+09:00`);
+    return Number.isFinite(ts) && Math.abs(ts - nowMs) <= SYNC_WINDOW_MS;
+  });
+  if (!targets.length) return payload;
+
+  const byChannel = new Map<string, string[]>();
+  let planned = 0;
+  for (const it of targets) {
+    const vid = videoIdOf(it.url);
+    const c = ytStatusCache.get(vid);
+    if (c && nowMs - c.at < SYNC_TTL_MS) continue;
+    if (planned >= SYNC_MAX_VIDEOS) break;
+    const list = byChannel.get(it.channel) || [];
+    if (!list.includes(vid)) {
+      list.push(vid);
+      byChannel.set(it.channel, list);
+      planned++;
+    }
+  }
+
+  const errors: string[] = [];
+  let checked = 0;
+  const oembedTargets: string[] = [];
+  for (const [chKey, ids] of byChannel) {
+    const ch = channelByKey(chKey);
+    if (!ch) continue;
+    const room = SYNC_MAX_VIDEOS - checked;
+    const use = ids.slice(0, Math.max(0, room));
+    if (!use.length) break;
+    try {
+      const got = await ytVideoStatuses(ch, use);
+      for (const id of use) {
+        const st = got[id];
+        if (!st || !st.privacy) {
+          // 호출은 성공했는데 영상이 안 나오면 = 삭제됐거나 이 채널 소유가 아니다.
+          // '예약'으로 계속 남겨 두면 캘린더가 거짓으로 약속을 보여 주므로 '확인 필요'로 내린다.
+          ytStatusCache.set(id, { at: nowMs, privacy: "missing", publishAt: null });
+          continue;
+        }
+        ytStatusCache.set(id, { at: nowMs, privacy: st.privacy, publishAt: st.publishAt });
+      }
+      checked += use.length;
+    } catch (e) {
+      // 403=일일 쿼터 소진이 흔하다 — oEmbed 로 '공개로 바뀐 것'만이라도 확인한다.
+      errors.push(String((e as Error)?.message || e).slice(0, 120));
+      oembedTargets.push(...use);
+    }
+  }
+
+  // oEmbed 보정(업그레이드 전용): 공개로 확인되면 '공개 완료'로만 바꾼다.
+  if (oembedTargets.length) {
+    for (const id of oembedTargets.slice(0, SYNC_MAX_VIDEOS)) {
+      const isPublic = await oembedPublic(id);
+      if (isPublic === true) ytStatusCache.set(id, { at: nowMs, privacy: "public", publishAt: null });
+      else ytStatusCache.set(id, { at: nowMs, privacy: "unknown", publishAt: null });
+    }
+  }
+
+  let updated = 0;
+  for (const it of items) {
+    if (it.status !== "scheduled") continue;
+    const vid = videoIdOf(it.url);
+    const st = ytStatusCache.get(vid);
+    if (!st || nowMs - st.at >= SYNC_TTL_MS) continue;
+    if (st.privacy === "public") {
+      it.status = "done";
+      it.statusLabel = STATUS_META.done.label;
+      it.statusIcon = STATUS_META.done.icon;
+      it.statusRaw = `${it.statusRaw || ""} → 공개 확인(YouTube API)`.trim();
+      updated++;
+    } else if (st.privacy === "private" && !st.publishAt) {
+      it.status = "private";
+      it.statusLabel = STATUS_META.private.label;
+      it.statusIcon = STATUS_META.private.icon;
+      it.statusRaw = `${it.statusRaw || ""} → 비공개 확인(YouTube API)`.trim();
+      updated++;
+    } else if (st.privacy === "missing") {
+      it.status = "unknown";
+      it.statusLabel = "영상 없음";
+      it.statusIcon = "•";
+      it.statusRaw = `${it.statusRaw || ""} → 유튜브에서 찾지 못함(삭제·교체)`.trim();
+      updated++;
+    }
+  }
+
+  const out: Dict = {
+    ...payload,
+    items,
+    statusSync: { checked, updated, errors: errors.slice(0, 3), cachedIds: ytStatusCache.size },
+  };
+  if (updated) out.summary = buildSummary(items);
+  return out;
+}
+
 // ────────────────────────────── handler ──────────────────────────────
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -839,7 +1024,9 @@ Deno.serve(async (req: Request) => {
   if (cache) {
     const age = now - cache.at;
     if ((!force && age < CACHE_TTL_MS) || age < FORCE_MIN_MS) {
-      return json(req, { ...cache.payload, cached: true, cacheAgeSeconds: Math.round(age / 1000) }, 200, {
+      // 캐시에 담긴 '예약' 항목이라도 유튜브에서 이미 공개됐으면 표시를 보정해서 돌려준다.
+      const synced = await withStatusSync(cache.payload).catch(() => cache!.payload);
+      return json(req, { ...synced, cached: true, cacheAgeSeconds: Math.round(age / 1000) }, 200, {
         "X-Cache": "HIT",
       });
     }
@@ -853,7 +1040,8 @@ Deno.serve(async (req: Request) => {
   try {
     const payload = await buildPayload(key, { force });
     cache = { at: Date.now(), payload };
-    return json(req, payload, 200, { "Cache-Control": "public, max-age=30", "X-Cache": "MISS" });
+    const synced = await withStatusSync(payload).catch(() => payload);
+    return json(req, synced, 200, { "Cache-Control": "public, max-age=30", "X-Cache": "MISS" });
   } catch (err) {
     const e = err as NotionError;
     console.error("get-upload-calendar failed:", e?.message || e);

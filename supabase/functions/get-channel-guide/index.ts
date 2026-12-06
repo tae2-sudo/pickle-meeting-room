@@ -16,6 +16,8 @@
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 
+import { channelByKey } from "../_shared/channels.ts";
+
 type Dict = Record<string, any>;
 
 const ALLOWED_ORIGINS = ["https://tae2-sudo.github.io"];
@@ -90,6 +92,16 @@ const CARDS: Dict[] = [
   { key: "resc", label: "리센뉴스", flag: "▣", badge: "리센뉴스", pageId: PAGE_RESC, section: "", tag: "VER2", subtitle: "리센느 소식 · 이슈 속보형" },
   { key: "gt", label: "방구석테레비", flag: "📺", badge: "GT", pageId: PAGE_02, section: "방구석테레비", tag: "02", subtitle: "추억의 드라마·명장면 (구 그때시네)", static: [{ icon: "📺", label: "포맷", value: "추억의 드라마 명장면" }, { icon: "📝", label: "규격", value: "노션 정리 중" }] },
 ];
+
+// 2026-12-06 — 채널 이름·깃발·부제는 `_shared/channels.ts` 한 곳에서 온다.
+// (문서 페이지·절 위치는 채널별 편집 내용이라 여기에 둔다. 지침서 키 'resc'는 리센뉴스(rs).)
+for (const card of CARDS) {
+  const shared = channelByKey(card.key === "resc" ? "rs" : card.key);
+  if (!shared) continue;
+  card.label = shared.label;
+  card.flag = shared.flag;
+  card.subtitle = card.subtitle || shared.subtitle;
+}
 
 const CACHE_TTL_MS = 10 * 60_000;
 let cache: { at: number; payload: Dict } | null = null;

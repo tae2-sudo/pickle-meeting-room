@@ -81,7 +81,7 @@
 /* v121: 📺 5번째 채널 '그때시네' → '방구석테레비'(@room_TV21) 전면 교체 + 전용 토큰(YT_REFRESH_TOKEN_GT) 연결 · JP 채널 'ショッと見て' → '엑스의 고백'(@xgoback) 이름 교체 (v3.7.0) */
 /* v123: 🗓️ 캘린더 화면이 옛 HTML(app.js·index.html)을 캐시에서 물고 있지 않게 캐시 이름 갱신 — 달력 칸에 방구석테레비 건수·DB 안내문 반영 */
 /* v122: 🔄 엑스의 고백 = 40대 자영업 현실 고백 한국어 채널로 전면 반영(일본어 잔존 제거) · 방구석테레비를 캘린더·대시보드·지침서·대박 공식·쇼츠 제작실·접수에 5번째 채널로 추가 · 캘린더가 🎬 쇼츠 에피소드 DB까지 읽어 예약 표시 (v3.7.1) */
-const CACHE = 'pickle-meeting-room-v123';
+const CACHE = 'pickle-meeting-room-v124';
 const ASSETS = [
   './',
   './index.html',

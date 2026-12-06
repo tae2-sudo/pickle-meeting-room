@@ -11,6 +11,7 @@
 //  · 5분 캐시: 버튼 연타·여러 탭이 구글 뉴스를 반복해서 때리지 않게 한다.
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
+import { channelByKey } from "../_shared/channels.ts";
 
 type Dict = Record<string, any>;
 
@@ -122,6 +123,16 @@ const CHANNELS: Dict = {
     ],
   },
 };
+
+// 2026-12-06 — 채널 이름·깃발·짧은 코드는 `_shared/channels.ts` 한 곳에서 온다.
+// (검색어·필수 키워드는 채널별 편집 내용이라 여기에 둔다. 레이더 키 'resc'는 리센뉴스(rs).)
+for (const [localKey, def] of Object.entries(CHANNELS)) {
+  const shared = channelByKey(localKey === "resc" ? "rs" : localKey);
+  if (!shared) continue;
+  def.label = shared.label;
+  def.flag = shared.flag;
+  def.short = shared.short;
+}
 
 const CACHE_TTL_MS = 5 * 60_000;
 const FORCE_MIN_MS = 15_000;

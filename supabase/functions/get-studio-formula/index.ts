@@ -20,6 +20,8 @@
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 
+import { CHANNELS_ORDERED } from "../_shared/channels.ts";
+
 type Dict = Record<string, any>;
 
 // ────────────────────────────── 보안: CORS · 앱 접근 키 ──────────────────────────────
@@ -87,62 +89,20 @@ const TOP_N = 3;
 const RECENT_UPLOADS = 50;              // Data API 로 함께 보는 최근 업로드 수(집계 지연 영상 보완)
 const FORMULA_VERSION = "1.1.0";   // 2026-12-06 · 방구석테레비(gt) 추가
 
-const CHANNELS: Dict[] = [
-  {
-    key: "kr",
-    label: "별별해외이슈",
-    nameKo: "별별해외이슈",
-    flag: "🇰🇷",
-    cls: "kr",
-    channelId: "UCA0fpRtikPT2CsjmiRgJwOQ",
-    env: "YT_REFRESH_TOKEN_KR",
-    url: "https://www.youtube.com/@별별해외이슈",
-  },
-  {
-    key: "jp",
-    label: "엑스의 고백",
-    nameKo: "엑스의 고백",
-    flag: "🗣",
-    cls: "jp",
-    channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
-    env: "YT_REFRESH_TOKEN_JP",
-    url: "https://www.youtube.com/@xgoback",
-  },
-  {
-    key: "sk",
-    label: "숏까뜨",
-    nameKo: "숏까뜨",
-    flag: "🎬",
-    cls: "sk",
-    channelId: "UCfxVHXwRxYGGInnytvCb2FA",
-    env: "YT_REFRESH_TOKEN_SK",
-    // 숏까뜨 토큰은 별도 데스크톱 OAuth 클라이언트로 발급돼 전역 클라이언트로는 교환되지 않는다.
-    clientEnv: { id: "YT_CLIENT_ID_SK", secret: "YT_CLIENT_SECRET_SK" },
-    url: "https://www.youtube.com/@숏까뜨",
-  },
-  {
-    // 📺 방구석테레비 — 추억의 드라마·명장면 채널(구 그때시네, @room_TV21).
-    key: "gt",
-    label: "방구석테레비",
-    nameKo: "방구석테레비",
-    flag: "📺",
-    cls: "gt",
-    channelId: "UCWcC6Acggc8xgf17RqcVEHQ",
-    env: "YT_REFRESH_TOKEN_GT",
-    url: "https://www.youtube.com/@room_TV21",
-  },
-  {
-    key: "rs",
-    label: "리센뉴스",
-    nameKo: "리센뉴스",
-    flag: "🎤",
-    cls: "resc",
-    channelId: "UC9J24L1HvgClSOSLo_oyLIA",
-    // Secret 이름은 YT_REFRESH_TOKEN_RESCENEWS 다(YT_REFRESH_TOKEN_RS 아님 — 2026-12-02 확인)
-    env: "YT_REFRESH_TOKEN_RESCENEWS",
-    url: "https://www.youtube.com/@리센뉴스",
-  },
-];
+// 2026-12-06 — 채널 이름·깃발·채널 ID·토큰 시크릿 이름은 `_shared/channels.ts` 한 곳에서 온다.
+// (cls 는 화면 색상 클래스: 리센뉴스만 'resc')
+const CHANNELS: Dict[] = CHANNELS_ORDERED.map((c) => ({
+  key: c.key,
+  label: c.label,
+  nameKo: c.label,
+  flag: c.flag,
+  cls: c.key === "rs" ? "resc" : c.key,
+  channelId: c.youtubeId,
+  env: c.refreshEnv,
+  ...(c.clientEnv ? { clientEnv: { id: c.clientEnv.id, secret: c.clientEnv.secret } } : {}),
+  url: `https://www.youtube.com/${c.handle}`,
+}));
+
 
 let cache: { at: number; payload: Dict } | null = null;
 const tokenCache: Dict = {}; // key → { token, exp }

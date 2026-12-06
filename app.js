@@ -1217,9 +1217,10 @@
     scheduled: { label: '예약됨', icon: '⏳', short: '예약' },
     warn: { label: '보완 필요', icon: '⚠️', short: '보완' },
     missing: { label: '미제작', icon: '⛔', short: '누락' },
+    private: { label: '비공개', icon: '🔒', short: '비공개' },
     unknown: { label: '확인 필요', icon: '•', short: '확인' }
   };
-  var CAL_DRAWER_STATE = { done: 'ok', scheduled: 'soon', missing: 'risk', warn: 'risk', unknown: 'unknown' };
+  var CAL_DRAWER_STATE = { done: 'ok', scheduled: 'soon', missing: 'risk', warn: 'risk', private: 'unknown', unknown: 'unknown' };
   var calState = {
     items: [], fetchedAt: 0, lastAttempt: 0, source: null, error: null,
     loading: false, started: false, inFlight: false,
@@ -1269,9 +1270,21 @@
     return t;
   }
 
+  /* 채널 목록 단일 소스 — 캘린더 함수 응답의 channels 배열(_shared/channels.ts 파생)을
+     화면 CAL_CH 에 반영한다. 서버에 새 채널이 생기면 앱을 고치지 않아도 칩·카드가 생긴다.
+     (kr 깃발은 기존처럼 국기 이미지를 쓴다) */
+  function applyServerChannels(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    list.forEach(function (c) {
+      if (!c || !c.key) return;
+      var prev = CAL_CH[c.key] || {};
+      var flag = (c.key === 'kr' && prev.flag) ? prev.flag : (c.flag || prev.flag || '🗓');
+      CAL_CH[c.key] = { flag: flag, name: c.label || c.notionName || prev.name || c.key };
+    });
+  }
+
   async function calFetch(force) {
     var url = CFG.calendarFunctionUrl || '';
-    if (!url) { calState.error = '캘린더 함수 주소가 설정되지 않았습니다.'; renderCalendar(); return; }
     if (calState.inFlight) return;
     calState.inFlight = true;
     calState.loading = true;
@@ -1290,6 +1303,8 @@
       }
       calState.items = Array.isArray(data.items) ? data.items : [];
       calState.source = data.source || null;
+      /* 채널 목록은 서버(_shared/channels.ts)가 준다 — 새 채널을 서버에만 추가하면 화면도 따라온다 */
+      applyServerChannels(data.channels);
       calState.fetchedAt = data.fetchedAt ? (Date.parse(data.fetchedAt) || Date.now()) : Date.now();
       calState.error = null;
       if (!calState.selected) calState.selected = calTodayKey();

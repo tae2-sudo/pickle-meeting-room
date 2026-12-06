@@ -209,62 +209,20 @@ const REPLY_RECHECK_MAX = 8;     // 답글 전체를 다시 확인할 스레드 
 const HOT_CAP = 2;               // 채널당 🔥 급상승 최대 개수
 const KST_MS = 9 * 3600 * 1000;
 
-const CHANNELS: Dict[] = [
-  {
-    key: "kr",
-    label: "별별해외이슈",
-    flag: "🇰🇷",
-    channelId: "UCA0fpRtikPT2CsjmiRgJwOQ",
-    env: "YT_REFRESH_TOKEN_KR",
-  },
-  {
-    // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 채널 ID·토큰은 그대로.
-    // 2026-12-06부터 40대 퇴직·자영업·현실 고백 한국어 채널(일본어 아님).
-    key: "jp",
-    label: "엑스의 고백",
-    flag: "🗣",
-    channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
-    env: "YT_REFRESH_TOKEN_JP",
-    url: "https://www.youtube.com/@xgoback",
-  },
-  {
-    // 한국 연예·핫이슈 쇼츠 채널 — 전용 토큰(YT_REFRESH_TOKEN_SK)이 생기면 분석까지 채워진다
-    key: "sk",
-    label: "숏까뜨",
-    flag: "🎬",
-    channelId: "UCfxVHXwRxYGGInnytvCb2FA",
-    env: "YT_REFRESH_TOKEN_SK",
-    // 숏까뜨 토큰은 별도 데스크톱 OAuth 클라이언트(google-oauth-desktop)로 발급돼
-    // 전역 클라이언트로는 교환되지 않는다(401 unauthorized_client). 전용 클라이언트를 쓴다.
-    clientEnv: { id: "YT_CLIENT_ID_SK", secret: "YT_CLIENT_SECRET_SK" },
-    publicEnv: "YT_REFRESH_TOKEN_KR",   // 공개 데이터만 읽을 때 빌려 쓰는 토큰
-    url: "https://www.youtube.com/@숏까뜨",
-  },
-  {
-    // 🎤 리센뉴스 — 리센느·K팝 연예 뉴스 채널. 전용 토큰(YT_REFRESH_TOKEN_RESCENEWS)으로
-    // 스튜디오 분석(7일 조회수)까지 읽는다. Secret 실제 이름이 RESCENEWS 라서
-    // 예전 YT_REFRESH_TOKEN_RS 로는 항상 '공개 통계만'으로 떨어졌다(2026-12-02 수정).
-    key: "rs",
-    label: "리센뉴스",
-    flag: "🎤",
-    channelId: "UC9J24L1HvgClSOSLo_oyLIA",
-    env: "YT_REFRESH_TOKEN_RESCENEWS",
-    publicEnv: "YT_REFRESH_TOKEN_KR",   // 공개 데이터(구독·영상·댓글)를 읽을 때 빌려 쓰는 토큰
-    url: "https://www.youtube.com/@리센뉴스",
-  },
-  {
-    // 📺 방구석테레비 — 그때시네에서 이름을 바꾼 5번째 채널(@room_TV21).
-    // 2026-12-05 에 채널 전용 토큰(YT_REFRESH_TOKEN_GT)을 발급해 실측 통계·분석까지 읽는다.
-    // 토큰이 비면 kr 토큰으로 '공개 정보'만 읽어 카드가 비지 않는다.
-    key: "gt",
-    label: "방구석테레비",
-    flag: "📺",
-    channelId: "UCWcC6Acggc8xgf17RqcVEHQ",
-    env: "YT_REFRESH_TOKEN_GT",
-    publicEnv: "YT_REFRESH_TOKEN_KR",
-    url: "https://www.youtube.com/@room_TV21",
-  },
-];
+import { CHANNELS as SHARED_CHANNELS } from "../_shared/channels.ts";
+
+const CHANNELS: Dict[] = SHARED_CHANNELS.map((c) => ({
+  key: c.key,
+  label: c.label,
+  flag: c.flag,
+  channelId: c.youtubeId,
+  env: c.refreshEnv,
+  ...(c.refreshEnvLegacy?.length ? { envLegacy: c.refreshEnvLegacy } : {}),
+  ...(c.clientEnv ? { clientEnv: { id: c.clientEnv.id, secret: c.clientEnv.secret } } : {}),
+  ...(c.publicEnv ? { publicEnv: c.publicEnv } : {}),
+  url: `https://www.youtube.com/${c.handle}`,
+  subtitle: c.subtitle,
+}));
 
 // 채널별 마지막 성공 영상 목록 — 쿼터(quotaExceeded)·일시 오류 때 저장본을 대신 돌려준다.
 // (Edge Function 인스턴스가 살아 있는 동안 유지 · 프론트의 localStorage 저장본과 2중 방어)
