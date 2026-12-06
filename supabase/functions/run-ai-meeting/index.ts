@@ -1144,8 +1144,9 @@ const REPLY_DRAFT_MAX_TOKENS = 400;
 const REPLY_DRAFT_MAX_CHARS = 400;
 
 function replyDraftLang(channel: unknown): "ko" | "ja" {
+  // 2026-12-05 ショッと見て → 엑스의 고백. 12-06부터 한국어 채널이라 jp 도 한국어로 답한다.
   const k = String(channel == null ? "kr" : channel).trim().toLowerCase();
-  return (k === "jp" || k === "ja" || k === "japanese") ? "ja" : "ko";
+  return k === "ja" ? "ko" : "ko";
 }
 
 const REPLY_DRAFT_SYSTEM = `너는 유튜브 쇼츠 채널 주인을 대신해 시청자 댓글에 다는 짧은 답글을 쓴다.
@@ -1264,7 +1265,7 @@ async function runCommentReplyDraft(input: Dict): Promise<Dict> {
 // 별도 무료 AI 검수자에게 도파민 점수(7/10 미만 = 반려)를 받는다.
 // 같은 응답에 유튜브 클립 검색어 · 검색 링크 · (시크릿이 있으면) 실제 영상 후보까지 담는다.
 // AI 키 · 노션 키 · 유튜브 토큰은 Edge Function Secrets 에만 있고 브라우저로 오지 않는다.
-type ShortsKey = "kr" | "jp" | "sk" | "rescenews";
+type ShortsKey = "kr" | "jp" | "sk" | "rescenews" | "gt";
 
 type ShortsChannelSpec = {
   key: ShortsKey;
@@ -1309,6 +1310,12 @@ const SS_CHANNEL_ALIAS: Dict = {
   rescenews: "rescenews",
   rescene: "rescenews",
   rs: "rescenews",
+  gt: "gt",
+  roomtv: "gt",
+  room_tv21: "gt",
+  방구석테레비: "gt",
+  방구석: "gt",
+  그때시네: "gt",
 };
 
 /** 채널 키를 정규화한다(별칭 shortkkatte·rs 등 → 내부 키). 숏까뜨는 skMode('rescene'|'general') 지원 */
@@ -1367,25 +1374,46 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
   },
   {
     key: "jp",
-    flag: "🇯🇵",
+    flag: "🗣",
     name: "엑스의 고백",
-    sub: "일본어 · 일본 시청자용 18~30초 초단타",
-    lang: "일본어",
-    ytLang: "ja",
-    target: "18~30초(일본어 대본 110~240자)",
-    minChars: 100,
-    maxChars: 260,
-    lengthNote: "일본 채널은 18~30초 초단타입니다. 30초를 넘기면 잘라냅니다.",
+    sub: "한국어 · 40대 퇴직·자영업 현실 고백 30~60초",
+    lang: "한국어",
+    ytLang: "ko",
+    target: "30~60초(대본 130~300자)",
+    minChars: 110,
+    maxChars: 330,
+    lengthNote: "엑스의 고백은 40대 사장의 1인칭 고백입니다. 퇴직·창업·폐업·마진 같은 실제 숫자와 경험으로 30~60초를 채웁니다.",
     rules: [
-      "- 구조: 첫 2초 훅 → 놀라운 사실·대처법 → 해외(한국) 반응·비교 반전 → 짧은 질문 마무리.",
-      "- 일본이 소재의 주인공이거나, 일본인이 한국을 보는 각도여야 한다.",
-      "- 대본·자막·제목·고정 댓글·설명란은 모두 자연스러운 일본어로 쓴다(번역투·한국어 혼입 금지). 고유명사·숫자는 일본어 표기.",
-      "- 사실 근거에 없는 수치를 만들지 않는다. 확인할 수 없으면 수치 없이 사실만 쓴다.",
-      "- 도파민 7/10 미만은 반려. 차분한 정보 전달만으로 끝내지 말고 'え、そうなの？' 하고 멈추게 만드는 반전을 반드시 넣는다.",
-      "- 상단 고정 제목: 2줄, 각 12자 안팎(일본어 기준). 1줄 상황, 2줄 반전.",
-      "- 썸네일 문구는 숫자·결과만 2~5단어(일본어), 제목은 맥락을 푼다. 둘이 같은 말을 반복하지 않는다.",
-      "- 고정 댓글: 일본어. 공감 유도 1줄 + 二択(1️⃣ vs 2️⃣) 질문 + 구독 유도 1줄.",
-      "- 비하·혐한·차별 표현 금지. 특정 개인을 근거 없이 비난하지 않는다.",
+      "- 채널 정체성: 40대 퇴직·자영업·현실 고백 한국어 채널. 퇴직금·창업 실패·폐업·임대료·마진·손익분기점처럼 사장이 직접 겪은 숫자와 장면을 1인칭으로 털어놓는다.",
+      "- 구조: 첫 2초 결과·숫자 훅(예: '퇴직금 팔천이백만 원, 여섯 달 만에 0원') → 4~15초 그날의 장면·선택 → 15~35초 숫자로 드러난 진짜 이유 → 마지막 한 줄 자문·질문.",
+      "- 대본·자막·제목·고정 댓글·설명란은 모두 한국어. 딱딱한 정보 전달이 아니라 사장이 술자리에서 털어놓는 말투로 쓴다.",
+      "- 사실 근거에 없는 수치를 만들지 않는다. 확인할 수 없으면 수치 없이 경험만 쓴다.",
+      "- 자영업자를 조롱하거나 실패를 비웃는 표현 금지. 같은 처지의 시청자가 공감하고 댓글로 자기 이야기를 쓰게 만든다.",
+      "- 상단 고정 제목: 2줄, 각 12자 안팎. 1줄 상황, 2줄 반전·결론.",
+      "- 썸네일 문구는 숫자·결과만 2~5단어, 제목은 맥락을 푼다. 서로 같은 말을 반복하지 않는다.",
+      "- 고정 댓글: 공감 유도 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
+      "- 영어 제목·설명도 함께 낸다(현지화용).",
+    ].join("\n"),
+  },
+  {
+    key: "gt",
+    flag: "📺",
+    name: "방구석테레비",
+    sub: "한국어 · 추억의 드라마 명장면 30~60초",
+    lang: "한국어",
+    ytLang: "ko",
+    target: "30~60초(대본 120~300자 + 실제 명장면 클립)",
+    minChars: 100,
+    maxChars: 320,
+    lengthNote: "방구석테레비는 옛 드라마 실제 명장면 클립이 주인공입니다. 내레이션은 도입·마무리만 짧게 두고 본편은 실제 장면과 대사로 갑니다.",
+    rules: [
+      "- 채널 정체성: 추억의 한국 드라마·명장면 채널(구 그때시네). 옛 드라마의 실제 방송 클립을 다시 보게 만드는 회상·감정 소재.",
+      "- 구조: 첫 2초 가장 센 명장면 대사·장면 → 인물·상황 설명 → 그 장면이 지금도 회자되는 이유 → 마지막 한 줄 여운.",
+      "- 100% 실제 방송 영상 클립으로 만든다. 정지 사진·글씨 카드로만 채우지 않는다.",
+      "- 대사는 실제로 들리는 것만 쓴다(대본에는 (자막) 표시). 들리지 않는 대사를 만들지 않는다.",
+      "- 출처(방송사·회차·원본 방송일)를 설명란에 적는다. 저작권이 있는 클립은 길이를 짧게 끊어 쓴다.",
+      "- 상단 고정 제목: 2줄, 각 12자 안팎. 1줄 장면, 2줄 감정·의미.",
+      "- 고정 댓글: 추억 공감 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
       "- 영어 제목·설명도 함께 낸다(현지화용).",
     ].join("\n"),
   },
@@ -1592,7 +1620,9 @@ function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
     : spec.key === "sk" || spec.key === "rescenews"
     ? ["숏까뜨", "리센느", "제목", "자막", "고정", "길이", "TTS", "구성"]
     : spec.key === "jp"
-    ? ["ショッと見て", "일본", "대본", "제목", "썸네일", "고정", "TTS"]
+    ? ["엑스의 고백", "현실", "자영업", "대본", "제목", "썸네일", "고정", "TTS"]
+    : spec.key === "gt"
+    ? ["방구석테레비", "드라마", "대본", "제목", "썸네일", "고정", "TTS"]
     : ["별별해외이슈", "도파민", "순딩", "25초", "썸네일", "제목", "고정", "대본", "해외 소재"];
   const out: string[] = [];
   let total = 0;
@@ -1617,7 +1647,7 @@ function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
 
 /* ── 프롬프트 ──────────────────────────────────────────────── */
 function ssFormatSpec(spec: ShortsChannelSpec): string {
-  const langTitle = spec.key === "jp" ? "일본어 제목" : "한국어 제목";
+  const langTitle = "한국어 제목";
   return [
     "# 출력 형식 — 아래 JSON 하나만 (키 이름·구조 그대로)",
     "{",
@@ -1715,9 +1745,9 @@ function ssTitlePrompt(spec: ShortsChannelSpec, topic: string, script: string, a
     "{",
     '  "thumbMain": "썸네일 메인 문구 2~5단어",',
     '  "thumbSub": "썸네일 보조 문구 1줄 (없으면 빈 문자열)",',
-    `  "title": "${spec.key === "jp" ? "일본어" : "한국어"} 제목",`,
+    `  "title": "한국어 제목",`,
     '  "titleEn": "영어 제목",',
-    '  "titleJa": "일본어 제목",',
+    '  "titleJa": "일본어 제목 (현지화용, 없으면 빈 문자열)",',
     '  "pinnedTitle": ["상단 고정 제목 1줄", "2줄"],',
     '  "angle": "이번에 고른 각도 한 줄 (예: 가격 대비 → 대기 줄)",',
     "}",
@@ -2529,8 +2559,11 @@ function ssClipQueries(spec: ShortsChannelSpec, topic: string, notes: string): s
   };
   add(base);
   if (spec.key === "jp") {
-    add(`${base} 日本`);
-    add(`${base} 韓国`);
+    add(`${base} 자영업`);
+    add(`${base} 폐업`);
+  } else if (spec.key === "gt") {
+    add(`${base} 드라마 명장면`);
+    add(`${base} 다시보기`);
   } else if (spec.key === "rescenews") {
     add(`${base} 리센느`);
     add(`${base} 아이돌 뉴스`);
@@ -2574,8 +2607,8 @@ async function ssQueryPlan(spec: ShortsChannelSpec, topic: string): Promise<{ qu
     const e = String(j.en || "").trim().slice(0, 60);
     const ja = String(j.ja || "").trim().slice(0, 60);
     const out: string[] = [];
-    const primary = spec.key === "jp" ? (ja || k || e) : (k || e || ja);
-    const second = spec.key === "jp" ? (k || e) : (e || ja);
+    const primary = k || e || ja;
+    const second = e || ja || k;
     for (const q of [primary, second, ...fallback]) {
       const t = String(q || "").replace(/\s+/g, " ").trim();
       if (t && !out.includes(t)) out.push(t);
@@ -3015,19 +3048,21 @@ async function ssPublishedTopics(): Promise<Dict> {
 
 const SS_IDEA_STYLE: Dict = {
   kr: "해외(미국·일본·유럽·동남아)와 한국을 비교해 숫자·생활비·제도·문화 차이가 선명한 실제 영상 소재. 역관광·감동·황당 사건도 좋다.",
-  jp: "일본이 소재의 주인공이거나 일본인이 한국을 보는 각도. 일본 사회·생활·교통·문화의 의외성, 한일 비교.",
+  jp: "퇴직·창업·폐업·임대료·마진·손익분기점처럼 40대 자영업 사장이 실제 겪은 숫자와 경험. 인터뷰·뉴스·계산 예시가 있는 소재.",
   sk: "걸그룹 리센느(RESCENE — 원이·리브·미나미·메이·제나)의 실제 무대·직캠·예능·라디오·브이로그·비하인드·멤버 육성 케미 클립. 리센느 팬덤과 K팝 대중이 모두 빠져드는 입덕/화제 순간만 낸다(타 연예인·일반 예능 금지).",
   sk_general: "한국 연예·아이돌·레전드 예능·방송 화제·논란. 실제 방송·라이브 클립이 존재하는 대중적 이슈 소재.",
   rescenews: "리센느(RESCENE)·K팝·연예 뉴스. 브랜드평판·차트·컴백·무대·인터뷰처럼 기사·공식 발표로 확인되는 숫자와 순위가 있는 소재.",
+  gt: "옛 한국 드라마의 실제 명장면·명대사. 모래시계처럼 다시 회자되는 장면, 배우의 레전드 연기, 지금 봐도 통하는 대사가 있는 소재.",
 };
 
 /* 채널별 '실제 영상' 씨앗 검색어 — 추천 주제를 상상으로 짓지 않고, 이 검색으로 실제 존재하는 원본을 먼저 찾는다 */
 const SS_IDEA_SEEDS: Dict = {
   kr: ["외국인 한국 반응", "foreigners korea reaction", "한국 vs 해외 비교", "korea travel vlog", "외국인 한국 여행 리액션", "living in korea"],
-  jp: ["韓国 驚き 反応", "日本の常識 韓国 違い", "韓国旅行 リアル"],
+  jp: ["자영업 폐업 사연", "퇴직금 창업 실패", "소상공인 임대료", "치킨집 창업 후기"],
   sk: ["RESCENE 직캠", "리센느 무대", "리센느 예능"],
   sk_general: ["연예 이슈 화제", "아이돌 직캠 무대"],
   rescenews: ["RESCENE 리센느", "리센느 컴백 무대"],
+  gt: ["모래시계 명장면", "옛 드라마 명대사", "드라마 레전드 장면"],
 };
 
 /** 채널·모드에 맞는 씨앗 검색어 (유튜브 풀과 전 플랫폼 풀이 같이 쓴다) */
@@ -3511,7 +3546,7 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
   if (selectedVideoId) {
     try {
       src = await ssVideoSource(selectedVideoId);
-      const langs = spec.key === "jp" ? ["ja", "ko", "en"] : spec.key === "kr" ? ["ko", "en", "ja"] : ["ko", "en", "ja"];
+      const langs = ["ko", "en", "ja"];
       captions = await ssYtCaptions(selectedVideoId, langs);
     } catch (e) {
       sourceError = scrubKeys((e as Error)?.message || "선택한 영상을 읽지 못했습니다.");
@@ -3574,7 +3609,7 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
   const { review, reviewer } = await ssDopaReview(spec, pack, writer.provider, attempts);
 
   const charCount = [...pack.script].length;
-  const charsPerSec = spec.key === "jp" ? 7.5 : 5.4;
+  const charsPerSec = 5.4;
   const estSeconds = Math.round((charCount / charsPerSec) * 10) / 10;
   const lengthOk = charCount >= spec.minChars && charCount <= spec.maxChars;
   const score = review ? review.score : pack.dopamine.score;
@@ -3583,8 +3618,8 @@ async function runShortsStudio(spec: ShortsChannelSpec, topic: string, notes: st
   /* 클립 검색어 — 실제 후보 검색은 1단계(clip_search)에서 끝냈다.
      이 단계는 AI 가 뽑은 검색어와 검색 링크만 정리한다(유튜브 할당량 0). */
   const kw = pack.clipKeywords;
-  const searchLang = spec.key === "jp" ? "ja" : "ko";
-  const primary = kw.primary || (searchLang === "ja" ? kw.ja : kw.ko) || topic;
+  const searchLang = "ko";
+  const primary = kw.primary || kw.ko || topic;
 
   return {
     ok: true,
@@ -3993,7 +4028,7 @@ function advWatchPrompt(spec: ShortsChannelSpec, digest: string, win: { start: n
     '  "highlightReason": "이 지점을 시작으로 고른 이유 한 줄",',
     '  "thumbMain": "썸네일 메인 문구 (2~5단어, 결과·숫자·인물만)",',
     '  "thumbSub": "썸네일 보조 문구 1줄 (없으면 빈 문자열)",',
-    `  "title": "${spec.key === "jp" ? "일본어" : "한국어"} 제목",`,
+    `  "title": "한국어 제목",`,
     '  "titleEn": "영어 제목",',
     '  "titleJa": "일본어 제목",',
     '  "pinnedTitle": ["상단 고정 제목 1줄", "2줄"],',
@@ -4246,7 +4281,7 @@ async function runAnalyzeDriveVideo(
     pack = best;
 
     const charCount = [...String(pack.script || "")].length;
-    const charsPerSec = spec.key === "jp" ? 7.5 : 5.4;
+    const charsPerSec = 5.4;
     const estSeconds = Math.round((charCount / charsPerSec) * 10) / 10;
     const lengthOk = charCount >= spec.minChars && charCount <= spec.maxChars;
     const finalScore = Math.max(0, Math.min(10, lastReview ? lastReview.score : Number(pack?.dopamine?.score || 0)));
@@ -4315,7 +4350,7 @@ async function runAnalyzeDriveVideo(
       clips: {
         keywords: kw,
         primary: kw.primary || kw.ko || topicHint || "",
-        searchLang: spec.key === "jp" ? "ja" : "ko",
+        searchLang: "ko",
         searchLinks: [],
         videos: [],
         driveFolder: "https://drive.google.com/drive/folders/1hrK0h2ZKoFS2iBwsjnesNY4oP519mI08",
@@ -4338,7 +4373,7 @@ async function runAnalyzeDriveVideo(
    · 실제 업로드는 사용자가 화면에서 확인 버튼을 누를 때만 실행된다(dryRun 은 업로드 세션까지만). */
 const YT_TEAM_API_URL = (Deno.env.get("YT_TEAM_API_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/youtube-team-api").replace(/\/+$/, "");
 const NOTION_CALENDAR_PAGE_ID = (Deno.env.get("NOTION_UPLOAD_CALENDAR_PAGE") || "42384f0c-8f19-8137-abf1-ea561e37ebcf").trim();
-const YT_PUBLISH_CHANNELS: Dict = { kr: "kr", jp: "jp", sk: "shortkkatte", shortkkatte: "shortkkatte" };
+const YT_PUBLISH_CHANNELS: Dict = { kr: "kr", jp: "jp", sk: "shortkkatte", shortkkatte: "shortkkatte", gt: "gt" };
 const YT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 async function ytTeamCall(action: string, payload: Dict, timeoutMs = 60_000): Promise<Probe> {
@@ -4441,7 +4476,11 @@ function kstParts(iso: string): Dict | null {
 }
 
 function ssChannelKorean(teamChannel: string): string {
-  return teamChannel === "kr" ? "별별해외이슈" : teamChannel === "jp" ? "엑스의 고백" : "숏까뜨";
+  return teamChannel === "kr" ? "별별해외이슈"
+    : teamChannel === "jp" ? "엑스의 고백"
+    : teamChannel === "rescenews" ? "리센뉴스"
+    : teamChannel === "gt" ? "방구석테레비"
+    : "숏까뜨";
 }
 
 /** 노션 표에 예약/공개 기록 1행을 추가한다. */
@@ -4558,7 +4597,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     return {
       ok: false,
       error: "channel_not_supported",
-      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: 별별해외이슈·ショッと見て·숏까뜨). 리센뉴스는 유튜브 스튜디오에서 직접 올려 주세요.`,
+      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: 별별해외이슈·엑스의 고백·숏까뜨·방구석테레비). 리센뉴스는 유튜브 스튜디오에서 직접 올려 주세요.`,
     };
   }
   if (!title) {
@@ -4642,7 +4681,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     mimeType: "video/mp4",
     madeForKids: false,
     categoryId: "24",
-    defaultLanguage: teamChannel === "jp" ? "ja" : "ko",
+    defaultLanguage: "ko",
   });
   if (!init.ok || !init.json?.uploadUrl) {
     const msg = String(init.json?.message || init.text || "").slice(0, 400);
@@ -5034,6 +5073,10 @@ Deno.serve(async (req: Request) => {
     };
     const zoom = Math.max(1, Math.min(1.6, Number(body.zoom) || 1));
     const origVolume = Math.max(0, Math.min(100, Number(body.orig_volume) || 0));
+    /* 🎨 디자인 테마 — auto | mint | coral | glass | news | classic (화면 쇼츠 제작실 선택값)
+       editJson 보다 먼저 계산해야 한다(TDZ 오류 방지 · 2026-12-06) */
+    const designRaw = String(body.theme || body.design || "auto").trim().toLowerCase();
+    const designTheme = ["mint", "coral", "glass", "news", "classic"].includes(designRaw) ? designRaw : "auto";
     /* 워크플로 입력은 10개 제한이 있어 편집값은 edit 한 칸에 JSON 으로 담아 보낸다 */
     const editJson = (cuts.length || Object.values(cropObj).some((v) => v > 0) || zoom > 1 || origVolume > 0)
       ? JSON.stringify({ cuts, crop: cropObj, zoom, orig: Math.round(origVolume), theme: designTheme }).slice(0, 1200)
@@ -5041,9 +5084,6 @@ Deno.serve(async (req: Request) => {
     const bottomCredit = String(body.bottom_credit || "").trim().slice(0, 100);
     const allowPlaceholder = body.allow_placeholder === true || body.allow_placeholder === "true" ? "true" : "false";
     const fx = String(body.fx || "fancy").trim().toLowerCase() === "normal" ? "normal" : "fancy";
-    /* 🎨 디자인 테마 — auto | mint | coral | glass | news | classic (화면 쇼츠 제작실 선택값) */
-    const designRaw = String(body.theme || body.design || "auto").trim().toLowerCase();
-    const designTheme = ["mint", "coral", "glass", "news", "classic"].includes(designRaw) ? designRaw : "auto";
     if (!script) {
       return jsonResponse(req, { ok: false, error: "script_required", message: "대본이 비어 있습니다." }, 400);
     }

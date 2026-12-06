@@ -141,14 +141,15 @@ const CHANNELS: ChannelMeta[] = [
   },
   {
     // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 채널 ID·토큰은 그대로다.
+    // 2026-12-06부터 일본어 채널이 아니라 40대 퇴직·자영업·현실 고백 한국어 채널이다.
     key: "jp",
     label: "엑스의 고백",
     channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
     handle: "@xgoback",
     tokenEnvs: ["YT_REFRESH_TOKEN_JP"],
-    defaultLanguage: "ja",
+    defaultLanguage: "ko",
     defaultCategoryId: "24",
-    aliases: ["jp", "japanese", "ja", "엑스의 고백", "엑스고백", "xgoback", "ショッと見て", "쇼츠좀봐", "쇼츠 좀 봐", "shottomite"],
+    aliases: ["jp", "xgoback", "엑스의 고백", "엑스고백", "쇼츠좀봐", "쇼츠 좀 봐", "ショッと見て", "shottomite", "japanese", "ja"],
   },
   {
     key: "shortkkatte",
@@ -777,7 +778,7 @@ async function actionUploadCaption(req: Request, c: ChannelMeta, body: Dict) {
       "Content-Type": `multipart/related; boundary=${boundary}`,
       Accept: "application/json",
     },
-    body: payload,
+    body: payload as unknown as BodyInit,
   }), 45_000);
 
   if (res.status !== 200) return googleFailure(req, res, `${c.label} 자막 등록`);

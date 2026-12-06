@@ -219,9 +219,10 @@ const CHANNELS: Dict[] = [
   },
   {
     // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 채널 ID·토큰은 그대로.
+    // 2026-12-06부터 40대 퇴직·자영업·현실 고백 한국어 채널(일본어 아님).
     key: "jp",
     label: "엑스의 고백",
-    flag: "🇯🇵",
+    flag: "🗣",
     channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
     env: "YT_REFRESH_TOKEN_JP",
     url: "https://www.youtube.com/@xgoback",

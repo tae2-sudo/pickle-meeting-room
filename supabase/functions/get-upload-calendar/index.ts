@@ -4,6 +4,9 @@
 //
 //  · 노션 페이지 '📅 06 - 업로드 캘린더' (42384f0c-…) 의 블록·표를 읽어
 //    날짜별 업로드 일정(채널·편·시각·제목·상태·유튜브 URL·비고)을 구조화된 JSON 으로 돌려준다.
+//  · 2026-12-06부터 단일 기준 DB '🎬 쇼츠 에피소드' (42a84f0c-8f19-8105-bc25-ef6514c0c910) 도
+//    함께 읽어 합친다. 12-04 이후 예약·공개 기록은 이 DB 에만 쌓여서, 페이지 표만 읽던
+//    예전에는 예약이 캘린더에 보이지 않았다. 같은 영상은 DB 행을 우선하고 페이지 행은 보조로 둔다.
 //  · 노션 API 키는 이 함수의 Edge Function Secrets(NOTION_API_KEY) 에만 있고,
 //    코드·응답·DB·저장소 어디에도 쓰지 않는다. 브라우저는 키를 갖지 않는다(피클 토큰도 쓰지 않음).
 //  · 보안: 허용한 Origin(https://tae2-sudo.github.io · 로컬 개발)에만 CORS 를 열고,
@@ -82,6 +85,11 @@ const NOTION_BASE = "https://api.notion.com/v1";
 const NOTION_VERSION = "2022-06-28";
 const PAGE_ID = "42384f0c-8f19-8137-abf1-ea561e37ebcf";
 const PAGE_URL = `https://app.notion.com/p/06-${PAGE_ID.replace(/-/g, "")}`;
+// 🎬 쇼츠 에피소드 — 2026-12-04부터 모든 채널의 예약·공개 기록이 쌓이는 단일 DB
+const EPISODE_DB_ID = "42a84f0c-8f19-8105-bc25-ef6514c0c910";
+const EPISODE_DB_URL = `https://app.notion.com/p/${EPISODE_DB_ID.replace(/-/g, "")}`;
+const EPISODE_RANGE_DAYS_BACK = 45;
+const EPISODE_RANGE_DAYS_AHEAD = 60;
 const KST_MS = 9 * 3600 * 1000;
 const CACHE_TTL_MS = 45_000;
 const FORCE_MIN_MS = 5_000;
@@ -90,9 +98,11 @@ const HTTP_TIMEOUT = 20_000;
 const CHANNEL_META: Dict = {
   kr: { key: "kr", label: "별별해외이슈", flag: "🇰🇷", short: "KR" },
   // 2026-12-05 채널명 변경: ショッと見て → 엑스의 고백(@xgoback). 노션 06의 옛 표기는 alias로 계속 읽는다.
-  jp: { key: "jp", label: "엑스의 고백", flag: "🇯🇵", short: "JP", alias: "ショッと見て" },
+  // 2026-12-06부터는 일본어 채널이 아니라 40대 퇴직·자영업·현실 고백 한국어 채널이다.
+  jp: { key: "jp", label: "엑스의 고백", flag: "🗣", short: "XG", alias: "ショッと見て" },
   sk: { key: "sk", label: "숏까뜨", flag: "🎬", short: "SK" },
   rs: { key: "rs", label: "리센뉴스", flag: "🎤", short: "RS" },
+  gt: { key: "gt", label: "방구석테레비", flag: "📺", short: "GT" },
   etc: { key: "etc", label: "기타", flag: "🗓", short: "ETC" },
 };
 
@@ -161,6 +171,51 @@ async function notionGet(path: string, key: string): Promise<Dict> {
 
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+async function notionPost(path: string, key: string, body: Dict): Promise<Dict> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), HTTP_TIMEOUT);
+    try {
+      const res = await fetch(`${NOTION_BASE}${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Notion-Version": NOTION_VERSION,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      if (res.status === 429 || res.status >= 500) {
+        lastErr = new NotionError(`Notion ${res.status}`, res.status === 429 ? 429 : 502, "notion_rate_limited");
+        await res.body?.cancel().catch(() => {});
+        await sleep(400 * (attempt + 1) + 250 * Math.random());
+        continue;
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        let detail = text.slice(0, 300);
+        try {
+          const j = JSON.parse(text);
+          detail = j.message || detail;
+        } catch { /* plain text */ }
+        throw new NotionError(`Notion ${res.status}: ${detail}`, 502, "notion_error");
+      }
+      return await res.json();
+    } catch (err) {
+      if (err instanceof NotionError && err.code !== "notion_rate_limited") throw err;
+      lastErr = err;
+      await sleep(400 * (attempt + 1) + 250 * Math.random());
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+  throw new NotionError(`Notion 요청 실패: ${msg}`, 504, "notion_unreachable");
 }
 
 async function listChildren(blockId: string, key: string): Promise<Dict[]> {
@@ -298,8 +353,12 @@ function channelOf(text: string): { key: string; episode: string; rest: string }
   if (/별별\s*해외\s*이슈|별별해외이슈/.test(first) || /별별/.test(s) && !/ショッと/.test(first) && key === "etc") key = "kr";
   if (/ショッと|ショット見て/.test(first)) key = "jp";
   if (/엑스의\s*고백|엑스고백|xgo\s*back/i.test(first)) key = "jp";
+  if (/방구석\s*테레비|방구석테레비|room\s*tv|room_tv21/i.test(first)) key = "gt";
+  if (/그때시네/.test(first)) key = "gt";
   if (key === "etc" && /별별해외이슈/.test(s)) key = "kr";
+  if (key === "etc" && /방구석\s*테레비|그때시네/.test(s)) key = "gt";
   if (/JP\s*\d+/i.test(s) && key === "etc") key = "jp";
+  if (/GT\s*\d+/i.test(s) && key === "etc") key = "gt";
   if (/SK\s*\d+/i.test(s) && key === "etc") key = "sk";
   if (key === "etc" && /리센\s*뉴스/.test(s)) key = "rs";
   if (/RS\s*\d+/i.test(s) && key === "etc") key = "rs";
@@ -341,6 +400,133 @@ function fallbackCols(cells: string[]): ColMap {
   if (cells.length >= 5) return { date: 0, time: 1, channel: 2, title: 3, status: 4, note: -1 };
   if (cells.length === 4) return { date: -1, time: 0, channel: 1, title: -1, status: 2, note: 3 };
   return { date: -1, time: 0, channel: 1, title: -1, status: 2, note: -1 };
+}
+
+// ────────────────────────────── 쇼츠 에피소드 DB (단일 기준) ──────────────────────────────
+function propertyOf(row: Dict, name: string): Dict | null {
+  return row?.properties?.[name] || null;
+}
+
+function richPlain(rich: any[] | undefined): string {
+  return (Array.isArray(rich) ? rich : []).map((r) => r?.plain_text || r?.text?.content || "").join("").trim();
+}
+
+function propertyText(p: Dict | null): string {
+  if (!p) return "";
+  switch (p.type) {
+    case "title": return richPlain(p.title);
+    case "rich_text": return richPlain(p.rich_text);
+    case "select": return p.select?.name || "";
+    case "status": return p.status?.name || "";
+    case "url": return p.url || "";
+    case "multi_select": return (p.multi_select || []).map((x: Dict) => x?.name || "").filter(Boolean).join(", ");
+    case "date": return p.date?.start || "";
+    default: return richPlain(p.title || p.rich_text);
+  }
+}
+
+/** 🎬 쇼츠 에피소드 DB — 오늘 앞뒤 구간의 행을 모두 읽는다(페이지 표에는 12-04 이후 기록이 없다) */
+async function queryEpisodeRows(key: string, nowMs: number): Promise<{ rows: Dict[]; error: string | null }> {
+  const from = new Date(nowMs - EPISODE_RANGE_DAYS_BACK * 86400000).toISOString();
+  const to = new Date(nowMs + EPISODE_RANGE_DAYS_AHEAD * 86400000).toISOString();
+  const rows: Dict[] = [];
+  let cursor: string | undefined;
+  try {
+    for (let guard = 0; guard < 8; guard++) {
+      const body: Dict = {
+        page_size: 100,
+        filter: {
+          and: [
+            { property: "공개 일시", date: { on_or_after: from } },
+            { property: "공개 일시", date: { on_or_before: to } },
+          ],
+        },
+        sorts: [{ property: "공개 일시", direction: "ascending" }],
+      };
+      if (cursor) body.start_cursor = cursor;
+      const data = await notionPost(`/databases/${EPISODE_DB_ID}/query`, key, body);
+      const got = Array.isArray(data.results) ? data.results : [];
+      rows.push(...got.filter((r: Dict) => !r?.archived && !r?.in_trash));
+      if (!data.has_more || !data.next_cursor) break;
+      cursor = data.next_cursor;
+    }
+    return { rows, error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { rows, error: msg };
+  }
+}
+
+function videoIdOf(url: string | null): string {
+  const s = String(url || "");
+  const shorts = s.match(/\/shorts\/([\w-]{6,})/);
+  if (shorts) return shorts[1];
+  const watch = s.match(/[?&]v=([\w-]{6,})/);
+  if (watch) return watch[1];
+  const short = s.match(/youtu\.be\/([\w-]{6,})/);
+  return short ? short[1] : "";
+}
+
+/** DB 행을 캘린더 항목으로 바꿉니다. 채널·편·상태·공개 일시·URL·담당·고정 댓글을 읽습니다. */
+function episodeItems(rows: Dict[], nowMs: number): Item[] {
+  const out: Item[] = [];
+  for (const row of rows) {
+    const start = propertyText(propertyOf(row, "공개 일시"));
+    const ts = Date.parse(start);
+    if (!start || !ts) continue;
+    const k = kstParts(ts);
+    const date = isoDate(k.year, k.month, k.day);
+    const timeText = `${pad2(k.hour)}:${pad2(k.minute)}`;
+    const chName = propertyText(propertyOf(row, "채널"));
+    const ch = channelOf(chName);
+    const episodeRaw = propertyText(propertyOf(row, "편"));
+    const title = propertyText(propertyOf(row, "제목")) || "—";
+    const urlRaw = propertyText(propertyOf(row, "URL"));
+    const url = (urlRaw.match(/https?:\/\/\S+/) || [null])[0];
+    const statusRaw = propertyText(propertyOf(row, "상태"));
+    const st = statusOf(statusRaw);
+    const who = propertyText(propertyOf(row, "담당"));
+    const pin = propertyText(propertyOf(row, "고정 댓글"));
+    const noteBits: string[] = [];
+    if (who) noteBits.push(`담당 ${who}`);
+    if (pin && !/^완료$/.test(pin)) noteBits.push(`고정 댓글 ${pin}`);
+    out.push(baseItem({
+      date,
+      timeText,
+      minutes: k.hour * 60 + k.minute,
+      channelKey: ch.key,
+      episode: episodeRaw || ch.episode,
+      title,
+      url,
+      statusKey: st.key,
+      statusRaw,
+      note: noteBits.join(" · "),
+      section: "🎬 쇼츠 에피소드 (DB)",
+      sectionKey: "db",
+      fromHeading: false,
+    }, out.length));
+  }
+  void nowMs;
+  return out;
+}
+
+/** 같은 영상(URL) 또는 같은 날짜·시각·채널·편이면 한 줄로 합칩니다. DB 행을 앞에 둡니다. */
+function mergeItems(primary: Item[], secondary: Item[]): Item[] {
+  const seenUrl = new Set<string>();
+  const seenKey = new Set<string>();
+  const out: Item[] = [];
+  const take = (it: Item) => {
+    const vid = videoIdOf(it.url);
+    const key = [it.date, it.time, it.channel, it.episode].join("|");
+    if (vid && seenUrl.has(vid)) return;
+    if (!vid && seenKey.has(key)) return;
+    if (vid) seenUrl.add(vid);
+    seenKey.add(key);
+    out.push(it);
+  };
+  primary.forEach(take);
+  secondary.forEach(take);
+  return out.map((it, i) => ({ ...it, id: `${it.date || "noday"}-${String(it.time || "").replace(":", "")}-${it.channel}-${String(it.episode || "x").replace(/\s+/g, "")}-${i}` }));
 }
 
 // ────────────────────────────── main parse ──────────────────────────────
@@ -498,9 +684,17 @@ async function buildPayload(key: string, opts: { force: boolean }): Promise<Dict
   }
 
   // 날짜가 없으면 채널 칸의 URL 만 남아도 버린다 — 달력에 놓을 수 없기 때문
-  const usable = items.filter((it) => it.date && /^\d{4}-\d{2}-\d{2}$/.test(it.date));
-  const dropped = items.length - usable.length;
+  const validDate = (it: Item) => !!it.date && /^\d{4}-\d{2}-\d{2}$/.test(it.date);
+  const pageItems = items.filter(validDate);
+  const dropped = items.length - pageItems.length;
   if (dropped > 0) warnings.push(`날짜를 읽지 못해 달력에 놓지 못한 행 ${dropped}건`);
+
+  // 🎬 쇼츠 에피소드 DB — 12-04 이후 예약·공개 기록은 여기에만 쌓인다. 페이지 표와 합친다.
+  const dbRes = await queryEpisodeRows(key, nowMs);
+  if (dbRes.error) warnings.push(`쇼츠 에피소드 DB를 읽지 못했습니다: ${dbRes.error}`);
+  const dbItems = episodeItems(dbRes.rows, nowMs).filter(validDate);
+
+  const usable = mergeItems(dbItems, pageItems);
 
   usable.sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
@@ -523,6 +717,14 @@ async function buildPayload(key: string, opts: { force: boolean }): Promise<Dict
       url: PAGE_URL,
       lastEditedTime: lastEdited,
       blocks: top.length,
+      database: {
+        id: EPISODE_DB_ID,
+        title: "🎬 쇼츠 에피소드",
+        url: EPISODE_DB_URL,
+        rows: dbItems.length,
+        error: dbRes.error,
+        range: { backDays: EPISODE_RANGE_DAYS_BACK, aheadDays: EPISODE_RANGE_DAYS_AHEAD },
+      },
     },
     channels: Object.values(CHANNEL_META),
     statuses: Object.values(STATUS_META),

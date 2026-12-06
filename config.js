@@ -23,7 +23,7 @@ window.PICKLE_ROOM_CONFIG = {
   /* 📥 제작 접수 & 레이더 — 공개 뉴스를 4채널에 맞춰 골라 주는 Edge Function(피클 토큰 0).
      Gemini 무료 키가 있으면 요약·점수를 다듬고, 없으면 RSS 요약을 그대로 씁니다. */
   radarFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-viral-radar',
-  /* 📋 4채널 지침서 — 노션 최신 제작 규격을 카드 4장으로 정리하는 Edge Function.
+  /* 📋 5채널 지침서 — 노션 최신 제작 규격을 카드 5장으로 정리하는 Edge Function.
      노션 키(NOTION_API_KEY)는 이 함수의 Secrets 에만 있습니다. */
   guideFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-channel-guide',
   /* 📱 태블릿 서버 중계 — 태희님 샤오신 패드 13 프로 Termux 다운로드 서버의
@@ -34,5 +34,5 @@ window.PICKLE_ROOM_CONFIG = {
      「대박 공식 3 + 다음 소재 3」을 만드는 Edge Function.
      OAuth 토큰·Gemini 키는 이 함수의 Secrets 에만 있습니다(피클 토큰 0). */
   formulaFunctionUrl: 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-studio-formula',
-  appVersion: '3.7.0'
+  appVersion: '3.7.1'
 };

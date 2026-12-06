@@ -1,12 +1,13 @@
 // ──────────────────────────────────────────────────────────────
 //  Supabase Edge Function · get-channel-guide
-//  [📋 4채널 지침서] 방이 호출하는 함수.
+//  [📋 5채널 지침서] 방이 호출하는 함수.
 //
-//  · 노션의 최신 제작 규격 문서를 읽어 4개 채널 카드(길이·목소리·자막·예약 시간 등)로 정리해 돌려준다.
+//  · 노션의 최신 제작 규격 문서를 읽어 5개 채널 카드(길이·목소리·자막·예약 시간 등)로 정리해 돌려준다.
 //      KR  → '02 - 채널 규칙 요약 (마스터 지침서)' 의 별별해외이슈 절
-//      JP  → 같은 문서의 ショッと見て 절
+//      엑스의 고백 → 같은 문서의 엑스의 고백 절 (2026-12-05 ショッと見て → 엑스의 고백)
 //      숏까뜨 → '🎬 리센느(숏까뜨) 쇼츠 제작 지침서'
 //      리센뉴스 → '🎬 리센느(숏까뜨) VER2 — 이슈 속보·모션그래픽 제작 지침서'
+//      방구석테레비 → 같은 문서의 방구석테레비 절 (없으면 카드만 두고 규격은 비워 둔다)
 //  · Gemini 무료 키가 있으면 문서 본문에서 규격을 뽑아 카드용 문장으로 다듬고,
 //    키가 없거나 실패하면 정규식으로 뽑은 값을 그대로 쓴다.
 //  · 노션 키는 이 함수의 Secrets(NOTION_API_KEY) 에만 있다.
@@ -83,10 +84,11 @@ function notionUrl(pageId: string, tag: string): string {
 
 const CARDS: Dict[] = [
   { key: "kr", label: "별별해외이슈", flag: "🇰🇷", badge: "KR", pageId: PAGE_02, section: "별별해외이슈", tag: "02", subtitle: "해외에서 화제가 된 한국·세계 이슈" },
-  { key: "jp", label: "엑스의 고백", flag: "🇯🇵", badge: "JP", pageId: PAGE_02, section: "ショッと見て", tag: "02", subtitle: "일본 시청자용 18~30초 초단타" },
+  { key: "jp", label: "엑스의 고백", flag: "🗣", badge: "XG", pageId: PAGE_02, section: "엑스의 고백", tag: "02", subtitle: "40대 퇴직·자영업 현실 고백 (한국어)" },
   /* 같은 문서(02)를 쓰는 두 채널은 문서 전체를 주고, Gemini 프롬프트에서 채널을 구분한다 */
   { key: "sk", label: "숏까뜨", flag: "🎬", badge: "숏까뜨", pageId: PAGE_SK, section: "", tag: "숏까뜨", subtitle: "연예 핫이슈 · 리센느 시리즈" },
   { key: "resc", label: "리센뉴스", flag: "▣", badge: "리센뉴스", pageId: PAGE_RESC, section: "", tag: "VER2", subtitle: "리센느 소식 · 이슈 속보형" },
+  { key: "gt", label: "방구석테레비", flag: "📺", badge: "GT", pageId: PAGE_02, section: "방구석테레비", tag: "02", subtitle: "추억의 드라마·명장면 (구 그때시네)" },
 ];
 
 const CACHE_TTL_MS = 10 * 60_000;
@@ -296,10 +298,17 @@ async function buildPayload(key: string): Promise<Dict> {
   for (const cfg of CARDS) {
     const doc = pages.get(cfg.pageId) || { text: "" };
     const full = doc.text || "";
-    const scoped = cfg.section ? sliceSection(full, cfg.section) : full;
-    let pills = cleanPills((await geminiPills(cfg, full)) || []);
+    // 절 이름이 문서에 없으면 다른 채널 규격을 대신 보여 주지 않고 빈 카드로 둔다
+    const hasSection = !cfg.section || full.includes(cfg.section);
+    const scoped = !cfg.section ? full : (hasSection ? sliceSection(full, cfg.section) : "");
+    let pills: Dict[] = [];
     let source = "gemini";
-    if (pills.length < 2) { pills = cleanPills(heuristicPills(scoped)); source = "regex"; }
+    if (scoped.trim()) {
+      pills = cleanPills((await geminiPills(cfg, scoped)) || []);
+      if (pills.length < 2) { pills = cleanPills(heuristicPills(scoped)); source = "regex"; }
+    } else {
+      source = "none";
+    }
     cards.push({
       key: cfg.key,
       label: cfg.label,

@@ -2738,3 +2738,7 @@ body.ss-mode .ssroom { display: flex; }
 /* 대본 덮어쓰기 방지 / 붙여넣기 카드 */
 .ss-choice { border-color: rgba(240, 163, 10, .45) !important; background: rgba(240, 163, 10, .07) !important; }
 .ss-paste textarea { margin-top: 6px; }
+
+/* 2026-12-06 — 5번째 채널 방구석테레비(gt) 색 */
+.c-badge.ch[data-ch="gt"] { color: #fde68a; border-color: rgba(245, 158, 11, .38); background: rgba(245, 158, 11, .14); }
+.c-chip[data-ch="gt"] { background: rgba(245, 158, 11, .18); }

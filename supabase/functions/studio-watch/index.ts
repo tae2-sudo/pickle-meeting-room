@@ -1,6 +1,6 @@
 // ──────────────────────────────────────────────────────────────
 //  Supabase Edge Function · studio-watch
-//  4채널(별별해외이슈 KR · ショッと見て JP · 숏까뜨 SK · 리센뉴스) 감시.
+//  5채널(별별해외이슈 KR · 엑스의 고백 XG · 숏까뜨 SK · 리센뉴스 · 방구석테레비 GT) 감시.
 //
 //   ① 방금 공개된 예약 영상 중 댓글 0건 → 채널 주인 명의로 참여 유도 댓글 자동 등록
 //      + 회의실(# 비서-통합-회의실)에 「📌 상단 고정만 필요」 알림
@@ -45,9 +45,12 @@ type Channel = {
 
 const CHANNELS: Channel[] = [
   { key: "kr", label: "별별해외이슈", flag: "🇰🇷", channelId: "UCA0fpRtikPT2CsjmiRgJwOQ", tokenEnvs: ["YT_REFRESH_TOKEN_KR"], lang: "ko" },
-  { key: "jp", label: "엑스의 고백", flag: "🇯🇵", channelId: "UCQTPE4JD2ER8pSS034VWO-Q", tokenEnvs: ["YT_REFRESH_TOKEN_JP"], lang: "ja" },
+  // 2026-12-05 ショッと見て → 엑스의 고백(@xgoback). 2026-12-06부터 한국어 40대 현실 고백 채널.
+  { key: "jp", label: "엑스의 고백", flag: "🗣", channelId: "UCQTPE4JD2ER8pSS034VWO-Q", tokenEnvs: ["YT_REFRESH_TOKEN_JP"], lang: "ko" },
   { key: "sk", label: "숏까뜨", flag: "🎬", channelId: "UCfxVHXwRxYGGInnytvCb2FA", tokenEnvs: ["YT_REFRESH_TOKEN_SHORTKKATTE", "YT_REFRESH_TOKEN_SK"], clientIdEnv: "YT_CLIENT_ID_SK", clientSecretEnv: "YT_CLIENT_SECRET_SK", lang: "ko" },
   { key: "resc", label: "리센뉴스", flag: "▣", channelId: "UC9J24L1HvgClSOSLo_oyLIA", tokenEnvs: ["YT_REFRESH_TOKEN_RESCENEWS"], lang: "ko" },
+  // 📺 방구석테레비 — 구 그때시네(@room_TV21). 2026-12-05 전용 토큰 발급.
+  { key: "gt", label: "방구석테레비", flag: "📺", channelId: "UCWcC6Acggc8xgf17RqcVEHQ", tokenEnvs: ["YT_REFRESH_TOKEN_GT"], lang: "ko" },
 ];
 
 // ── 댓글 문구(마스터 지침서 톤: 짧은 감사 + 참여 질문) ─────────

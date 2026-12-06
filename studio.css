@@ -475,3 +475,6 @@ body.formula-mode .topbar { background: transparent; }
 .t-status { font-size: 11px; font-weight: 700; color: rgba(248, 250, 252, .55); }
 .t-status[data-state="ok"] { color: #86efac; }
 .t-status[data-state="error"] { color: #fca5a5; }
+
+/* 2026-12-06 — 5번째 채널 방구석테레비(gt) 아이콘 바탕 */
+.f-cflag.gt { background: rgba(245, 158, 11, .18); }

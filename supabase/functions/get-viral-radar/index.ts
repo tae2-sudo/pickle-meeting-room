@@ -83,11 +83,14 @@ const CHANNELS: Dict = {
     ],
   },
   jp: {
-    key: "jp", label: "엑스의 고백", short: "JP", flag: "🇯🇵",
+    key: "jp", label: "엑스의 고백", short: "XG", flag: "🗣",
+    // 2026-12-05 ショッと見て → 엑스의 고백. 이제 일본어 채널이 아니라
+    // 40대 퇴직·자영업·현실 고백 한국어 채널이다(2026-12-06).
     queries: [
-      { q: "韓国 話題", hl: "ja", gl: "JP", ceid: "JP:ja" },
-      { q: "韓国 人気 日本", hl: "ja", gl: "JP", ceid: "JP:ja" },
-      { q: "韓国 旅行 驚き", hl: "ja", gl: "JP", ceid: "JP:ja" },
+      { q: "자영업 폐업", hl: "ko", gl: "KR", ceid: "KR:ko" },
+      { q: "퇴직금 창업 실패", hl: "ko", gl: "KR", ceid: "KR:ko" },
+      { q: "소상공인 임대료", hl: "ko", gl: "KR", ceid: "KR:ko" },
+      { q: "40대 퇴직 재취업", hl: "ko", gl: "KR", ceid: "KR:ko" },
     ],
   },
   sk: {
@@ -107,6 +110,16 @@ const CHANNELS: Dict = {
       { q: "리센느 멤버", hl: "ko", gl: "KR", ceid: "KR:ko" },
     ],
     must: ["리센느", "RESCENE", "rescene"],
+  },
+  gt: {
+    key: "gt", label: "방구석테레비", short: "GT", flag: "📺",
+    // 추억의 드라마·명장면 채널 — 옛 드라마 화제·재조명 기사를 찾는다.
+    queries: [
+      { q: "옛 드라마 명장면", hl: "ko", gl: "KR", ceid: "KR:ko" },
+      { q: "드라마 재조명 화제", hl: "ko", gl: "KR", ceid: "KR:ko" },
+      { q: "모래시계 드라마", hl: "ko", gl: "KR", ceid: "KR:ko" },
+      { q: "추억의 드라마 명대사", hl: "ko", gl: "KR", ceid: "KR:ko" },
+    ],
   },
 };
 
@@ -198,7 +211,7 @@ async function geminiRefine(items: Dict[]): Promise<Dict[]> {
     desc: String(it.description || it.summary || "").slice(0, 160),
   }));
   const prompt =
-    `너는 한국 쇼츠 채널 4개(별별해외이슈 KR·ショッと見て JP·숏까뜨·리센뉴스)의 소재 편집자다.\n` +
+    `너는 한국 쇼츠·롱폼 채널 5개(별별해외이슈 KR·엑스의 고백(40대 자영업 현실 고백)·숏까뜨(연예 이슈)·리센뉴스(리센느·K팝)·방구석테레비(추억의 드라마 명장면))의 소재 편집자다.\n` +
     `아래 뉴스 목록을 쇼츠 소재로 쓸 수 있게 정리해라. 각 항목에 대해\n` +
     `- summary: 한국어 1~2문장(최대 90자). 왜 화제인지, 무엇이 놀라운지. 과장·거짓 금지.\n` +
     `- score: 0~100 정수. 0.5초 스크롤 정지력(자극도) 기준.\n` +

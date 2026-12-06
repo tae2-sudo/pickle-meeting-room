@@ -2,7 +2,7 @@
 //  Supabase Edge Function · get-studio-formula
 //  🔥 대박 공식 분석 & 소재 추천 (사이드바 전용 화면 ?view=formula)
 //
-//  · 4채널(별별해외이슈 kr · ショッと見て jp · 숏까뜨 sk · 리센뉴스 rs)의
+//  · 5채널(별별해외이슈 kr · 엑스의 고백 jp · 숏까뜨 sk · 리센뉴스 rs · 방구석테레비 gt)의
 //    YouTube Analytics API v2 '스튜디오 지표'를 채널 주인 토큰으로 직접 읽는다.
 //      - 조회수(views) · 구독자 유입(subscribersGained)
 //      - 평균 시청 시간(averageViewDuration, 초) · 시청 유지율(averageViewPercentage, %)
@@ -12,7 +12,7 @@
 //    「🔥 대박 공식 3가지」와 「💡 다음 소재 3가지」를 JSON 으로 받는다.
 //    AI 가 모두 실패해도 수치에서 계산한 규칙 기반 공식으로 화면이 비지 않는다.
 //  · 비용 0: 피클 토큰 0 · YouTube Data/Analytics API(무료 할당량) · Gemini 무료 키만 사용.
-//  · OAuth 클라이언트 ID/Secret 과 4채널 리프레시 토큰은 Edge Function Secrets 에만 있다.
+//  · OAuth 클라이언트 ID/Secret 과 5채널 리프레시 토큰은 Edge Function Secrets 에만 있다.
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 //  · 3시간 캐시: 같은 결과를 다시 계산하지 않는다(무료 한도 보호). ?refresh=1 로 수동 갱신
 //    (단 10초 안의 연타는 캐시 — 새로고침 버튼 연타 보호).
@@ -85,7 +85,7 @@ const WINDOW_DAYS = 365;                // 조회수 Top 3 를 뽑는 기간(채
 const LAG_DAYS = 2;                     // Analytics 집계 지연(최근 1~2일은 아직 비어 있다)
 const TOP_N = 3;
 const RECENT_UPLOADS = 50;              // Data API 로 함께 보는 최근 업로드 수(집계 지연 영상 보완)
-const FORMULA_VERSION = "1.0.0";
+const FORMULA_VERSION = "1.1.0";   // 2026-12-06 · 방구석테레비(gt) 추가
 
 const CHANNELS: Dict[] = [
   {
@@ -102,11 +102,11 @@ const CHANNELS: Dict[] = [
     key: "jp",
     label: "엑스의 고백",
     nameKo: "엑스의 고백",
-    flag: "🇯🇵",
+    flag: "🗣",
     cls: "jp",
     channelId: "UCQTPE4JD2ER8pSS034VWO-Q",
     env: "YT_REFRESH_TOKEN_JP",
-    url: "https://www.youtube.com/@shottomite",
+    url: "https://www.youtube.com/@xgoback",
   },
   {
     key: "sk",
@@ -119,6 +119,17 @@ const CHANNELS: Dict[] = [
     // 숏까뜨 토큰은 별도 데스크톱 OAuth 클라이언트로 발급돼 전역 클라이언트로는 교환되지 않는다.
     clientEnv: { id: "YT_CLIENT_ID_SK", secret: "YT_CLIENT_SECRET_SK" },
     url: "https://www.youtube.com/@숏까뜨",
+  },
+  {
+    // 📺 방구석테레비 — 추억의 드라마·명장면 채널(구 그때시네, @room_TV21).
+    key: "gt",
+    label: "방구석테레비",
+    nameKo: "방구석테레비",
+    flag: "📺",
+    cls: "gt",
+    channelId: "UCWcC6Acggc8xgf17RqcVEHQ",
+    env: "YT_REFRESH_TOKEN_GT",
+    url: "https://www.youtube.com/@room_TV21",
   },
   {
     key: "rs",
@@ -671,7 +682,7 @@ function formulaPrompt(ch: Dict): string {
   lines.push("- 추천 소재는 각 공식을 하나씩 적용한 '다음 영상' 3개. 실제로 만들 수 있는 구체적 주제여야 한다.");
   lines.push("- 쇼츠 채널이다. title 은 영상 제목(25자 내외, 클릭하고 싶게), hook 은 첫 1~2초에 말할 한 문장(20자 내외).");
   if (ch.key === "jp") {
-    lines.push("- 이 채널은 일본어 채널이다. title 과 hook 은 일본어로 쓰고, evidence·detail·reason 은 한국어로 쓴다.");
+    lines.push("- 이 채널은 40대 퇴직·자영업·현실 고백을 다루는 한국어 채널이다. title 과 hook 은 한국어로, 사장의 1인칭 고백체로 쓴다(일본어 금지).");
   } else {
     lines.push("- 모든 문장은 한국어. 딱딱한 보고서 말투 대신 짧고 선명하게.");
   }
