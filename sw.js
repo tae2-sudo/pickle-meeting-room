@@ -79,10 +79,10 @@
 /* v118: 🎭 롱폼 기본 캐릭터 프리셋 7종(기본 점주·주인공 재킷·편의점 조끼·본사 아저씨·빌런 3종) + 장면 카드마다 캐릭터·배치(좌우반전)·화자 선택 (v3.5.0) */
 /* v117: 🎥 롱폼 기본 내레이션 Algenib 1.1배속(슬픔·중저음) · 스토리 맞춤 한국 웹툰 배경 AI · 어두운 BGM 기본 · BGM 덕킹 오류 수정 (v3.4.0) */
 /* v121: 📺 5번째 채널 '그때시네' → '방구석테레비'(@room_TV21) 전면 교체 + 전용 토큰(YT_REFRESH_TOKEN_GT) 연결 · JP 채널 'ショッと見て' → '엑스의 고백'(@xgoback) 이름 교체 (v3.7.0) */
-/* v125: 🧹 중복 기능 1차 삭제 — 드로어 채널방 8줄·오늘 업로드·미응답 댓글 제거 · 쇼츠 중복 버튼(대본3·업로드3·보내기2·클립2) 정리 · 새로고침 2개→1개 · 설정/더보기 중복 입구 정리 · theme-preview.html 삭제 (v3.7.3) */
+/* v126: 🧹 중복 기능 1차 삭제 — 드로어 채널방 8줄·오늘 업로드·미응답 댓글 제거 · 쇼츠 중복 버튼(대본3·업로드3·보내기2·클립2) 정리 · 새로고침 2개→1개 · 설정/더보기 중복 입구 정리 · theme-preview.html 삭제 (v3.7.4) */
 /* v123: 🗓️ 캘린더 화면이 옛 HTML(app.js·index.html)을 캐시에서 물고 있지 않게 캐시 이름 갱신 — 달력 칸에 방구석테레비 건수·DB 안내문 반영 */
 /* v122: 🔄 엑스의 고백 = 40대 자영업 현실 고백 한국어 채널로 전면 반영(일본어 잔존 제거) · 방구석테레비를 캘린더·대시보드·지침서·대박 공식·쇼츠 제작실·접수에 5번째 채널로 추가 · 캘린더가 🎬 쇼츠 에피소드 DB까지 읽어 예약 표시 (v3.7.1) */
-const CACHE = 'pickle-meeting-room-v125';
+const CACHE = 'pickle-meeting-room-v126';
 const ASSETS = [
   './',
   './index.html',
@@ -91,11 +91,11 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.1',
   './longform.css?v=3.5.0',
-  './config.js?v=3.7.3',
+  './config.js?v=3.7.4',
   './vendor/supabase.js',
-  './office.js?v=3.7.3',
+  './office.js?v=3.7.4',
   './shorts-bgm-credit.js?v=3.2.9',
-  './app.js?v=3.7.3',
+  './app.js?v=3.7.4',
   './longform.js?v=3.5.0',
   './manifest.webmanifest?v=3.2.9',
   './assets/office/office-bg.jpg',
