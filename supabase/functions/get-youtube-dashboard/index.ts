@@ -267,9 +267,10 @@ async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
       };
     }
     const errText = [out.error, out.videosError, out.comments?.error, out.analytics?.error].filter(Boolean).join(" ");
-    if (out.error && isRotatableError(errText)) {
+    // 채널 정보는 읽혔어도 영상·댓글·분석이 쿼터로 막혔으면 다음 세트로 넘겨 카드를 온전히 채운다
+    if (isRotatableError(errText)) {
       if (QUOTA_RE.test(errText)) ytPool.markSetQuota(meta.key, set.label);
-      else if (/액세스 토큰|invalid_grant|unauthorized|invalid_client/i.test(errText)) ytPool.markSetAuth(meta.key, set.label);
+      else ytPool.markSetAuth(meta.key, set.label);
       last = out;
       continue;
     }

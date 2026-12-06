@@ -244,17 +244,15 @@ async function buildChannel(meta: Dict, range: Dict): Promise<Dict> {
   for (const set of sets) {
     if (ytPool.isSkipped(meta.key, set.label)) continue;
     const out = await buildChannelOnce(meta, range, set);
-    if (out.error) {
-      const text = [out.error, out.videosError, out.analytics?.error].filter(Boolean).join(" ");
-      if (isRotatableError(text)) {
-        if (/quotaExceeded|dailyLimitExceeded/i.test(text)) ytPool.markSetQuota(meta.key, set.label);
-        else if (/액세스 토큰|invalid_grant|unauthorized|invalid_client/i.test(text)) ytPool.markSetAuth(meta.key, set.label);
-        last = out;
-        continue;
-      }
-      return { ...out, quotaPool: set.label };
+    const text = [out.error, out.videosError, out.analytics?.error].filter(Boolean).join(" ");
+    // 일부만 실패(영상 목록·Analytics)해도 그 원인이 쿼터·토큰이면 다음 세트로 넘겨 카드를 온전히 채운다
+    if (isRotatableError(text)) {
+      if (/quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(text)) ytPool.markSetQuota(meta.key, set.label);
+      else ytPool.markSetAuth(meta.key, set.label);
+      last = out;
+      continue;
     }
-    ytPool.markSetOk(meta.key, set.label);
+    if (!out.error) ytPool.markSetOk(meta.key, set.label);
     return { ...out, quotaPool: set.label };
   }
   return last || emptyChannel(meta, range);
