@@ -1,6 +1,6 @@
 /* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
-   · 캐릭터(기본 워잭 7파츠 / 직접 업로드) · TTS 화자 · 해상도 · BGM
+   · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
 */
 (function () {
@@ -13,36 +13,34 @@
   function asset(name) {
     return new URL('assets/wojak/' + name + '.png', location.href).href;
   }
-  var BASE_FRAMES = {
-    base: asset('base'), smile: asset('smile'), surprise: asset('surprise'),
-    sad: asset('sad'), mouth_half: asset('mouth_half'),
-    mouth_open: asset('mouth_open'), eyes_closed: asset('eyes_closed')
-  };
-
-  /* ── 기본 캐릭터 프리셋 (assets/wojak/*.png) — PNG 업로드 없이 클릭 한 번
+  /* ── 캐릭터 프리셋 (assets/wojak/*.png) — PNG 업로드 없이 클릭 한 번
      파트가 없는 캐릭터는 렌더가 그 캐릭터의 base 로 대신 채운다.
      scale·bottom 은 상반신 확대용 기본 배치값. */
   function bust(name) {
     return { base: asset(name + '_base'), mouth_half: asset(name + '_mouth_half'),
       mouth_open: asset(name + '_mouth_open'), eyes_closed: asset(name + '_eyes_closed') };
   }
+  /* 주인공 — 흰 피부 · 굵은 검은 선 (2026-12 '엑스의 고백' 2편 아트)
+     base/mouth_half/mouth_open/eyes_closed 4프레임 + 오열(sad)은 후드 오열 컷 하나를 공유. */
+  function hero(name) {
+    return Object.assign(bust(name), { sad: asset('hero_cry') });
+  }
+  var HERO_BOTTOM = 1.043;   // 상반신 컷이 프레임 아래 끝에 닿도록 (기본 scale 0.62 기준)
   var BUST_SCALE = 1.28, BUST_BOTTOM = 1.31;
   var CHAR_PRESETS = [
-    { id: 'default', label: '기본 점주', frames: BASE_FRAMES },
-    { id: 'narak_apron', label: '나락 · 앞치마', scale: BUST_SCALE, bottom: BUST_BOTTOM,
-      frames: Object.assign(bust('narak_apron'), { sad: asset('narak_apron_cry') }) },
-    { id: 'narak_tee', label: '나락 · 라운드 티', scale: BUST_SCALE, bottom: BUST_BOTTOM,
-      frames: Object.assign(bust('narak_tee'), { sad: asset('narak_tee_cry') }) },
-    { id: 'narak_suit', label: '나락 · 정장', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: bust('narak_suit') },
+    { id: 'default', label: '주인공 · 후드', bottom: HERO_BOTTOM, frames: hero('hero_hood') },
+    { id: 'hero_suit', label: '주인공 · 정장', bottom: HERO_BOTTOM, frames: hero('hero_suit') },
+    { id: 'hero_shirt', label: '주인공 · 셔츠', bottom: HERO_BOTTOM, frames: hero('hero_shirt') },
+    { id: 'hero_coat', label: '주인공 · 코트', bottom: HERO_BOTTOM, frames: hero('hero_coat') },
+    { id: 'hero_tee', label: '주인공 · 반팔티', bottom: HERO_BOTTOM, frames: hero('hero_tee') },
+    { id: 'pose_laptop', label: '주인공 · 노트북', frames: { base: asset('hero_laptop') } },
+    { id: 'pose_subway', label: '주인공 · 지하철', frames: { base: asset('hero_subway') } },
+    { id: 'pose_carry', label: '주인공 · 이삿짐', frames: { base: asset('hero_carry') } },
+    { id: 'pose_sign', label: '주인공 · 서명', frames: { base: asset('hero_sign') } },
     { id: 'char_wife', label: '아내 · 평상복', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
       base: asset('char_wife_base'), mouth_open: asset('char_wife_mouth_open') } },
     { id: 'char_park', label: '박 팀장 · 정장', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
       base: asset('char_park_base'), mouth_open: asset('char_park_mouth_open') } },
-    { id: 'hero', label: '주인공 재킷', frames: {
-      base: asset('hero_base'), mouth_half: asset('hero_mouth_half'), mouth_open: asset('hero_mouth_open'),
-      sad: asset('hero_sad'), surprise: asset('hero_surprise'), eyes_closed: asset('hero_eyes_closed') } },
-    { id: 'hero_store', label: '주인공 편의점 조끼', frames: {
-      base: asset('hero_store_base'), sad: asset('hero_store_sad'), surprise: asset('hero_store_surprise') } },
     { id: 'boss', label: '본사 아저씨', frames: {
       base: asset('boss_base'), mouth_half: asset('boss_mouth_half'), mouth_open: asset('boss_mouth_open') } },
     { id: 'villain1', label: '빌런 가죽자켓', frames: {

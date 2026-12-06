@@ -83,7 +83,8 @@
 /* v123: 🗓️ 캘린더 화면이 옛 HTML(app.js·index.html)을 캐시에서 물고 있지 않게 캐시 이름 갱신 — 달력 칸에 방구석테레비 건수·DB 안내문 반영 */
 /* v122: 🔄 엑스의 고백 = 40대 자영업 현실 고백 한국어 채널로 전면 반영(일본어 잔존 제거) · 방구석테레비를 캘린더·대시보드·지침서·대박 공식·쇼츠 제작실·접수에 5번째 채널로 추가 · 캘린더가 🎬 쇼츠 에피소드 DB까지 읽어 예약 표시 (v3.7.1) */
 /* v127: 🧹 빈 회의실(업무-비서실·일상-비서실) 삭제 · 상단 바로가기 줄이 캘린더를 본 뒤 소재&접수·쇼츠로 오면 이전 방(CAL) 바로가기를 그리던 버그 수정 · 설정/더보기 버전 표기를 config.js appVersion(3.7.5)으로 통일 (v3.7.5) */
-const CACHE = 'pickle-meeting-room-v127';
+/* v128: 🎬 롱폼 제작실 주인공 캐릭터 전면 교체 — 바가지머리 기본 점주·나락 3벌·옛 주인공 2벌 제거, 흰 피부·굵은 검은 선 주인공 5벌(후드·정장·셔츠·코트·반팔티)+포즈 4종(노트북·지하철·이삿짐·서명)+후드 오열 추가, 조연 6종 유지 (v3.7.6) */
+const CACHE = 'pickle-meeting-room-v128';
 const ASSETS = [
   './',
   './index.html',
@@ -92,12 +93,12 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.1',
   './longform.css?v=3.5.0',
-  './config.js?v=3.7.5',
+  './config.js?v=3.7.6',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.2.9',
   './app.js?v=3.7.5',
-  './longform.js?v=3.5.0',
+  './longform.js?v=3.7.6',
   './manifest.webmanifest?v=3.2.9',
   './assets/office/office-bg.jpg',
   './assets/office/office-bg-tiny.jpg',
