@@ -123,6 +123,40 @@ Deno.test("토큰 교환 실패(invalid_grant) 세트는 건너뛰고 다음 세
   assert(snap.sets[0].reason === "auth", `main reason=${snap.sets[0].reason}`);
 });
 
+Deno.test("rawCall(업로드·자막 multipart)도 403 이면 다음 세트로", async () => {
+  const hits: string[] = [];
+  const f = (async (input: any, init: any = {}) => {
+    const url = String(input);
+    if (url.includes("oauth2.googleapis.com/token")) {
+      const refresh = new URLSearchParams(String(init.body || "")).get("refresh_token") || "";
+      return new Response(JSON.stringify({ access_token: `tok-${refresh}`, expires_in: 3600 }), { status: 200 });
+    }
+    const token = String(init?.headers?.Authorization || "").replace(/^Bearer /, "");
+    hits.push(token);
+    return token === "tok-rt-kr-main"
+      ? new Response(JSON.stringify(quotaBody), { status: 403 })
+      : new Response(JSON.stringify({ id: "caption-1" }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const pool = new YtQuotaPool({ env: ENV, fetch: f });
+  const res = await pool.rawCall("kr", {
+    url: "https://www.googleapis.com/upload/youtube/v3/captions?part=snippet&uploadType=multipart",
+    buildInit: (token) => ({ method: "POST", headers: { Authorization: `Bearer ${token}` }, body: "x" }),
+  });
+  assert(res.status === 200 && res.label === "pool-B", `${res.status}/${res.label}`);
+  assert(res.body.id === "caption-1", "응답 본문 유지");
+  assert(hits.join(">") === "tok-rt-kr-main>tok-rt-kr-p2", `hits=${hits}`);
+});
+
+Deno.test("공개 데이터 빌려 읽기 — 풀 세트는 같은 풀의 토큰 이름을 고른다", () => {
+  const env = { ...ENV, YT_REFRESH_TOKEN_KR_P2: "rt-kr-p2", YT_REFRESH_TOKEN_KR_P3: "rt-kr-p3" };
+  const pool = new YtQuotaPool({ env, fetch: (async () => new Response("{}")) as unknown as typeof fetch });
+  const sets = pool.sets("kr");
+  const main = sets.find((s) => s.label === "main")!;
+  const pb = sets.find((s) => s.label === "pool-B")!;
+  assert(pool.publicEnvFor(main, "YT_REFRESH_TOKEN_KR") === "YT_REFRESH_TOKEN_KR", "main 은 그대로");
+  assert(pool.publicEnvFor(pb, "YT_REFRESH_TOKEN_KR") === "YT_REFRESH_TOKEN_KR_P2", `pool-B: ${pool.publicEnvFor(pb, "YT_REFRESH_TOKEN_KR")}`);
+});
+
 Deno.test("풀이 없으면 주력만 쓰고, 주력이 없으면 시크릿 없음 오류", async () => {
   const solo = { YT_CLIENT_ID: "cid", YT_CLIENT_SECRET: "sec", YT_REFRESH_TOKEN_KR: "rt" };
   const { f } = mockFetch({ api: () => ({ status: 200, body: { ok: 1 } }) });
