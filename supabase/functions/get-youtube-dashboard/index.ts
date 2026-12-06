@@ -242,6 +242,10 @@ let cache: { at: number; payload: Dict } | null = null;
 // (업로드 youtube-team-api · 대박 공식 · 캘린더 · 스튜디오 워치 · 쇼츠 제작실과 같은 풀).
 const QUOTA_RE = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i;
 
+function poolErrorText(out: Dict): string {
+  return [out.error, out.videosError, out.comments?.error, out.analytics?.error].filter(Boolean).join(" ");
+}
+
 function setsFor(meta: Dict): YtSet[] {
   return credentialSets(meta.key, Deno.env.toObject());
 }
@@ -266,7 +270,7 @@ async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
         error: (err as Error).message,
       };
     }
-    const errText = [out.error, out.videosError, out.comments?.error, out.analytics?.error].filter(Boolean).join(" ");
+    const errText = poolErrorText(out);
     // 채널 정보는 읽혔어도 영상·댓글·분석이 쿼터로 막혔으면 다음 세트로 넘겨 카드를 온전히 채운다
     if (isRotatableError(errText)) {
       if (QUOTA_RE.test(errText)) ytPool.markSetQuota(meta.key, set.label);
@@ -277,14 +281,39 @@ async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
     if (!out.error) ytPool.markSetOk(meta.key, set.label);
     return { ...out, quotaPool: set.label };
   }
+
+  // 모든 세트가 쿼터로 막혔으면 다른 채널 토큰으로 공개 데이터만이라도 읽는다.
+  // 빌려 쓰는 토큰도 '쿼터가 남아 있는 프로젝트'의 것이어야 하므로 뒤쪽 풀(E→B)부터 시도한다.
+  // 세트를 하나도 못 써봤거나(last=null, 쿼터로 이미 건너뜀) 쿼터로 막혔으면 공개 데이터만이라도 읽는다
+  if ((!last || QUOTA_RE.test(poolErrorText(last))) && sets.length) {
+    // 이 채널에 풀 세트가 없으면(예: 방구석테레비) 별별해외이슈(kr)의 풀 세트를 빌려 공개 데이터만 읽는다
+    let borrowSets = sets.filter((s2) => s2.label !== "main");
+    if (!borrowSets.length) borrowSets = setsFor({ key: "kr" }).filter((s2) => s2.label !== "main");
+    let best: Dict | null = null;
+    for (const cand of borrowSets) {
+      try {
+        const pub = await buildChannel(meta, cand, debug, true);
+        const bad = [pub.error, pub.videosError, pub.comments?.error].filter(Boolean).join(" ");
+        if (!pub.error && !QUOTA_RE.test(bad)) {
+          pub.analytics = { ...pub.analytics, error: "주력·풀 쿼터가 모두 소진되어 공개 통계만 표시합니다." };
+          return { ...pub, quotaPool: "public-only" };
+        }
+        if (!best) best = pub;
+      } catch { /* 다음 후보 세트 */ }
+    }
+    if (best) {
+      best.analytics = { ...best.analytics, error: "주력·풀 쿼터가 모두 소진되어 공개 통계만 표시합니다." };
+      return { ...best, quotaPool: "public-only" };
+    }
+  }
   return last || {
     key: meta.key, label: meta.label, flag: meta.flag, channelId: meta.channelId,
     url: `https://www.youtube.com/channel/${meta.channelId}`,
     stats: { subscribers: null, views: null, videos: null, hiddenSubscribers: false },
     videos: [], avgViews: 0, hotCount: 0,
-    comments: { ok: false, scanned: 0, unanswered: 0, items: [], error: `${meta.env} 시크릿이 없습니다.` },
-    analytics: { ok: false, days: [], views7d: null, prevViews7d: null, changePct: null, minutesWatched7d: null, error: `${meta.env} 시크릿이 없습니다.` },
-    error: `${meta.env} 시크릿이 없습니다.`,
+    comments: { ok: false, scanned: 0, unanswered: 0, items: [], error: "사용 가능한 인증 세트가 없습니다(쿼터 소진·인증 실패)." },
+    analytics: { ok: false, days: [], views7d: null, prevViews7d: null, changePct: null, minutesWatched7d: null, error: "사용 가능한 인증 세트가 없습니다(쿼터 소진·인증 실패)." },
+    error: `${meta.env} 시크릿이 없거나 모든 세트의 쿼터가 소진되었습니다.`,
   };
 }
 
@@ -397,7 +426,7 @@ function median(nums: number[]): number {
 }
 
 // ────────────────────────────── 채널 하나 ──────────────────────────────
-async function buildChannel(meta: Dict, set: YtSet, debug: boolean): Promise<Dict> {
+async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly = false): Promise<Dict> {
   const out: Dict = {
     key: meta.key,
     label: meta.label,
@@ -420,7 +449,15 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean): Promise<Dic
   let token: string;
   let owns = true;   // 이 채널의 전용 토큰으로 읽었는지(분석 API 사용 가능)
   try {
-    token = await ytPool.accessToken(set);
+    if (borrowOnly) {
+      // 주력·풀 쿼터가 모두 소진된 채널(예: 풀 토큰이 아직 없는 방구석테레비) —
+      // 다른 채널 토큰으로 '공개 데이터'만 읽어 카드가 비지 않게 한다.
+      token = await ytPool.borrowedAccessToken(set, meta.publicEnv || "YT_REFRESH_TOKEN_KR", `${meta.key}:quota-public:${set.label}`);
+      owns = false;
+      out.publicOnly = true;
+    } else {
+      token = await ytPool.accessToken(set);
+    }
   } catch (err) {
     // 전용 토큰이 없으면 다른 채널의 토큰으로 '공개 데이터'만 읽는다 —
     // 새 채널을 추가하고 시크릿을 아직 넣지 않아도 카드·최근 영상·댓글이 채워진다.
@@ -618,7 +655,11 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean): Promise<Dic
 
   // 4) 최근 7일 일별 조회수 (Analytics) — 실패해도 Data API 결과는 그대로
   try {
-    if (!owns) throw new Error(`${meta.env} 시크릿이 없어 공개 통계만 표시합니다.`);
+    if (!owns) {
+      throw new Error(borrowOnly
+        ? "주력·풀 쿼터가 모두 소진되어 공개 통계만 표시합니다."
+        : `${meta.env} 시크릿이 없어 공개 통계만 표시합니다.`);
+    }
     const range = kstToday();
     const get = async (start: string, end: string, metrics: string) =>
       await apiGet(token, `${ANALYTICS_API}/reports`, {

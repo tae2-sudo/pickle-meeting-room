@@ -391,8 +391,10 @@ export class YtQuotaPool {
   publicEnvFor(set: YtSet, primaryEnv: string): string | null {
     if (!primaryEnv) return null;
     const m = /^pool-([B-E])$/.exec(set.label);
+    // YT_REFRESH_TOKEN_KR → YT_POOL_B_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_KR_P2
+    const bare = primaryEnv.replace(/^YT_/, "");
     const names = m
-      ? [`YT_POOL_${m[1]}_${primaryEnv}`, `${primaryEnv}_${LEGACY_SUFFIX[m[1]]}`]
+      ? [`YT_POOL_${m[1]}_${bare}`, `${primaryEnv}_${LEGACY_SUFFIX[m[1]]}`]
       : [primaryEnv];
     for (const n of names) if ((this.env[n] || "").trim()) return n;
     return null;

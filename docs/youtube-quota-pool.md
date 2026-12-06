@@ -72,12 +72,14 @@ deno test --allow-env supabase/functions/_shared/yt-pool_test.ts
 
 ## 2026-12-06 확인한 사실
 
-- 배포: youtube-team-api v30 · get-youtube-dashboard v39 · get-studio-formula v15 · get-upload-calendar v36 · studio-watch v13 · run-ai-meeting v75
+- 배포: youtube-team-api v30 · get-youtube-dashboard v45 · get-studio-formula v15 · get-upload-calendar v36 · studio-watch v13 · run-ai-meeting v75
 - 주력 쿼터가 소진된 상태에서 **별별해외이슈·엑스의 고백·숏까뜨·리센뉴스가 pool-B 로 자동 전환**되어
   대시보드·대박 공식·캘린더 상태 동기화·스튜디오 워치가 모두 정상(카드 20/20/16편, 대박 공식 Top3 채워짐).
-- **방구석테레비(gt)는 풀 토큰이 없어 주력만 쓴다** — 주력이 차면 그 채널만 실패한다.
+- **방구석테레비(gt)는 풀 토큰이 없어 주력만 쓴다.** 주력이 차면 대시보드만 **다른 채널의 풀 토큰으로 공개 데이터**를 읽어
+  카드를 채운다(`quotaPool: "public-only"`, 분석 지표는 "주력·풀 쿼터가 모두 소진되어 공개 통제만 표시합니다.").
   붙이려면 P2~P5 각 클라이언트로 방구석테레비 브랜드 채널을 다시 승인해
   `YT_POOL_<B~E>_REFRESH_TOKEN_GT`(또는 옛 이름 `YT_REFRESH_TOKEN_GT_P2~P5`)를 넣는다.
+  그 전까지 studio-watch·캘린더 상태 동기화는 gt 를 건너뛰고 오류로 표시한다(공개 폴백 없음).
 - Analytics API 도 같은 풀을 탄다(쿼터는 프로젝트별로 따로 잡히지만 자격증명은 공유).
   세트 토큰에 Analytics 범위가 없으면 그 세트만 실패하고 다음 세트로 넘어간다.
 - 남은 제약: 5개 세트가 **모두** 소진된 날은 여전히 리셋(17:00 KST)까지 기다려야 한다.
