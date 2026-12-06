@@ -9033,6 +9033,8 @@
     });
     window.addEventListener('appinstalled', function () { toast('홈 화면에 추가했습니다.'); });
 
+    var aboutVer = $('#aboutVersion');
+    if (aboutVer) aboutVer.textContent = 'v' + APP_VERSION + ' · Supabase 실시간 연동';
     $('#aboutBtn').addEventListener('click', function () {
       closeModal('moreModal');
       toast('비서 통합 회의실 v' + APP_VERSION + ' · Supabase 실시간 연결');
@@ -9243,9 +9245,13 @@
 
   function pnSubTabId() {
     var room = currentRoom();
+    /* 스튜디오·도구 화면은 방(slug)보다 먼저 본다 — 캘린더 방을 본 뒤
+       소재&접수·쇼츠 제작실로 오면 이전 방(CAL_SLUG)의 바로가기가 뜨던 버그(v3.7.5) */
     if (ui.officeOpen || ui.guideOpen) return 'office';
     if (ui.realOpen) return 'real';
     if (ui.formulaOpen) return 'yt';
+    if (ui.intakeOpen) return 'intake';
+    if (ui.shortsOpen) return 'shorts';
     if (room && room.slug === QUOTA_SLUG) return 'office';
     if (room && room.slug === CAL_SLUG) return 'cal';
     return pnActiveId() || 'chat';
