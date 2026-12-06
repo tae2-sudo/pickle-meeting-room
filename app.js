@@ -7977,6 +7977,9 @@
     listEl.innerHTML = '';
     var room = currentRoom();
     var lbl = $('#drawerMembersLabel');
+    /* 📅 업로드 캘린더·📺 유튜브 대시보드는 채널방 화면 — 회의실 참여 비서 목록을 그리지 않는다 */
+    var memberSec = listEl.parentNode;
+    if (memberSec) memberSec.style.display = (isCalendarRoom() || isYoutubeRoom()) ? 'none' : '';
     if (ui.intakeOpen) {
       if (lbl) lbl.textContent = '레이더';
       $('#drawerMemberCount').textContent = radarState.items.length;
