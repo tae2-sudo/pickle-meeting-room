@@ -4638,7 +4638,11 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
   const dryRun = body.dryRun === true || body.dryRun === "true";
   const title = String(body.title || "").trim().slice(0, 100);
   const description = String(body.description || "").slice(0, 4_900);
-  const tags = arr(body.tags).map((t: unknown) => String(t || "").trim()).filter(Boolean).slice(0, 30);
+  // 2026-12-08: 태그를 30개로 자르던 하드컷 제거.
+  //   여기서 잘라 버리면 youtube-team-api 의 packTags(500자 패킹)가 아무리 채워도 30개까지만 간다
+  //   (리센뉴스 21편: 495자 92개 전송 → 30개·121자 저장). 정리·중복제거·500자 상한은
+  //   youtube-team-api 가 맡는다. 여기서는 소문자 같은 쓰레기 값만 걸러 넘긴다.
+  const tags = arr(body.tags).map((t: unknown) => String(t || "").trim()).filter(Boolean);
   const pinnedComment = String(body.pinnedComment || "").trim().slice(0, 9_000);
   const publishAtInput = String(body.publishAt || "").trim();
   const privacyRaw = String(body.privacyStatus || "").trim();
