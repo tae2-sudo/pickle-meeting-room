@@ -63,6 +63,52 @@
     return id === 'none' ? '캐릭터 없음' : presetById(id).label;
   }
 
+  /* ── 머리 파츠 (assets/wojak/hair/*.png · 720×760 RGBA) ─────────────────
+     파츠 캔버스는 기준 프레임(base_hero_ref.png)의 원점 (118,0)에서 1:1로 잘린
+     머리 영역이다. 새 주인공 PNG(905×1200)는 그 기준 그림을 축소·회전해 옮긴
+     그림이라, 눈 좌표 2점 대응(캔버스 눈 중심 ↔ 주인공 눈 중심)으로 아래
+     아핀값(s·rot·tx·ty, 스프라이트 픽셀 기준)을 실측했다 → 렌더 엔진이
+     같은 값으로 머리를 얹으면 5벌 모두 눈·이마 위치가 맞는다.
+     rot 은 이미지 좌표(y 아래) 기준이라 양수가 시계방향이다.
+     렌더 엔진에는 그림 크기가 달라져도 통하도록 **폭 비율**로 환산해 보낸다
+     (w = 720×s/905, ax = tx/905, ay = ty/905). */
+  var HAIR_STYLES = [
+    { id: 'none', label: '기본', file: '' },
+    { id: 'bangs', label: '댄디컷', file: 'hair_2_bangs.png' },
+    { id: 'regent', label: '리젠트', file: 'hair_3_regent.png' },
+    { id: 'bowl', label: '바가지', file: 'hair_4_bowl.png' },
+    { id: 'curly', label: '뽀글', file: 'hair_5_curly.png' }
+  ];
+  var HAIR_XF = {
+    default:    { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 },
+    hero_suit:  { s: 0.822681, rot: -1.1480, tx: 28.206, ty: -11.118 },
+    hero_shirt: { s: 0.823688, rot: -1.1800, tx: 27.752, ty: -9.951 },
+    hero_coat:  { s: 0.820623, rot: -1.1684, tx: 29.398, ty: -8.290 },
+    hero_tee:   { s: 0.821018, rot: -1.0180, tx: 29.161, ty: -8.181 }
+  };
+  var HAIR_REF_W = 905;   // 위 아핀값을 실측한 주인공 PNG 폭(905×1200)
+  var HAIR_CANVAS_W = 720;
+  function hairUrl(file) {
+    return new URL('assets/wojak/hair/' + file, location.href).href;
+  }
+  function hairStyle(id) {
+    for (var k = 0; k < HAIR_STYLES.length; k++) {
+      if (HAIR_STYLES[k].id === id) return HAIR_STYLES[k];
+    }
+    return HAIR_STYLES[0];
+  }
+  /* 이 캐릭터에 머리 파츠를 얹을 수 있는지 — 주인공 상반신 5벌만 좌표를 실측했다.
+     (포즈 4종·오열·조연은 그림이 달라 머리 좌표가 맞지 않으므로 원래 머리 유지) */
+  function hairSpec(pid) {
+    var hid = S.hairId || 'none';
+    if (hid === 'none') return null;
+    var st = hairStyle(hid);
+    var xf = HAIR_XF[pid];
+    if (!st || !st.file || !xf) return null;
+    return { id: hid, src: hairUrl(st.file), rot: xf.rot,
+      w: (HAIR_CANVAS_W * xf.s) / HAIR_REF_W, ax: xf.tx / HAIR_REF_W, ay: xf.ty / HAIR_REF_W };
+  }
+
   /* ── 배경 프롬프트 — 한국 웹툰 배경 일러스트 ─────────────── */
   var WEBTOON_STYLE = 'Korean webtoon background illustration, clean crisp line art, cel shaded, ' +
     'detailed anime/webtoon interior or street scene, atmospheric lighting, 16:9 wide angle, empty and uncluttered, ' +
@@ -169,7 +215,7 @@
     encodeSpeed: 'hw', baseCache: true, reuseBase: false,
     ttsStyle: DEFAULT_TTS_STYLE, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
-    charMode: 'builtin', charId: 'default', customFrames: {},
+    charMode: 'builtin', charId: 'default', hairId: 'none', customFrames: {},
     highlightNumbers: true, autoTtsNumbers: true,
     scenes: [], job: null, polling: null, version: 3
   };
@@ -211,6 +257,7 @@
         encodeSpeed: S.encodeSpeed || 'hw', baseCache: S.baseCache !== false, reuseBase: !!S.reuseBase,
         bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
         charScale: S.charScale, charMode: S.charMode, charId: S.charId || 'default',
+        hairId: S.hairId || 'none',
         highlightNumbers: S.highlightNumbers !== false, autoTtsNumbers: S.autoTtsNumbers !== false,
         customFrames: S.customFrames,
         scenes: S.scenes.map(function (x) {
@@ -234,6 +281,7 @@
       }
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
       if (!S.charId) S.charId = 'default';
+      if (!S.hairId) S.hairId = 'none';
       if (!d.fps) S.fps = 20;
       if (!d.resolution) S.resolution = '720p';
     } catch (e) { /* ignore */ }
@@ -351,6 +399,17 @@
             '</select><button type="button" class="lf-btn" data-lf="plan">장면 나누기</button></div></div>' +
           '<div class="lf-field"><label>캐릭터</label>' +
             '<div class="lf-chars" id="lfChars"></div>' +
+            '<div class="lf-hairbox">' +
+              '<div class="lf-hair-head"><span>머리 스타일</span>' +
+                '<span class="lf-hair-note" id="lfHairNote"></span></div>' +
+              '<div class="lf-hair-body">' +
+                '<div class="lf-hair-prev" id="lfHairPrev">' +
+                  '<img id="lfPrevBase" alt="머리 미리보기" />' +
+                  '<img id="lfPrevHair" alt="" />' +
+                '</div>' +
+                '<div class="lf-hair-list" id="lfHairList"></div>' +
+              '</div>' +
+            '</div>' +
             '<div class="lf-row" style="margin-top:8px">' +
               '<button type="button" class="lf-btn" data-lf="uploadChar">캐릭터 PNG 올리기</button>' +
               '<button type="button" class="lf-btn" data-lf="resetChar">기본으로</button>' +
@@ -438,8 +497,50 @@
     el('lfScale').value = String(S.charScale);
     el('lfCount').value = String(Math.max(4, Math.min(12, S.scenes.length || 6)));
     renderChars();
+    renderHair();
     renderParts();
     renderScenes();
+  }
+
+  /* 머리 스타일 선택기 — 썸네일 + 캐릭터 위 실제 합성 미리보기 */
+  function renderHair() {
+    var box = el('lfHairList');
+    if (!box) return;
+    var cur = S.hairId || 'none';
+    box.innerHTML = HAIR_STYLES.map(function (h) {
+      var on = h.id === cur;
+      var thumb = h.file
+        ? '<img src="' + hairUrl(h.file) + '" alt="" loading="lazy" />'
+        : '<span class="lf-hair-none">머리</span>';
+      return '<button type="button" class="lf-hair' + (on ? ' on' : '') + '" data-hair="' + h.id + '"' +
+        ' aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc(h.label) + '">' +
+        thumb + '<span>' + esc(h.label) + '</span></button>';
+    }).join('');
+    renderHairPreview();
+  }
+
+  function renderHairPreview() {
+    var base = el('lfPrevBase');
+    var hair = el('lfPrevHair');
+    var note = el('lfHairNote');
+    if (!base || !hair) return;
+    var pr = presetById(S.charId || 'default');
+    var pid = S.charMode === 'custom' ? 'custom' : pr.id;
+    var xf = HAIR_XF[pid];
+    var st = hairStyle(S.hairId || 'none');
+    base.src = pr.frames.base;
+    if (note) {
+      note.textContent = xf ? '주인공 상반신 5벌에 적용' : '상반신 주인공에서만 적용돼요';
+    }
+    if (!xf || !st.file || S.charMode === 'custom') { hair.style.display = 'none'; return; }
+    hair.style.display = '';
+    hair.src = hairUrl(st.file);
+    var W = base.clientWidth || 74;
+    var k = W / (base.naturalWidth || 905);
+    hair.style.width = (720 * k) + 'px';
+    hair.style.height = (760 * k) + 'px';
+    hair.style.transform = 'translate(' + (xf.tx * k) + 'px,' + (xf.ty * k) + 'px) rotate(' +
+      xf.rot + 'deg) scale(' + xf.s + ')';
   }
 
   function renderChars() {
@@ -637,8 +738,11 @@
       bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
       character: (function () {
         var pr = presetById(S.charId || 'default');
-        return { side: S.charSide, scale: Number(pr.scale || S.charScale),
+        var c = { side: S.charSide, scale: Number(pr.scale || S.charScale),
           bottom_ratio: Number(pr.bottom || 1.02), frames: frames };
+        var hs = hairSpec(pr.id);
+        if (hs) c.hair = hs;
+        return c;
       })()
     };
     /* 장면별 캐릭터 — 렌더 서버는 characters{id:{frames,scale,side}} 를 받고,
@@ -652,6 +756,8 @@
           side: side, scale: Number(pr.scale || S.charScale), bottom_ratio: Number(pr.bottom || 1.02),
           frames: pid === 'custom' ? Object.assign({}, S.customFrames) : presetFrames(pid)
         };
+        var hs = hairSpec(pid);
+        if (hs) extra[key].hair = hs;
       }
       return key;
     }
@@ -862,12 +968,21 @@
           return;
         }
       }
+      var hr = ev.target.closest('[data-hair]');
+      if (hr) {
+        var hid = hr.getAttribute('data-hair');
+        S.hairId = hid;
+        renderHair(); save();
+        var hst = hairStyle(hid);
+        toast(hid === 'none' ? '원래 머리로 돌렸습니다.' : hst.label + ' 머리로 바꿨습니다.');
+        return;
+      }
       var ch = ev.target.closest('[data-char]');
       if (ch) {
         var c = ch.getAttribute('data-char');
         if (c === 'custom') { S.charMode = 'custom'; }
         else { S.charMode = 'builtin'; S.charId = c; }
-        renderChars(); save();
+        renderChars(); renderHairPreview(); save();
         toast(S.charMode === 'custom' ? '내 캐릭터로 바꿨습니다.' : presetById(c).label + ' 캐릭터를 고릅니다.');
       }
     });

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.0.0 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.6.0 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -17,8 +17,26 @@ job.json 주요 필드
                 sfx: "crowd" | {name:"crowd", volume:0.15, start:0.0, duration:4} — 장면 현장 효과음
                 image: https://… | data:image/png;base64,… | pollinations:<프롬프트> | 로컬경로
                 `ai:<장소 프롬프트>` 는 한국 웹툰 배경 스타일(WEBTOON_STYLE)이 자동으로 붙는다
-    character   {frames:{base,smile,surprise,sad,mouth_half,mouth_open,eyes_closed}, side, scale}
+                char: 캐릭터 id("none" 이면 캐릭터 없음)
+                char2 + side2: 두 번째 캐릭터 투샷(왼쪽/오른쪽)
+                characters: ["c0", {"id":"c1","side":"left","expression":"angry"}] — 장면 투샷 목록
+                expressions: {c0:"smile", c1:"rage"} — 캐릭터별 표정
+                overlay / overlays: 장면 위 작은 화면(PNG·JPG·MP4) — 아래 overlay 설명
+    character   {frames:{...}, preset:"husband_suit", side, scale, x_ratio, bottom_ratio, flip}
+                frames 키는 무제한 — base/mouth_half/mouth_open/eyes_closed 는 립싱크·눈깜빡임,
+                smile·rage·cry·despair 같은 이름은 그 표정을 장면 내내 유지한다.
                 frames 값이 없으면 builtin(assets/wojak/*.png) 사용
+                hair:{id,src,w,ax,ay,rot} 가 있으면 그 머리 파츠(assets/wojak/hair/*.png)를
+                원본 해상도에서 얹고 평소대로 축소한다 — w·ax·ay 는 스프라이트 폭 대비 비율,
+                rot 은 도(이미지 좌표라 양수가 시계방향). 2026-12-07
+    characters  {id: {frames|preset, side, scale, x_ratio, bottom_ratio, flip}} — 장면이 골라 쓴다
+    overlay     {src, pos:"top_right"|"top_left"|"center"|"bottom_right"|"bottom_left"|"top_center"|"bottom_center",
+                 w_ratio:0.32, h_ratio:null, x_ratio/y_ratio(직접 지정), margin:0.03,
+                 fit:"contain"|"cover", radius:14, border:4, border_color:"#ffffff", shadow:true,
+                 start:0.0, end:null, fade:0.25, opacity:1.0, muted:true}
+                MP4 오버레이는 장면 fps 로 디코드해 배경 위에 합성한다(무한 반복).
+    sub_style   "box"(기본 검은 라운드 박스) | "band"(버건디 띠) | "underline"(밑줄 자막 —
+                underline_subtitles.py 의 각진 파스텔 형광펜 띠 + 화자 태그). 장면별 sub_style 우선.
     tts         true 면 scenes[].text 로 음성 합성, audio[] 가 있으면 그 파일 사용
     voice       "ko-KR-Chirp3-HD-Algenib"(기본) — 실패 시 Gemini Algenib 으로 자동 대체
     speed       1.10(기본) — Cloud TTS speakingRate, Gemini 대체 시 atempo(피치 유지)
@@ -138,6 +156,81 @@ SFX_DEFAULT_VOL = 0.15
 END_TAIL_S = 2.0
 END_FADE_S = 0.8
 FRAME_KEYS = ("base", "smile", "surprise", "sad", "mouth_half", "mouth_open", "eyes_closed")
+# 2026-12-07 v1.6.0 — 표정 슬롯 제한 해제
+#   base/mouth_half/mouth_open/eyes_closed 만 '리깅 파츠'(입·눈).
+#   나머지 이름(smile·rage·cry·despair…)은 모두 '표정 키'로 동적 로드해 장면 내내 유지한다.
+RIG_KEYS = ("base", "mouth_half", "mouth_open", "eyes_closed")
+# 공용 캐릭터 프리셋 — ~/tablet-render/presets/characters/<name>/preset.json
+#   {label, scale, side, bottom_ratio, frames:{base:"base.png", rage:"rage.png", ...}}
+#   frames 값은 프리셋 폴더 기준 상대경로 · 절대경로 · ~/경로 · https/data URL 모두 가능.
+PRESET_DIR = HERE.parent / "presets" / "characters"
+PRESET_MANIFEST = "preset.json"
+
+# ══ 인코딩 속도 프리셋 (2026-12-07 추가) ════════════════════════════════════
+#   job["encode_speed"] 또는 환경변수 TABLET_LONGFORM_SPEED 로 고른다. 모르는 값이면 normal.
+#   ⚠ job["speed"] 는 TTS 말하기 속도다 — 인코딩 속도와 절대 섞지 않는다(필드 이름이 다르다).
+#   normal : 현행 그대로 (libx264 veryfast crf20 · 해상도 그대로) — 기본값, 기존 동작 100% 유지
+#   hw     : h264_mediacodec(퀄컴 하드웨어) main g30 8M — 인코딩 단계가 가장 빠르다
+#   fast   : libx264 veryfast crf18 — 화질은 현행(crf20) 이상
+#   qc     : libx264 ultrafast crf26 + 캔버스 절반(720p→640x360 · 1080p→960x540) 검수용
+ENCODE_SPEED = "normal"
+_HW_OK = None            # None=아직 확인 전, True/False=확인 결과
+_ENC_ALIAS = {"": "normal", "default": "normal", "medium": "normal", "orig": "normal",
+              "preview": "qc", "draft": "qc", "quick": "qc",
+              "fast-hw": "hw", "gpu": "hw", "hardware": "hw",
+              "ultra": "fast", "veryfast": "fast"}
+_ENC_SPEEDS = ("normal", "hw", "fast", "qc")
+
+
+def encode_speed_from_job(job: dict) -> str:
+    """job/환경변수에서 인코딩 속도 프리셋 이름을 정한다(롱폼은 encode_speed 키만 본다)."""
+    raw = str(job.get("encode_speed") or job.get("encode")
+              or os.environ.get("TABLET_LONGFORM_SPEED") or "").strip().lower()
+    raw = _ENC_ALIAS.get(raw, raw)
+    return raw if raw in _ENC_SPEEDS else "normal"
+
+
+def hw_encoder_ok() -> bool:
+    """MediaCodec 인코더가 이 기기에서 실제로 도는지 프로세스당 한 번만 확인한다."""
+    global _HW_OK
+    if _HW_OK is None:
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                 "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=0.4",
+                 "-pix_fmt", "nv12", "-c:v", "h264_mediacodec", "-profile:v", "main",
+                 "-g", "30", "-b:v", "2M", "-f", "null", "-"],
+                capture_output=True, text=True, timeout=180)
+            _HW_OK = r.returncode == 0
+            if not _HW_OK:
+                log(f"[enc] MediaCodec 불가 → 소프트웨어 인코딩 대체 ({r.stderr.strip()[:120]})")
+        except Exception as e:  # noqa: BLE001
+            _HW_OK = False
+            log(f"[enc] MediaCodec 확인 실패({type(e).__name__}) → 소프트웨어 인코딩 대체")
+    return bool(_HW_OK)
+
+
+def _enc_vargs() -> List[str]:
+    """영상 인코딩 인자 — 장면 조각·자막 합성·최종 재인코딩이 모두 같은 값을 쓴다.
+
+    normal 은 예전 그대로(libx264 veryfast crf20)라 기존 렌더 결과와 같다.
+    """
+    if ENCODE_SPEED == "qc":
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p"]
+    if ENCODE_SPEED == "hw" and hw_encoder_ok():
+        return ["-c:v", "h264_mediacodec", "-profile:v", "main", "-g", "30",
+                "-b:v", "8M", "-maxrate", "8M", "-bufsize", "8M", "-pix_fmt", "nv12"]
+    if ENCODE_SPEED in ("hw", "fast"):
+        # fast 이거나, hw 를 요청했는데 하드웨어가 안 될 때의 안전한 고속 경로
+        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+
+
+def _enc_aargs() -> List[str]:
+    """오디오 인자 — 검수(qc)는 용량·속도를 위해 96k."""
+    if ENCODE_SPEED == "qc":
+        return ["-c:a", "aac", "-b:a", "96k"]
+    return ["-c:a", "aac", "-b:a", "192k"]
 
 
 # ──────────────────────────── 유틸 ────────────────────────────
@@ -252,6 +345,189 @@ def builtin_frame(name: str) -> Optional[Path]:
     return None
 
 
+def hair_overlay(sprite: Image.Image, hair: Image.Image, spec: dict) -> Image.Image:
+    """머리 파츠 PNG(720×760 캔버스)를 캐릭터 스프라이트 위에 정확한 좌표로 얹는다.
+
+    spec 은 **스프라이트 폭 기준 비율**이다(웹 제작실이 실측해 보낸다).
+      w   머리 캔버스 폭 / 스프라이트 폭   (720px 캔버스가 905px 그림에서 0.653)
+      ax  머리 캔버스 원점 x / 스프라이트 폭
+      ay  머리 캔버스 원점 y / 스프라이트 폭  (y 도 폭 기준 — 회전·등방 배율 유지)
+      rot 회전(도, 이미지 좌표라 양수가 시계방향)
+    캔버스의 점 p 는 스프라이트에서 T + s·R(rot)·p 에 놓인다. 여기서는 그 역변환으로
+    스프라이트 크기의 레이어를 만들어 alpha 합성한다 — 회전·축소를 한 번에 하므로
+    이중 보간이 없고, 원본 해상도에서 합성한 뒤 엔진이 평소대로 축소한다.
+    비율값이라 주인공 그림을 다른 크기로 다시 내보내도 좌표가 따라간다.
+    파츠가 없거나 값이 비면 원본 스프라이트를 그대로 돌려준다.
+    """
+    try:
+        wf = float(spec.get("w") or 0)
+    except (TypeError, ValueError):
+        wf = 0.0
+    if wf <= 0 or hair.width <= 0:
+        return sprite
+    sw = float(sprite.width or 1)
+    s = (sw * wf) / float(hair.width)
+    try:
+        rot = math.radians(float(spec.get("rot") or 0.0))
+        tx = sw * float(spec.get("ax") or 0.0)
+        ty = sw * float(spec.get("ay") or 0.0)
+    except (TypeError, ValueError):
+        rot, tx, ty = 0.0, 0.0, 0.0
+    ca, sa = math.cos(rot), math.sin(rot)
+    inv = (
+        ca / s, sa / s, -(ca * tx + sa * ty) / s,
+        -sa / s, ca / s, (sa * tx - ca * ty) / s,
+    )
+    try:
+        layer = hair.transform(sprite.size, Image.AFFINE, inv, resample=Image.Resampling.BICUBIC)
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 머리 합성 실패: {e}")
+        return sprite
+    out = sprite.copy()
+    out.alpha_composite(layer)
+    return out
+
+
+def load_hair(spec: dict, work: Path, W: int, H: int) -> Optional[Image.Image]:
+    """캐릭터 세트의 hair{src,…} → 머리 파츠 이미지. 없으면 None.
+
+    src 는 https URL · data: · 로컬경로 · `builtin:hair/hair_3_regent` 모두 받는다.
+    """
+    if not isinstance(spec, dict):
+        return None
+    src = str(spec.get("src") or "").strip()
+    if not src:
+        return None
+    path: Optional[Path] = None
+    if src.startswith("builtin:"):
+        path = builtin_frame(src[len("builtin:"):].strip())
+    elif src.startswith("data:") or src.startswith(("http://", "https://")):
+        path = resolve_image(src, work, 97, W, H)
+    else:
+        p = Path(src).expanduser()
+        path = p if p.exists() else None
+    if not path:
+        log(f"[warn] 머리 파츠를 찾지 못했습니다: {src[:80]}")
+        return None
+    try:
+        return Image.open(path).convert("RGBA")
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 머리 파츠 열기 실패: {e}")
+        return None
+
+
+# ─────────────────── 공용 캐릭터 프리셋 (2026-12-07 v1.6.0) ───────────────────
+def _preset_folder(name: str) -> Optional[Path]:
+    """프리셋 이름 → 폴더. 이름에 경로 구분자가 있으면 거부한다(상위 폴더 탈출 방지)."""
+    n = str(name or "").strip()
+    if not n or "/" in n or "\\" in n or n.startswith("."):
+        return None
+    for base in (PRESET_DIR, HERE / "presets", HERE.parent / "presets"):
+        d = base / n
+        if d.is_dir():
+            return d
+    return None
+
+
+def preset_names() -> List[str]:
+    """사용 가능한 프리셋 이름 목록(정렬)."""
+    names: List[str] = []
+    seen = set()
+    for base in (PRESET_DIR, HERE / "presets", HERE.parent / "presets"):
+        try:
+            if not base.is_dir():
+                continue
+            for d in sorted(base.iterdir()):
+                if not d.is_dir() or d.name in seen:
+                    continue
+                has_png = any(d.glob("*.png")) or (d / PRESET_MANIFEST).exists()
+                if has_png:
+                    seen.add(d.name)
+                    names.append(d.name)
+        except OSError:
+            continue
+    return names
+
+
+def _auto_frames(folder: Path) -> Dict[str, str]:
+    """preset.json 이 없을 때 PNG 이름으로 파츠를 추측한다.
+
+    base.png / rage.png / suit_v4_base_smile.png / suit_v4_rage_mouth_open.png 처럼
+    마지막 토큰(_mouth_open·_mouth_half·_eyes_closed)은 리깅, 그 앞 이름은 표정 키로 본다.
+    """
+    files = sorted([p for p in folder.iterdir()
+                    if p.is_file() and p.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg")])
+    frames: Dict[str, str] = {}
+    for p in files:
+        stem = p.stem
+        low = stem.lower()
+        key = ""
+        for rig in ("mouth_open", "mouth_half", "eyes_closed"):
+            if low == rig or low.endswith("_" + rig):
+                key = rig
+                break
+        if not key:
+            if low.endswith("_base_smile") or low.endswith("_base_neutral") or low in ("base", "neutral"):
+                key = "base"
+            elif low in ("smile", "sad", "surprise"):
+                key = low
+            else:
+                # 마지막 _토막을 표정 이름으로 쓴다 (suit_v4_rage → rage)
+                parts = low.split("_")
+                key = parts[-1] if parts[-1] not in ("v4", "v3", "transparent") else parts[-2]
+        if key and key not in frames:
+            frames[key] = p.name
+    return frames
+
+
+def load_preset(name: str) -> Optional[dict]:
+    """프리셋 이름 → {label, scale, side, bottom_ratio, frames:{키: 절대경로}}."""
+    folder = _preset_folder(name)
+    if not folder:
+        return None
+    data: dict = {}
+    man = folder / PRESET_MANIFEST
+    if man.exists():
+        try:
+            data = json.loads(man.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] 프리셋 {name} preset.json 읽기 실패: {e}")
+            data = {}
+    raw_frames = data.get("frames") if isinstance(data.get("frames"), dict) else None
+    if not raw_frames:
+        raw_frames = _auto_frames(folder)
+    frames: Dict[str, str] = {}
+    for k, v in raw_frames.items():
+        s = str(v or "").strip()
+        if not s:
+            continue
+        if s.startswith(("http://", "https://", "data:")):
+            frames[str(k)] = s
+            continue
+        p = Path(s).expanduser()
+        if not p.is_absolute():
+            p = folder / p
+        if p.exists():
+            frames[str(k)] = str(p)
+    if "base" not in frames and frames:
+        # base 가 없으면 첫 이미지를 base 로 — 그래도 그릴 수 있게
+        frames["base"] = next(iter(frames.values()))
+    if not frames:
+        return None
+    return {
+        "name": str(data.get("name") or folder.name),
+        "label": str(data.get("label") or data.get("name") or folder.name),
+        "scale": data.get("scale"),
+        "side": data.get("side"),
+        "bottom_ratio": data.get("bottom_ratio"),
+        "x_ratio": data.get("x_ratio"),
+        "flip": data.get("flip"),
+        "frames": frames,
+        "expressions": sorted(k for k in frames if k not in RIG_KEYS),
+        "dir": str(folder),
+    }
+
+
 def sfx_path(name: str) -> Optional[Path]:
     """현장 효과음 이름 → 파일(crowd · fry · phone_ring · msg …). 없는 이름이면 None."""
     n = re.sub(r"[^A-Za-z0-9_-]", "", str(name or "")).strip()
@@ -271,12 +547,20 @@ def fit_cover(img: Image.Image, w: int, h: int) -> Image.Image:
     return img.resize((max(1, int(iw * scale + 0.5)), max(1, int(ih * scale + 0.5))), Image.Resampling.BILINEAR)
 
 
-def kenburns(src: Image.Image, t: float, dur: float, mode: str, w: int, h: int) -> Image.Image:
-    """cover-fit 후 1.0~1.08 배율로 천천히 줌/팬. 매 프레임 크롭→리사이즈."""
+def kenburns(src: Image.Image, t: float, dur: float, mode: str, w: int, h: int,
+             prepared: Optional[Image.Image] = None) -> Image.Image:
+    """cover-fit 후 1.0~1.08 배율로 천천히 줌/팬. 매 프레임 크롭→리사이즈.
+
+    prepared — cover-fit 을 끝낸 기준판. 장면당 한 번만 만들어 넘긴다
+    (예전엔 프레임마다 fit_cover 로 배경 전체를 다시 리사이즈해 큰 병목이었다).
+    """
     iw, ih = src.size
     p = 0.0 if dur <= 0 else min(1.0, max(0.0, t / dur))
     ease = p * p * (3 - 2 * p)  # smoothstep — 시작/끝이 부드럽다
-    base = fit_cover(src, w, h) if max(w / iw, h / ih) > 0.999 else src
+    if prepared is not None:
+        base = prepared
+    else:
+        base = fit_cover(src, w, h) if max(w / iw, h / ih) > 0.999 else src
     bw, bh = base.size
 
     zmax = 1.085
@@ -301,6 +585,17 @@ def kenburns(src: Image.Image, t: float, dur: float, mode: str, w: int, h: int) 
     if frame.size != (w, h):
         frame = frame.resize((w, h), Image.Resampling.BILINEAR)
     return frame
+
+
+def fit_cover_prepared(src: Image.Image, w: int, h: int) -> Optional[Image.Image]:
+    """kenburns 가 쓸 기준판 — 원본이 충분히 클 때만 미리 cover-fit 해 둔다(아니면 None).
+
+    kenburns 안의 조건(max(w/iw, h/ih) > 0.999)과 동일하게 맞춰 출력 픽셀이 바뀌지 않는다.
+    """
+    iw, ih = src.size
+    if max(w / iw, h / ih) > 0.999:
+        return fit_cover(src, w, h)
+    return None
 
 
 def rms_curve(wav_path: Path, fps: int) -> List[float]:
@@ -428,6 +723,10 @@ def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
 
 # 자막 안 숫자 강조색 — 밝은 노란색 (2026-12-05 사용자 지시)
 SUB_NUM_COLOR = (255, 224, 51, 255)
+# 자막 스타일 — box(기본·검은 라운드 박스) | band(3편 『엑스의 고백』 버건디 띠)
+SUB_STYLE = "box"
+SUB_BAND_RGB = (130, 62, 74)   # 톤 다운 버건디 RGB(130,62,74)
+SUB_UL_DIALOG = (74, 62, 88)     # 대사 컷 밑줄 띠(톤 다운 먹보라)
 _SUB_UNIT_CHARS = ("억", "만", "천", "원", "년", "개월", "월", "일", "시간", "분", "초", "마리",
                    "평", "미터", "킬로그램", "퍼센트", "대", "곳", "개", "명", "페이지", "조",
                    "째", "짜리", "%")
@@ -462,24 +761,151 @@ def sub_segments(line: str) -> List[Tuple[str, bool]]:
     return [(t, n) for t, n in out if t]
 
 
-def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: int,
-                  speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
-                  hl_numbers: bool = False) -> Image.Image:
-    if not text.strip():
+_FONT_CACHE: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
+
+
+def _font(path: Path, size: int):
+    """폰트 객체 캐시 — 프레임마다 ImageFont.truetype 로 폰트를 새로 여는 비용을 없앤다."""
+    key = (str(path), int(size))
+    f = _FONT_CACHE.get(key)
+    if f is None:
+        try:
+            f = ImageFont.truetype(str(path), int(size))
+        except Exception:  # noqa: BLE001
+            f = ImageFont.load_default()
+        _FONT_CACHE[key] = f
+    return f
+
+
+def composite_region(canvas: Image.Image, layer: Image.Image, pos: Tuple[int, int]) -> Image.Image:
+    """RGBA 판을 캔버스의 그 영역에만 합성한다.
+
+    예전엔 프레임마다 `canvas.convert("RGBA")` 로 화면 전체(1080p = 8MB)를 복사·합성했다.
+    합성 결과는 같고 비용만 바뀐 영역 크기로 줄인다.
+    """
+    x0, y0 = int(pos[0]), int(pos[1])
+    lw, lh = layer.size
+    cx0, cy0 = max(0, x0), max(0, y0)
+    cx1, cy1 = min(canvas.width, x0 + lw), min(canvas.height, y0 + lh)
+    if cx1 <= cx0 or cy1 <= cy0:
         return canvas
-    fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
-    label_rgb = tuple(speaker_color) if speaker_color else (58, 96, 170)
+    if (cx0, cy0, cx1, cy1) != (x0, y0, x0 + lw, y0 + lh):
+        layer = layer.crop((cx0 - x0, cy0 - y0, cx1 - x0, cy1 - y0))
+    region = canvas.crop((cx0, cy0, cx1, cy1)).convert("RGBA")
+    region.alpha_composite(layer)
+    canvas.paste(region.convert("RGB"), (cx0, cy0))
+    return canvas
+
+
+_SUB_STYLE_ALIAS = {
+    "": "box", "box": "box", "band": "band", "underline": "underline",
+    "밑줄": "underline", "밑줄자막": "underline", "밑줄_자막": "underline",
+    "underlinesubtitle": "underline", "underline자막": "underline",
+}
+
+
+def norm_sub_style(raw) -> str:
+    """자막 스타일 이름을 box/band/underline 으로 정리한다(한글·별칭 허용)."""
+    key = str(raw or "").strip().lower().replace(" ", "").replace("-", "")
+    return _SUB_STYLE_ALIAS.get(key, "box")
+
+
+_UL_FONT_SET: Optional[str] = None
+
+
+def _underline_mod():
+    """밑줄 자막 모듈(underline_subtitles.py)을 늦게 불러온다 — 없으면 None."""
     try:
-        font = ImageFont.truetype(str(font_path), fs)
-        sfont = ImageFont.truetype(str(font_path), int(fs * 0.62))
-    except Exception:
-        font = sfont = ImageFont.load_default()
+        import underline_subtitles as UL  # type: ignore
+        return UL
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] underline_subtitles 모듈을 불러오지 못했습니다: {e}")
+        return None
+
+
+def _ul_set_font(UL, font_path: Path) -> None:
+    """밑줄 모듈이 쓸 굵은 폰트를 정한다 — Pretendard-Black 이 있으면 그것, 없으면 현재 폰트."""
+    global _UL_FONT_SET
+    black = FONT_DIR / "Pretendard-Black.otf"
+    pick = black if black.exists() else Path(font_path)
+    key = str(pick)
+    if _UL_FONT_SET != key:
+        UL._font_path = key          # noqa: SLF001 — 모듈에 setter 가 없다
+        UL._fonts.clear()            # noqa: SLF001
+        _UL_FONT_SET = key
+
+
+def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
+                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0):
+    """밑줄 자막 — underline_subtitles.build_block(각진 파스텔 형광펜 띠 + 화자 태그).
+
+    롱폼은 16:9 라 글자 크기만 화면 높이에 맞추고, 두 줄이 되면 줄마다 블록을 쌓는다.
+    화자 태그는 첫 줄 위에만 붙는다. 모듈이 없으면 반투명 박스로 안전하게 대체한다.
+    """
+    UL = _underline_mod()
+    if UL is None:
+        return None
+    _ul_set_font(UL, font_path)
+    px = max(24, int(h * 0.062 * (sub_scale or 1.0)))
+    max_w = int(w * 0.78)
+    try:
+        fnt = UL.font(px)
+        lines = split_lines(text, fnt, max_w, 2)
+        if not lines:
+            return None
+        accent = None
+        if speaker_color:
+            accent = tuple(speaker_color)
+        elif speaker:
+            accent = UL.assign_colors([speaker]).get(speaker)
+        blocks = []
+        for i, line in enumerate(lines):
+            blk = UL.build_block(line, speaker if i == 0 else None, accent,
+                                 max_w, px, max(18, int(px * 0.62)))
+            blocks.append(blk)
+        gap = max(2, int(px * 0.10))
+        bw = max(b.width for b in blocks)
+        bh = sum(b.height for b in blocks) + gap * (len(blocks) - 1)
+        layer = Image.new("RGBA", (max(1, bw), max(1, bh)), (0, 0, 0, 0))
+        y = 0
+        for b in blocks:
+            layer.alpha_composite(b, ((bw - b.width) // 2, y))
+            y += b.height + gap
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 밑줄 자막 그리기 실패 → 박스 자막으로 대체: {e}")
+        return None
+    x0 = (w - layer.width) // 2
+    y0 = h - layer.height - int(h * 0.050)
+    return layer, x0, y0
+
+
+def subtitle_layer(text: str, font_path: Path, w: int, h: int,
+                   speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
+                   hl_numbers: bool = False, style: Optional[str] = None):
+    """자막 한 덩어리를 작은 RGBA 판으로 그린다 → (layer, x0, y0).
+
+    덩어리(자막 문구)는 장면 안에서 몇 초씩 그대로이므로, 프레임마다 글자를 다시 그리지 않고
+    **문구가 바뀔 때 한 번만** 그려 두고 프레임에서는 합성만 한다(상태 변화 시점만 그리기).
+    """
+    if not text.strip():
+        return None
+    style_key = norm_sub_style(style if style is not None else SUB_STYLE)
+    if style_key == "underline":
+        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale)
+    fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
+    band = style_key == "band"
+    label_rgb = tuple(speaker_color) if speaker_color else (58, 96, 170)
+    font = _font(font_path, fs)
+    sfont = _font(font_path, int(fs * 0.62))
     max_w = int(w * 0.80)
     lines = split_lines(text, font, max_w)
     if not lines:
-        return canvas
+        return None
     lh = int(fs * 1.28)
-    pad_x, pad_y = int(fs * 0.85), int(fs * 0.48)
+    if band:
+        pad_x, pad_y = int(fs * 0.30), int(fs * 0.34)
+    else:
+        pad_x, pad_y = int(fs * 0.85), int(fs * 0.48)
     label_w = 0
     if speaker:
         label_w = int(sfont.getlength(speaker) + fs * 0.8)
@@ -488,28 +914,50 @@ def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: in
     x0 = (w - box_w) // 2
     y0 = h - box_h - int(h * 0.055)
 
-    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer = Image.new("RGBA", (max(1, box_w), max(1, box_h)), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=int(fs * 0.34),
-                        fill=(12, 12, 14, 214))
-    tx = x0 + pad_x + label_w
-    ty = y0 + pad_y
+    if not band:
+        d.rounded_rectangle([0, 0, box_w, box_h], radius=int(fs * 0.34),
+                            fill=(12, 12, 14, 214))
+    tx = pad_x + label_w
+    ty = pad_y
     if speaker:
-        d.rounded_rectangle([x0 + int(fs * 0.28), ty + int(fs * 0.16),
-                             x0 + int(fs * 0.28) + label_w - int(fs * 0.3), ty + lh - int(fs * 0.28)],
+        d.rounded_rectangle([int(fs * 0.28), ty + int(fs * 0.16),
+                             int(fs * 0.28) + label_w - int(fs * 0.3), ty + lh - int(fs * 0.28)],
                             radius=int(fs * 0.18), fill=label_rgb + (235,))
-        d.text((x0 + int(fs * 0.42), ty + int(fs * 0.20)), speaker, font=sfont, fill=(255, 255, 255, 240))
+        d.text((int(fs * 0.42), ty + int(fs * 0.20)), speaker, font=sfont, fill=(255, 255, 255, 240))
+    if band:
+        bar_rgb = label_rgb if speaker else SUB_BAND_RGB
+        for i, line in enumerate(lines):
+            lw = font.getlength(line)
+            d.rectangle([tx - int(fs * 0.24), ty + i * lh + int(lh * 0.62),
+                         tx + lw + int(fs * 0.24), ty + i * lh + int(lh * 0.96)],
+                        fill=tuple(bar_rgb) + (230,))
     for i, line in enumerate(lines):
         if not hl_numbers:
-            d.text((tx, ty + i * lh), line, font=font, fill=(255, 255, 255, 250))
+            d.text((tx, ty + i * lh), line, font=font, fill=(255, 255, 255, 250),
+                   stroke_width=int(fs * 0.10) if band else 0,
+                   stroke_fill=(6, 6, 8, 250) if band else None)
             continue
         # 숫자 토큰만 노란색 — 조각 폭을 계산해 이어 붙여 그린다(간격 어긋남 방지)
         cx = tx
         for seg, is_num in sub_segments(line):
             d.text((cx, ty + i * lh), seg, font=font,
-                   fill=SUB_NUM_COLOR if is_num else (255, 255, 255, 250))
+                   fill=SUB_NUM_COLOR if is_num else (255, 255, 255, 250),
+                   stroke_width=int(fs * 0.10) if band else 0,
+                   stroke_fill=(6, 6, 8, 250) if band else None)
             cx += font.getlength(seg)
-    return Image.alpha_composite(canvas.convert("RGBA"), layer)
+    return layer, x0, y0
+
+
+def draw_subtitle(canvas: Image.Image, text: str, font_path: Path, w: int, h: int,
+                  speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
+                  hl_numbers: bool = False, style: Optional[str] = None) -> Image.Image:
+    """자막 한 장을 캔버스에 올린다(내부는 subtree 레이어 → 영역 합성)."""
+    lay = subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale, hl_numbers, style)
+    if not lay:
+        return canvas
+    return composite_region(canvas, lay[0], (lay[1], lay[2]))
 
 
 CARD_TONES = {
@@ -547,25 +995,48 @@ def draw_card(canvas: Image.Image, card: dict, font_path: Path, w: int, h: int, 
     card = {pos:"left"|"right", tone:"green"|"red"|"orange", title:"...", big:"...",
             big_cycle:["44%","47%",...], lines:["...", "**노랑강조**"], t:"0.8"(등장시각)}
     """
-    if not card:
+    lay = card_layer(card, font_path, w, h, t)
+    if not lay:
         return canvas
+    return composite_region(canvas, lay[0], (lay[1], lay[2]))
+
+
+_CARD_CACHE: Dict[tuple, tuple] = {}
+
+
+def card_layer(card: dict, font_path: Path, w: int, h: int, t: float):
+    """정보 카드를 작은 RGBA 판으로 → (layer, x0, y0).
+
+    카드는 등장 0.35초 페이드와 숫자 순환(0.45초)만 프레임마다 달라지므로,
+    같은 상태(내용·순환값·불투명도)의 판은 한 번만 그려 재사용한다.
+    """
+    if not card:
+        return None
     tone = CARD_TONES.get(str(card.get("tone") or "green").lower())
     border, accent = tone if tone else CARD_TONES["green"]
     start = float(card.get("t") or 0.0)
     if t < start:
-        return canvas
+        return None
     alpha = max(0.0, min(1.0, (t - start) / 0.35))
 
     title = str(card.get("title") or "")
     big = str(card.get("big") or "")
     cycle = card.get("big_cycle") or []
+    cidx = int(t / 0.45) % len(cycle) if cycle else -1
     if cycle:
-        big = str(cycle[int(t / 0.45) % len(cycle)])
+        big = str(cycle[cidx])
     lines = [str(x) for x in (card.get("lines") or []) if str(x).strip()]
 
-    f_title = ImageFont.truetype(str(font_path), max(8, int(h * 0.0315)))
-    f_big = ImageFont.truetype(str(font_path), max(8, int(h * 0.045)))
-    f_line = ImageFont.truetype(str(font_path), max(8, int(h * 0.0215)))
+    ckey = (_hash_obj(card), cidx, int(alpha * 100))
+    hit = _CARD_CACHE.get(ckey)
+    if hit is not None:
+        return hit
+    if len(_CARD_CACHE) > 400:
+        _CARD_CACHE.clear()
+
+    f_title = _font(font_path, max(8, int(h * 0.0315)))
+    f_big = _font(font_path, max(8, int(h * 0.045)))
+    f_line = _font(font_path, max(8, int(h * 0.0215)))
 
     def line_w(s: str, f) -> int:
         return int(sum(f.getlength(seg) for seg, _ in _card_tokens(s)))
@@ -581,28 +1052,30 @@ def draw_card(canvas: Image.Image, card: dict, font_path: Path, w: int, h: int, 
     y0 = int(h * 0.036)
     x0 = int(w * 0.035) if str(card.get("pos") or "left") != "right" else int(w - box_w - w * 0.035)
 
-    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer = Image.new("RGBA", (max(1, box_w), max(1, box_h)), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     a = int(235 * alpha)
-    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=int(h * 0.011),
+    d.rounded_rectangle([0, 0, box_w, box_h], radius=int(h * 0.011),
                         fill=(10, 11, 13, a), outline=border + (a,), width=max(2, int(h * 0.0028)))
-    cy = y0 + pad_y
+    cy = pad_y
     if title:
-        d.text((x0 + pad_x, cy), title, font=f_title, fill=accent + (a,))
+        d.text((pad_x, cy), title, font=f_title, fill=accent + (a,))
         cy += int(h * 0.0295 * 1.25)
         if big:
             cy += gap
     if big:
-        d.text((x0 + pad_x, cy), big, font=f_big, fill=accent + (a,))
+        d.text((pad_x, cy), big, font=f_big, fill=accent + (a,))
         cy += int(h * 0.040 * 1.3)
     for s in lines:
-        cx = x0 + pad_x
+        cx = pad_x
         for seg, col in _card_tokens(s):
             fill = (col or (238, 240, 244)) + (a,)
             d.text((cx, cy + int(h * 0.004)), seg, font=f_line, fill=fill)
             cx += int(f_line.getlength(seg))
         cy += row_h
-    return Image.alpha_composite(canvas.convert("RGBA"), layer)
+    out = (layer, x0, y0)
+    _CARD_CACHE[ckey] = out
+    return out
 
 
 def paste_char(bg: Image.Image, sprite: Image.Image, anchor: Tuple[int, int],
@@ -619,9 +1092,232 @@ def paste_char(bg: Image.Image, sprite: Image.Image, anchor: Tuple[int, int],
     dy = (sprite.height / 2.0) * math.cos(rad)
     left = int(round(anchor[0] - (rw / 2.0 + dx)))
     top = int(round(anchor[1] + bounce - (rh / 2.0 + dy)))
-    out = bg.copy()
-    out.paste(rot, (left, top), rot)
+    # 프레임은 매번 새로 만들어지므로(kenburns 결과) 전체 복사 없이 제자리에 붙인다.
+    bg.paste(rot, (left, top), rot)
+    return bg
+
+
+# ──────────────────── 장면 위 오버레이 (2026-12-07 v1.6.0) ────────────────────
+#   배경은 그대로 두고 위에 유튜브 화면·TV 광고·메모장 계산표 같은 작은 화면을 얹는다.
+#   PNG/JPG 는 한 번만 준비해 매 프레임 붙이고, MP4 는 장면 fps 로 디코드해 무한 반복한다.
+OVERLAY_POS = {
+    "top_left": ("left", "top"), "top_right": ("right", "top"), "top_center": ("center", "top"),
+    "center": ("center", "middle"),
+    "bottom_left": ("left", "bottom"), "bottom_right": ("right", "bottom"),
+    "bottom_center": ("center", "bottom"),
+}
+VIDEO_EXT = (".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi")
+
+
+def overlay_specs(sc: dict) -> List[dict]:
+    """장면의 overlay/overlays 를 항상 리스트로 — 한 개든 여러 개든 같은 길로 다린다."""
+    out: List[dict] = []
+    raw = sc.get("overlay")
+    if isinstance(raw, dict):
+        out.append(raw)
+    elif isinstance(raw, list):
+        out.extend(x for x in raw if isinstance(x, dict))
+    extra = sc.get("overlays")
+    if isinstance(extra, dict):
+        out.append(extra)
+    elif isinstance(extra, list):
+        out.extend(x for x in extra if isinstance(x, dict))
     return out
+
+
+def _hex_rgb(v, default=(255, 255, 255)) -> Tuple[int, int, int]:
+    s = str(v or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) == 6:
+        try:
+            return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+        except ValueError:
+            pass
+    return default
+
+
+def _overlay_box(spec: dict, iw: int, ih: int, W: int, H: int) -> Tuple[int, int, int, int]:
+    """오버레이 목표 사각형 (x, y, w, h) — pos 프리셋 또는 x_ratio/y_ratio 직접 지정."""
+    margin = max(0.0, min(0.25, float(spec.get("margin") if spec.get("margin") is not None else 0.03)))
+    mx, my = int(W * margin), int(H * margin)
+    h_ratio = spec.get("h_ratio")
+    w_ratio = spec.get("w_ratio")
+    if w_ratio in (None, "") and h_ratio not in (None, ""):
+        h = max(16, int(H * float(h_ratio)))
+        w = max(16, int(h * iw / max(1, ih)))
+    else:
+        w = max(16, int(W * float(w_ratio if w_ratio not in (None, "") else 0.32)))
+        h = max(16, int(h * 0 + (H * float(h_ratio)))) if h_ratio not in (None, "") else max(16, int(w * ih / max(1, iw)))
+    w, h = min(w, W), min(h, H)
+    pos = str(spec.get("pos") or spec.get("position") or "top_right").strip().lower()
+    hx, hy = OVERLAY_POS.get(pos, ("right", "top"))
+    if spec.get("x_ratio") not in (None, ""):
+        x = int(W * float(spec.get("x_ratio")))
+    elif hx == "left":
+        x = mx
+    elif hx == "center":
+        x = (W - w) // 2
+    else:
+        x = W - w - mx
+    if spec.get("y_ratio") not in (None, ""):
+        y = int(H * float(spec.get("y_ratio")))
+    elif hy == "top":
+        y = my
+    elif hy == "middle":
+        y = (H - h) // 2
+    else:
+        y = H - h - my
+    x = max(0, min(x, W - w))
+    y = max(0, min(y, H - h))
+    return x, y, w, h
+
+
+def _rounded_mask(w: int, h: int, radius: int) -> Image.Image:
+    m = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(m)
+    if radius > 0:
+        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+    else:
+        d.rectangle([0, 0, w - 1, h - 1], fill=255)
+    return m
+
+
+def _fit_overlay(img: Image.Image, w: int, h: int, fit: str) -> Image.Image:
+    if fit == "cover":
+        return fit_cover(img, w, h)
+    k = min(w / max(1, img.width), h / max(1, img.height))
+    nw, nh = max(1, int(img.width * k)), max(1, int(img.height * k))
+    r = img.resize((nw, nh), Image.Resampling.LANCZOS)
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    out.alpha_composite(r.convert("RGBA"), ((w - nw) // 2, (h - nh) // 2))
+    return out
+
+
+def prepare_overlay(spec: dict, work: Path, idx: int, W: int, H: int, fps: int):
+    """오버레이 한 개를 준비한다 — 이미지면 완성판, 영상이면 프레임 리더를 돌려준다."""
+    src = str(spec.get("src") or spec.get("image") or spec.get("video") or spec.get("path") or "").strip()
+    if not src:
+        return None
+    path = resolve_image(src, work, 300 + idx, W, H)
+    if not path or not Path(path).exists():
+        log(f"[warn] 오버레이 파일을 찾지 못했습니다: {src[:80]}")
+        return None
+    is_video = Path(path).suffix.lower() in VIDEO_EXT or str(spec.get("type") or "").lower() == "video"
+    fit = str(spec.get("fit") or "contain").lower()
+    radius = max(0, int(spec.get("radius") if spec.get("radius") is not None else int(H * 0.012)))
+    border = max(0, int(spec.get("border") if spec.get("border") is not None else 2))
+    border_rgb = _hex_rgb(spec.get("border_color"), (255, 255, 255))
+    shadow = spec.get("shadow", True) is not False
+    pad = max(6, int(H * 0.012)) if shadow else 0
+    if is_video:
+        iw, ih = W, H
+        try:
+            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=width,height", "-of", "csv:p=0",
+                                str(path)], capture_output=True, text=True, timeout=30)
+            vals = r.stdout.strip().split(",")
+            if len(vals) >= 2 and vals[0].isdigit() and vals[1].isdigit():
+                iw, ih = int(vals[0]), int(vals[1])
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        try:
+            with Image.open(path) as im:
+                iw, ih = im.size
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] 오버레이 이미지 열기 실패: {e}")
+            return None
+    x, y, w, h = _overlay_box(spec, iw, ih, W, H)
+    cw = max(16, w - pad * 2)
+    ch = max(16, h - pad * 2)
+    mask = _rounded_mask(cw, ch, radius)
+    plate = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    if shadow:
+        sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle([pad, pad + max(2, pad // 2), w - 1, h - 1],
+                                             radius=radius + pad, fill=(0, 0, 0, 150))
+        plate.alpha_composite(sh.filter(ImageFilter.GaussianBlur(max(2, pad))))
+    if border:
+        ImageDraw.Draw(plate).rounded_rectangle([pad, pad, pad + cw - 1, pad + ch - 1],
+                                                radius=radius, outline=border_rgb + (255,), width=border)
+    start = float(spec.get("start") or 0.0)
+    end = spec.get("end")
+    end = float(end) if end not in (None, "") else None
+    fade = max(0.0, float(spec.get("fade") if spec.get("fade") is not None else 0.0))
+    opacity = max(0.0, min(1.0, float(spec.get("opacity") if spec.get("opacity") is not None else 1.0)))
+    base = {"x": x, "y": y, "w": w, "h": h, "pad": pad, "cw": cw, "ch": ch,
+            "start": start, "end": end, "fade": fade, "opacity": opacity, "kind": "video" if is_video else "image"}
+
+    if not is_video:
+        try:
+            with Image.open(path) as im:
+                content = _fit_overlay(im.convert("RGBA"), cw, ch, fit)
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] 오버레이 이미지 변환 실패: {e}")
+            return None
+        content.putalpha(Image.composite(content.getchannel("A"), Image.new("L", (cw, ch), 0), mask))
+        full = plate.copy()
+        full.alpha_composite(content, (pad, pad))
+        base["img"] = full
+        base["frame"] = lambda fi, t: _overlay_view(base["img"], base, t)
+        return base
+
+    # 영상 — 투명 패딩으로 목표 비율에 맞추고 fps 로 디코드한다.
+    vf = f"fps={fps},scale={cw}:{ch}:force_original_aspect_ratio=decrease,"
+    vf += f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba"
+    cmd = ["ffmpeg", "-loglevel", "error", "-stream_loop", "-1", "-i", str(path),
+           "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 오버레이 영상 디코드 실패: {e}")
+        return None
+    size = cw * ch * 4
+    skip = int(max(0.0, start) * fps)
+    for _ in range(skip):
+        if not proc.stdout or len(proc.stdout.read(size)) < size:
+            break
+    state = {"n": skip}
+
+    def _video_frame(fi, t):
+        if proc.stdout is None:
+            return None
+        buf = proc.stdout.read(size)
+        if len(buf) < size:
+            return None
+        im4 = Image.frombytes("RGBA", (cw, ch), buf)
+        im4.putalpha(Image.composite(im4.getchannel("A"), Image.new("L", (cw, ch), 0), mask))
+        full = plate.copy()
+        full.alpha_composite(im4, (pad, pad))
+        state["n"] += 1
+        return _overlay_view(full, base, t)
+
+    base["proc"] = proc
+    base["frame"] = _video_frame
+    return base
+
+
+def _overlay_view(img: Image.Image, meta: dict, t: float):
+    """시작·종료·페이드·불투명도를 적용해 이 프레임에 붙일 판을 만든다(없으면 None)."""
+    if t < meta["start"]:
+        return None
+    if meta["end"] is not None and t > meta["end"]:
+        return None
+    k = meta["opacity"]
+    if meta["fade"] > 0:
+        k *= max(0.0, min(1.0, (t - meta["start"]) / meta["fade"]))
+        if meta["end"] is not None:
+            k *= max(0.0, min(1.0, (meta["end"] - t) / meta["fade"]))
+    if k >= 0.999:
+        return img
+    if k <= 0.004:
+        return None
+    out = img.copy()
+    out.putalpha(out.getchannel("A").point(lambda a: int(a * k)))
+    return out
+
+
 
 
 _ROT_CACHE: Dict[Tuple[int, float], Image.Image] = {}
@@ -1046,11 +1742,100 @@ def _char_signature(cs: dict, cid: str, hide: bool) -> dict:
 
 
 
+def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
+                   w: int, h: int, fps: int, font_path: Path, speaker_color,
+                   sub_scale: float, hl_numbers: bool) -> Optional[Path]:
+    """자막이 없는 장면 클립들에 **지금 대사로 자막만** 입혀 하나의 영상으로 만든다.
+
+    자막 문구는 장면 안에서 몇 초씩 그대로이므로 덩어리(문구)가 바뀕 때만 판을 새로 그리고,
+    프레임마다는 합성만 한다(상태 변화 시점만 그리기). 디코드 → 합성 → 인코딩을 한 번에 흘린다.
+    base_cache/reuse_base 의 '자막만 교체'가 바로 이 함수다 — TTS·배경·캐릭터를 다시 그리지 않는다.
+    """
+    if not video_parts:
+        return None
+    list_txt = out_path.with_suffix(".concat.txt")
+    list_txt.write_text("".join(f"file '{p}'\n" for p in video_parts), encoding="utf-8")
+    tmp = out_path.with_suffix(".tmp.mp4")
+    frame_size = w * h * 3
+    dec = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                            "-i", str(list_txt), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                           stdout=subprocess.PIPE)
+    enc = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-an"] + _enc_vargs() +
+                           ["-movflags", "+faststart", str(tmp)], stdin=subprocess.PIPE)
+    t0 = time.time()
+    done = 0
+    log(f"[base] 자막만 다시 입힙니다 ({len(metas)}장면 · {w}x{h}@{fps} · encode_speed={ENCODE_SPEED})")
+    try:
+        for meta in metas:
+            chunks = meta.get("chunks") or []
+            nf = int(meta.get("frames") or 0)
+            tail = int(meta.get("tail") or 0)
+            dur = float(meta.get("dur") or 0) or 1.0
+            speaker = str(meta.get("speaker") or "")
+            cw_tot = sum(max(1, len(c)) for c in chunks) or 1
+            layers: Dict[int, tuple] = {}
+            for f in range(nf + tail):
+                buf = dec.stdout.read(frame_size) if dec.stdout else b""
+                if len(buf) < frame_size:
+                    break
+                frame = Image.frombytes("RGB", (w, h), buf)
+                if chunks and meta.get("sub", True) and dur > 0:
+                    t = (nf - 1) / fps if f >= nf else f / fps
+                    idx, acc = 0, 0.0
+                    pos = t / dur * cw_tot
+                    for c in chunks:
+                        acc += max(1, len(c))
+                        if pos <= acc:
+                            break
+                        idx += 1
+                    idx = min(idx, len(chunks) - 1)
+                    lay = layers.get(idx)
+                    if lay is None:
+                        lay = subtitle_layer(chunks[idx], font_path, w, h, speaker,
+                                             speaker_color, sub_scale, hl_numbers,
+                                             meta.get("style"))
+                        layers[idx] = lay or (None, 0, 0)
+                    if lay and lay[0] is not None:
+                        frame = composite_region(frame, lay[0], (lay[1], lay[2]))
+                if enc.stdin:
+                    enc.stdin.write(frame.tobytes())
+                done += 1
+                if done % 100 == 0:
+                    log(f"[base] 자막 합성 {done}프레임 ({time.time() - t0:.0f}s)")
+    finally:
+        if dec.stdout:
+            try:
+                dec.stdout.close()
+            except Exception:  # noqa: BLE001
+                pass
+        dec.wait()
+        if enc.stdin:
+            try:
+                enc.stdin.close()
+            except Exception:  # noqa: BLE001
+                pass
+        rc = enc.wait()
+    if rc != 0 or not tmp.exists() or tmp.stat().st_size < 1000:
+        log(f"[base] ❌ 자막 합성 실패 rc={rc}")
+        return None
+    shutil.move(str(tmp), str(out_path))
+    log(f"[base] 자막 합성 완료 {done}프레임 · {time.time() - t0:.1f}초")
+    return out_path
+
+
 # ──────────────────────────── 본체 ────────────────────────────
 def render(job: dict, out_dir: Path) -> int:
     t_start = time.time()
+    global ENCODE_SPEED
+    ENCODE_SPEED = encode_speed_from_job(job)
     res = str(job.get("resolution") or DEFAULT_RESOLUTION)
     W, H = (1920, 1080) if str(res).startswith("1080") else (1280, 720)
+    if ENCODE_SPEED == "qc":
+        # 검수용 저해상도 — 그리는 픽셀 수부터 줄여 렌더 자체를 빠르게 한다(16:9 유지).
+        #   1080p → 960x540 · 720p → 640x360
+        W = max(320, (W // 2) // 2 * 2)
+        H = max(180, (H // 2) // 2 * 2)
     try:
         fps = int(job.get("fps") or DEFAULT_FPS)
     except (TypeError, ValueError):
@@ -1110,6 +1895,8 @@ def render(job: dict, out_dir: Path) -> int:
         cands = sorted(FONT_DIR.glob("*.otf")) + sorted(FONT_DIR.glob("*.ttf"))
         font_path = cands[0] if cands else Path("/system/fonts/DroidSans.ttf")
 
+    global SUB_STYLE
+    SUB_STYLE = norm_sub_style(job.get("sub_style") or job.get("subtitle_style") or "box")
     speaker_color = None
     _sc = str(job.get("speaker_color") or "").strip().lstrip("#")
     if len(_sc) == 6:
@@ -1120,29 +1907,63 @@ def render(job: dict, out_dir: Path) -> int:
     sub_scale = float(job.get("sub_scale") or 1.0)
     # 자막 속 숫자·금액·단위는 기본으로 노란색(#FFE033) — 롱폼 기본값(2026-12-05)
     hl_numbers = job.get("highlight_numbers", True) is not False
-    log(f"[style] {W}x{H}@{fps} highlight_numbers={'on' if hl_numbers else 'off'}")
+    log(f"[style] {W}x{H}@{fps} highlight_numbers={'on' if hl_numbers else 'off'} "
+        f"encode_speed={ENCODE_SPEED}"
+        + (" (mediacodec ok)" if ENCODE_SPEED == "hw" and hw_encoder_ok() else ""))
+    # ⚡ 자막만 빠르게 교체 — base_cache: 자막 뺀 장면 클립을 캐시 / reuse_base: 있으면 자막 패스만
+    base_mode = bool(job.get("base_cache")) or bool(job.get("reuse_base"))
+    if base_mode:
+        log("[base] 자막을 뺀 장면 클립을 캐시합니다"
+            + (" · reuse_base: 캐시가 있으면 장면·TTS를 건너뛰고 자막만 다시 입힙니다"
+               if job.get("reuse_base") else " (다음에 reuse_base 로 자막만 교체)"))
 
     if preview_scenes:
         scenes = [scenes[i] for i in preview_scenes]
 
     # ── 캐릭터 프레임 (job.character + job.characters{id:...} — 장면별 선택)
     def load_charset(spec: dict, tag: str) -> Optional[dict]:
-        frames_spec: dict = spec.get("frames") or {}
-        # 커스텀 파츠가 하나라도 있으면 기본(builtin) 파츠로 메우지 않는다.
+        spec = dict(spec or {})
+        preset_name = str(spec.get("preset") or "").strip()
+        preset: dict = {}
+        if preset_name:
+            loaded = load_preset(preset_name)
+            if loaded:
+                preset = loaded
+                # 프리셋 기본값 위에 job 이 준 값이 이긴다(부분 오버라이드).
+                merged = {k: v for k, v in preset.items() if k in ("scale", "side", "x_ratio", "bottom_ratio", "flip")}
+                merged.update({k: v for k, v in spec.items() if v not in (None, "")})
+                spec = merged
+            else:
+                log(f"[warn] 캐릭터 프리셋 '{preset_name}' 을 찾지 못했습니다 ({PRESET_DIR})")
+        frames_spec: dict = dict(preset.get("frames") or {})
+        frames_spec.update({k: v for k, v in (spec.get("frames") or {}).items() if str(v or "").strip()})
+        # 커스텀 파츠가 하나라도 있으면(프리셋 포함) 기본(builtin) 파츠로 메우지 않는다.
         # (메우면 그 장면만 다른 캐릭터로 튄다 — 2026-12-04 수정)
         has_custom = any(str(v or "").strip() for v in frames_spec.values())
+        # 머리 파츠는 프레임 루프 전에 한 번만 읽는다(모든 표정 프레임에 같은 머리).
+        hair_spec = spec.get("hair")
+        hair_img = load_hair(hair_spec, work, W, H) if isinstance(hair_spec, dict) else None
+        # 표정 키 무제한 — 리깅 4종 뒤에 이 캐릭터가 가진 모든 표정 키를 붙인다.
+        keys: List[str] = []
+        for k in list(RIG_KEYS) + list(FRAME_KEYS) + sorted(frames_spec):
+            if k not in keys:
+                keys.append(k)
         sprites: Dict[str, Image.Image] = {}
         char_h = int(H * float(spec.get("scale") or 0.60))
-        for key in FRAME_KEYS:
+        for idx, key in enumerate(keys):
             src = frames_spec.get(key)
             if src:
-                path = resolve_image(src, work, 90 + FRAME_KEYS.index(key), W, H)
+                path = resolve_image(src, work, 90 + idx, W, H)
             else:
                 path = None if has_custom else builtin_frame(key)
             if not path:
                 continue
             try:
                 im = Image.open(path).convert("RGBA")
+                # 머리 파츠는 **원본 해상도에서** 얹은 뒤 평소대로 축소한다(보간 1회).
+                # 좌우 반전보다 먼저 합성되므로 왼쪽 배치에서도 머리가 같이 뒤집힌다.
+                if hair_img is not None:
+                    im = hair_overlay(im, hair_img, hair_spec)
                 ratio = char_h / im.height
                 sprites[key] = im.resize((max(1, int(im.width * ratio)), char_h), Image.Resampling.LANCZOS)
             except Exception as e:  # noqa: BLE001
@@ -1150,8 +1971,15 @@ def render(job: dict, out_dir: Path) -> int:
         if "base" not in sprites:
             return None
         # 이 캐릭터에 없는 파츠는 오직 **이 캐릭터의 base** 로만 대체한다(default 캐릭터 금지).
-        for key in FRAME_KEYS:
+        for key in keys:
             sprites.setdefault(key, sprites["base"])
+        if hair_img is not None:
+            log(f"[hair] char={tag} {hair_spec.get('id') or hair_spec.get('src')} "
+                f"w={hair_spec.get('w')} rot={hair_spec.get('rot')} {W}x{H}")
+        rig_ok = {k for k in RIG_KEYS if k in sprites and (k in frames_spec or not has_custom)}
+        expr_keys = {k for k in frames_spec if k not in RIG_KEYS}
+        if not has_custom:      # 내장(wojak) 캐릭터는 기존과 같이 smile/surprise/sad 표정을 쓴다
+            expr_keys |= {k for k in FRAME_KEYS if k not in RIG_KEYS}
         side = str(spec.get("side") or "right")
         # 기본 에셋은 왼쪽을 보고 있다. 왼쪽에 놓는 순간 자동 좌우 반전해서
         # 오른쪽(주인공)을 바라보게 한다 — `flip:false` 면 끈다.
@@ -1161,15 +1989,21 @@ def render(job: dict, out_dir: Path) -> int:
             sprites = {k: ImageOps.mirror(v) for k, v in sprites.items()}
         x = int(W * float(spec.get("x_ratio") or (0.755 if side == "right" else 0.245)))
         bottom = int(H * float(spec.get("bottom_ratio") or 1.02))
+        exprs = [k for k in frames_spec if k not in RIG_KEYS]
         log(f"[layout] char={tag} {W}x{H} side={side} flip={side == 'left' and flip} "
-            f"scale={char_h/H:.2f} frames={','.join(k for k in FRAME_KEYS if k in frames_spec or not has_custom)}")
+            f"scale={char_h/H:.2f} preset={preset_name or '-'} expressions={len(exprs)}"
+            f"({','.join(exprs[:14])}{'...' if len(exprs) > 14 else ''})")
         sig = {
             "id": tag, "h": char_h, "scale": round(float(spec.get("scale") or 0.60), 4),
             "side": side, "flip": bool(side == "left" and flip), "x": x, "bottom": bottom,
-            "builtin": not has_custom,
+            "builtin": not has_custom, "preset": preset_name,
+            "hair": ({k: (hair_spec.get(k) if k != "src" else _spec_hash(str(hair_spec.get("src"))))
+                      for k in ("id", "src", "w", "rot", "ax", "ay")}
+                     if hair_img is not None else None),
             "frames": {k: _spec_hash(str(v)) for k, v in sorted(frames_spec.items()) if str(v or "").strip()},
         }
-        return {"sprites": sprites, "x": x, "bottom": bottom, "side": side, "sig": sig}
+        return {"sprites": sprites, "x": x, "bottom": bottom, "side": side, "sig": sig,
+                "preset": preset_name, "rig": rig_ok, "expr_keys": expr_keys}
 
     charsets: Dict[str, dict] = {}
     if job.get("character"):
@@ -1187,6 +2021,99 @@ def render(job: dict, out_dir: Path) -> int:
             return 2
         charsets["default"] = cs
     default_cs = charsets.get("default") or next(iter(charsets.values()))
+
+    _SCALED: Dict[str, dict] = {}
+
+    def _scaled_charset(cs: dict, cid: str, scale: float) -> dict:
+        """장면에서 캐릭터 크기(scale)만 바꿔 쓸 때 — 같은 (id, scale)은 한 번만 리사이즈."""
+        key = f"{cid}@{round(float(scale), 3)}"
+        if key in _SCALED:
+            return _SCALED[key]
+        target_h = max(8, int(H * float(scale)))
+        base_h = max(1, int(cs.get("sig", {}).get("h") or target_h))
+        if abs(target_h - base_h) <= 1:
+            _SCALED[key] = cs
+            return cs
+        sprites = {}
+        for k, im in cs["sprites"].items():
+            r = target_h / max(1, im.height)
+            sprites[k] = im.resize((max(1, int(im.width * r)), target_h), Image.Resampling.LANCZOS)
+        sig = dict(cs.get("sig") or {})
+        sig.update({"id": key, "h": target_h, "scale": round(float(scale), 4)})
+        out = dict(cs)
+        out.update({"sprites": sprites, "sig": sig})
+        _SCALED[key] = out
+        return out
+
+    def _scene_placements(sc: dict) -> List[dict]:
+        """장면 하나의 캐릭터 배치 목록 — 한 명/투샷/없음 모두 여기서 정한다.
+
+        받는 형태:
+          char:"c0"                       한 명
+          char:"c0", char2:"c1"           두 명(기본 좌우로 갈라 배치)
+          char:"c0", char2:"c1", side2:"left"
+          characters:["c0","c1"] 또는 [{id,side,expression,x_ratio,bottom_ratio}] — 2명 이상
+          expressions:{c0:"smile",c1:"rage"} 또는 항목별 expression
+        """
+        raw_list = sc.get("characters")
+        items: List[dict] = []
+        if isinstance(raw_list, list) and raw_list:
+            for it in raw_list:
+                if isinstance(it, str):
+                    items.append({"id": it})
+                elif isinstance(it, dict):
+                    items.append(dict(it))
+        elif sc.get("char") == "none":
+            items = []
+        elif sc.get("char") or sc.get("char2"):
+            items.append({"id": str(sc.get("char") or "default")})
+            if sc.get("char2"):
+                second = {"id": str(sc.get("char2"))}
+                if sc.get("side2"):
+                    second["side"] = str(sc.get("side2"))
+                items.append(second)
+        else:
+            items.append({"id": "default"})
+        # id 별 표정 — 항목 지정 > expressions{} > 한 명이면 장면 expression
+        exprs = sc.get("expressions") if isinstance(sc.get("expressions"), dict) else {}
+        out: List[dict] = []
+        used_sides = set()
+        for n, it in enumerate(items):
+            cid = str(it.get("id") or it.get("char") or it.get("preset") or "default")
+            cs = charsets.get(cid)
+            if cs is None and it.get("preset"):
+                cs = load_charset({"preset": it.get("preset")}, cid)
+                if cs:
+                    charsets[cid] = cs
+            if cs is None:
+                if cid == "none":
+                    continue
+                log(f"[warn] scene 캐릭터 '{cid}' 가 없어 default 로 그립니다")
+                cs = default_cs
+                cid = "default"
+            expr = str(it.get("expression") or exprs.get(cid) or "")
+            if not expr and len(items) == 1:
+                expr = str(sc.get("expression") or "base")
+            expr = expr or "base"
+            if expr not in cs.get("expr_keys", set()) and expr != "base":
+                log(f"[warn] 캐릭터 '{cid}' 에 표정 '{expr}' 이 없어 base 로 그립니다 "
+                    f"(가진 표정: {','.join(sorted(cs.get('expr_keys') or [])[:12]) or '없음'})")
+                expr = "base"
+            # 장면에서 크기만 바꿔 쓰기 ("characters":[{"id":"c2","scale":1.28}])
+            if it.get("scale") not in (None, ""):
+                try:
+                    cs = _scaled_charset(cs, cid, float(it.get("scale")))
+                except (TypeError, ValueError):
+                    pass
+            side = str(it.get("side") or cs.get("side") or "right")
+            # 같은 편에 두 명이 겹치면 두 번째를 반대쪽으로 보낸다(투샷 기본).
+            if len(items) > 1 and side in used_sides:
+                side = "left" if side == "right" else "right"
+            used_sides.add(side)
+            x = int(W * float(it.get("x_ratio") or (cs["x"] / W)))
+            bottom = int(H * float(it.get("bottom_ratio") or (cs["bottom"] / H)))
+            out.append({"id": cid, "cs": cs, "expr": expr, "x": x, "bottom": bottom, "side": side})
+        return out
 
     # ── 장면별 오디오 (TTS 또는 넘겨받은 파일)
     #    TTS 결과는 장면 오디오 해시로 캐시에 남긴다 — 대사·목소리·속도가 같으면 다시 합성하지 않는다.
@@ -1416,26 +2343,32 @@ def render(job: dict, out_dir: Path) -> int:
         dur = durations[i]
         nframes = frame_counts[i]
         kb = str(sc.get("kenburns") or "in")
-        expr = str(sc.get("expression") or "base")
         chunks = sub_chunks(str(sc.get("text") or ""))
         speaker = str(sc.get("speaker") or "")
-        sc_char = str(sc.get("char") or "")
-        hide_char = sc_char == "none"
-        this_cs = charsets.get(sc_char or "default") or default_cs
-        if sc_char and sc_char not in charsets and not hide_char:
-            log(f"[warn] scene {i+1} char='{sc_char}' 가 없어 default 캐릭터로 그립니다")
+        placements = _scene_placements(sc)
+        sc_style = norm_sub_style(sc.get("sub_style") or SUB_STYLE)
+        ov_specs = overlay_specs(sc)
         card = sc.get("card") or {}
         # 마지막 장면은 엔딩 여운만큼 프레임을 더 그린다(마지막 화면을 그대로 유지).
         tailf = int(round(end_tail * fps)) if (i == len(scenes) - 1 and end_tail > 0) else 0
-        # 캐시 키 — 대사·이미지·캐릭터·표정·카메라·자막·카드·해상도가 모두 같아야 같은 조각이다.
-        vkey = _hash_obj({
+        # 캐시 키 — 대사·이미지·캐릭터·표정·카메라·자막·카드·오버레이·해상도가 모두 같아야 같은 조각이다.
+        #   ⚡ base_mode 에서는 자막 **문구를 키에서 뺐다** — 자막만 바꾼 재렌더가 장면을 다시 그리지 않게.
+        #     (자막은 어차피 장면 클립에 안 굽고 마지막 자막 패스에서 입힌다)
+        pl_sig = [{"id": p["id"], "expr": p["expr"], "x": p["x"], "bottom": p["bottom"],
+                   "sig": _char_signature(p["cs"], p["id"], False)} for p in placements]
+        vkey_payload = {
             "v": CACHE_VERSION, "kind": "scene", "w": W, "h": H, "fps": fps, "frames": nframes + tailf,
             "image": _spec_hash(str(sc.get("image") or "")),
-            "char": _char_signature(this_cs, sc_char or "default", hide_char),
-            "expr": expr, "kb": kb, "card": card, "speaker": speaker,
-            "sub": bool(job.get("subtitle", True)), "text": " ".join(chunks),
-            "hl": hl_numbers, "sub_scale": sub_scale, "font": font_name,
-        })
+            "chars": pl_sig,
+            "ov": _spec_hash(json.dumps(ov_specs, ensure_ascii=False, sort_keys=True)) if ov_specs else "",
+            "style": sc_style, "kb": kb, "card": card, "speaker": speaker,
+        }
+        if base_mode:
+            vkey_payload["subburn"] = False
+        else:
+            vkey_payload.update({"sub": bool(job.get("subtitle", True)), "text": " ".join(chunks),
+                                 "hl": hl_numbers, "sub_scale": sub_scale, "font": font_name})
+        vkey = _hash_obj(vkey_payload)
         hit = cache_get(croot, "scene", vkey)
         if hit and hit.get("img_missing") and want_retry_img:
             log(f"[cache] scene {i+1} 배경 재생성 요청 → 다시 그립니다")
@@ -1450,18 +2383,27 @@ def render(job: dict, out_dir: Path) -> int:
             continue
 
         bg_src = scene_src(sc, i)
-        sprites = this_cs["sprites"]
-        char_x, char_bottom = this_cs["x"], this_cs["bottom"]
         rms_data = rms_curve(scene_wavs[i], fps) if scene_wavs[i] else []
         blinks = blink_times(dur, rng)
         cw_tot = sum(max(1, len(c)) for c in chunks) or 1
         prev_mouth, hold = "closed", 0
+        # 켄번즈 기준판 — 장면당 한 번만 cover-fit 한다(예전엔 프레임마다 전체 리사이즈)
+        bg_prepared = fit_cover_prepared(bg_src, W, H)
+        # 자막은 문구(덩어리)가 바뀕 때만 새로 그린다 — 프레임마다 글자를 다시 그리지 않는다
+        sub_layers: Dict[int, tuple] = {}
+        # 오버레이 준비 — 장면 시작 전에 한 번(이미지는 완성판, 영상은 디코더)
+        ovs = []
+        for k, spec in enumerate(ov_specs):
+            prep = prepare_overlay(spec, work, i * 10 + k, W, H, fps)
+            if prep:
+                ovs.append(prep)
+                log(f"[overlay] scene {i+1} {prep['kind']} {prep['w']}x{prep['h']} at ({prep['x']},{prep['y']})"
+                    f" {spec.get('pos') or spec.get('position') or 'top_right'}")
         sdir.mkdir(parents=True, exist_ok=True)
         tmp_mp4 = sdir / "scene.tmp.mp4"
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-               "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-an",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-               "-movflags", "+faststart", str(tmp_mp4)]
+               "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-an"] + _enc_vargs() + \
+              ["-movflags", "+faststart", str(tmp_mp4)]
         log(f"[longform] scene {i+1}/{len(scenes)} pct={int(100*frames_done/frames_total)} "
             f"frames={nframes + tailf}{' (여운 포함)' if tailf else ''} (render)")
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -1475,34 +2417,41 @@ def render(job: dict, out_dir: Path) -> int:
                     t = (nframes - 1) / fps
                 else:
                     t = f / fps
-                    frame = kenburns(bg_src, t, dur, kb, W, H)
+                    frame = kenburns(bg_src, t, dur, kb, W, H, prepared=bg_prepared)
                 rms = rms_data[f] if f < len(rms_data) else 0.0
                 prev_mouth, hold = mouth_state(rms, prev_mouth, hold)
                 blink = any(a <= t <= b for a, b in blinks)
 
-                # 표정 → 입/눈 프레임 (기본 표정이 아니면 그 표정을 유지)
-                if expr in ("smile", "surprise", "sad") and expr in sprites:
-                    key = expr
-                    if blink and expr != "surprise":
-                        key = "eyes_closed" if prev_mouth == "closed" else expr
-                else:
-                    key = "base"
-                    if blink:
-                        key = "eyes_closed"
-                    elif prev_mouth == "open" and "mouth_open" in sprites:
-                        key = "mouth_open"
-                    elif prev_mouth == "half" and "mouth_half" in sprites:
-                        key = "mouth_half"
-                sprite = sprites.get(key) or sprites["base"]
+                # 표정 → 입/눈 프레임 — 캐릭터마다 따로 고른다.
+                #   리깅 파츠(base/mouth_*/eyes_closed)가 있으면 립싱크·눈깜빡임,
+                #   그 외 이름(rage·cry·despair…)은 그 표정을 장면 내내 유지한다.
+                def _sprite_for(p: dict) -> Image.Image:
+                    cs = p["cs"]
+                    spr = cs["sprites"]
+                    e = p["expr"]
+                    if e and e not in RIG_KEYS:
+                        return spr.get(e) or spr["base"]
+                    if blink and "eyes_closed" in cs.get("rig", set()):
+                        return spr["eyes_closed"]
+                    if prev_mouth == "open" and "mouth_open" in cs.get("rig", set()):
+                        return spr["mouth_open"]
+                    if prev_mouth == "half" and "mouth_half" in cs.get("rig", set()):
+                        return spr["mouth_half"]
+                    return spr["base"]
 
-                # 몸통 고정 — 예전엔 말할 때마다 amp/bounce/tilt 가 튀어 캐릭터가
-                # 부르르 떨렸다. 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
-                if not hide_char:
-                    frame = paste_char(frame, sprite, (char_x, char_bottom), 0.0, 0.0)
+                # 몸통 고정 — 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
+                for p in placements:
+                    frame = paste_char(frame, _sprite_for(p), (p["x"], p["bottom"]), 0.0, 0.0)
+                # 장면 위 오버레이 — 배경·캐릭터 위, 카드·자막 아래
+                for ov in ovs:
+                    img_ov = ov["frame"](f, t)
+                    if img_ov is not None:
+                        frame.paste(img_ov, (ov["x"], ov["y"]), img_ov)
                 if card:
                     frame = draw_card(frame, card, font_path, W, H, t)
 
-                if job.get("subtitle", True) and chunks:
+                # base_mode 면 자막은 굽지 않는다 — 마지막 자막 패스(자막만 교체)에서 입힌다.
+                if job.get("subtitle", True) and chunks and not base_mode:
                     idx, acc = 0, 0.0
                     pos = t / dur * cw_tot
                     for c in chunks:
@@ -1510,8 +2459,14 @@ def render(job: dict, out_dir: Path) -> int:
                         if pos <= acc:
                             break
                         idx += 1
-                    frame = draw_subtitle(frame, chunks[min(idx, len(chunks) - 1)], font_path, W, H,
-                                          speaker, speaker_color, sub_scale, hl_numbers)
+                    idx = min(idx, len(chunks) - 1)
+                    lay = sub_layers.get(idx)
+                    if lay is None:      # 문구가 바뀔 때만 글자를 그린다
+                        lay = subtitle_layer(chunks[idx], font_path, W, H,
+                                             speaker, speaker_color, sub_scale, hl_numbers, sc_style)
+                        sub_layers[idx] = lay or (None, 0, 0)
+                    if lay and lay[0] is not None:
+                        frame = composite_region(frame, lay[0], (lay[1], lay[2]))
 
                 if f == thumb_at:
                     frame.convert("RGB").save(sdir / "thumb.png")
@@ -1529,6 +2484,22 @@ def render(job: dict, out_dir: Path) -> int:
                 except Exception:
                     pass
             rc = proc.wait()
+            for ov in ovs:
+                op = ov.get("proc")
+                if op is not None:
+                    try:
+                        if op.stdout:
+                            op.stdout.close()
+                    except Exception:
+                        pass
+                    try:
+                        op.kill()
+                    except Exception:
+                        pass
+                    try:
+                        op.wait(timeout=5)
+                    except Exception:
+                        pass
         if rc != 0 or not tmp_mp4.exists() or tmp_mp4.stat().st_size < 1000:
             log(f"[longform] ❌ scene {i+1} 인코딩 실패 rc={rc}")
             return rc or 3
@@ -1543,6 +2514,25 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[cache] scene {i+1}/{len(scenes)} 저장 ({time.time()-scene_started:.0f}s 경과)")
     log(f"[cache] 장면 영상 재사용 {scene_hits}/{len(scenes)}장면 · TTS 재사용 {tts_hits}/{len(scenes)}장면 "
         f"· 디렉터리 {croot}")
+
+    # ── base_mode: 자막을 뺀 장면 클립에 지금 대사로 자막만 입힌다 ──
+    #    자막 문구만 바꿈 재렌더는 장면 클립이 캐시에서 그대로 나오므로 이 패스만 돌면 된다.
+    if base_mode and job.get("subtitle", True):
+        metas: List[dict] = []
+        for i, sc in enumerate(scenes):
+            tailf_i = int(round(end_tail * fps)) if (i == len(scenes) - 1 and end_tail > 0) else 0
+            metas.append({"frames": frame_counts[i], "tail": tailf_i, "dur": durations[i],
+                          "chunks": sub_chunks(str(sc.get("text") or "")),
+                          "speaker": str(sc.get("speaker") or ""),
+                          "style": norm_sub_style(sc.get("sub_style") or SUB_STYLE),
+                          "sub": bool(job.get("subtitle", True))})
+        if any(m["chunks"] for m in metas):
+            burned = burn_subtitles(video_parts, metas, work / "subs_burned.mp4", W, H, fps,
+                                    font_path, speaker_color, sub_scale, hl_numbers)
+            if burned and burned.exists():
+                video_parts = [burned]
+            else:
+                log("[base] ⚠ 자막 합성에 실패해 자막 없는 결과로 계속합니다")
 
     # ── 조각 이어 붙이기 → 소리 섞기 ───────────────────────────
     out_mp4 = out_dir / "longform_final.mp4"
@@ -1614,13 +2604,13 @@ def render(job: dict, out_dir: Path) -> int:
             fc.append(f"{''.join(sfxs)}amix=inputs={len(sfxs)}:duration=longest:dropout_transition=0:"
                       f"normalize=0,apad{tail_fx.replace(',atrim', ',atrim', 1)}")
         if base or sfxs:
-            cmd += ["-filter_complex", ";".join(fc), "-map", "0:v", "-map", "[aout]",
-                    "-c:a", "aac", "-b:a", "192k"]
+            cmd += ["-filter_complex", ";".join(fc), "-map", "0:v", "-map", "[aout]"] + _enc_aargs()
         else:
             cmd += ["-an"]
-        cmd += ["-c:v", "copy" if copy_video else "libx264"]
-        if not copy_video:
-            cmd += ["-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+        if copy_video:
+            cmd += ["-c:v", "copy"]
+        else:
+            cmd += _enc_vargs()
         cmd += ["-shortest", "-movflags", "+faststart", str(out_mp4)]
         log(f"[longform] 합성 시작 ({W}x{H}@{fps}, {video_total:.1f}s"
             f"{' +SFX ' + str(len(sfx_items)) if sfx_items else ''}, "
@@ -1650,6 +2640,9 @@ def render(job: dict, out_dir: Path) -> int:
             pick = i
             break
     thumb_src = thumbs[pick] if pick < len(thumbs) else None
+    # base_mode 의 장면 썰네일은 자막이 없는 상태라, 최종 영상(자막 포함)에서 뽑는다.
+    if base_mode and job.get("subtitle", True):
+        thumb_src = None
     if thumb_src and Path(thumb_src).exists():
         shutil.copyfile(thumb_src, out_dir / "thumb.png")
     else:
