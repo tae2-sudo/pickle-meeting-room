@@ -4798,7 +4798,7 @@
         (rnd.mp4Url ? '<div style="margin-top:10px">' +
           '<div style="font-size:11px;opacity:.7;margin-bottom:4px">' + (rnd.mode === 'tablet' ? '📱 태블릿이 만든 영상' : '▶️ 완성 영상') +
             (rnd.speed ? ' · ' + ssSpeedTag(rnd.speed) : '') + (rnd.reuseBase ? ' · 🧩 자막만 교체' : '') +
-            ' · ' + ssVoiceTag(rnd.voice, rnd.channel || shortsState.channel) +
+            (rnd.mode === 'tablet' ? ' · ' + ssVoiceTag(rnd.voice, rnd.channel || shortsState.channel) : '') +
             ' 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
           '<video controls playsinline preload="metadata"' + (rnd.thumbUrl ? ' poster="' + esc(rnd.thumbUrl) + '"' : '') +
             ' style="width:100%;max-height:420px;border-radius:12px;background:#000;display:block" src="' + esc(rnd.mp4Url) + '"></video>' +
@@ -5559,10 +5559,13 @@
     var ch = shortsState.channel;
     var def = ssChannelVoiceDefault(ch);
     var pick = ssVoiceById(ssVoiceManual(ch));
+    var ghNote = ssRenderMode() === 'github'
+      ? ' ☁️ GitHub 엔진에서는 목소리 선택이 적용되지 않습니다(채널 기본값으로 나감) — 태블릿·자동 모드를 쓰세요.'
+      : '';
     if (!pick) {
-      return '채널 기본값(' + def.label + ') 그대로 — 지금까지와 같은 목소리로 나갑니다. 바꾸면 그 채널에만 기억합니다.';
+      return '채널 기본값(' + def.label + ') 그대로 — 지금까지와 같은 목소리로 나갑니다. 바꾸면 그 채널에만 기억합니다.' + ghNote;
     }
-    return '이 채널은 ' + pick.name + ' (' + pick.desc + ') 로 만듭니다 · 🤖 채널 기본값을 고르면 ' + def.label + ' 으로 돌아갑니다.';
+    return '이 채널은 ' + pick.name + ' (' + pick.desc + ') 로 만듭니다 · 🤖 채널 기본값을 고르면 ' + def.label + ' 으로 돌아갑니다.' + ghNote;
   }
   function ssVoiceOptionsHtml(groupLabel, sex, cur) {
     var out = '<optgroup label="' + groupLabel + '">';
@@ -6465,6 +6468,8 @@
       var m = String(t.value || 'auto');
       shortsState.renderMode = (m === 'tablet' || m === 'github') ? m : 'auto';
       ssSaveSoon();
+      var hintVE = document.getElementById('ssVoiceHint');
+      if (hintVE) hintVE.textContent = ssVoiceHintText();
       if (shortsState.renderMode !== 'github') ssTabletRenderCheck(false);
       toast('렌더 엔진: ' + ssRenderModeLabel());
     });
