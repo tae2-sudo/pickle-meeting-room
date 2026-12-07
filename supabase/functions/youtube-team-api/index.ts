@@ -17,7 +17,14 @@
 //      update-localizations  localizations(영어 제목·설명 등) 병합 후 videos.update
 //      add-playlist        playlistItems.insert
 //      comment             commentThreads.insert (고정 댓글 본문 등록)
-//      video-delete        videos.delete (테스트 영상 정리용 · 되돌릴 수 없음)
+//      video-update        videos.update(part=snippet) — 업로드 뒤 제목·설명·태그·카테고리·언어 수정
+//                          (태그는 packTags 로 500자 한도까지 채우고, 현재 snippet 을 읽어 병합하므로
+//                           보내지 않은 값·예약 상태가 지워지지 않는다)
+//
+//  · 태그(v1.3.0): init-upload·video-update·update-localizations 모두 `_shared/tag-pack.ts` 의
+//      packTags 로 정리(제어문자·쉼표·꺾쇠 제거) · 중복 제거 · 500자(기본 안전 상한 490) 안에서
+//      순서대로 채운다. 예전에는 30개 하드컷(`slice(0,30)`) 때문에 495자를 보내도 30개·121자만
+//      저장됐고, 총량을 넘기면 400 invalidTags 가 502 로 보였다.
 //
 //  · 인증: 회의실 초대 토큰. 헤더 x-invite-token (또는 x-team-token / 본문 token).
 //      Supabase `assistants.invite_token` · `invites.token` 에 있는 토큰이면 통과한다.
@@ -49,10 +56,17 @@ import {
   type YtSet,
 } from "../_shared/yt-pool.ts";
 import { githubConfigured as plansConfigured, upsertPlan } from "../_shared/plans.ts";
+import {
+  clampTagLimit,
+  packTags,
+  splitTags,
+  tagStats,
+  type TagPackResult,
+} from "../_shared/tag-pack.ts";
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.2.4";
+const API_VERSION = "1.3.0";
 const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
@@ -373,6 +387,8 @@ async function fetchPoolJson(
 function googleFailure(req: Request, res: { status: number; body: Dict }, label: string) {
   const g = googleError(res.body);
   const quota = /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(g.reason + g.message);
+  // 태그로 인한 400 은 그동안 502 로만 보여 원인을 알 수 없었다 — 이유를 같이 돌려준다.
+  const tagIssue = /invalidTags|invalid_tags|invalid tag/i.test(`${g.reason} ${g.message}`);
   return json(
     req,
     {
@@ -380,7 +396,10 @@ function googleFailure(req: Request, res: { status: number; body: Dict }, label:
       error: quota ? "quota_exceeded" : "youtube_api_error",
       message: quota
         ? `${label} — YouTube API 일일 쿼터가 소진되었습니다. 시도한 인증 세트(${(res as Dict).quotaSetsTried?.join(" → ") || "주력"})의 쿼터가 모두 찼습니다. 내일 0시(태평양시) 이후 다시 시도하세요. (${g.reason}: ${g.message})`
-        : `${label} — ${g.reason || "요청 실패"}${g.message ? `: ${g.message}` : ""}`,
+        : `${label} — ${g.reason || "요청 실패"}${g.message ? `: ${g.message}` : ""}` +
+          (tagIssue
+            ? " (태그 거부: 총 500자·태그당 100자·중복·금지문자(< > ,)를 확인하세요. youtube-team-api 는 태그를 자동 패킹하므로 video-update 로 다시 시도하면 대부분 해결됩니다.)"
+            : ""),
       httpStatus: res.status,
       google: g,
     },
@@ -406,6 +425,19 @@ function clampText(v: unknown, max: number): string {
   return String(v ?? "").slice(0, max);
 }
 
+/** 태그 패킹 결과를 응답에 쓰는 모양으로 줄인다. */
+function tagSummary(p: TagPackResult) {
+  return {
+    count: p.tags.length,
+    chars: p.charCount,
+    limit: p.limit,
+    remaining: p.remaining,
+    dropped: p.dropped,
+    duplicates: p.duplicates,
+    note: "YouTube 는 태그 총 500자까지만 보관합니다. 실제 저장값은 video-status 의 tags 로 확인하세요.",
+  };
+}
+
 // ────────────────────────────── 액션 ──────────────────────────────
 async function actionPing(c: ChannelMeta | null) {
   return {
@@ -416,7 +448,8 @@ async function actionPing(c: ChannelMeta | null) {
     channel: c ? channelPublic(c) : null,
     actions: [
       "ping", "channel-info", "video-status", "init-upload", "upload-caption",
-      "list-captions", "update-localizations", "add-playlist", "comment", "plan-comment", "video-delete",
+      "list-captions", "update-localizations", "video-update", "add-playlist", "comment",
+      "plan-comment", "video-delete",
     ],
     serverTime: new Date().toISOString(),
   };
@@ -499,9 +532,9 @@ async function actionInitUpload(req: Request, c: ChannelMeta, body: Dict) {
   const title = clampText(body.title ?? body.name, 100).trim();
   if (!title) return fail(req, 400, "title_required", "title 이 필요합니다(100자 이내).");
   const description = clampText(body.description ?? body.desc, 5000);
-  const tags = Array.isArray(body.tags)
-    ? body.tags.map((t: unknown) => String(t).slice(0, 100)).filter(Boolean).slice(0, 30)
-    : [];
+  // 태그: 30개 하드컷 없음. 정리·중복제거 후 YouTube 총 500자 한도(기본 안전 상한 490)까지 채운다.
+  // 상한은 body.maxTagChars(또는 tagLimit) 로 480~500 사이에서 고를 수 있다.
+  const tagPack = packTags(body.tags ?? body.tag, clampTagLimit(body.maxTagChars ?? body.tagLimit));
   const categoryId = String(body.categoryId || c.defaultCategoryId).trim();
   const defaultLanguage = String(body.defaultLanguage || c.defaultLanguage).trim();
   const defaultAudioLanguage = String(body.defaultAudioLanguage || defaultLanguage).trim();
@@ -525,7 +558,7 @@ async function actionInitUpload(req: Request, c: ChannelMeta, body: Dict) {
   const mime = String(body.mimeType || body.mimetype || "video/mp4");
 
   const snippet: Dict = { title, description, categoryId, defaultLanguage, defaultAudioLanguage };
-  if (tags.length) snippet.tags = tags;
+  if (tagPack.tags.length) snippet.tags = tagPack.tags;
 
   const status: Dict = {
     privacyStatus,
@@ -572,6 +605,7 @@ async function actionInitUpload(req: Request, c: ChannelMeta, body: Dict) {
       `--data-binary @영상.mp4 "<uploadUrl>" — 응답 JSON 의 id 가 videoId 입니다. ` +
       `(이 세션은 약 7일 유효 · 1회용)`,
     request: { snippet, status },
+    tags: tagSummary(tagPack),
   };
 }
 
@@ -695,7 +729,11 @@ async function actionUpdateLocalizations(req: Request, c: ChannelMeta, body: Dic
   if (sn && typeof sn === "object") {
     const cur_snippet: Dict = { ...(v.snippet || {}) };
     for (const k of ["title", "description", "tags", "categoryId", "defaultLanguage", "defaultAudioLanguage"]) {
-      if (sn[k] !== undefined) cur_snippet[k] = sn[k];
+      if (sn[k] === undefined) continue;
+      // 태그는 video-update·init-upload 와 같은 규칙으로 패킹한다(500자 초과 400 방지).
+      cur_snippet[k] = k === "tags"
+        ? packTags(sn[k], clampTagLimit(body.maxTagChars ?? body.tagLimit)).tags
+        : sn[k];
     }
     update.snippet = cur_snippet;
     part = "snippet,localizations";
@@ -718,6 +756,146 @@ async function actionUpdateLocalizations(req: Request, c: ChannelMeta, body: Dic
       description_start: String(out.snippet?.description || "").slice(0, 80),
       tags: out.snippet?.tags || [],
     },
+  };
+}
+
+// ────────────────────────────── 영상 정보 수정 (video-update) ──────────────────────────────
+// 2026-12-08: 업로드 뒤에는 태그를 고칠 방법이 없어 매번 스튜디오를 열어야 했다.
+//   · `part=snippet` 으로 PUT 하면 **보내지 않은 snippet 필드가 지워질 수 있어**
+//     현재 snippet 을 읽어 병합한 뒤 보낸다(기존 update-localizations 와 같은 방식).
+//   · status 는 보내지 않는다 → 예약(private+publishAt)·공개 상태가 그대로 유지된다.
+//   · 태그는 packTags 로 500자 한도까지 채우고, 응답에 **YouTube 가 실제 보관한 태그**를 돌려준다.
+//     appendTags: true 면 기존 태그 뒤에 이어 붙인다.
+async function actionVideoUpdate(req: Request, c: ChannelMeta, body: Dict) {
+  const videoId = String(body.videoId || body.video_id || body.id || "").trim();
+  if (!videoId) return fail(req, 400, "videoId_required", "videoId 가 필요합니다.");
+
+  const has = (k: string) => body[k] !== undefined && body[k] !== null;
+  const wantTags = has("tags") || has("tag");
+  const wantDesc = has("description") || has("desc");
+  const scalarFields = ["title", "categoryId", "defaultLanguage", "defaultAudioLanguage"];
+  if (!wantTags && !wantDesc && !scalarFields.some(has)) {
+    return fail(
+      req,
+      400,
+      "nothing_to_update",
+      "수정할 값을 하나 이상 보내세요: title · description · tags · categoryId · defaultLanguage · defaultAudioLanguage",
+      { example: { action: "video-update", channel: c.key, videoId, tags: ["태그1", "태그2"], maxTagChars: 490 } },
+    );
+  }
+
+  // 1) 현재 값 — 병합 기준이자, 바뀐 게 없는지 확인하는 기준
+  const cur = await ytPool(c, "GET", "/videos", { query: { part: "snippet,status", id: videoId } });
+  if (cur.status !== 200) return googleFailure(req, cur, `${c.label} 영상 조회`);
+  const v = (cur.body.items || [])[0];
+  if (!v) {
+    return fail(req, 404, "video_not_found", `${c.label} 채널에서 영상 ${videoId} 를 찾지 못했습니다(다른 채널의 영상일 수 있습니다).`);
+  }
+
+  const before: Dict = v.snippet || {};
+  const snippet: Dict = { ...before };
+  const changed: string[] = [];
+
+  if (has("title")) {
+    const title = clampText(body.title, 100).trim();
+    if (!title) return fail(req, 400, "title_required", "title 은 비울 수 없습니다(100자 이내).");
+    if (title !== before.title) changed.push("title");
+    snippet.title = title;
+  }
+  if (wantDesc) {
+    snippet.description = clampText(body.description ?? body.desc, 5000);
+    if (snippet.description !== before.description) changed.push("description");
+  }
+
+  const appendTags = Boolean(body.appendTags ?? body.append_tags ?? false);
+  let tagPack: TagPackResult | null = null;
+  if (wantTags) {
+    const limit = clampTagLimit(body.maxTagChars ?? body.tagLimit);
+    const existing = Array.isArray(before.tags) ? before.tags.map((t: unknown) => String(t ?? "")) : [];
+    const incoming = splitTags(body.tags ?? body.tag);
+    tagPack = packTags(appendTags ? [...existing, ...incoming] : incoming, limit);
+    if (!tagPack.tags.length) {
+      return fail(
+        req,
+        400,
+        "tags_empty",
+        "보낸 tags 가 정리 후 모두 비었습니다. 태그를 지우려면 스튜디오에서 직접 지워 주세요(빈 tags 는 YouTube 가 무시하는 경우가 있습니다).",
+      );
+    }
+    snippet.tags = tagPack.tags;
+    changed.push(appendTags ? "tags(append)" : "tags");
+  }
+
+  for (const k of ["categoryId", "defaultLanguage", "defaultAudioLanguage"]) {
+    if (!has(k)) continue;
+    const val = String(body[k]).trim();
+    if (!val) return fail(req, 400, `bad_${k}`, `${k} 는 비울 수 없습니다.`);
+    if (val !== before[k]) changed.push(k);
+    snippet[k] = val;
+  }
+  // 값이 없는 선택 필드는 아예 보내지 않는다 — undefined/null 이 들어가면 YouTube 가 400 을 낸다.
+  for (const k of ["defaultLanguage", "defaultAudioLanguage"]) {
+    if (snippet[k] === undefined || snippet[k] === null || snippet[k] === "") delete snippet[k];
+  }
+
+  // 2) 수정 — part=snippet 만. status 를 보내지 않으므로 예약·공개 상태는 유지된다.
+  const res = await ytPool(c, "PUT", "/videos", { query: { part: "snippet" }, body: { id: videoId, snippet } });
+  if (res.status !== 200) return googleFailure(req, res, `${c.label} 영상 정보 수정`);
+
+  const out: Dict = res.body || {};
+  const outSnippet: Dict = out.snippet || {};
+  const saved = tagStats(outSnippet.tags);
+  const savedKeys = new Set(saved.tags.map((t) => t.toLowerCase()));
+  const notStored = tagPack ? tagPack.tags.filter((t) => !savedKeys.has(t.toLowerCase())) : [];
+
+  // 3) 예약·공개 상태가 그대로인지 확인(쿼리 1 unit). 실패해도 수정 성공은 유지한다.
+  let state: Dict | null = null;
+  try {
+    const after = await ytPool(c, "GET", "/videos", { query: { part: "status", id: videoId } });
+    if (after.status === 200) {
+      const st: Dict = ((after.body.items || [])[0] || {}).status || {};
+      state = {
+        privacyStatus: st.privacyStatus || null,
+        scheduled: st.privacyStatus === "private" && !!st.publishAt,
+        publishAt: st.publishAt || null,
+      };
+    }
+  } catch {
+    // 상태 확인 실패는 수정 결과를 덮지 않는다.
+  }
+
+  return {
+    ok: true,
+    action: "video-update",
+    channel: channelPublic(c),
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    part: "snippet",
+    changed: changed.length ? changed : ["(변경 없음 — 이미 같은 값)"],
+    title: outSnippet.title || null,
+    descriptionChars: String(outSnippet.description || "").length,
+    descriptionStart: String(outSnippet.description || "").slice(0, 80),
+    categoryId: outSnippet.categoryId || null,
+    defaultLanguage: outSnippet.defaultLanguage || null,
+    defaultAudioLanguage: outSnippet.defaultAudioLanguage || null,
+    tags: tagPack
+      ? {
+        requested: splitTags(body.tags ?? body.tag).length,
+        packed: tagPack.tags.length,
+        chars: tagPack.charCount,
+        limit: tagPack.limit,
+        dropped: tagPack.dropped,
+        duplicates: tagPack.duplicates,
+        appended: appendTags,
+      }
+      : null,
+    saved: {
+      tags: saved.tags,
+      tagCount: saved.count,
+      tagChars: saved.chars,
+      notStoredByYouTube: notStored,
+    },
+    state,
   };
 }
 
@@ -850,6 +1028,15 @@ const API_DOC = {
     { action: "upload-caption", body: { action: "upload-caption", channel: "kr", videoId: "...", language: "ko", srt: "1\n00:00:00,000 --> ..." } },
     { action: "list-captions", body: { action: "list-captions", channel: "kr", videoId: "..." } },
     { action: "update-localizations", body: { action: "update-localizations", channel: "kr", videoId: "...", localizations: { en: { title: "...", description: "..." } } } },
+    {
+      action: "video-update",
+      body: {
+        action: "video-update", channel: "kr", videoId: "...",
+        tags: ["리센느", "엽떡", "고음 라이브"], // 500자 한도까지 자동 패킹(중복 제거)
+        title: "제목(선택)", description: "설명(선택)", categoryId: "24",
+        appendTags: false, maxTagChars: 490,
+      },
+    },
     { action: "add-playlist", body: { action: "add-playlist", channel: "kr", videoId: "...", playlistId: "..." } },
     { action: "comment", body: { action: "comment", channel: "kr", videoId: "...", text: "..." } },
     {
@@ -965,6 +1152,11 @@ Deno.serve(async (req: Request) => {
       case "update-localizations": {
         if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionUpdateLocalizations(req, channel, body));
+      }
+      case "video-update":
+      case "update-video": {
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
+        return respond(req, await actionVideoUpdate(req, channel, body));
       }
       case "add-playlist": {
         if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
