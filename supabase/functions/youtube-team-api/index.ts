@@ -48,10 +48,11 @@ import {
   ytPool as sharedYtPool,
   type YtSet,
 } from "../_shared/yt-pool.ts";
+import { githubConfigured as plansConfigured, upsertPlan } from "../_shared/plans.ts";
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.2.3";
+const API_VERSION = "1.2.4";
 const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
@@ -415,7 +416,7 @@ async function actionPing(c: ChannelMeta | null) {
     channel: c ? channelPublic(c) : null,
     actions: [
       "ping", "channel-info", "video-status", "init-upload", "upload-caption",
-      "list-captions", "update-localizations", "add-playlist", "comment", "video-delete",
+      "list-captions", "update-localizations", "add-playlist", "comment", "plan-comment", "video-delete",
     ],
     serverTime: new Date().toISOString(),
   };
@@ -780,8 +781,43 @@ async function actionComment(req: Request, c: ChannelMeta, body: Dict) {
   };
 }
 
-async function actionVideoDelete(req: Request, c: ChannelMeta, body: Dict) {
-  const videoId = String(body.videoId || body.video_id || "").trim();
+/** 계획 댓글 등록 — 예약 업로드한 비서가 videoId 확정 직후 한 번 호출한다.
+ *  공개되면 studio-watch 가 기본 문구 대신 이 댓글을 채널 명의로 달고, 고정 대기열에 올린다.
+ *  저장소는 GitHub 변수 PLANNED_COMMENTS (_shared/plans.ts) — DB 테이블을 만들 DDL 권한이 없다. */
+async function actionPlanComment(req: Request, c: ChannelMeta, body: Dict) {
+  const videoId = String(body.videoId || body.video_id || body.id || "").trim();
+  const text = String(body.text ?? body.comment ?? body.plannedComment ?? "").trim();
+  if (!videoId) return fail(req, 400, "videoId_required", "videoId 가 필요합니다.");
+  if (!text) return fail(req, 400, "text_required", "계획 댓글 본문(text)이 필요합니다.");
+  if (text.length > 8_000) return fail(req, 400, "text_too_long", "계획 댓글은 8,000자 이내여야 합니다.");
+  if (!plansConfigured()) return fail(req, 503, "plans_unconfigured", "계획 댓글 저장소(GitHub 변수)가 설정되지 않았습니다.");
+
+  const res = await upsertPlan({
+    video_id: videoId,
+    channel: c.key,
+    text,
+    source: String(body.source || body.by || "").trim() || null,
+    publish_at: body.publishAt || body.publish_at || null,
+    replace: body.replace === true,
+  });
+  if (!res.ok) {
+    if (res.error === "already_posted") {
+      return fail(req, 409, "already_posted", "이 영상에는 이미 계획 댓글이 등록·게시되었습니다. 바꾸려면 replace: true 를 보내세요.", { item: res.item });
+    }
+    return fail(req, 500, "plan_save_failed", `계획 댓글 저장에 실패했습니다: ${res.error || "unknown"}`);
+  }
+  return {
+    ok: true,
+    action: "plan-comment",
+    channel: channelPublic(c),
+    videoId,
+    item: res.item,
+    saved: res.saved,
+    message: "계획 댓글을 저장했습니다. 영상이 공개되면 스튜디오 워치가 자동으로 달고, 고정 감시가 5분 안에 상단 고정합니다.",
+  };
+}
+
+async function actionVideoDelete(req: Request, c: ChannelMeta, body: Dict) {  const videoId = String(body.videoId || body.video_id || "").trim();
   if (!videoId) return fail(req, 400, "videoId_required", "videoId 가 필요합니다.");
   if (body.confirmDelete !== true && body.confirm !== true) {
     return fail(req, 400, "confirm_required", "삭제는 되돌릴 수 없습니다. confirmDelete: true 를 함께 보내야 실행합니다.");
@@ -816,6 +852,13 @@ const API_DOC = {
     { action: "update-localizations", body: { action: "update-localizations", channel: "kr", videoId: "...", localizations: { en: { title: "...", description: "..." } } } },
     { action: "add-playlist", body: { action: "add-playlist", channel: "kr", videoId: "...", playlistId: "..." } },
     { action: "comment", body: { action: "comment", channel: "kr", videoId: "...", text: "..." } },
+    {
+      action: "plan-comment",
+      body: {
+        action: "plan-comment", channel: "kr", videoId: "...", text: "공개되면 달 계획 댓글",
+        publishAt: "2026-12-07T12:00:00+09:00", source: "보리", replace: false,
+      },
+    },
     { action: "video-delete", body: { action: "video-delete", channel: "kr", videoId: "...", confirmDelete: true } },
   ],
 };
@@ -930,6 +973,11 @@ Deno.serve(async (req: Request) => {
       case "comment": {
         if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
         return respond(req, await actionComment(req, channel, body));
+      }
+      case "plan-comment":
+      case "plan": {
+        if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);
+        return respond(req, await actionPlanComment(req, channel, body));
       }
       case "video-delete": {
         if (!channel) return fail(req, 400, "unknown_channel", `channel 은 ${CHANNEL_KEYS_TEXT} 중 하나입니다.`);

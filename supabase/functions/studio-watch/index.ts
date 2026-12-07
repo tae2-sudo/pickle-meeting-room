@@ -2,25 +2,44 @@
 //  Supabase Edge Function · studio-watch
 //  5채널(별별해외이슈 KR · 엑스의 고백 XG · 숏까뜨 SK · 리센뉴스 · 방구석테레비 GT) 감시.
 //
-//   ① 방금 공개된 예약 영상 중 댓글 0건 → 채널 주인 명의로 참여 유도 댓글 자동 등록
-//      + 회의실(# 비서-통합-회의실)에 「📌 상단 고정만 필요」 알림
+//   ① 방금 공개된 예약 영상 → **계획 댓글(planned comment)을 최우선으로** 채널 주인 명의로 등록
+//      · videoId 별 계획 문구가 있으면 그것을 단다(댓글 수와 무관 · 공개 후 72시간까지 재시도).
+//      · 계획 댓글이 없을 때만 예전처럼 참여 유도 기본 문구를 단다(공개 90분 이내 · 댓글 0건).
+//      · 채널이 이미 같은 댓글을 달아 두었으면(다른 비서가 수동 등록) 새로 달지 않고 그 댓글을 기록한다.
+//      · 등록 뒤 회의실(# 비서-통합-회의실)에 「📌 계획 댓글 등록 — 자동 고정 대기」 알림
 //   ② 최근 24시간 영상의 조회수 급등(떡상 조짐) → 회의실 알림
 //   ③ 최근 24시간 영상의 새 미응답 댓글 → 회의실 알림
+//   ④ 계획 댓글이 등록됐는데 40분이 지나도 고정되지 않음 → 회의실 「수동 고정 필요」 알림
+//
+//  상단 고정(pin)은 YouTube Data API 가 지원하지 않는다.
+//  → 이 함수는 고정 **대기열**(action=pin-queue)만 제공하고, 고정은 브라우저 세션이 있는
+//    scheduled action(💬-계획-댓글-자동-고정-감시)이 스튜디오에서 누른 뒤 action=pin-done 으로 기록한다.
 //
 //  · 호출: GET/POST, 인증 헤더 x-watch-key / x-tablet-token / 본문 token
 //      값은 STUDIO_WATCH_KEY 또는 TABLET_DL_TOKEN 과 대조.
-//      GitHub Actions cron(*/15) 또는 태블릿 15분 루프가 부른다.
+//      YouTube 업로드 쪽 비서는 x-invite-token(회의실 초대 토큰)으로도 action=plan 을 쓸 수 있다.
+//      GitHub Actions cron(*/5) 또는 태블릿 15분 루프가 부른다.
 //  · 상태(중복 방지·조회수 스냅샷): GitHub 저장소 변수 STUDIO_WATCH_STATE (JSON)
+//  · 계획 댓글: GitHub 저장소 변수 PLANNED_COMMENTS (JSON, `_shared/plans.ts`)
 //  · OAuth 리프레시 토큰·클라이언트는 이 프로젝트의 Edge Function Secrets 에만 있다.
-//  · 댓글 상단 고정(pin)은 YouTube API 가 지원하지 않는다 → 알림만 보낸다.
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 import { CHANNELS_ORDERED } from "../_shared/channels.ts";
 import { DATA_API, ytData, ytPool } from "../_shared/yt-pool.ts";
+import {
+  githubConfigured,
+  loadStore as loadPlanStore,
+  pruneStore as prunePlanStore,
+  sameComment,
+  saveStore as savePlanStore,
+  upsertPlan,
+  type PlannedComment,
+  type PlanStore,
+} from "../_shared/plans.ts";
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -28,6 +47,7 @@ const SERVICE_KEY = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
 
 const WATCH_KEY = (Deno.env.get("STUDIO_WATCH_KEY") || "").trim();
 const TABLET_TOKEN = (Deno.env.get("TABLET_DL_TOKEN") || "").trim();
+const INVITE_TOKEN = (Deno.env.get("YT_TEAM_INVITE_TOKEN") || "").trim();
 
 const GH_TOKEN = (Deno.env.get("GH_PAT_PICKLE") || Deno.env.get("GH_WORKFLOW_PAT") || "").trim();
 const GH_REPO = (Deno.env.get("TABLET_GH_REPO") || "tae2-sudo/pickle-meeting-room").trim();
@@ -36,6 +56,8 @@ const STATE_VAR = (Deno.env.get("STUDIO_WATCH_STATE_VAR") || "STUDIO_WATCH_STATE
 const HTTP_TIMEOUT = 20_000;
 
 const HOUR = 3600_000;
+const PLAN_WINDOW_MS = 72 * HOUR;   // 공개 후 계획 댓글을 계속 시도하는 창
+const PIN_ALERT_MS = 40 * 60_000;   // 등록 후 이만큼 지나도 고정이 안 됐으면 사람에게 알린다
 
 type Channel = {
   key: string; label: string; flag: string; channelId: string;
@@ -55,6 +77,15 @@ const CHANNELS: Channel[] = CHANNELS_ORDERED.map((c) => ({
   lang: "ko" as const,
 }));
 
+function channelByKey(key: string): Channel | null {
+  const k = String(key || "").trim();
+  // 업로드 API 가 쓰는 이름도 받아 준다(shortkkatte → sk, rescenews → resc, rs → resc).
+  const alias: Record<string, string> = {
+    shortkkatte: "sk", rescenews: "resc", rs: "resc", xg: "jp", roomtv: "gt", 그때시네: "gt",
+  };
+  const want = alias[k] || k;
+  return CHANNELS.find((c) => c.key === want) || null;
+}
 
 // ── 댓글 문구(마스터 지침서 톤: 짧은 감사 + 참여 질문) ─────────
 const COMMENT_TEMPLATES: Record<string, string[]> = {
@@ -64,9 +95,9 @@ const COMMENT_TEMPLATES: Record<string, string[]> = {
     "이거 보고 놀란 분? 👀\n여러분의 생각이 다음 편 소재가 됩니다. 한 줄만 남겨주세요!",
   ],
   jp: [
-    "最後まで見てくれてありがとうございます🙏\nみなさんはこの場面、どう思いましたか？コメントで教えてください！",
-    "スッキリしたら高評価お願いします🔥\nあなたならどうする？コメントで待ってます！",
-    "これ見て驚いた人？👀\nみんなの意見が次の動画のヒントになります。一言お願いします！",
+    "끝까지 봐주셔서 감사합니다 🙏\n여러분은 이 이야기, 어떻게 보셨나요? 댓글로 알려주세요!",
+    "오늘도 끝까지 봐주셔서 감사합니다 🔥\n여러분 같으면 어떻게 하셨을까요? 댓글에서 만나요!",
+    "이 장면 보고 생각난 분? 👀\n여러분의 한 줄이 다음 편에 큰 힘이 됩니다!",
   ],
   sk: [
     "끝까지 봐주셔서 감사합니다 💜\n여러분은 이 장면 어떻게 보셨나요? 댓글로 알려주세요!",
@@ -77,6 +108,10 @@ const COMMENT_TEMPLATES: Record<string, string[]> = {
     "리센느 새 소식, 끝까지 봐주셔서 감사합니다 💜\n여러분은 어떻게 보셨나요? 댓글로 알려주세요!",
     "이번 소식에서 가장 반가운 부분은 무엇인가요? 💬\n한 줄만 남겨주시면 다음 소식에 반영할게요!",
     "리센느 소식은 계속됩니다 🔥\n궁금한 점은 댓글로 남겨주세요!",
+  ],
+  gt: [
+    "끝까지 봐주셔서 감사합니다 🙏\n여러분은 이 장면, 어떻게 생각하세요? 댓글로 알려주세요!",
+    "오늘 영상 어떠셨나요? 🔥\n여러분의 한 줄이 다음 편 소재가 됩니다!",
   ],
 };
 
@@ -95,7 +130,7 @@ function corsHeaders(origin: string): Dict {
   return {
     "Access-Control-Allow-Origin": origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-watch-key, x-tablet-token",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-watch-key, x-tablet-token, x-invite-token",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
@@ -197,6 +232,22 @@ async function channelUploads(ch: Channel): Promise<string> {
   return d?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads || "";
 }
 
+/** 이 영상에 채널 계정이 이미 같은(계획) 댓글을 달아 두었는지 — 있으면 그 댓글 ID */
+async function findOwnComment(ch: Channel, videoId: string, text: string): Promise<string | null> {
+  const ct = await ytGet(ch, "commentThreads", {
+    part: "snippet", videoId, maxResults: "50", order: "time", textFormat: "plainText",
+  }).catch(() => null);
+  for (const th of ct?.items || []) {
+    const s = th?.snippet?.topLevelComment?.snippet;
+    if (!s) continue;
+    if ((s?.authorChannelId?.value || "") !== ch.channelId) continue;
+    if (sameComment(s?.textDisplay || s?.textOriginal || "", text)) {
+      return th?.snippet?.topLevelComment?.id || null;
+    }
+  }
+  return null;
+}
+
 // ───────────────────────── 회의실 알림 ─────────────────────────
 let roomIdCache = "";
 
@@ -241,11 +292,13 @@ async function postToRoom(text: string, meta: Dict): Promise<boolean> {
 // ───────────────────────── 본체 ─────────────────────────
 async function run(dryRun: boolean): Promise<Dict> {
   const state = await loadState();
+  const plans: PlanStore = await loadPlanStore();
   const now = Date.now();
   const result: Dict = {
-    channels: [], commented: [], pinned_notice: [], surge: [], unanswered: [], errors: [], posted: [], dry_run: dryRun,
+    channels: [], commented: [], planned_posted: [], pinned_notice: [], pin_pending: [], surge: [], unanswered: [], errors: [], posted: [], dry_run: dryRun,
   };
 
+  const plannedHits: { ch: Channel; videoId: string; title: string; url: string; publishedAt: string; ageMs: number; plan: PlannedComment }[] = [];
   const uncommentedRecently: Dict[] = [];   // ⓐ 댓글 0건 새 공개
   const surgeHits: Dict[] = [];             // ⓑ 떡상
   const unansweredHits: Dict[] = [];        // ⓒ 미응답 댓글
@@ -290,13 +343,23 @@ async function run(dryRun: boolean): Promise<Dict> {
           firstSeen: prev?.firstSeen || new Date(now).toISOString(),
         };
 
-        // ⓐ 공개 직후(90분 이내) + 댓글 0 + 아직 안 달았음
+        // ⓐ 계획 댓글 최우선: 공개됐고 아직 이 계획 댓글이 등록되지 않았다
+        const plan = plans.items[it.videoId];
+        const planChannel = plan ? (channelByKey(plan.channel)?.key || plan.channel) : null;
+        if (plan && planChannel !== ch.key) {
+          result.errors.push({ channel: ch.key, video: it.videoId, error: `plan_channel_mismatch:${plan.channel}` });
+        }
+        if (plan && planChannel === ch.key && isPublic && (plan.status === "planned") && ageMs <= PLAN_WINDOW_MS) {
+          plannedHits.push({ ch, videoId: it.videoId, title, url, publishedAt, ageMs, plan });
+        }
+
+        // ⓑ 공개 직후(90분 이내) + 댓글 0 + 아직 안 달았음 → 계획 댓글이 없을 때만 기본 문구
         const justPublic = ageMs >= -5 * 60_000 && ageMs <= 90 * 60_000;
-        if (isPublic && justPublic && comments === 0 && !state.commented[it.videoId]) {
+        if (isPublic && justPublic && comments === 0 && !state.commented[it.videoId] && !plan) {
           uncommentedRecently.push({ ch, videoId: it.videoId, title, url, publishedAt, ageMs, comments, views });
         }
 
-        // ⓑ 떡상 조짐: 24시간 이내 + 이전 스냅샷 대비 급증
+        // ⓒ 떡상 조짐: 24시간 이내 + 이전 스냅샷 대비 급증
         if (isPublic && ageMs <= 24 * HOUR && prev && prev.views != null) {
           const gapMin = (now - Date.parse(prev.lastAt)) / 60000;
           const delta = views - Number(prev.views || 0);
@@ -312,7 +375,7 @@ async function run(dryRun: boolean): Promise<Dict> {
           }
         }
 
-        // ⓒ 새 미응답 댓글: 24시간 이내 영상만
+        // ⓓ 새 미응답 댓글: 24시간 이내 영상만
         if (isPublic && ageMs <= 24 * HOUR && comments > 0) {
           const seen = Date.parse(state.commentsSeen[it.videoId] || 0) || 0;
           const floor = seen || (now - 3 * HOUR);
@@ -351,7 +414,89 @@ async function run(dryRun: boolean): Promise<Dict> {
     }
   }
 
-  // ⓐ 댓글 등록
+  // ⓐ-2 계획 댓글 직접 확인 — 예약 영상은 업로드 재생목록에 늦게 나타날 수 있어
+  //      계획에 적힌 videoId 를 바로 조회해 공개됐는지 본다(공개 직후 몇 분 안에 잡힘).
+  const swept = Object.values(plans.items)
+    .filter((p) => p.status === "planned" && (!p.publish_at || Date.parse(p.publish_at) <= now + 5 * 60_000))
+    .filter((p) => !plannedHits.some((h) => h.videoId === p.video_id))
+    .slice(0, 12);
+  const byChannel = new Map<string, PlannedComment[]>();
+  for (const p of swept) {
+    const list = byChannel.get(p.channel) || [];
+    list.push(p);
+    byChannel.set(p.channel, list);
+  }
+  for (const [chKey, group] of byChannel) {
+    const ch = channelByKey(chKey);
+    if (!ch) continue;
+    try {
+      const ids = group.map((p) => p.video_id).join(",");
+      const vd = await ytGet(ch, "videos", { part: "snippet,status,statistics", id: ids });
+      for (const v of vd.items || []) {
+        if (v?.status?.privacyStatus !== "public") continue;
+        const publishedAt = v?.snippet?.publishedAt || "";
+        const ageMs = publishedAt ? now - Date.parse(publishedAt) : 0;
+        if (ageMs > PLAN_WINDOW_MS) continue;
+        const plan = group.find((p) => p.video_id === v.id);
+        if (!plan) continue;
+        plannedHits.push({
+          ch, videoId: v.id, title: v?.snippet?.title || "",
+          url: `https://youtube.com/shorts/${v.id}`, publishedAt, ageMs, plan,
+        });
+      }
+    } catch (e) {
+      result.errors.push({ channel: chKey, error: String((e as Error)?.message || e).slice(0, 240), stage: "plan_sweep" });
+    }
+  }
+
+  // ⓐ 계획 댓글 등록 — 기본 문구보다 우선. 실패해도 다음 실행이 다시 시도한다.
+  for (const hit of plannedHits) {
+    const ch = hit.ch as Channel;
+    const plan = hit.plan;
+    const url = hit.url;
+    const base = {
+      ch, videoId: hit.videoId, title: hit.title, url, publishedAt: hit.publishedAt, plan_source: plan.source || null,
+    };
+    if (dryRun) {
+      result.planned_posted.push({ ...base, text: plan.text, dry: true });
+      continue;
+    }
+    try {
+      // 다른 비서가 스튜디오에서 직접 달아 두었을 수 있다 — 같은 댓글이 있으면 다시 달지 않는다.
+      const existing = await findOwnComment(ch, hit.videoId, plan.text).catch(() => null);
+      let commentId = existing || null;
+      if (!commentId) {
+        const r = await ytPool.rawCall(ch.key, {
+          url: `${DATA_API}/commentThreads?part=snippet`,
+          buildInit: (token) => ({
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ snippet: { videoId: hit.videoId, topLevelComment: { snippet: { textOriginal: plan.text } } } }),
+          }),
+        });
+        const d = r.body;
+        if (r.status < 200 || r.status >= 300) throw new Error(`comment_${r.status}:${JSON.stringify(d?.error?.errors?.[0] || d).slice(0, 160)}`);
+        commentId = d?.id || d?.snippet?.topLevelComment?.id || null;
+      }
+      const at = new Date(now).toISOString();
+      plan.status = "posted";
+      plan.comment_id = commentId;
+      plan.posted_at = plan.posted_at || at;
+      plan.attempts = Number(plan.attempts || 0) + 1;
+      plan.last_error = null;
+      plan.updated_at = at;
+      state.commented[hit.videoId] = at;
+      result.planned_posted.push({ ...base, text: plan.text, commentId, matched_existing: !!existing, channel: ch.key });
+    } catch (e) {
+      const msg = String((e as Error)?.message || e).slice(0, 240);
+      plan.attempts = Number(plan.attempts || 0) + 1;
+      plan.last_error = msg;
+      plan.updated_at = new Date(now).toISOString();
+      result.errors.push({ channel: ch.key, video: hit.videoId, error: msg, planned: true });
+    }
+  }
+
+  // ⓑ 계획 댓글이 없는 영상만 기본 문구
   for (const hit of uncommentedRecently) {
     const ch = hit.ch as Channel;
     const variants = COMMENT_TEMPLATES[ch.key] || COMMENT_TEMPLATES.kr;
@@ -378,15 +523,42 @@ async function run(dryRun: boolean): Promise<Dict> {
     }
   }
 
+  // 아직 고정되지 않은 계획 댓글 = 고정 대기열
+  const pinPending = Object.values(plans.items).filter((p) => p.status === "posted" && !p.pinned_at);
+  result.pin_pending = pinPending.map((p) => ({
+    videoId: p.video_id, channel: p.channel, commentId: p.comment_id || null,
+    postedAt: p.posted_at || null, text: String(p.text || "").slice(0, 60),
+    url: `https://youtube.com/shorts/${p.video_id}`,
+  }));
+
   // 회의실 알림 만들기
   const messages: { text: string; meta: Dict }[] = [];
 
+  if (result.planned_posted.length) {
+    const lines = result.planned_posted.map((c: Dict) =>
+      `• ${c.ch.flag} **${c.ch.label}** 「${c.title}」\n  ${c.url} · 공개 ${kst(c.publishedAt)} KST\n  계획 댓글 ${c.matched_existing ? "(이미 달려 있던 댓글 확인)" : "등록 완료"} · \`${c.commentId || "?"}\`\n  “${String(c.text).split("\n")[0]} …”`);
+    messages.push({
+      meta: { kind: "pin-queued", videos: result.planned_posted.map((c: Dict) => c.videoId) },
+      text: `📌 **계획 댓글 등록 — 자동 고정 대기** ${result.planned_posted.length}건\n${lines.join("\n")}\n\n브라우저 세션이 있는 고정 감시가 5분 안에 스튜디오에서 **상단 고정**을 누릅니다. (담당: 스튜디오 워치)`,
+    });
+  }
   if (result.commented.length) {
     const lines = result.commented.map((c: Dict) =>
-      `• ${c.ch.flag} **${c.ch.label}** 「${c.title}」\n  ${c.url} · 공개 ${kst(c.publishedAt)} KST (감지 ${ago(new Date(now).toISOString())})\n  자동 댓글: “${String(c.text).split("\n")[0]} …”`);
+      `• ${c.ch.flag} **${c.ch.label}** 「${c.title}」\n  ${c.url} · 공개 ${kst(c.publishedAt)} KST\n  기본 댓글: “${String(c.text).split("\n")[0]} …”`);
     messages.push({
       meta: { kind: "pin-needed", videos: result.commented.map((c: Dict) => c.videoId) },
-      text: `📌 **상단 고정만 필요** — 자동 댓글 ${result.commented.length}건 등록\n${lines.join("\n")}\n\n댓글 등록은 끝났습니다. 유튜브 API는 상단 고정을 지원하지 않으니 스튜디오에서 해당 댓글을 **고정**해 주세요. (중복 방지 기록 유지 · 담당: 스튜디오 워치)`,
+      text: `📌 **상단 고정만 필요** — 계획 댓글이 없어 기본 문구 ${result.commented.length}건을 달았습니다\n${lines.join("\n")}\n\n댓글 등록은 끝났습니다. 유튜브 API는 상단 고정을 지원하지 않으니 스튜디오에서 해당 댓글을 **고정**해 주세요. (중복 방지 기록 유지 · 담당: 스튜디오 워치)`,
+    });
+  }
+  // 등록 후 40분이 지나도 고정이 안 된 계획 댓글 — 한 번만 사람에게 알린다
+  const stalePins = pinPending.filter((p) => p.posted_at && (now - Date.parse(p.posted_at)) > PIN_ALERT_MS
+    && !state.notified[`pinlate:${p.video_id}`]);
+  if (stalePins.length) {
+    for (const p of stalePins) state.notified[`pinlate:${p.video_id}`] = new Date(now).toISOString();
+    const lines = stalePins.map((p) => `• ${p.channel.toUpperCase()} \`${p.video_id}\` · 댓글 \`${p.comment_id || "?"}\` · ${ago(p.posted_at || "")} 등록\n  https://studio.youtube.com/video/${p.video_id}/comments`);
+    messages.push({
+      meta: { kind: "pin-late", videos: stalePins.map((p) => p.video_id) },
+      text: `⚠️ **자동 고정이 늦어지고 있습니다** ${stalePins.length}건\n${lines.join("\n")}\n\n브라우저 로그인 세션이 만료됐거나 감시 작업이 멈춘 상태일 수 있습니다. 위 스튜디오 화면에서 고정을 눌러 주세요. (담당: 스튜디오 워치)`,
     });
   }
   if (surgeHits.length) {
@@ -430,7 +602,9 @@ async function run(dryRun: boolean): Promise<Dict> {
   prune(state.commented, 30);
 
   result.counts = {
+    planned_posted: result.planned_posted.length,
     commented: result.commented.length,
+    pin_pending: result.pin_pending.length,
     surge: surgeHits.length,
     unanswered: unansweredHits.reduce((n: number, u: Dict) => n + u.totalFresh, 0),
     messages: messages.length,
@@ -439,8 +613,11 @@ async function run(dryRun: boolean): Promise<Dict> {
   state.updatedAt = result.at;
   state.lastRun = { at: result.at, counts: result.counts, errors: result.errors.length };
 
+  prunePlanStore(plans, now);
   const saved = dryRun ? { ok: true, skipped: true } : await saveState(state);
   result.state_saved = saved;
+  result.plans_saved = dryRun ? { ok: true, skipped: true } : await savePlanStore(plans);
+  result.plans_configured = githubConfigured();
 
   return result;
 }
@@ -456,12 +633,129 @@ Deno.serve(async (req: Request) => {
   const u = new URL(req.url);
   const body: Dict = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   const got = (req.headers.get("x-watch-key") || req.headers.get("x-tablet-token") || String(body.token || "") || u.searchParams.get("token") || "").trim();
+  const invite = (req.headers.get("x-invite-token") || String(body.inviteToken || "") || "").trim();
   const authorized = (WATCH_KEY && eqSafe(got, WATCH_KEY)) || (TABLET_TOKEN && eqSafe(got, TABLET_TOKEN));
-  if (!authorized) return json(req, 401, { ok: false, error: "unauthorized" });
+  const inviteOk = !!INVITE_TOKEN && eqSafe(invite, INVITE_TOKEN);
 
   const action = String(body.action || u.searchParams.get("action") || "run");
-  if (action === "ping") return json(req, 200, { ok: true, version: VERSION, channels: CHANNELS.map((c) => c.key) });
-  if (action !== "run") return json(req, 400, { ok: false, error: "unknown_action", actions: ["run", "ping"] });
+  if (action !== "ping" && !authorized && !(inviteOk && action === "plan")) {
+    return json(req, 401, { ok: false, error: "unauthorized" });
+  }
+
+  if (action === "ping") return json(req, 200, { ok: true, version: VERSION, channels: CHANNELS.map((c) => c.key), plans: githubConfigured() });
+
+  // ── 계획 댓글 등록 (업로드한 비서가 videoId 확정 직후 호출) ──
+  if (action === "plan") {
+    const videoId = String(body.videoId || body.video_id || "").trim();
+    const text = String(body.text || body.comment || "").trim();
+    const ch = channelByKey(String(body.channel || "kr"));
+    if (!ch) return json(req, 400, { ok: false, error: "unknown_channel", channels: CHANNELS.map((c) => c.key) });
+    if (!videoId) return json(req, 400, { ok: false, error: "videoId_required" });
+    if (!text) return json(req, 400, { ok: false, error: "text_required" });
+    const res = await upsertPlan({
+      video_id: videoId,
+      channel: ch.key,
+      text,
+      source: String(body.source || "").trim() || null,
+      publish_at: body.publishAt || body.publish_at || null,
+      replace: body.replace === true,
+    });
+    if (!res.ok) return json(req, res.error === "already_posted" ? 409 : 500, { ok: false, error: res.error, item: res.item || null });
+    return json(req, 200, { ok: true, action: "plan", item: res.item, saved: res.saved });
+  }
+
+  // ── 운영용: 이미 지난 영상의 계획 댓글을 직접 넣거나 상태를 맞춘다(감시 키 필요) ──
+  if (action === "plan-import") {
+    if (!authorized) return json(req, 401, { ok: false, error: "unauthorized" });
+    const videoId = String(body.videoId || body.video_id || "").trim();
+    const ch = channelByKey(String(body.channel || "kr"));
+    if (!videoId) return json(req, 400, { ok: false, error: "videoId_required" });
+    if (!ch) return json(req, 400, { ok: false, error: "unknown_channel" });
+    const status = String(body.status || "planned");
+    if (!["planned", "posted", "pinned", "skipped"].includes(status)) {
+      return json(req, 400, { ok: false, error: "bad_status" });
+    }
+    const store = await loadPlanStore();
+    const now = new Date().toISOString();
+    const prev = store.items[videoId];
+    const item: PlannedComment = {
+      video_id: videoId,
+      channel: ch.key,
+      text: String(body.text || prev?.text || "").slice(0, 8_000),
+      status: status as any,
+      comment_id: body.commentId ? String(body.commentId) : (prev?.comment_id || null),
+      publish_at: body.publishAt || prev?.publish_at || null,
+      source: String(body.source || "plan-import"),
+      attempts: Number(prev?.attempts || 0),
+      last_error: null,
+      created_at: prev?.created_at || now,
+      updated_at: now,
+      posted_at: status === "planned" ? null : String(body.postedAt || prev?.posted_at || now),
+      pinned_at: status === "pinned" ? String(body.pinnedAt || now) : null,
+    };
+    if (!item.text) return json(req, 400, { ok: false, error: "text_required" });
+    store.items[videoId] = item;
+    const saved = await savePlanStore(store);
+    return json(req, saved.ok ? 200 : 500, { ok: !!saved.ok, action: "plan-import", item, saved });
+  }
+
+  // ── 계획 댓글 현황 ──
+  if (action === "plan-status" || action === "plans") {
+    const store = await loadPlanStore();
+    const videoId = String(body.videoId || u.searchParams.get("videoId") || "").trim();
+    const items = videoId ? (store.items[videoId] ? [store.items[videoId]] : []) : Object.values(store.items);
+    return json(req, 200, { ok: true, action: "plan-status", configured: githubConfigured(), updated_at: store.updated_at, items });
+  }
+
+  // ── 고정 대기열 (브라우저 감시 작업이 5분마다 확인) ──
+  if (action === "pin-queue") {
+    const store = await loadPlanStore();
+    const limit = Math.max(1, Math.min(20, Number(body.limit || 10)));
+    const items = Object.values(store.items)
+      .filter((p) => p.status === "posted" && !p.pinned_at)
+      .sort((a, b) => String(a.posted_at || "").localeCompare(String(b.posted_at || "")))
+      .slice(0, limit)
+      .map((p) => ({
+        videoId: p.video_id, channel: p.channel, commentId: p.comment_id || null,
+        postedAt: p.posted_at || null, text: p.text,
+        studioUrl: `https://studio.youtube.com/video/${p.video_id}/comments`,
+        watchUrl: `https://www.youtube.com/watch?v=${p.video_id}${p.comment_id ? `&lc=${p.comment_id}` : ""}`,
+      }));
+    return json(req, 200, { ok: true, action: "pin-queue", configured: githubConfigured(), count: items.length, updated_at: store.updated_at, items });
+  }
+
+  // ── 고정 완료 기록 (브라우저 감시 작업이 검증 후 호출) ──
+  if (action === "pin-done") {
+    const videoId = String(body.videoId || body.video_id || "").trim();
+    if (!videoId) return json(req, 400, { ok: false, error: "videoId_required" });
+    const store = await loadPlanStore();
+    const plan = store.items[videoId];
+    if (!plan) return json(req, 404, { ok: false, error: "plan_not_found" });
+    const at = new Date().toISOString();
+    plan.status = "pinned";
+    plan.pinned_at = String(body.pinnedAt || at);
+    if (body.commentId) plan.comment_id = String(body.commentId);
+    plan.updated_at = at;
+    prunePlanStore(store);
+    const saved = await savePlanStore(store);
+    return json(req, saved.ok ? 200 : 500, { ok: !!saved.ok, action: "pin-done", videoId, pinned_at: plan.pinned_at, saved });
+  }
+
+  if (action === "pin-fail") {
+    const videoId = String(body.videoId || body.video_id || "").trim();
+    if (!videoId) return json(req, 400, { ok: false, error: "videoId_required" });
+    const store = await loadPlanStore();
+    const plan = store.items[videoId];
+    if (!plan) return json(req, 404, { ok: false, error: "plan_not_found" });
+    plan.last_error = String(body.error || "pin_failed").slice(0, 240);
+    plan.updated_at = new Date().toISOString();
+    const saved = await savePlanStore(store);
+    return json(req, saved.ok ? 200 : 500, { ok: !!saved.ok, action: "pin-fail", videoId, error: plan.last_error, saved });
+  }
+
+  if (action !== "run") {
+    return json(req, 400, { ok: false, error: "unknown_action", actions: ["run", "ping", "plan", "plan-status", "pin-queue", "pin-done", "pin-fail"] });
+  }
 
   const dry = body.dry === true || u.searchParams.get("dry") === "1";
   try {
