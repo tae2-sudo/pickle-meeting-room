@@ -46,7 +46,9 @@ curl -s -X POST "$FN?action=plan-status" -H "x-watch-key: $TABLET_TOKEN" -H 'Con
 
 ## 2. 공개 감지 → 자동 등록 (studio-watch v1.1.0)
 
-- GitHub Actions `.github/workflows/studio-watch.yml` **5분 cron** + 태블릿 15분 루프가 `action=run`을 부른다.
+- GitHub Actions `.github/workflows/studio-watch.yml`(현재 15분 cron)과 태블릿 15분 루프가 `action=run`을 부른다.
+  5분 cron 으로 올리는 패치는 준비했지만 **Pickle GitHub App 에 `workflows` 권한이 없어 push 가 거부**됐다(사용자가 GitHub App 설정에서 허용해야 반영됨).
+  그 전까지는 아래 감시 action 의 `due` 판정 5분 로 인해 공개 후 대략 5분 안에 등록된다.
 - 계획 댓글이 있는 영상은 **댓글 수와 무관하게** 계획 문구를 단다. 공개 후 72시간까지 재시도한다.
 - 예약 영상이 업로드 재생목록에 늦게 나타나는 경우를 대비해, 계획에 적힌 `videoId`를 직접 `videos.list`로
   조회하는 **plan sweep**도 매 실행 돈다(공개 직후 몇 분 안에 잡힘).
@@ -58,8 +60,10 @@ curl -s -X POST "$FN?action=plan-status" -H "x-watch-key: $TABLET_TOKEN" -H 'Con
 
 ## 3. 자동 고정 (scheduled action)
 
-- `scheduled-actions/📌-계획-댓글-자동-고정-감시` — 5분 간격, `check.sh`가 `action=pin-queue`로 대기열을 본다.
-  대기가 없으면 실행이 열리지 않으므로 평소 피클 토큰을 쓰지 않는다.
+- `scheduled-actions/📌-계획-댓글-자동-고정-감시` — 5분 간격, `check.sh`가 두 가지를 본다.
+  ① `mode=due`(계획이 `planned`인데 영상이 채널 RSS 에 이미 올라옴 → 등록부터 필요) ② `mode=pin`(등록됐는데 `pinned_at` 없음 → 고정만 필요).
+  둘 다 아니면 실행이 열리지 않아 평소 피클 토큰을 쓰지 않는다.
+- `due` 면 실행이 먼저 `action=run`을 불러 등록시키고 90초까지 `pin-queue`를 다시 본 뒤, 대기 항목을 브라우저로 고정한다.
 - 대기가 있으면 브라우저로: 시청 페이지에서 이미 `@채널님이 고정함` 배지가 있는지 확인 → 없으면
   `studio.youtube.com/video/<id>/comments`에서 해당 댓글 `⋮ → 고정 → 확인` → 시청 페이지에서 배지 재확인 →
   `action=pin-done`. 실패는 `action=pin-fail`에 기록.
