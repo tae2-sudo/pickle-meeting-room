@@ -3402,6 +3402,9 @@
     /* 5-0b) 🧩 중단 캐시(base_cache) · 자막·제목만 교체(reuse_base) (기기에 남긴다) */
     baseCache: true,
     reuseBase: false,
+    /* 5-0c) 🎙️ TTS 목소리 — 사용자가 채널별로 직접 고른 성우 { 채널: 음성ID }
+       비어 있으면 엔진(render_shorts.py)의 채널 기본값(CHANNEL_VOICE)을 그대로 쓴다. */
+    voices: {},
     /* 5-1) ✂️ 편집 패널 — 컷 구간 · 크롭/확대 · 원본 소리 (기기에 남긴다) */
     editPanel: { open: false, cuts: [], crop: { top: 0, bottom: 0, left: 0, right: 0 }, zoom: 1, orig: 0 },
     /* 5-1b) ✍️ 채팅에서 만든 대본 붙여넣기 칸 열림 여부 */
@@ -3519,6 +3522,14 @@
       }
       if (typeof d.baseCache === 'boolean') shortsState.baseCache = d.baseCache;
       if (typeof d.reuseBase === 'boolean') shortsState.reuseBase = d.reuseBase;
+      /* 🎙️ 채널별로 직접 고른 목소리만 복원 — 목록에 없는 값(지운 음성·깨진 값)은 버린다 */
+      shortsState.voices = {};
+      if (d.voices && typeof d.voices === 'object') {
+        Object.keys(d.voices).forEach(function (ch) {
+          var vid = String(d.voices[ch] || '');
+          if (ssVoiceById(vid)) shortsState.voices[String(ch)] = vid;
+        });
+      }
       /* 저장된 후보가 다른 채널 것이면 버린다 */
       if (shortsState.candidates.length && d.candidatesChannel && d.candidatesChannel !== shortsState.channel) {
         shortsState.candidates = [];
@@ -3560,6 +3571,7 @@
         renderSpeed: shortsState.renderSpeed || 'hw',
         baseCache: shortsState.baseCache !== false,
         reuseBase: !!shortsState.reuseBase,
+        voices: shortsState.voices || {},
         render: shortsState.render ? {
           mode: shortsState.render.mode || '',
           jobId: shortsState.render.jobId || '',
@@ -4694,6 +4706,7 @@
         (an.busy ? '<div style="margin-top:6px;font-size:12px">🧠 AI가 영상 화면과 소리를 직접 보는 중… 보통 40~90초. 끝나면 시작 시간까지 자동으로 넣어 드려요.</div>' : '') +
         (an.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(an.error) + '</div>' : '') +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          ssVoiceRowHtml() +
           '<select id="ssRenderBgm" aria-label="BGM 선택" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
             '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 BGM 자동 선곡 (대본 분위기)</option>' +
             '<optgroup label="분위기로 고르기">' +
@@ -4785,6 +4798,7 @@
         (rnd.mp4Url ? '<div style="margin-top:10px">' +
           '<div style="font-size:11px;opacity:.7;margin-bottom:4px">' + (rnd.mode === 'tablet' ? '📱 태블릿이 만든 영상' : '▶️ 완성 영상') +
             (rnd.speed ? ' · ' + ssSpeedTag(rnd.speed) : '') + (rnd.reuseBase ? ' · 🧩 자막만 교체' : '') +
+            ' · ' + ssVoiceTag(rnd.voice, rnd.channel || shortsState.channel) +
             ' 미리보기 — 받기 전에 바로 재생해 보세요</div>' +
           '<video controls playsinline preload="metadata"' + (rnd.thumbUrl ? ' poster="' + esc(rnd.thumbUrl) + '"' : '') +
             ' style="width:100%;max-height:420px;border-radius:12px;background:#000;display:block" src="' + esc(rnd.mp4Url) + '"></video>' +
@@ -5492,6 +5506,94 @@
         : '태블릿 전용 · 수정할 때 자막만 29초 만에 교체하려면 켜세요';
     }
   }
+  /* ── 🎙️ TTS 목소리 (무료 Chirp3-HD 성우) ─────────────────────────
+     롱폼 제작실(longform.js VOICES)과 같은 계열의 성우를 쇼츠에서도 고른다.
+     · 기본값은 **아무것도 고르지 않은 '채널 기본값'** — 이때는 엔진
+       render_shorts.py 의 CHANNEL_VOICE 를 그대로 쓴다(리센뉴스 Enceladus 등).
+       → 기존 채널 목소리가 모르게 바뀌지 않는다.
+     · 사용자가 직접 고르면 그 채널에만 기억했다가(기기에 저장) 다음에도 같은
+       목소리로 만들고, '🤖 채널 기본값'으로 되돌리면 다시 현행 음성으로 돌아간다. */
+  var SS_VOICES = [
+    /* 남성 */
+    { id: 'ko-KR-Chirp3-HD-Enceladus', name: 'Enceladus', desc: '차분한 남성 · 뉴스 톤', sex: 'm', note: '리센뉴스 현행' },
+    { id: 'ko-KR-Chirp3-HD-Charon', name: 'Charon', desc: '낮고 묵직한 남성 · 무게감', sex: 'm' },
+    { id: 'ko-KR-Chirp3-HD-Algenib', name: 'Algenib', desc: '거친 중저음 · 쓸쓸한 이야기', sex: 'm', note: '롱폼 기본' },
+    { id: 'ko-KR-Chirp3-HD-Fenrir', name: 'Fenrir', desc: '힘 있고 강한 남성 · 훅', sex: 'm' },
+    { id: 'ko-KR-Chirp3-HD-Schedar', name: 'Schedar', desc: '담담한 남성 · 설명', sex: 'm' },
+    /* 여성 */
+    { id: 'ko-KR-Chirp3-HD-Zephyr', name: 'Zephyr', desc: '밝은 여성 · 산뜻', sex: 'f' },
+    { id: 'ko-KR-Chirp3-HD-Laomedeia', name: 'Laomedeia', desc: '발랄한 여성 · 예능', sex: 'f' },
+    { id: 'ko-KR-Chirp3-HD-Kore', name: 'Kore', desc: '단단한 여성 · 또렷한 뉴스', sex: 'f' },
+    { id: 'ko-KR-Chirp3-HD-Aoede', name: 'Aoede', desc: '산뜻한 여성 · 부드러운 톤', sex: 'f' },
+    { id: 'ko-KR-Chirp3-HD-Leda', name: 'Leda', desc: '젊은 여성 · 밝고 경쾌', sex: 'f' },
+    { id: 'ko-KR-Chirp3-HD-Vindemiatrix', name: 'Vindemiatrix', desc: '부드러운 여성 · 잔잔한 설명', sex: 'f' }
+  ];
+  /* 채널 기본값 — 엔진 render_shorts.py 의 CHANNEL_VOICE 와 같은 값(화면에 글자로만 보여 준다) */
+  var SS_CHANNEL_VOICE = {
+    kr: { label: 'Puck · 밝은 남성', short: 'Puck' },
+    jp: { label: 'Umbriel · 편안한 남성', short: 'Umbriel' },
+    sk: { label: 'Umbriel · 편안한 남성', short: 'Umbriel' },
+    rescenews: { label: 'Enceladus · 차분한 남성', short: 'Enceladus' },
+    gt: { label: 'Puck · 엔진 기본', short: 'Puck' }
+  };
+  function ssVoiceById(id) {
+    var v = String(id || '');
+    for (var i = 0; i < SS_VOICES.length; i++) if (SS_VOICES[i].id === v) return SS_VOICES[i];
+    return null;
+  }
+  function ssChannelVoiceDefault(ch) {
+    return SS_CHANNEL_VOICE[String(ch || shortsState.channel)] || SS_CHANNEL_VOICE.kr;
+  }
+  /* 사용자가 직접 고른 음성만 반환 — '' 이면 채널 기본값(현행 유지) */
+  function ssVoiceManual(ch) {
+    var key = String(ch || shortsState.channel);
+    var v = String((shortsState.voices || {})[key] || '');
+    return ssVoiceById(v) ? v : '';
+  }
+  function ssVoiceTag(id, ch) {
+    var v = ssVoiceById(id);
+    if (v) return '🎙️ ' + v.name;
+    return '🎙️ ' + ssChannelVoiceDefault(ch).short + ' (채널 기본)';
+  }
+  function ssVoiceHintText() {
+    var ch = shortsState.channel;
+    var def = ssChannelVoiceDefault(ch);
+    var pick = ssVoiceById(ssVoiceManual(ch));
+    if (!pick) {
+      return '채널 기본값(' + def.label + ') 그대로 — 지금까지와 같은 목소리로 나갑니다. 바꾸면 그 채널에만 기억합니다.';
+    }
+    return '이 채널은 ' + pick.name + ' (' + pick.desc + ') 로 만듭니다 · 🤖 채널 기본값을 고르면 ' + def.label + ' 으로 돌아갑니다.';
+  }
+  function ssVoiceOptionsHtml(groupLabel, sex, cur) {
+    var out = '<optgroup label="' + groupLabel + '">';
+    SS_VOICES.forEach(function (v) {
+      if (v.sex !== sex) return;
+      out += '<option value="' + v.id + '"' + (cur === v.id ? ' selected' : '') + '>' +
+        v.name + ' — ' + v.desc + (v.note ? ' (' + v.note + ')' : '') + '</option>';
+    });
+    return out + '</optgroup>';
+  }
+  function ssVoiceSelectHtml() {
+    var ch = shortsState.channel;
+    var cur = ssVoiceManual(ch);
+    var def = ssChannelVoiceDefault(ch);
+    var html = '<select id="ssRenderVoice" aria-label="TTS 목소리 선택" data-ss="render_voice"' +
+      ' title="무료 Chirp3-HD 성우입니다. 기본(🤖 채널 기본값)은 지금까지 그 채널이 쓰던 음성 그대로이고, 직접 고르면 이 채널에만 기억합니다."' +
+      ' style="flex:1 1 180px;min-width:0;max-width:340px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">';
+    html += '<option value=""' + (cur ? '' : ' selected') + '>🤖 채널 기본값 — ' + def.label + ' (현행 유지)</option>';
+    html += ssVoiceOptionsHtml('남성', 'm', cur);
+    html += ssVoiceOptionsHtml('여성', 'f', cur);
+    html += '</select>';
+    return html;
+  }
+  function ssVoiceRowHtml() {
+    return '<div id="ssVoiceRow" style="flex:1 1 100%;margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+        '<b style="font-size:11.5px;white-space:nowrap">🎙️ 목소리</b>' +
+        ssVoiceSelectHtml() +
+      '</div>' +
+      '<div id="ssVoiceHint" style="flex:1 1 100%;margin-top:2px;font-size:10.5px;line-height:1.45;opacity:.7">' + esc(ssVoiceHintText()) + '</div>';
+  }
+
   function ssTabletChip() {
     var t = ssTabletRender;
     if (t.available) return '🟢 태블릿 준비됨' + (t.busy ? ' · 렌더 중' : '') + (t.queue ? ' · 대기 ' + t.queue : '');
@@ -5567,6 +5669,10 @@
       caption: captionThemeEl ? String(captionThemeEl.value || '').trim() : String((rnd.partsTheme || {}).caption || '')
     };
     var bottomCredit = credEl ? String(credEl.value || '').trim() : (rnd.bottomCredit || '');
+    /* 🎙️ 목소리 — 화면 선택값(빈 값이면 엔진의 채널 기본값을 그대로 쓴다) */
+    var voiceEl = document.getElementById('ssRenderVoice');
+    var voiceSel = voiceEl ? String(voiceEl.value || '') : ssVoiceManual();
+    if (voiceSel && !ssVoiceById(voiceSel)) voiceSel = '';
     var startTime = startEl ? String(startEl.value || '').trim() : (rnd.startTime || '');
     if (startTime && !/^\d{1,2}(:\d{1,2}){0,2}$/.test(startTime)) {
       toast('시작 시간은 02:15 · 1:02:15 · 135 처럼 넣어 주세요.');
@@ -5630,6 +5736,8 @@
       speed: ssRenderSpeedId(),
       base_cache: shortsState.baseCache !== false,
       reuse_base: !!shortsState.reuseBase,
+      /* 🎙️ 목소리 — '' 이면 엔진이 채널 기본값(CHANNEL_VOICE)을 쓴다 */
+      voice: voiceSel,
       /* 위아래 띠는 엔진에서 클래식 고정 — 제목·자막 테마는 보내지 않는다 */
       title_theme: '',
       stat_theme: partsTheme.stat,
@@ -5677,6 +5785,7 @@
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
       bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
       speed: payload.speed || '', baseCache: payload.base_cache !== false, reuseBase: !!payload.reuse_base,
+      voice: payload.voice || '',
       partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
@@ -5795,6 +5904,7 @@
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
       bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
       speed: '', baseCache: false, reuseBase: false,
+      voice: payload.voice || '',
       partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
     };
     shortsState.publish = { open: false, busy: false, confirming: false, error: '', result: null, dry: null };
@@ -6333,10 +6443,25 @@
   function bindShortsRoom() {
     var root = $('#shortsView');
     if (!root) return;
-    /* 렌더 엔진 선택(📱 태블릿 / ☁️ GitHub / 🔀 자동) */
+    /* 렌더 엔진 선택(📱 태블릿 / ☁️ GitHub / 🔀 자동) · 🎙️ 목소리 선택 */
     root.addEventListener('change', function (e) {
       var t = e.target;
-      if (!t || t.id !== 'ssRenderEngine') return;
+      if (!t || !t.id) return;
+      if (t.id === 'ssRenderVoice') {
+        var vid = String(t.value || '');
+        shortsState.voices = shortsState.voices || {};
+        if (vid && ssVoiceById(vid)) shortsState.voices[shortsState.channel] = vid;
+        else delete shortsState.voices[shortsState.channel];
+        ssSaveSoon();
+        /* 다시 그리지 않고 힌트 문구만 칠한다 — BGM·URL 입력이 날아가지 않게 */
+        var hintV = document.getElementById('ssVoiceHint');
+        if (hintV) hintV.textContent = ssVoiceHintText();
+        toast(vid
+          ? ('🎙️ 목소리: ' + ssVoiceTag(vid) + ' — 이 채널에만 기억합니다')
+          : ('🎙️ 목소리: 채널 기본값(' + ssChannelVoiceDefault().label + ')으로 되돌렸습니다'));
+        return;
+      }
+      if (t.id !== 'ssRenderEngine') return;
       var m = String(t.value || 'auto');
       shortsState.renderMode = (m === 'tablet' || m === 'github') ? m : 'auto';
       ssSaveSoon();
