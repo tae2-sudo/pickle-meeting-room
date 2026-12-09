@@ -78,7 +78,7 @@ import wave
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -345,7 +345,7 @@ def builtin_frame(name: str) -> Optional[Path]:
     return None
 
 
-def hair_overlay(sprite: Image.Image, hair: Image.Image, spec: dict) -> Image.Image:
+def hair_overlay(sprite: Image.Image, hair: Image.Image, spec: dict, erase: Optional[Image.Image] = None) -> Image.Image:
     """머리 파츠 PNG(720×760 캔버스)를 캐릭터 스프라이트 위에 정확한 좌표로 얹는다.
 
     spec 은 **스프라이트 폭 기준 비율**이다(웹 제작실이 실측해 보낸다).
@@ -380,10 +380,15 @@ def hair_overlay(sprite: Image.Image, hair: Image.Image, spec: dict) -> Image.Im
     )
     try:
         layer = hair.transform(sprite.size, Image.AFFINE, inv, resample=Image.Resampling.BICUBIC)
+        e_layer = erase.transform(sprite.size, Image.AFFINE, inv, resample=Image.Resampling.BICUBIC) if erase is not None else None
     except Exception as e:  # noqa: BLE001
         log(f"[warn] 머리 합성 실패: {e}")
         return sprite
     out = sprite.copy()
+    if e_layer is not None:
+        out_a = out.getchannel("A")
+        e_a = e_layer.getchannel("A")
+        out.putalpha(ImageChops.multiply(out_a, ImageChops.invert(e_a)))
     out.alpha_composite(layer)
     return out
 
@@ -1943,6 +1948,8 @@ def render(job: dict, out_dir: Path) -> int:
         # 머리 파츠는 프레임 루프 전에 한 번만 읽는다(모든 표정 프레임에 같은 머리).
         hair_spec = spec.get("hair")
         hair_img = load_hair(hair_spec, work, W, H) if isinstance(hair_spec, dict) else None
+        erase_src = str(hair_spec.get("erase_src") or "").strip() if isinstance(hair_spec, dict) else ""
+        hair_erase = load_hair({"src": erase_src}, work, W, H) if erase_src else None
         # 표정 키 무제한 — 리깅 4종 뒤에 이 캐릭터가 가진 모든 표정 키를 붙인다.
         keys: List[str] = []
         for k in list(RIG_KEYS) + list(FRAME_KEYS) + sorted(frames_spec):
@@ -1963,7 +1970,7 @@ def render(job: dict, out_dir: Path) -> int:
                 # 머리 파츠는 **원본 해상도에서** 얹은 뒤 평소대로 축소한다(보간 1회).
                 # 좌우 반전보다 먼저 합성되므로 왼쪽 배치에서도 머리가 같이 뒤집힌다.
                 if hair_img is not None:
-                    im = hair_overlay(im, hair_img, hair_spec)
+                    im = hair_overlay(im, hair_img, hair_spec, hair_erase)
                 ratio = char_h / im.height
                 sprites[key] = im.resize((max(1, int(im.width * ratio)), char_h), Image.Resampling.LANCZOS)
             except Exception as e:  # noqa: BLE001

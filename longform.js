@@ -77,7 +77,8 @@
     { id: 'bangs', label: '댄디컷', file: 'hair_2_bangs.png' },
     { id: 'regent', label: '리젠트', file: 'hair_3_regent.png' },
     { id: 'bowl', label: '바가지', file: 'hair_4_bowl.png' },
-    { id: 'curly', label: '뽀글', file: 'hair_5_curly.png' }
+    { id: 'curly', label: '뽀글', file: 'hair_5_curly.png' },
+    { id: 'bald', label: '대머리', file: 'hair_6_bald.png', eraseFile: 'hair_6_bald_mask.png' }
   ];
   var HAIR_XF = {
     default:    { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 },
@@ -105,8 +106,10 @@
     var st = hairStyle(hid);
     var xf = HAIR_XF[pid];
     if (!st || !st.file || !xf) return null;
-    return { id: hid, src: hairUrl(st.file), rot: xf.rot,
+    var out = { id: hid, src: hairUrl(st.file), rot: xf.rot,
       w: (HAIR_CANVAS_W * xf.s) / HAIR_REF_W, ax: xf.tx / HAIR_REF_W, ay: xf.ty / HAIR_REF_W };
+    if (st.eraseFile) out.erase_src = hairUrl(st.eraseFile);
+    return out;
   }
 
   /* ── 배경 프롬프트 — 한국 웹툰 배경 일러스트 ─────────────── */
@@ -552,20 +555,60 @@
     renderHairPreview();
   }
 
+  var _hairPrevSeq = 0;
   function renderHairPreview() {
     var base = el('lfPrevBase');
     var hair = el('lfPrevHair');
     var note = el('lfHairNote');
     if (!base || !hair) return;
+    var seq = ++_hairPrevSeq;
     var pr = presetById(S.charId || 'default');
     var pid = S.charMode === 'custom' ? 'custom' : pr.id;
     var xf = HAIR_XF[pid];
     var st = hairStyle(S.hairId || 'none');
-    base.src = pr.frames.base;
     if (note) {
       note.textContent = xf ? '주인공 상반신 5벌에 적용' : '상반신 주인공에서만 적용돼요';
     }
-    if (!xf || !st.file || S.charMode === 'custom') { hair.style.display = 'none'; return; }
+    if (!xf || !st.file || S.charMode === 'custom') {
+      base.src = pr.frames.base;
+      hair.style.display = 'none';
+      return;
+    }
+    if (st.eraseFile) {
+      hair.style.display = 'none';
+      base.src = pr.frames.base;
+      var loadImg = function (u) {
+        return new Promise(function (res, rej) {
+          var img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = function () { res(img); };
+          img.onerror = rej;
+          img.src = u;
+        });
+      };
+      Promise.all([loadImg(pr.frames.base), loadImg(hairUrl(st.eraseFile)), loadImg(hairUrl(st.file))])
+        .then(function (imgs) {
+          if (seq !== _hairPrevSeq) return;
+          var bImg = imgs[0], mImg = imgs[1], hImg = imgs[2];
+          var cv = document.createElement('canvas');
+          cv.width = bImg.naturalWidth || 905;
+          cv.height = bImg.naturalHeight || 1200;
+          var ctx = cv.getContext('2d');
+          ctx.drawImage(bImg, 0, 0);
+          ctx.save();
+          ctx.translate(xf.tx, xf.ty);
+          ctx.rotate((xf.rot * Math.PI) / 180);
+          ctx.scale(xf.s, xf.s);
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.drawImage(mImg, 0, 0);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(hImg, 0, 0);
+          ctx.restore();
+          base.src = cv.toDataURL();
+        }).catch(function () {});
+      return;
+    }
+    base.src = pr.frames.base;
     hair.style.display = '';
     hair.src = hairUrl(st.file);
     var W = base.clientWidth || 74;
