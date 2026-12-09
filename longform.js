@@ -33,6 +33,7 @@
     { id: 'hero_shirt', label: '주인공 · 셔츠', bottom: HERO_BOTTOM, frames: hero('hero_shirt') },
     { id: 'hero_coat', label: '주인공 · 코트', bottom: HERO_BOTTOM, frames: hero('hero_coat') },
     { id: 'hero_tee', label: '주인공 · 반팔티', bottom: HERO_BOTTOM, frames: hero('hero_tee') },
+    { id: 'hero_bare', label: '주인공 · 맨몸', bottom: HERO_BOTTOM, frames: hero('hero_bare') },
     { id: 'pose_laptop', label: '주인공 · 노트북', frames: { base: asset('hero_laptop') } },
     { id: 'pose_subway', label: '주인공 · 지하철', frames: { base: asset('hero_subway') } },
     { id: 'pose_carry', label: '주인공 · 이삿짐', frames: { base: asset('hero_carry') } },
@@ -74,6 +75,7 @@
      (w = 720×s/905, ax = tx/905, ay = ty/905). */
   var HAIR_STYLES = [
     { id: 'none', label: '기본', file: '' },
+    { id: 'orig82', label: '8:2 가르마', file: 'hair_7_orig.png' },
     { id: 'bangs', label: '댄디컷', file: 'hair_2_bangs.png' },
     { id: 'regent', label: '리젠트', file: 'hair_3_regent.png' },
     { id: 'bowl', label: '바가지', file: 'hair_4_bowl.png' },
@@ -85,7 +87,8 @@
     hero_suit:  { s: 0.822681, rot: -1.1480, tx: 28.206, ty: -11.118 },
     hero_shirt: { s: 0.823688, rot: -1.1800, tx: 27.752, ty: -9.951 },
     hero_coat:  { s: 0.820623, rot: -1.1684, tx: 29.398, ty: -8.290 },
-    hero_tee:   { s: 0.821018, rot: -1.0180, tx: 29.161, ty: -8.181 }
+    hero_tee:   { s: 0.821018, rot: -1.0180, tx: 29.161, ty: -8.181 },
+    hero_bare:  { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 }
   };
   var HAIR_REF_W = 905;   // 위 아핀값을 실측한 주인공 PNG 폭(905×1200)
   var HAIR_CANVAS_W = 720;
@@ -567,7 +570,7 @@
     var xf = HAIR_XF[pid];
     var st = hairStyle(S.hairId || 'none');
     if (note) {
-      note.textContent = xf ? '주인공 상반신 5벌에 적용' : '상반신 주인공에서만 적용돼요';
+      note.textContent = xf ? '주인공 상반신 6벌에 적용' : '상반신 주인공에서만 적용돼요';
     }
     if (!xf || !st.file || S.charMode === 'custom') {
       base.src = pr.frames.base;
