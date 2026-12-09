@@ -73,12 +73,14 @@
      rot 은 이미지 좌표(y 아래) 기준이라 양수가 시계방향이다.
      렌더 엔진에는 그림 크기가 달라져도 통하도록 **폭 비율**로 환산해 보낸다
      (w = 720×s/905, ax = tx/905, ay = ty/905). */
-  /* 2026-12-10: 제작실 머리 선택은 3종만 — 기본(원래 머리) · 8:2 가르마 · 아프로.
-     댄디·리젠트·바가지·뽀글·대머리 PNG는 assets/wojak/hair/ 에 그대로 두되 목록에서만 뺐다. */
+  /* 2026-12-10: 제작실 머리 선택은 5종 — 기본(원래 머리) · 8:2 가르마 · 아프로 · 리프 펌 · 바가지.
+     댄디·리젠트·(옛)바가지·뽀글·대머리 PNG는 assets/wojak/hair/ 에 그대로 두되 목록에서만 뺐다. */
   var HAIR_STYLES = [
     { id: 'none', label: '기본', file: '' },
     { id: 'orig82', label: '8:2 가르마', file: 'hair_7_orig.png' },
-    { id: 'afro', label: '아프로', file: 'hair_8_afro.png' }
+    { id: 'afro', label: '아프로', file: 'hair_8_afro.png' },
+    { id: 'leafperm', label: '리프 펌', file: 'hair_9_leafperm.png' },
+    { id: 'bowlcut', label: '바가지', file: 'hair_10_bowlcut.png' }
   ];
   var HAIR_XF = {
     default:    { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 },
