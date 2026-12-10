@@ -1585,6 +1585,66 @@
    "bytes": 1143820,
    "w": 905,
    "h": 1598
+  },
+  {
+   "id": "hero/apron_v4_cry",
+   "set": "hero",
+   "path": "~/ep03_hanwoo/hero/apron_v4_cry.png",
+   "name": "앞치마 오열 (썸네일 기준)",
+   "desc": "2편·3편 썸네일에 쓰인 고정 오열 컷아웃. assets/thumb_cry_hero.png 의 원본",
+   "w": 905,
+   "h": 1598,
+   "bytes": 1234536
+  },
+  {
+   "id": "hero/casual_v4_cry",
+   "set": "hero",
+   "path": "~/ep03_hanwoo/hero/casual_v4_cry.png",
+   "name": "캐주얼 오열",
+   "desc": "회색 맨투맨 차림",
+   "w": 905,
+   "h": 1598,
+   "bytes": 0
+  },
+  {
+   "id": "hero/jumper_v4_cry",
+   "set": "hero",
+   "path": "~/ep03_hanwoo/hero/jumper_v4_cry.png",
+   "name": "점퍼 오열",
+   "desc": "검정 패딩 점퍼 차림",
+   "w": 905,
+   "h": 1598,
+   "bytes": 0
+  },
+  {
+   "id": "hero/shirt_v4_cry",
+   "set": "hero",
+   "path": "~/ep03_hanwoo/hero/shirt_v4_cry.png",
+   "name": "셔츠 오열",
+   "desc": "흰 셔츠 차림",
+   "w": 905,
+   "h": 1598,
+   "bytes": 0
+  },
+  {
+   "id": "hero/suit_v4_cry",
+   "set": "hero",
+   "path": "~/ep03_hanwoo/hero/suit_v4_cry.png",
+   "name": "정장 오열",
+   "desc": "네이비 정장 차림",
+   "w": 905,
+   "h": 1598,
+   "bytes": 0
+  },
+  {
+   "id": "thumb_cry_hero",
+   "set": "engine",
+   "path": "~/tablet-render/engine/assets/thumb_cry_hero.png",
+   "name": "고정 오열 썸네일 캐릭터",
+   "desc": "make_xgoback.py thumbs 가 기본으로 쓰는 오열 캐릭터(apron_v4_cry 복사본)",
+   "w": 905,
+   "h": 1598,
+   "bytes": 1234536
   }
  ],
  "presets": [
@@ -3406,8 +3466,8 @@
    3.4
   ],
   "cry_frames": [
-   2,
-   2.2
+   8,
+   4.5
   ],
   "ep02_final_cuts": [
    57,

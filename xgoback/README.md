@@ -31,3 +31,12 @@ python3 make_xgoback.py selftest
 
 ## 규격 (2편 기준, 바꾸지 않음)
 720p · 20fps · `sub_style underline` · Pretendard-Bold · `sub_scale 1.19` · 숫자 `#FFD400` · 화자 `#8A3E4A` · `scene_gap 0.45` · `end_tail_s 2.0` · 피부 순백 `#FFFFFF` · 오열은 `v4_cry` 계열 · 통째 컷은 `char:"none"`, 최상위 `characters`는 `{}`.
+
+## 5. 자산 파일 위치 (2026-12-11 업로드)
+| 위치 | 내용 |
+|---|---|
+| GitHub `xgoback/assets/` | `ep02/bg`(12) · `ep02/twoshot`(14) · `ep02/char`(28) · `ep05/frames`(59) · `hero/*_v4_cry.png`(5) · `chicken_bg`(14) · `thumb_cry_hero.png` · 인덱스 json/md |
+| 드라이브 `엑스의고백_자료실` | `xgoback_공용확정자산.zip`(81.8MB, 위 이미지 전체 원본) · 인덱스·프롬프트·빌더·오열 PNG |
+| 드라이브 `엑스의고백_EP05` | `EP05_적금마통7800_sfx수정_720p.mp4`(36.7MB) · `EP05_적금마통7800_제작자료.zip`(56.2MB, 완성본 720p·검수용 540p·frames 59·job json) · 오열 썸네일 2종 |
+
+용량이 큰 원본(2편 v3 표정 파츠 96장 103MB, 치킨집 parts 87MB)은 GitHub에 올리지 않고 드라이브 zip에만 담았다.

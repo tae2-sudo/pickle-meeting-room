@@ -58,6 +58,12 @@
 |---|---|---|---|
 | `ep02_char/v4_cry` | 오열 (기준) | 우는 장면 필수 기준 파츠. 다른 표정으로 대체 금지 | `~/ep02/assets/char/v4_cry.png` |
 | `ep02_char/v4_cry_waterfall` | 오열 (눈물 폭포) | 더 센 오열 | `~/ep02/assets/char/v4_cry_waterfall.png` |
+| `hero/apron_v4_cry` | 앞치마 오열 (썸네일 기준) | 2편·3편 썸네일에 쓰인 고정 오열 컷아웃. assets/thumb_cry_hero.png 의 원본 | `~/ep03_hanwoo/hero/apron_v4_cry.png` |
+| `hero/casual_v4_cry` | 캐주얼 오열 | 회색 맨투맨 차림 | `~/ep03_hanwoo/hero/casual_v4_cry.png` |
+| `hero/jumper_v4_cry` | 점퍼 오열 | 검정 패딩 점퍼 차림 | `~/ep03_hanwoo/hero/jumper_v4_cry.png` |
+| `hero/shirt_v4_cry` | 셔츠 오열 | 흰 셔츠 차림 | `~/ep03_hanwoo/hero/shirt_v4_cry.png` |
+| `hero/suit_v4_cry` | 정장 오열 | 네이비 정장 차림 | `~/ep03_hanwoo/hero/suit_v4_cry.png` |
+| `thumb_cry_hero` | 고정 오열 썸네일 캐릭터 | make_xgoback.py thumbs 가 기본으로 쓰는 오열 캐릭터(apron_v4_cry 복사본) | `~/tablet-render/engine/assets/thumb_cry_hero.png` |
 
 ## 4. 조연 파츠
 
