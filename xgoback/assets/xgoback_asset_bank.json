@@ -1,0 +1,3429 @@
+{
+ "meta": {
+  "name": "xgoback_asset_bank",
+  "version": "1.0.0",
+  "updated": "2026-12-11",
+  "channel": "엑스의 고백 (@xgoback)",
+  "purpose": "『엑스의 고백』 롱폼 제작용 확정 자산 합본 인덱스 (2편 + 5편). 새 그림을 그리지 말고 여기서 먼저 고른다.",
+  "based_on": [
+   "EP02 「금리 2% 믿고 4억 영끌한 직장인의 고백」 (~/ep02/assets/)",
+   "EP05 「적금·마통 7,800만 원 코인 10배 롱 쳤다 잔고 1,420원이 된 20대 대리의 고백」 (~/ep05/frames/, ~/chicken_longform/)"
+  ],
+  "must_keep": [
+   "피부는 순백(#FFFFFF) 워크잭 — 살색·명암 넣지 않는다.",
+   "배경은 풀컬러 — 흑백·저채도 금지.",
+   "오열은 v4_cry 계열 파츠 기준.",
+   "대화는 정면 나란히가 아니라 마주 보는 통째 컷(twoshot).",
+   "통째 컷은 scenes[].char=\"none\" (최상위 characters 는 {} 객체).",
+   "같은 배경 연속 사용 시 angle2 각도를 쓴다."
+  ],
+  "honesty": "이 인덱스의 파일 경로는 2026-12-11 태블릿 실측이며, 원본 자산은 이동·삭제하지 않았다. 원본 전체(대용량 v3 파츠·치킨집 parts)는 드라이브 공용 자산 폴더에 함께 올렸다."
+ },
+ "sources": {
+  "tablet": {
+   "ep02_assets": "~/ep02/assets/",
+   "ep05": "~/ep05/",
+   "chicken_longform": "~/chicken_longform/",
+   "presets": "~/tablet-render/presets/characters/"
+  },
+  "drive": {
+   "자료실": "엑스의고백_자료실 (https://drive.google.com/drive/folders/18-wO3LGUjLrPCd2FdE02U6h8EUG1DR-a)",
+   "EP05": "엑스의고백_자료실/엑스의고백_EP05 (https://drive.google.com/drive/folders/1ZQnHuRKDqo6eGgBpBQ16xxDv4se-R-rI)"
+  },
+  "github": "tae2-sudo/pickle-meeting-room → xgoback/assets/"
+ },
+ "backgrounds": [
+  {
+   "id": "ep02_bg/BG01",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG01.jpg",
+   "name": "회사 사무실 (낮)",
+   "desc": "큰 창·책상·책장, 아침 햇빛. 출근·일상 컷",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 666024
+  },
+  {
+   "id": "ep02_bg/BG02",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG02.jpg",
+   "name": "상담 카운터 (낮)",
+   "desc": "카운터·계약서·서류. 부동산·매장 계약 상담",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 548015
+  },
+  {
+   "id": "ep02_bg/BG03",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG03.jpg",
+   "name": "이사 온 빈 아파트 거실 (낮)",
+   "desc": "창밖 아파트 단지, 박스·소파. 새집 첫 장면",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 455013
+  },
+  {
+   "id": "ep02_bg/BG04",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG04.jpg",
+   "name": "집 거실 (밤)",
+   "desc": "식탁·주방·소파, 따뜻한 조명. 부부 대화·식사",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 557205
+  },
+  {
+   "id": "ep02_bg/BG04_angle2",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG04_angle2.jpg",
+   "name": "집 거실 (밤, 반대 각도)",
+   "desc": "소파·TV 쪽에서 본 각도. BG04 연속 컷용",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 567544
+  },
+  {
+   "id": "ep02_bg/BG05",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG05.jpg",
+   "name": "사무실 칸막이 자리 (낮)",
+   "desc": "모니터·서류·전화. 야근·업무 컷",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 645066
+  },
+  {
+   "id": "ep02_bg/BG06",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG06.jpg",
+   "name": "회의실 (낮)",
+   "desc": "회의 테이블·빔프로젝터. 보고·면담",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 510969
+  },
+  {
+   "id": "ep02_bg/BG07",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG07.jpg",
+   "name": "방 책상 (밤)",
+   "desc": "노트북·서류·스탠드. 야근·계산·절망 컷",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 388853
+  },
+  {
+   "id": "ep02_bg/BG07_angle2",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG07_angle2.jpg",
+   "name": "방 책상 (밤, 반대 각도)",
+   "desc": "BG07 연속 컷용 각도 변형",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 358007
+  },
+  {
+   "id": "ep02_bg/BG08",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG08.jpg",
+   "name": "베란다 창가 (밤)",
+   "desc": "도시 야경·건조대·화분. 혼자 서 있는 컷",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 436881
+  },
+  {
+   "id": "ep02_bg/BG09",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG09.jpg",
+   "name": "지하철 칸 (밤)",
+   "desc": "주황 좌석·손잡이. 퇴근·이동",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 713075
+  },
+  {
+   "id": "ep02_bg/BG10",
+   "set": "EP02",
+   "path": "~/ep02/assets/bg/BG10.jpg",
+   "name": "아파트 단지 입구 (밤·비)",
+   "desc": "가로등·벤치·젖은 바닥. 귀가·좌절",
+   "w": 1920,
+   "h": 1080,
+   "bytes": 667637
+  }
+ ],
+ "characters": {
+  "parts": [
+   {
+    "id": "ep02_char/coat",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/coat.png",
+    "name": "코트 (기본)",
+    "desc": "겨울 코트",
+    "bytes": 1241050,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/coat_subway",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/coat_subway.png",
+    "name": "코트+지하철",
+    "desc": "지하철 손잡이 잡은 자세",
+    "bytes": 1342291,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/coat_window",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/coat_window.png",
+    "name": "코트+창가",
+    "desc": "창밖 보는 자세",
+    "bytes": 1302664,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/hoodie",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/hoodie.png",
+    "name": "기본 후드",
+    "desc": "평상복 기본 상반신(무표정에 가까운 기본)",
+    "bytes": 1167954,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/hoodie_calc",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/hoodie_calc.png",
+    "name": "후드+계산기",
+    "desc": "계산기 든 손. 돈 계산",
+    "bytes": 1081392,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/hoodie_call",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/hoodie_call.png",
+    "name": "후드+통화",
+    "desc": "전화 받는 자세",
+    "bytes": 1022380,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/hoodie_desk_paper",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/hoodie_desk_paper.png",
+    "name": "후드+책상 서류",
+    "desc": "서류 보는 자세",
+    "bytes": 1055258,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/hoodie_laptop",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/hoodie_laptop.png",
+    "name": "후드+노트북",
+    "desc": "노트북 앞 자세",
+    "bytes": 1318223,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/hoodie_phone",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/hoodie_phone.png",
+    "name": "후드+휴대폰",
+    "desc": "휴대폰 보는 자세",
+    "bytes": 1116812,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/pajama",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/pajama.png",
+    "name": "파자마",
+    "desc": "집·밤",
+    "bytes": 1144620,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/shirt",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/shirt.png",
+    "name": "셔츠",
+    "desc": "직장 셔츠",
+    "bytes": 1145332,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/young_carry_young",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/young_carry_young.png",
+    "name": "아이를 업은 모습",
+    "desc": "가족·과거 회상",
+    "bytes": 1129111,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/young_desk_paper_shirt",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/young_desk_paper_shirt.png",
+    "name": "젊은 시절 셔츠+서류",
+    "desc": "회상 속 서류 작업",
+    "bytes": 1082199,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/young_shirt",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/young_shirt.png",
+    "name": "젊은 시절 셔츠",
+    "desc": "회상 속 젊은 모습",
+    "bytes": 986715,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/young_suit",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/young_suit.png",
+    "name": "젊은 시절 정장",
+    "desc": "회상 속 정장",
+    "bytes": 717722,
+    "w": 905,
+    "h": 1598
+   }
+  ],
+  "expressions": [
+   {
+    "id": "ep02_char/v4_despair",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/v4_despair.png",
+    "name": "절망",
+    "desc": "무너지는 표정",
+    "bytes": 915710,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/v4_numb",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/v4_numb.png",
+    "name": "무감",
+    "desc": "멍든 표정",
+    "bytes": 859334,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/v4_rage",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/v4_rage.png",
+    "name": "분노",
+    "desc": "화난 표정",
+    "bytes": 1010055,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/v4_shock",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/v4_shock.png",
+    "name": "충격",
+    "desc": "놀란 표정",
+    "bytes": 1034338,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/v4_tear",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/v4_tear.png",
+    "name": "눈물 맺힘",
+    "desc": "울기 직전",
+    "bytes": 922792,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat.png",
+    "name": "H_coat",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1009572,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_bitter",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_bitter.png",
+    "name": "H_coat_bitter",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 763502,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_bitter_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_bitter_mouth.png",
+    "name": "H_coat_bitter_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 713426,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_mouth.png",
+    "name": "H_coat_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 820885,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_subway",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_subway.png",
+    "name": "H_coat_subway",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 659249,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_subway_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_subway_mouth.png",
+    "name": "H_coat_subway_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 670420,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_window",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_window.png",
+    "name": "H_coat_window",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 609741,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_window_bitter",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_window_bitter.png",
+    "name": "H_coat_window_bitter",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 478084,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_window_bitter_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_window_bitter_mouth.png",
+    "name": "H_coat_window_bitter_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 469245,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_window_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_window_eyes.png",
+    "name": "H_coat_window_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 687224,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_coat_window_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_coat_window_mouth.png",
+    "name": "H_coat_window_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 677045,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_cry",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_cry.png",
+    "name": "H_cry",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "cry",
+    "bytes": 1051235,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie.png",
+    "name": "H_hoodie",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1070636,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_bitter",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_bitter.png",
+    "name": "H_hoodie_bitter",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 1415922,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_bitter_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_bitter_mouth.png",
+    "name": "H_hoodie_bitter_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 1382383,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_burnout",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_burnout.png",
+    "name": "H_hoodie_burnout",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "burnout",
+    "bytes": 2402141,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_burnout_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_burnout_mouth.png",
+    "name": "H_hoodie_burnout_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "burnout",
+    "bytes": 2190481,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_calc_teary",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_calc_teary.png",
+    "name": "H_hoodie_calc_teary",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "tear",
+    "bytes": 2444713,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_calc_teary_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_calc_teary_mouth.png",
+    "name": "H_hoodie_calc_teary_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "tear",
+    "bytes": 2284838,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_desk_despair",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_desk_despair.png",
+    "name": "H_hoodie_desk_despair",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 726008,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_desk_despair_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_desk_despair_mouth.png",
+    "name": "H_hoodie_desk_despair_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 2220977,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_despair",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_despair.png",
+    "name": "H_hoodie_despair",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1463197,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_despair_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_despair_mouth.png",
+    "name": "H_hoodie_despair_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1351849,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_eyes.png",
+    "name": "H_hoodie_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1071671,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_laptop",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_laptop.png",
+    "name": "H_hoodie_laptop",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 2260186,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_laptop_despair",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_laptop_despair.png",
+    "name": "H_hoodie_laptop_despair",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1909053,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_laptop_despair_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_laptop_despair_mouth.png",
+    "name": "H_hoodie_laptop_despair_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1791335,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_laptop_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_laptop_eyes.png",
+    "name": "H_hoodie_laptop_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 2035555,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_laptop_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_laptop_mouth.png",
+    "name": "H_hoodie_laptop_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 2148543,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_mouth.png",
+    "name": "H_hoodie_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1129806,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_nervous",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_nervous.png",
+    "name": "H_hoodie_nervous",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "nervous",
+    "bytes": 1562788,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_nervous_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_nervous_mouth.png",
+    "name": "H_hoodie_nervous_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "nervous",
+    "bytes": 1381116,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_paper_smile",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_paper_smile.png",
+    "name": "H_hoodie_paper_smile",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "smile",
+    "bytes": 1570476,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_paper_smile_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_paper_smile_mouth.png",
+    "name": "H_hoodie_paper_smile_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "smile",
+    "bytes": 1529710,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_call",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_call.png",
+    "name": "H_hoodie_phone_call",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1297481,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_call_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_call_mouth.png",
+    "name": "H_hoodie_phone_call_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1272527,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_despair",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_despair.png",
+    "name": "H_hoodie_phone_despair",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1156692,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_despair_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_despair_mouth.png",
+    "name": "H_hoodie_phone_despair_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1381223,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_nervous",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_nervous.png",
+    "name": "H_hoodie_phone_nervous",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "nervous",
+    "bytes": 1362611,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_nervous_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_nervous_mouth.png",
+    "name": "H_hoodie_phone_nervous_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "nervous",
+    "bytes": 1411615,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_shock",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_shock.png",
+    "name": "H_hoodie_phone_shock",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "shock",
+    "bytes": 1668424,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_shock_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_shock_eyes.png",
+    "name": "H_hoodie_phone_shock_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "shock",
+    "bytes": 1527298,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_phone_shock_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_phone_shock_mouth.png",
+    "name": "H_hoodie_phone_shock_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "shock",
+    "bytes": 1631395,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_shock",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_shock.png",
+    "name": "H_hoodie_shock",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "shock",
+    "bytes": 763585,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_shock_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_shock_mouth.png",
+    "name": "H_hoodie_shock_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "shock",
+    "bytes": 751624,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_smile",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_smile.png",
+    "name": "H_hoodie_smile",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "smile",
+    "bytes": 1399763,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_smile_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_smile_eyes.png",
+    "name": "H_hoodie_smile_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "smile",
+    "bytes": 1368347,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_hoodie_smile_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_hoodie_smile_mouth.png",
+    "name": "H_hoodie_smile_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "smile",
+    "bytes": 1380478,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_pajama",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_pajama.png",
+    "name": "H_pajama",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1408762,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_pajama_insomnia",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_pajama_insomnia.png",
+    "name": "H_pajama_insomnia",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "insomnia",
+    "bytes": 1121576,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_pajama_insomnia_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_pajama_insomnia_mouth.png",
+    "name": "H_pajama_insomnia_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "insomnia",
+    "bytes": 1075627,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_pajama_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_pajama_mouth.png",
+    "name": "H_pajama_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1342147,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt.png",
+    "name": "H_shirt",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1350055,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_bitter",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_bitter.png",
+    "name": "H_shirt_bitter",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 1263750,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_bitter_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_bitter_mouth.png",
+    "name": "H_shirt_bitter_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "bitter",
+    "bytes": 1103987,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_despair",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_despair.png",
+    "name": "H_shirt_despair",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1666038,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_despair_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_despair_mouth.png",
+    "name": "H_shirt_despair_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "despair",
+    "bytes": 1238546,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_exhausted",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_exhausted.png",
+    "name": "H_shirt_exhausted",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "exhausted",
+    "bytes": 452912,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_exhausted_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_exhausted_mouth.png",
+    "name": "H_shirt_exhausted_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "exhausted",
+    "bytes": 2036020,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_eyes.png",
+    "name": "H_shirt_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 966108,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_mouth.png",
+    "name": "H_shirt_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1143940,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_paper",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_paper.png",
+    "name": "H_shirt_paper",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1446318,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_shirt_paper_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_shirt_paper_mouth.png",
+    "name": "H_shirt_paper_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1476337,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit.png",
+    "name": "H_suit",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 928953,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit_eyes.png",
+    "name": "H_suit_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1125144,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit_mouth.png",
+    "name": "H_suit_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1098483,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit_numb",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit_numb.png",
+    "name": "H_suit_numb",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "numb",
+    "bytes": 1014425,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit_numb_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit_numb_mouth.png",
+    "name": "H_suit_numb_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "numb",
+    "bytes": 1153588,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit_sign",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit_sign.png",
+    "name": "H_suit_sign",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1907476,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_suit_sign_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_suit_sign_mouth.png",
+    "name": "H_suit_sign_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1670676,
+    "w": 1400,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_carry",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_carry.png",
+    "name": "H_young_carry",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 792617,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_carry_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_carry_mouth.png",
+    "name": "H_young_carry_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 746298,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_shirt",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_shirt.png",
+    "name": "H_young_shirt",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1051270,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_shirt_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_shirt_eyes.png",
+    "name": "H_young_shirt_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 923141,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_shirt_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_shirt_mouth.png",
+    "name": "H_young_shirt_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1155421,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_suit",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_suit.png",
+    "name": "H_young_suit",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 871190,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/H_young_suit_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/H_young_suit_mouth.png",
+    "name": "H_young_suit_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1078323,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/S_banker_f",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/S_banker_f.png",
+    "name": "S_banker_f",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 854206,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_banker",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_banker.png",
+    "name": "side_banker",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 631680,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_banker_f",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_banker_f.png",
+    "name": "side_banker_f",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 854206,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_banker_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_banker_mouth.png",
+    "name": "side_banker_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 1105974,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_coworker",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_coworker.png",
+    "name": "side_coworker",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 559340,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_coworker_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_coworker_mouth.png",
+    "name": "side_coworker_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 945202,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_hr",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_hr.png",
+    "name": "side_hr",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 572228,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_hr_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_hr_mouth.png",
+    "name": "side_hr_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 601658,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_realtor",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_realtor.png",
+    "name": "side_realtor",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 515880,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_realtor_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_realtor_mouth.png",
+    "name": "side_realtor_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 744137,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_wife",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_wife.png",
+    "name": "side_wife",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 457309,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_wife_eyes",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_wife_eyes.png",
+    "name": "side_wife_eyes",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 499097,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_wife_eyes_aligned",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_wife_eyes_aligned.png",
+    "name": "side_wife_eyes_aligned",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 589577,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_v3/side_wife_mouth",
+    "set": "EP02",
+    "path": "~/ep02/assets/v3/side_wife_mouth.png",
+    "name": "side_wife_mouth",
+    "desc": "표정 이식용 파츠(눈·입 분리, 순백 피부)",
+    "expr": "",
+    "bytes": 496425,
+    "w": 905,
+    "h": 1598
+   }
+  ],
+  "side": [
+   {
+    "id": "ep02_char/side_banker",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/side_banker.png",
+    "name": "은행원",
+    "desc": "대출 상담",
+    "bytes": 735577,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/side_coworker",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/side_coworker.png",
+    "name": "직장 동료",
+    "desc": "사무실 대화",
+    "bytes": 895189,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/side_debt",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/side_debt.png",
+    "name": "채권자·독촉",
+    "desc": "독촉·압박",
+    "bytes": 702528,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/side_hr",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/side_hr.png",
+    "name": "인사 담당",
+    "desc": "회사 인사",
+    "bytes": 618238,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/side_realtor",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/side_realtor.png",
+    "name": "부동산 중개인",
+    "desc": "계약·집",
+    "bytes": 661003,
+    "w": 905,
+    "h": 1598
+   },
+   {
+    "id": "ep02_char/side_wife",
+    "set": "EP02",
+    "path": "~/ep02/assets/char/side_wife.png",
+    "name": "아내 (측면)",
+    "desc": "대화 상대 역",
+    "bytes": 683007,
+    "w": 905,
+    "h": 1598
+   }
+  ]
+ },
+ "twoshot": [
+  {
+   "id": "ep02_twoshot/S01-C",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S01-C.jpg",
+   "name": "2인 대화 컷 S01-C",
+   "desc": "집주인이 보증금 1억 원이나 올리라는데, 우리 2억 4,000만 원 다 빼서 내 집 사는 거…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 257657
+  },
+  {
+   "id": "ep02_twoshot/S02",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S02.jpg",
+   "name": "2인 대화 컷 S02",
+   "desc": "6억 2,000만 원입니다. 다음 주까지 5,000만 원이 더 오른다고 합니다. 지금 계약하…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 312255
+  },
+  {
+   "id": "ep02_twoshot/S04",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S04.jpg",
+   "name": "2인 대화 컷 S04",
+   "desc": "4억 원까지 가능합니다. 금리는 2.1% 변동이고, 요즘은 다들 변동으로 하십니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 258763
+  },
+  {
+   "id": "ep02_twoshot/S07",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S07.jpg",
+   "name": "2인 대화 컷 S07",
+   "desc": "우리 이거 감당할 수 있어? 너무 무리하는 건 아니잖아.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 257657
+  },
+  {
+   "id": "ep02_twoshot/S10",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S10.jpg",
+   "name": "2인 대화 컷 S10",
+   "desc": "집 샀다며, 요즘 어떻게 사냐. 우리는 엄두도 못 낸다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 232846
+  },
+  {
+   "id": "ep02_twoshot/S19",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S19.jpg",
+   "name": "2인 대화 컷 S19",
+   "desc": "회사 점심시간에 동료들이 금리 이야기를 했습니다. 나는 숫자를 말하지 않고 웃기만 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 280254
+  },
+  {
+   "id": "ep02_twoshot/S21",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S21.jpg",
+   "name": "2인 대화 컷 S21",
+   "desc": "아내의 겨울 외투는 3년째 같은 것이었습니다. 신혼여행은 제주도 대신 근교 1박이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 258404
+  },
+  {
+   "id": "ep02_twoshot/S23",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S23.jpg",
+   "name": "2인 대화 컷 S23",
+   "desc": "여보, 이번 달 카드값 밀렸어. 다음 달에 꼭 갚자.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 256286
+  },
+  {
+   "id": "ep02_twoshot/S29",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S29.jpg",
+   "name": "2인 대화 컷 S29",
+   "desc": "희망퇴직을 신청하시면 8개월치를 지급해 드립니다. 다음 주 금요일까지 결정해 주십시오.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 240370
+  },
+  {
+   "id": "ep02_twoshot/S32",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S32.jpg",
+   "name": "2인 대화 컷 S32",
+   "desc": "오늘까지 입금되지 않으면 신용정보에 등록될 예정이니, 확인 즉시 입금 기한을 지켜 주시기 바…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 189391
+  },
+  {
+   "id": "ep02_twoshot/S35",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S35.jpg",
+   "name": "2인 대화 컷 S35",
+   "desc": "30년 중에 5년이 지났는데, 갚은 원금이 1,050만 원이야?",
+   "w": 1280,
+   "h": 720,
+   "bytes": 256286
+  },
+  {
+   "id": "ep02_twoshot/S42",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S42.jpg",
+   "name": "2인 대화 컷 S42",
+   "desc": "아내가 이번엔 계산부터 하자고 말했고 나는 그것을 메모장에 옮겨 적었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 264920
+  },
+  {
+   "id": "ep02_twoshot/S43",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S43.jpg",
+   "name": "2인 대화 컷 S43",
+   "desc": "금리가 다시 오르면 우리가 뭘 할지부터 정하자. 그게 없어서 5년을 버렸잖아.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 256286
+  },
+  {
+   "id": "ep02_twoshot/S48",
+   "set": "EP02",
+   "path": "~/ep02/assets/twoshot/S48.jpg",
+   "name": "2인 대화 컷 S48",
+   "desc": "고정금리만 쓰기로 했습니다. 이자는 월 소득의 25%를 넘기지 않기로 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 258404
+  }
+ ],
+ "cry_frames": [
+  {
+   "id": "ep02_char/v4_cry",
+   "set": "EP02",
+   "path": "~/ep02/assets/char/v4_cry.png",
+   "name": "오열 (기준)",
+   "desc": "우는 장면 필수 기준 파츠. 다른 표정으로 대체 금지",
+   "bytes": 1143820,
+   "w": 905,
+   "h": 1598
+  },
+  {
+   "id": "ep02_char/v4_cry_waterfall",
+   "set": "EP02",
+   "path": "~/ep02/assets/char/v4_cry_waterfall.png",
+   "name": "오열 (눈물 폭포)",
+   "desc": "더 센 오열",
+   "bytes": 1143820,
+   "w": 905,
+   "h": 1598
+  }
+ ],
+ "presets": [
+  {
+   "id": "preset/bogle_apron",
+   "path": "~/tablet-render/presets/characters/bogle_apron",
+   "name": "bogle_apron",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/bogle_casual",
+   "path": "~/tablet-render/presets/characters/bogle_casual",
+   "name": "bogle_casual",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/bogle_dark",
+   "path": "~/tablet-render/presets/characters/bogle_dark",
+   "name": "bogle_dark",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/bogle_hair_dark",
+   "path": "~/tablet-render/presets/characters/bogle_hair_dark",
+   "name": "bogle_hair_dark",
+   "files": [
+    "base.png",
+    "despair.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/bogle_hair_shirt",
+   "path": "~/tablet-render/presets/characters/bogle_hair_shirt",
+   "name": "bogle_hair_shirt",
+   "files": [
+    "base.png",
+    "nervous.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/bogle_jumper",
+   "path": "~/tablet-render/presets/characters/bogle_jumper",
+   "name": "bogle_jumper",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/bogle_shirt",
+   "path": "~/tablet-render/presets/characters/bogle_shirt",
+   "name": "bogle_shirt",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/husband_suit",
+   "path": "~/tablet-render/presets/characters/husband_suit",
+   "name": "husband_suit",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_apron",
+   "path": "~/tablet-render/presets/characters/narak_allback_apron",
+   "name": "narak_allback_apron",
+   "files": [
+    "base.png",
+    "base_smile.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "fluster.png",
+    "na_apron_full_base.png",
+    "na_apron_full_base_smile.png",
+    "na_apron_full_bitter.png",
+    "na_apron_full_cry.png",
+    "na_apron_full_despair.png",
+    "na_apron_full_exhausted.png",
+    "na_apron_full_eyes_closed.png",
+    "na_apron_full_fluster.png",
+    "na_apron_full_mouth_half.png",
+    "na_apron_full_mouth_open.png",
+    "na_apron_full_nervous.png",
+    "na_apron_full_numb.png",
+    "na_apron_full_shock.png",
+    "na_apron_full_teary.png",
+    "nervous.png",
+    "numb.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_coat",
+   "path": "~/tablet-render/presets/characters/narak_allback_coat",
+   "name": "narak_allback_coat",
+   "files": [
+    "na_coat_full_base.png",
+    "na_coat_full_base_smile.png",
+    "na_coat_full_bitter.png",
+    "na_coat_full_cry.png",
+    "na_coat_full_despair.png",
+    "na_coat_full_exhausted.png",
+    "na_coat_full_eyes_closed.png",
+    "na_coat_full_fluster.png",
+    "na_coat_full_mouth_half.png",
+    "na_coat_full_mouth_open.png",
+    "na_coat_full_nervous.png",
+    "na_coat_full_numb.png",
+    "na_coat_full_shock.png",
+    "na_coat_full_teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_dark",
+   "path": "~/tablet-render/presets/characters/narak_allback_dark",
+   "name": "narak_allback_dark",
+   "files": [
+    "base.png",
+    "base_smile.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "fluster.png",
+    "na_tee_dark_full_base.png",
+    "na_tee_dark_full_base_smile.png",
+    "na_tee_dark_full_bitter.png",
+    "na_tee_dark_full_cry.png",
+    "na_tee_dark_full_despair.png",
+    "na_tee_dark_full_exhausted.png",
+    "na_tee_dark_full_eyes_closed.png",
+    "na_tee_dark_full_fluster.png",
+    "na_tee_dark_full_mouth_half.png",
+    "na_tee_dark_full_mouth_open.png",
+    "na_tee_dark_full_nervous.png",
+    "na_tee_dark_full_numb.png",
+    "na_tee_dark_full_shock.png",
+    "na_tee_dark_full_teary.png",
+    "nervous.png",
+    "numb.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_dirty",
+   "path": "~/tablet-render/presets/characters/narak_allback_dirty",
+   "name": "narak_allback_dirty",
+   "files": [
+    "base.png",
+    "base_smile.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "fluster.png",
+    "na_apron_dirty_full_base.png",
+    "na_apron_dirty_full_base_smile.png",
+    "na_apron_dirty_full_bitter.png",
+    "na_apron_dirty_full_cry.png",
+    "na_apron_dirty_full_despair.png",
+    "na_apron_dirty_full_exhausted.png",
+    "na_apron_dirty_full_eyes_closed.png",
+    "na_apron_dirty_full_fluster.png",
+    "na_apron_dirty_full_mouth_half.png",
+    "na_apron_dirty_full_mouth_open.png",
+    "na_apron_dirty_full_nervous.png",
+    "na_apron_dirty_full_numb.png",
+    "na_apron_dirty_full_shock.png",
+    "na_apron_dirty_full_teary.png",
+    "nervous.png",
+    "numb.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_hood",
+   "path": "~/tablet-render/presets/characters/narak_allback_hood",
+   "name": "narak_allback_hood",
+   "files": [
+    "na_hood_full_base.png",
+    "na_hood_full_base_smile.png",
+    "na_hood_full_bitter.png",
+    "na_hood_full_cry.png",
+    "na_hood_full_despair.png",
+    "na_hood_full_exhausted.png",
+    "na_hood_full_eyes_closed.png",
+    "na_hood_full_fluster.png",
+    "na_hood_full_mouth_half.png",
+    "na_hood_full_mouth_open.png",
+    "na_hood_full_nervous.png",
+    "na_hood_full_numb.png",
+    "na_hood_full_shock.png",
+    "na_hood_full_teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_shirt",
+   "path": "~/tablet-render/presets/characters/narak_allback_shirt",
+   "name": "narak_allback_shirt",
+   "files": [
+    "base.png",
+    "base_smile.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "fluster.png",
+    "na_shirt_full_base.png",
+    "na_shirt_full_base_smile.png",
+    "na_shirt_full_bitter.png",
+    "na_shirt_full_cry.png",
+    "na_shirt_full_despair.png",
+    "na_shirt_full_exhausted.png",
+    "na_shirt_full_eyes_closed.png",
+    "na_shirt_full_fluster.png",
+    "na_shirt_full_mouth_half.png",
+    "na_shirt_full_mouth_open.png",
+    "na_shirt_full_nervous.png",
+    "na_shirt_full_numb.png",
+    "na_shirt_full_shock.png",
+    "na_shirt_full_teary.png",
+    "nervous.png",
+    "numb.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_suit",
+   "path": "~/tablet-render/presets/characters/narak_allback_suit",
+   "name": "narak_allback_suit",
+   "files": [
+    "na_suit_full_base.png",
+    "na_suit_full_base_smile.png",
+    "na_suit_full_bitter.png",
+    "na_suit_full_cry.png",
+    "na_suit_full_despair.png",
+    "na_suit_full_exhausted.png",
+    "na_suit_full_eyes_closed.png",
+    "na_suit_full_fluster.png",
+    "na_suit_full_mouth_half.png",
+    "na_suit_full_mouth_open.png",
+    "na_suit_full_nervous.png",
+    "na_suit_full_numb.png",
+    "na_suit_full_shock.png",
+    "na_suit_full_teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_allback_tee",
+   "path": "~/tablet-render/presets/characters/narak_allback_tee",
+   "name": "narak_allback_tee",
+   "files": [
+    "base.png",
+    "base_smile.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "fluster.png",
+    "na_tee_full_base.png",
+    "na_tee_full_base_smile.png",
+    "na_tee_full_bitter.png",
+    "na_tee_full_cry.png",
+    "na_tee_full_despair.png",
+    "na_tee_full_exhausted.png",
+    "na_tee_full_eyes_closed.png",
+    "na_tee_full_fluster.png",
+    "na_tee_full_mouth_half.png",
+    "na_tee_full_mouth_open.png",
+    "na_tee_full_nervous.png",
+    "na_tee_full_numb.png",
+    "na_tee_full_shock.png",
+    "na_tee_full_teary.png",
+    "nervous.png",
+    "numb.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_apron",
+   "path": "~/tablet-render/presets/characters/narak_apron",
+   "name": "narak_apron",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/narak_casual",
+   "path": "~/tablet-render/presets/characters/narak_casual",
+   "name": "narak_casual",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/wife",
+   "path": "~/tablet-render/presets/characters/wife",
+   "name": "wife",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  },
+  {
+   "id": "preset/wife_side",
+   "path": "~/tablet-render/presets/characters/wife_side",
+   "name": "wife_side",
+   "files": [
+    "base.png",
+    "bitter.png",
+    "cry.png",
+    "despair.png",
+    "exhausted.png",
+    "eyes_closed.png",
+    "fluster.png",
+    "insomnia.png",
+    "mouth_half.png",
+    "mouth_open.png",
+    "nervous.png",
+    "numb.png",
+    "rage.png",
+    "shock.png",
+    "teary.png"
+   ],
+   "desc": "엔진 캐릭터 프리셋 15표정(순백 워크잭)"
+  }
+ ],
+ "ep02_final_cuts": [
+  {
+   "id": "ep02_final/S01-A",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S01-A.jpg",
+   "name": "S01-A",
+   "desc": "2021년 봄 전세 만기가 다가와 38세의 제게 남은 전 재산은 2억 4,000만 원뿐이었습…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 201352
+  },
+  {
+   "id": "ep02_final/S01-B",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S01-B.jpg",
+   "name": "S01-B",
+   "desc": "주변 동료들이 다 집을 샀다는 소식과 매주 아파트값이 오른다는 뉴스가 겹쳐, 저는 조급함이 …",
+   "w": 1280,
+   "h": 720,
+   "bytes": 222663
+  },
+  {
+   "id": "ep02_final/S01-C",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S01-C.jpg",
+   "name": "S01-C",
+   "desc": "집주인이 보증금 1억 원이나 올리라는데, 우리 2억 4,000만 원 다 빼서 내 집 사는 거…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 212561
+  },
+  {
+   "id": "ep02_final/S01-D",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S01-D.jpg",
+   "name": "S01-D",
+   "desc": "결국 저희는 2021년 4월, 신축 아파트 1층 부동산 문 앞에서 6억 2,000만 원을 마…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 222763
+  },
+  {
+   "id": "ep02_final/S02",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S02.jpg",
+   "name": "S02",
+   "desc": "6억 2,000만 원입니다. 다음 주까지 5,000만 원이 더 오른다고 합니다. 지금 계약하…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 232499
+  },
+  {
+   "id": "ep02_final/S03",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S03.jpg",
+   "name": "S03",
+   "desc": "24평 전세보증금 2억 4,000만 원이 내 전부였습니다. 6억 2,000만 원과의 차이는 …",
+   "w": 1280,
+   "h": 720,
+   "bytes": 217921
+  },
+  {
+   "id": "ep02_final/S04",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S04.jpg",
+   "name": "S04",
+   "desc": "4억 원까지 가능합니다. 금리는 2.1% 변동이고, 요즘은 다들 변동으로 하십니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 181481
+  },
+  {
+   "id": "ep02_final/S05",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S05.jpg",
+   "name": "S05",
+   "desc": "30년 원리금균등이면 월 원리금은 149만 원이었습니다. 그중 이자는 70만 원이고 월 실수…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 191592
+  },
+  {
+   "id": "ep02_final/S06",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S06.jpg",
+   "name": "S06",
+   "desc": "취득세 680만 원, 중개보수 250만 원, 이사와 가전 1,000만 원이었습니다. 신용대출…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 169481
+  },
+  {
+   "id": "ep02_final/S07",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S07.jpg",
+   "name": "S07",
+   "desc": "우리 이거 감당할 수 있어? 너무 무리하는 건 아니잖아.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 212410
+  },
+  {
+   "id": "ep02_final/S08",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S08.jpg",
+   "name": "S08",
+   "desc": "이자 70만 원이면 월세 95만 원보다 싸다고 말했습니다. 그 말은 2021년까지만 맞았습니…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 180829
+  },
+  {
+   "id": "ep02_final/S09",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S09.jpg",
+   "name": "S09",
+   "desc": "2021년 6월에 입주했습니다. 24평에서 24평으로 옮겼을 뿐인데 이번엔 내 집이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 174356
+  },
+  {
+   "id": "ep02_final/S10",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S10.jpg",
+   "name": "S10",
+   "desc": "집 샀다며, 요즘 어떻게 사냐. 우리는 엄두도 못 낸다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 171258
+  },
+  {
+   "id": "ep02_final/S11",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S11.jpg",
+   "name": "S11",
+   "desc": "단톡방에 축하가 쌓였습니다. 나는 집주인이 됐다고 생각했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 185461
+  },
+  {
+   "id": "ep02_final/S12",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S12.jpg",
+   "name": "S12",
+   "desc": "2021년 8월 금리가 2.1%에서 2.6%로 바뀌어 이자는 87만 원이 되었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 114987
+  },
+  {
+   "id": "ep02_final/S13",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S13.jpg",
+   "name": "S13",
+   "desc": "2022년 4월 금리가 4.2%가 되어 이자는 140만 원, 월 원리금은 196만 원이 되었…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 124133
+  },
+  {
+   "id": "ep02_final/S14",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S14.jpg",
+   "name": "S14",
+   "desc": "2022년 10월 금리는 6.2%였고 이자는 207만 원이 되었습니다. 1년 반 만에 이자가…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 116517
+  },
+  {
+   "id": "ep02_final/S15",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S15.jpg",
+   "name": "S15",
+   "desc": "은행 앱에서 변동금리 적용 안내를 받았습니다. 다음 달부터 월 상환액이 바뀐다는 문장만 있었…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 190412
+  },
+  {
+   "id": "ep02_final/S16",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S16.jpg",
+   "name": "S16",
+   "desc": "2023년 1월 기준금리는 3.5%였습니다. 내 변동금리 대출은 6.6%가 됐고 이자는 22…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 128947
+  },
+  {
+   "id": "ep02_final/S17",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S17.jpg",
+   "name": "S17",
+   "desc": "2년 전 이자 70만 원의 3.1배였습니다. 맞벌이 월 실수령 610만 원 중 220만 원이…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 125931
+  },
+  {
+   "id": "ep02_final/S18",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S18.jpg",
+   "name": "S18",
+   "desc": "2022년 10월에 은행에 원금 상환 유예를 신청했습니다. 그때부터 이자만 내는 달이 시작됐…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 187468
+  },
+  {
+   "id": "ep02_final/S19",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S19.jpg",
+   "name": "S19",
+   "desc": "회사 점심시간에 동료들이 금리 이야기를 했습니다. 나는 숫자를 말하지 않고 웃기만 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 211113
+  },
+  {
+   "id": "ep02_final/S20",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S20.jpg",
+   "name": "S20",
+   "desc": "점심값 9,000원을 6,500원 김밥으로 바꿨습니다. 커피는 사무실 원두로 대신했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 221648
+  },
+  {
+   "id": "ep02_final/S21",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S21.jpg",
+   "name": "S21",
+   "desc": "아내의 겨울 외투는 3년째 같은 것이었습니다. 신혼여행은 제주도 대신 근교 1박이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 198387
+  },
+  {
+   "id": "ep02_final/S22",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S22.jpg",
+   "name": "S22",
+   "desc": "경조사 비용을 3만 원으로 낮췄습니다. 친구 결혼식 두 번은 가지 못했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 240730
+  },
+  {
+   "id": "ep02_final/S23",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S23.jpg",
+   "name": "S23",
+   "desc": "여보, 이번 달 카드값 밀렸어. 다음 달에 꼭 갚자.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 211444
+  },
+  {
+   "id": "ep02_final/S24",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S24.jpg",
+   "name": "S24",
+   "desc": "마이너스통장에서 200만 원을 당겼습니다. 잔액은 그날로 0원이 됐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 190040
+  },
+  {
+   "id": "ep02_final/S25",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S25.jpg",
+   "name": "S25",
+   "desc": "2024년 봄에 집값을 조회했습니다. 6억 2,000만 원이 5억 1,000만 원이 되어 있…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 122201
+  },
+  {
+   "id": "ep02_final/S26",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S26.jpg",
+   "name": "S26",
+   "desc": "1년 만에 1억 1,000만 원이 사라졌습니다. 문제는 그 돈이 내 돈이 아니라 은행 돈이라…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 114930
+  },
+  {
+   "id": "ep02_final/S27",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S27.jpg",
+   "name": "S27",
+   "desc": "전세 시세는 1억 8,000만 원까지 내려왔습니다. 역전세라는 말을 그때 처음 알았습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 172503
+  },
+  {
+   "id": "ep02_final/S28",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S28.jpg",
+   "name": "S28",
+   "desc": "2024년 4월, 회사가 구매팀 네 명을 정리했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 220327
+  },
+  {
+   "id": "ep02_final/S29",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S29.jpg",
+   "name": "S29",
+   "desc": "희망퇴직을 신청하시면 8개월치를 지급해 드립니다. 다음 주 금요일까지 결정해 주십시오.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 163967
+  },
+  {
+   "id": "ep02_final/S30",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S30.jpg",
+   "name": "S30",
+   "desc": "나는 남기로 했고 월급의 5%를 반납했습니다. 실수령은 380만 원에서 361만 원이 되었습…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 226402
+  },
+  {
+   "id": "ep02_final/S31",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S31.jpg",
+   "name": "S31",
+   "desc": "2025년 3월에 이자 220만 원이 사흘 연체되었습니다. 그날 계좌에는 40만 원만 남아 …",
+   "w": 1280,
+   "h": 720,
+   "bytes": 126318
+  },
+  {
+   "id": "ep02_final/S32",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S32.jpg",
+   "name": "S32",
+   "desc": "오늘까지 입금되지 않으면 신용정보에 등록될 예정이니, 확인 즉시 입금 기한을 지켜 주시기 바…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 109433
+  },
+  {
+   "id": "ep02_final/S33",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S33.jpg",
+   "name": "S33",
+   "desc": "마이너스통장 한도를 모두 당겨 썼고 1,500만 원이 소진되는 데 9개월이 걸렸습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 120492
+  },
+  {
+   "id": "ep02_final/S34",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S34.jpg",
+   "name": "S34",
+   "desc": "신용점수는 892에서 743으로 떨어졌습니다. 그 숫자 하나가 5년치 기록을 지웠습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 125904
+  },
+  {
+   "id": "ep02_final/S35",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S35.jpg",
+   "name": "S35",
+   "desc": "30년 중에 5년이 지났는데, 갚은 원금이 1,050만 원이야?",
+   "w": 1280,
+   "h": 720,
+   "bytes": 202577
+  },
+  {
+   "id": "ep02_final/S36",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S36.jpg",
+   "name": "S36",
+   "desc": "그날 밤 엑셀을 켰습니다. 5년 8개월치 통장 내역과 대출 상환 내역을 한 줄씩 붙였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 130118
+  },
+  {
+   "id": "ep02_final/S37",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S37.jpg",
+   "name": "S37",
+   "desc": "68개월 동안 낸 이자는 1억 1,820만 원이었습니다. 갚은 원금은 1,050만 원에 불과…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 119118
+  },
+  {
+   "id": "ep02_final/S38",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S38.jpg",
+   "name": "S38",
+   "desc": "집값 하락 8,000만 원, 취득세와 이사비 1,930만 원, 이자 1억 1,820만 원이 …",
+   "w": 1280,
+   "h": 720,
+   "bytes": 109641
+  },
+  {
+   "id": "ep02_final/S39",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S39.jpg",
+   "name": "S39",
+   "desc": "표 맨 아래 칸에 숫자 하나가 남았습니다. 지금 팔면 1억 5,050만 원.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 124242
+  },
+  {
+   "id": "ep02_final/S40",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S40.jpg",
+   "name": "S40",
+   "desc": "5년 8개월 전 통장에 있던 2억 4,000만 원 대신 남는 돈은 1억 5,050만 원이었습…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 127849
+  },
+  {
+   "id": "ep02_final/S41",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S41.jpg",
+   "name": "S41",
+   "desc": "잃은 것을 세는 대신 남은 것을 계산하기로 했습니다. 남은 대출금은 3억 8,950만 원이었…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 132053
+  },
+  {
+   "id": "ep02_final/S42",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S42.jpg",
+   "name": "S42",
+   "desc": "아내가 이번엔 계산부터 하자고 말했고 나는 그것을 메모장에 옮겨 적었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 217328
+  },
+  {
+   "id": "ep02_final/S43",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S43.jpg",
+   "name": "S43",
+   "desc": "금리가 다시 오르면 우리가 뭘 할지부터 정하자. 그게 없어서 5년을 버렸잖아.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 212535
+  },
+  {
+   "id": "ep02_final/S44",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S44.jpg",
+   "name": "S44",
+   "desc": "2026년 1월, 금리가 4.1%로 내렸습니다. 3년 만에 처음으로 이자 220만 원이 깨졌…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 186212
+  },
+  {
+   "id": "ep02_final/S45",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S45.jpg",
+   "name": "S45",
+   "desc": "이자는 133만 원이 됐습니다. 87만 원이 줄었고, 우리 생활이 그만큼 돌아왔습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 180211
+  },
+  {
+   "id": "ep02_final/S46",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S46.jpg",
+   "name": "S46",
+   "desc": "원금이 이자보다 많이 갚이는 달이 왔습니다. 5년 만에 처음 보는 명세서였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 125603
+  },
+  {
+   "id": "ep02_final/S47",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S47.jpg",
+   "name": "S47",
+   "desc": "우리는 그날 밤 규칙 세 개를 종이에 적어 냉장고 문 안쪽 구석에 붙였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 169603
+  },
+  {
+   "id": "ep02_final/S48",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S48.jpg",
+   "name": "S48",
+   "desc": "고정금리만 쓰기로 했습니다. 이자는 월 소득의 25%를 넘기지 않기로 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 199960
+  },
+  {
+   "id": "ep02_final/S49",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S49.jpg",
+   "name": "S49",
+   "desc": "집은 아직 5억 4,000만 원이었고, 대출은 3억 8,950만 원이었습니다. 끝난 이야기가…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 136014
+  },
+  {
+   "id": "ep02_final/S50",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S50.jpg",
+   "name": "S50",
+   "desc": "5년 8개월, 즉 68개월 동안 이자로 1억 1,820만 원을 냈습니다. 이 숫자는 내가 낸…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 125932
+  },
+  {
+   "id": "ep02_final/S51",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S51.jpg",
+   "name": "S51",
+   "desc": "금리 2%는 영원하지 않았습니다. 나는 그 말을 4억 원으로 배웠습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 228975
+  },
+  {
+   "id": "ep02_final/S52",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S52.jpg",
+   "name": "S52",
+   "desc": "2%일 때의 이자만 계산했습니다. 6.6%일 때의 내 통장은 계산하지 않았습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 110699
+  },
+  {
+   "id": "ep02_final/S53",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S53.jpg",
+   "name": "S53",
+   "desc": "은행은 금리를 알려줬습니다. 그 금리가 내 밥값과 외투와 결혼식을 바꾼다는 것은 알려주지 않…",
+   "w": 1280,
+   "h": 720,
+   "bytes": 136860
+  },
+  {
+   "id": "ep02_final/S54",
+   "set": "EP02",
+   "path": "~/ep02/assets/v3/final/S54.jpg",
+   "name": "S54",
+   "desc": "오늘도 나는 이자 133만 원을 냈습니다. 이번에는 그 숫자를 정확히 알고 냈습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 130118
+  }
+ ],
+ "ep05_final_cuts": [
+  {
+   "id": "ep05_frame/S01",
+   "set": "EP05",
+   "path": "~/ep05/frames/S01.jpg",
+   "name": "S01",
+   "desc": "29살, 제 통장에 남은 건 1,420원이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 147132
+  },
+  {
+   "id": "ep05_frame/S02",
+   "set": "EP05",
+   "path": "~/ep05/frames/S02.jpg",
+   "name": "S02",
+   "desc": "청년적금 1,500만 원에 잔고 500만 원, 딱 2,000만 원으로 시작했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 167382
+  },
+  {
+   "id": "ep05_frame/S03",
+   "set": "EP05",
+   "path": "~/ep05/frames/S03.jpg",
+   "name": "S03",
+   "desc": "거기에 대출 5,800만 원이 붙어, 총 7,800만 원이 됐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 196005
+  },
+  {
+   "id": "ep05_frame/S04",
+   "set": "EP05",
+   "path": "~/ep05/frames/S04.jpg",
+   "name": "S04",
+   "desc": "그 7,800만 원이 사라진 건, 8.2% 한 번이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 180630
+  },
+  {
+   "id": "ep05_frame/S05",
+   "set": "EP05",
+   "path": "~/ep05/frames/S05.jpg",
+   "name": "S05",
+   "desc": "3개월 전, 저는 그 돈을 잃을 생각을 못 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 262731
+  },
+  {
+   "id": "ep05_frame/S06",
+   "set": "EP05",
+   "path": "~/ep05/frames/S06.jpg",
+   "name": "S06",
+   "desc": "점심시간, 동기 정현우가 제 어깨를 쳤습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 184799
+  },
+  {
+   "id": "ep05_frame/S07",
+   "set": "EP05",
+   "path": "~/ep05/frames/S07.jpg",
+   "name": "S07",
+   "desc": "그 말이 하루 종일 머리에 남았습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 218005
+  },
+  {
+   "id": "ep05_frame/S08",
+   "set": "EP05",
+   "path": "~/ep05/frames/S08.jpg",
+   "name": "S08",
+   "desc": "제 3년은 1,500만 원이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 200466
+  },
+  {
+   "id": "ep05_frame/S09",
+   "set": "EP05",
+   "path": "~/ep05/frames/S09.jpg",
+   "name": "S09",
+   "desc": "서울 집 1채는, 제 적금의 10배였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 181949
+  },
+  {
+   "id": "ep05_frame/S10",
+   "set": "EP05",
+   "path": "~/ep05/frames/S10.jpg",
+   "name": "S10",
+   "desc": "그날 저는 처음으로 코인을 샀습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 164939
+  },
+  {
+   "id": "ep05_frame/S11",
+   "set": "EP05",
+   "path": "~/ep05/frames/S11.jpg",
+   "name": "S11",
+   "desc": "현물 2,000만 원, 그게 시작이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 201015
+  },
+  {
+   "id": "ep05_frame/S12",
+   "set": "EP05",
+   "path": "~/ep05/frames/S12.jpg",
+   "name": "S12",
+   "desc": "1개월 만에 480만 원이 붙었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 167532
+  },
+  {
+   "id": "ep05_frame/S13",
+   "set": "EP05",
+   "path": "~/ep05/frames/S13.jpg",
+   "name": "S13",
+   "desc": "월급 275만 원이 우스워졌습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 287093
+  },
+  {
+   "id": "ep05_frame/S14",
+   "set": "EP05",
+   "path": "~/ep05/frames/S14.jpg",
+   "name": "S14",
+   "desc": "3개월 뒤, 현물 수익은 1,200만 원이 됐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 187725
+  },
+  {
+   "id": "ep05_frame/S15",
+   "set": "EP05",
+   "path": "~/ep05/frames/S15.jpg",
+   "name": "S15",
+   "desc": "회의 중에도 손은 책상 밑에 있었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 229388
+  },
+  {
+   "id": "ep05_frame/S16",
+   "set": "EP05",
+   "path": "~/ep05/frames/S16.jpg",
+   "name": "S16",
+   "desc": "그때 정현우가 말했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 250455
+  },
+  {
+   "id": "ep05_frame/S17",
+   "set": "EP05",
+   "path": "~/ep05/frames/S17.jpg",
+   "name": "S17",
+   "desc": "저는 선물 계좌를 열고, 5배를 걸었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 171787
+  },
+  {
+   "id": "ep05_frame/S18",
+   "set": "EP05",
+   "path": "~/ep05/frames/S18.jpg",
+   "name": "S18",
+   "desc": "첫 거래에서 400만 원을 벌었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 170470
+  },
+  {
+   "id": "ep05_frame/S19",
+   "set": "EP05",
+   "path": "~/ep05/frames/S19.jpg",
+   "name": "S19",
+   "desc": "새벽 2시의 차트는, 제 것이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 171674
+  },
+  {
+   "id": "ep05_frame/S20",
+   "set": "EP05",
+   "path": "~/ep05/frames/S20.jpg",
+   "name": "S20",
+   "desc": "1주일 뒤, 10배로 올렸습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 172228
+  },
+  {
+   "id": "ep05_frame/S21",
+   "set": "EP05",
+   "path": "~/ep05/frames/S21.jpg",
+   "name": "S21",
+   "desc": "계좌는 3,600만 원이 됐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 156278
+  },
+  {
+   "id": "ep05_frame/S22",
+   "set": "EP05",
+   "path": "~/ep05/frames/S22.jpg",
+   "name": "S22",
+   "desc": "12월 퇴사 날짜까지 계산했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 198063
+  },
+  {
+   "id": "ep05_frame/S23",
+   "set": "EP05",
+   "path": "~/ep05/frames/S23.jpg",
+   "name": "S23",
+   "desc": "부장님이 요즘 얼굴이 좋다고 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 216372
+  },
+  {
+   "id": "ep05_frame/S24",
+   "set": "EP05",
+   "path": "~/ep05/frames/S24.jpg",
+   "name": "S24",
+   "desc": "11월 초, 차트가 처음으로 꺾였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 150020
+  },
+  {
+   "id": "ep05_frame/S25",
+   "set": "EP05",
+   "path": "~/ep05/frames/S25.jpg",
+   "name": "S25",
+   "desc": "평가손익은 -1,800만 원이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 148859
+  },
+  {
+   "id": "ep05_frame/S26",
+   "set": "EP05",
+   "path": "~/ep05/frames/S26.jpg",
+   "name": "S26",
+   "desc": "그런데 저는 팔지 않았습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 137456
+  },
+  {
+   "id": "ep05_frame/S27",
+   "set": "EP05",
+   "path": "~/ep05/frames/S27.jpg",
+   "name": "S27",
+   "desc": "유튜브는 이게 개미 털기라고 했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 169949
+  },
+  {
+   "id": "ep05_frame/S28",
+   "set": "EP05",
+   "path": "~/ep05/frames/S28.jpg",
+   "name": "S28",
+   "desc": "저는 그 말을 믿었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 203115
+  },
+  {
+   "id": "ep05_frame/S29",
+   "set": "EP05",
+   "path": "~/ep05/frames/S29.jpg",
+   "name": "S29",
+   "desc": "점심시간에 마이너스 통장 3,000만 원을 당겼습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 218144
+  },
+  {
+   "id": "ep05_frame/S30",
+   "set": "EP05",
+   "path": "~/ep05/frames/S30.jpg",
+   "name": "S30",
+   "desc": "그 돈을 그대로 넣었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 187813
+  },
+  {
+   "id": "ep05_frame/S31",
+   "set": "EP05",
+   "path": "~/ep05/frames/S31.jpg",
+   "name": "S31",
+   "desc": "2일 만에 반등이 왔습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 162753
+  },
+  {
+   "id": "ep05_frame/S32",
+   "set": "EP05",
+   "path": "~/ep05/frames/S32.jpg",
+   "name": "S32",
+   "desc": "하루 만에 다시 내려갔습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 188742
+  },
+  {
+   "id": "ep05_frame/S33",
+   "set": "EP05",
+   "path": "~/ep05/frames/S33.jpg",
+   "name": "S33",
+   "desc": "남은 건 퇴직연금뿐이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 174476
+  },
+  {
+   "id": "ep05_frame/S34",
+   "set": "EP05",
+   "path": "~/ep05/frames/S34.jpg",
+   "name": "S34",
+   "desc": "퇴직연금을 담보로 2,800만 원을 당겼습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 219817
+  },
+  {
+   "id": "ep05_frame/S35",
+   "set": "EP05",
+   "path": "~/ep05/frames/S35.jpg",
+   "name": "S35",
+   "desc": "격리에서 교차로 바꿨습니다. 계좌 전체가 증거금이 됐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 175134
+  },
+  {
+   "id": "ep05_frame/S36",
+   "set": "EP05",
+   "path": "~/ep05/frames/S36.jpg",
+   "name": "S36",
+   "desc": "정현우가 먼저 청산당했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 229468
+  },
+  {
+   "id": "ep05_frame/S37",
+   "set": "EP05",
+   "path": "~/ep05/frames/S37.jpg",
+   "name": "S37",
+   "desc": "저는 다를 거라고 생각했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 211851
+  },
+  {
+   "id": "ep05_frame/S38",
+   "set": "EP05",
+   "path": "~/ep05/frames/S38.jpg",
+   "name": "S38",
+   "desc": "11월 13일 밤, 차트가 잠깐 올랐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 173925
+  },
+  {
+   "id": "ep05_frame/S39",
+   "set": "EP05",
+   "path": "~/ep05/frames/S39.jpg",
+   "name": "S39",
+   "desc": "저는 버틸 수 있다고 믿었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 171640
+  },
+  {
+   "id": "ep05_frame/S40",
+   "set": "EP05",
+   "path": "~/ep05/frames/S40.jpg",
+   "name": "S40",
+   "desc": "낮에는 회의에서 졸았습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 160598
+  },
+  {
+   "id": "ep05_frame/S41",
+   "set": "EP05",
+   "path": "~/ep05/frames/S41.jpg",
+   "name": "S41",
+   "desc": "계좌에는 9,400만 원이 찍혀 있었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 164862
+  },
+  {
+   "id": "ep05_frame/S42",
+   "set": "EP05",
+   "path": "~/ep05/frames/S42.jpg",
+   "name": "S42",
+   "desc": "알람을 새벽 3시로 맞췄습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 144806
+  },
+  {
+   "id": "ep05_frame/S43",
+   "set": "EP05",
+   "path": "~/ep05/frames/S43.jpg",
+   "name": "S43",
+   "desc": "새벽 3시 16분, 폰이 울렸습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 152723
+  },
+  {
+   "id": "ep05_frame/S44",
+   "set": "EP05",
+   "path": "~/ep05/frames/S44.jpg",
+   "name": "S44",
+   "desc": "8.2% 급락. 호가창에 사는 사람이 없었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 221238
+  },
+  {
+   "id": "ep05_frame/S45",
+   "set": "EP05",
+   "path": "~/ep05/frames/S45.jpg",
+   "name": "S45",
+   "desc": "강제 청산. 03시 17분이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 186913
+  },
+  {
+   "id": "ep05_frame/S46",
+   "set": "EP05",
+   "path": "~/ep05/frames/S46.jpg",
+   "name": "S46",
+   "desc": "남은 잔고는 1,420원이었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 170650
+  },
+  {
+   "id": "ep05_frame/S47",
+   "set": "EP05",
+   "path": "~/ep05/frames/S47.jpg",
+   "name": "S47",
+   "desc": "폰을 쥔 손이 떨렸습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 151965
+  },
+  {
+   "id": "ep05_frame/S48",
+   "set": "EP05",
+   "path": "~/ep05/frames/S48.jpg",
+   "name": "S48",
+   "desc": "방은 조용했고, 냉장고만 울렸습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 154912
+  },
+  {
+   "id": "ep05_frame/S49",
+   "set": "EP05",
+   "path": "~/ep05/frames/S49.jpg",
+   "name": "S49",
+   "desc": "9,400만 원이 1,420원이 됐습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 148048
+  },
+  {
+   "id": "ep05_frame/S50",
+   "set": "EP05",
+   "path": "~/ep05/frames/S50.jpg",
+   "name": "S50",
+   "desc": "빚은 5,800만 원 그대로였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 209238
+  },
+  {
+   "id": "ep05_frame/S51",
+   "set": "EP05",
+   "path": "~/ep05/frames/S51.jpg",
+   "name": "S51",
+   "desc": "저는 방바닥에 주저앉았습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 150241
+  },
+  {
+   "id": "ep05_frame/S52",
+   "set": "EP05",
+   "path": "~/ep05/frames/S52.jpg",
+   "name": "S52",
+   "desc": "바가지 머리를 쥐어뜯었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 196665
+  },
+  {
+   "id": "ep05_frame/S53",
+   "set": "EP05",
+   "path": "~/ep05/frames/S53.jpg",
+   "name": "S53",
+   "desc": "창밖은 벌써 밝아지고 있었습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 159945
+  },
+  {
+   "id": "ep05_frame/S54",
+   "set": "EP05",
+   "path": "~/ep05/frames/S54.jpg",
+   "name": "S54",
+   "desc": "다음 날, 저는 지하철에 탔습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 221344
+  },
+  {
+   "id": "ep05_frame/S55",
+   "set": "EP05",
+   "path": "~/ep05/frames/S55.jpg",
+   "name": "S55",
+   "desc": "삼각김밥 하나로 아침을 때웠습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 251111
+  },
+  {
+   "id": "ep05_frame/S56",
+   "set": "EP05",
+   "path": "~/ep05/frames/S56.jpg",
+   "name": "S56",
+   "desc": "회사에서는 아무 일도 없던 척했습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 224102
+  },
+  {
+   "id": "ep05_frame/S57",
+   "set": "EP05",
+   "path": "~/ep05/frames/S57.jpg",
+   "name": "S57",
+   "desc": "25일, 원리금 118만 원이 빠져나갔습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 185348
+  },
+  {
+   "id": "ep05_frame/S58",
+   "set": "EP05",
+   "path": "~/ep05/frames/S58.jpg",
+   "name": "S58",
+   "desc": "월급 275만 원의 43%였습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 272141
+  },
+  {
+   "id": "ep05_frame/S59",
+   "set": "EP05",
+   "path": "~/ep05/frames/S59.jpg",
+   "name": "S59",
+   "desc": "인생을 한 방에 바꾸려다, 제 평생을 저당 잡혔습니다.",
+   "w": 1280,
+   "h": 720,
+   "bytes": 196497
+  }
+ ],
+ "chicken_bg": [
+  {
+   "id": "chicken_bg/bg_alley_night",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_alley_night.png",
+   "name": "골목 (밤)",
+   "desc": "가로등·담장. 이동·배회",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1772281
+  },
+  {
+   "id": "chicken_bg/bg_counter_night",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_counter_night.png",
+   "name": "가게 카운터 (밤)",
+   "desc": "카운터·메뉴판. 장사·손님 응대",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1839310
+  },
+  {
+   "id": "chicken_bg/bg_home_night",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_home_night.png",
+   "name": "집 (밤)",
+   "desc": "거실·식탁. 가족 대화",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1804496
+  },
+  {
+   "id": "chicken_bg/bg_hq_consult",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_hq_consult.png",
+   "name": "본사 상담실",
+   "desc": "본사 계약·상담",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1776898
+  },
+  {
+   "id": "chicken_bg/bg_kitchen_night",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_kitchen_night.png",
+   "name": "가게 주방 (밤)",
+   "desc": "튀김기·조리대. 치킨집 주방",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1953409
+  },
+  {
+   "id": "chicken_bg/bg_laundry_alley",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_laundry_alley.png",
+   "name": "세탁소 골목",
+   "desc": "세탁소 앞 골목",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1957719
+  },
+  {
+   "id": "chicken_bg/bg_logistics",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_logistics.png",
+   "name": "물류센터",
+   "desc": "상하차·박스. 배송·알바",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1953268
+  },
+  {
+   "id": "chicken_bg/bg_office_meeting",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_office_meeting.png",
+   "name": "사무실 회의",
+   "desc": "회의·보고",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1930757
+  },
+  {
+   "id": "chicken_bg/bg_room_desk",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_room_desk.png",
+   "name": "방 책상",
+   "desc": "노트북·서류. 밤 작업",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1745613
+  },
+  {
+   "id": "chicken_bg/bg_store_construction",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_store_construction.png",
+   "name": "가게 공사 현장",
+   "desc": "인테리어 공사",
+   "w": 1672,
+   "h": 941,
+   "bytes": 2032160
+  },
+  {
+   "id": "chicken_bg/bg_store_empty",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_store_empty.png",
+   "name": "빈 가게",
+   "desc": "오픈 전 빈 매장",
+   "w": 1672,
+   "h": 941,
+   "bytes": 1967345
+  },
+  {
+   "id": "chicken_bg/bg_store_front_day",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_store_front_day.png",
+   "name": "가게 앞 (낮)",
+   "desc": "간판·셔터. 장사 시작",
+   "w": 1672,
+   "h": 941,
+   "bytes": 2250405
+  },
+  {
+   "id": "chicken_bg/bg_store_front_day_crowd",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_store_front_day_crowd.png",
+   "name": "가게 앞 붐비는 낮",
+   "desc": "손님 많은 오픈 초",
+   "w": 1672,
+   "h": 941,
+   "bytes": 2112542
+  },
+  {
+   "id": "chicken_bg/bg_street_atm",
+   "set": "EP02(치킨집 자료실)",
+   "path": "~/chicken_longform/bg/bg_street_atm.png",
+   "name": "길거리 ATM",
+   "desc": "현금 인출·잔고 확인",
+   "w": 1672,
+   "h": 941,
+   "bytes": 2090841
+  }
+ ],
+ "rules_for_mapping": [
+  "1) 대본 컷의 image_hint 는 이 뱅크의 id(path) 만 쓴다.",
+  "2) 같은 배경이 2컷 이상 이어지면 두 번째 컷은 *_angle2 를 쓴다(없으면 kenburns 방향을 바꾼다).",
+  "3) 인물이 화면에 없거나 화면 캡처·자막만 있는 컷은 char:\"none\".",
+  "4) 2인 대화는 twoshot 컷을 우선 쓰고, 없으면 side_* 파츠를 마주 보게 배치한다.",
+  "5) 우는 컷은 v4_cry / v4_cry_waterfall 만 쓴다.",
+  "6) 새 배경이 꼭 필요하면 태쁘님 확인 후 생성하고, 확정되면 이 뱅크에 등록한다."
+ ],
+ "stats": {
+  "backgrounds": [
+   12,
+   6.2
+  ],
+  "char_parts": [
+   15,
+   16.1
+  ],
+  "expressions": [
+   96,
+   107.9
+  ],
+  "side": [
+   6,
+   4.1
+  ],
+  "twoshot": [
+   14,
+   3.4
+  ],
+  "cry_frames": [
+   2,
+   2.2
+  ],
+  "ep02_final_cuts": [
+   57,
+   9.2
+  ],
+  "ep05_final_cuts": [
+   59,
+   10.6
+  ],
+  "chicken_bg": [
+   14,
+   25.9
+  ],
+  "presets": [
+   20,
+   0
+  ]
+ }
+}
