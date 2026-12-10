@@ -335,6 +335,8 @@ def cmd_trim(args) -> int:
 
     if args.dry_run:
         log(f"드라이런: 트림 대상 {sum(1 for a in audio if a)}개 검사", "OK")
+        if padded:
+            log("끝 무음 과다(>%.2fs): " % TAIL_FAIL + ", ".join(f"{n}({t}s)" for n, t in padded[:10]), "WARN")
         return 0
     if changed:
         job["audio"] = audio
