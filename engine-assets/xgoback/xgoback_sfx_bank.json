@@ -1,0 +1,253 @@
+{
+  "version": "1.0.0",
+  "series": "엑스의 고백",
+  "basis": "5편(적금마통7800) 기준 — 과한 알림·삐뽀삐뽀 배제, 심장박동·긴장 드럼·한숨·종이·문 닫힘 중심",
+  "rules": {
+    "volume_range": [
+      0.08,
+      0.12
+    ],
+    "loop": false,
+    "fade_out_s": 0.15,
+    "max_per_scene": 1,
+    "never": [
+      "alarm_3am",
+      "liquidation_alert",
+      "delivery_alert",
+      "card_reader"
+    ]
+  },
+  "presets": {
+    "heartbeat": {
+      "name": "heartbeat",
+      "file": "heartbeat_tense",
+      "volume": 0.1,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "심장박동 — 결정적 침묵/불안",
+      "status": "ok"
+    },
+    "drum_tension": {
+      "name": "drum_tension",
+      "file": "cine-drum-big",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "긴장 드럼 — 사건 예고",
+      "status": "ok"
+    },
+    "drum_massive": {
+      "name": "drum_massive",
+      "file": "cine-drum-massive",
+      "volume": 0.1,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "큰 충격 드럼 — 반전",
+      "status": "ok"
+    },
+    "sigh": {
+      "name": "sigh",
+      "file": "swish-soft",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "한숨(부드러운 숨소리 대체)",
+      "status": "ok"
+    },
+    "paper": {
+      "name": "paper",
+      "file": "foley-paper-touch",
+      "volume": 0.1,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "종이 만지는 소리",
+      "status": "ok"
+    },
+    "paper_slide": {
+      "name": "paper_slide",
+      "file": "foley-paper-slide",
+      "volume": 0.1,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "서류 미는 소리",
+      "status": "ok"
+    },
+    "door_close": {
+      "name": "door_close",
+      "file": "props-doorbell",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "문/출입 알림",
+      "status": "ok"
+    },
+    "page_turn": {
+      "name": "page_turn",
+      "file": "props-page-turn",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "통장·서류장 넘김",
+      "status": "ok"
+    },
+    "phone_ring": {
+      "name": "phone_ring",
+      "file": "phone-ring-modern",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "전화 벨 — 독촉",
+      "status": "ok"
+    },
+    "kakao": {
+      "name": "kakao",
+      "file": "kakao_msg",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "카톡 수신",
+      "status": "ok"
+    },
+    "notify": {
+      "name": "notify",
+      "file": "notif-message-in-soft",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "은은한 알림",
+      "status": "ok"
+    },
+    "bank_notify": {
+      "name": "bank_notify",
+      "file": "bank_notify",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "은행 입출금 알림",
+      "status": "ok"
+    },
+    "error": {
+      "name": "error",
+      "file": "notif-error-soft",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "거절·실패",
+      "status": "ok"
+    },
+    "coin": {
+      "name": "coin",
+      "file": "money-coin-drop",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "동전 떨어짐",
+      "status": "ok"
+    },
+    "whoosh": {
+      "name": "whoosh",
+      "file": "whoosh-medium-soft",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "장면 전환 휘익",
+      "status": "ok"
+    },
+    "impact_soft": {
+      "name": "impact_soft",
+      "file": "impact-light-soft",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "가벼운 타격",
+      "status": "ok"
+    },
+    "impact_deep": {
+      "name": "impact_deep",
+      "file": "impact-deep-soft",
+      "volume": 0.1,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "묵직한 타격",
+      "status": "ok"
+    },
+    "keyboard": {
+      "name": "keyboard",
+      "file": "kbd-type-steady-medium",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "타자",
+      "status": "ok"
+    },
+    "clock": {
+      "name": "clock",
+      "file": "time-clock",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "시계 초침 — 마감 압박",
+      "status": "ok"
+    },
+    "rain": {
+      "name": "rain",
+      "file": "props-splash",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "빗소리 계열(물튀김)",
+      "status": "ok"
+    },
+    "coffee": {
+      "name": "coffee",
+      "file": "espresso_pour",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "카페 배경음",
+      "status": "ok"
+    },
+    "sizzle": {
+      "name": "sizzle",
+      "file": "sizzle",
+      "volume": 0.09,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "치킨집·주방",
+      "status": "ok"
+    },
+    "dishes": {
+      "name": "dishes",
+      "file": "dishes",
+      "volume": 0.08,
+      "loop": false,
+      "start": 0.0,
+      "duration": null,
+      "note": "설거지·식당",
+      "status": "ok"
+    }
+  },
+  "missing_files": []
+}
