@@ -15,6 +15,10 @@
       "liquidation_alert",
       "delivery_alert",
       "card_reader"
+    ],
+    "fallbacks": [
+      "sigh→swish-soft(숨소리 근사)",
+      "rain→props-splash(물튀김 근사)"
     ]
   },
   "presets": {
@@ -55,8 +59,9 @@
       "loop": false,
       "start": 0.0,
       "duration": null,
-      "note": "한숨(부드러운 숨소리 대체)",
-      "status": "ok"
+      "note": "한숨(부드러운 숨소리 대체) (근사 대체 — 전용 소리 없음)",
+      "status": "ok",
+      "fallback": true
     },
     "paper": {
       "name": "paper",
@@ -215,8 +220,9 @@
       "loop": false,
       "start": 0.0,
       "duration": null,
-      "note": "빗소리 계열(물튀김)",
-      "status": "ok"
+      "note": "빗소리 계열(물튀김) (근사 대체 — 전용 소리 없음)",
+      "status": "ok",
+      "fallback": true
     },
     "coffee": {
       "name": "coffee",
