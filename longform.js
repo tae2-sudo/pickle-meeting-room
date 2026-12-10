@@ -34,6 +34,8 @@
     { id: 'hero_coat', label: '주인공 · 코트', bottom: HERO_BOTTOM, frames: hero('hero_coat') },
     { id: 'hero_tee', label: '주인공 · 반팔티', bottom: HERO_BOTTOM, frames: hero('hero_tee') },
     { id: 'hero_bare', label: '주인공 · 맨몸', bottom: HERO_BOTTOM, frames: hero('hero_bare') },
+    /* 차콜 라운드넥 반팔티 — 대머리 베이스라 머리 파츠(바가지 등)를 그대로 얹을 수 있다. */
+    { id: 'hero_roundtee', label: '주인공 · 라운드티(차콜)', bottom: HERO_BOTTOM, frames: hero('hero_roundtee') },
     { id: 'pose_laptop', label: '주인공 · 노트북', frames: { base: asset('hero_laptop') } },
     { id: 'pose_subway', label: '주인공 · 지하철', frames: { base: asset('hero_subway') } },
     { id: 'pose_carry', label: '주인공 · 이삿짐', frames: { base: asset('hero_carry') } },
@@ -89,7 +91,9 @@
     hero_shirt: { s: 0.823688, rot: -1.1800, tx: 27.752, ty: -9.951 },
     hero_coat:  { s: 0.820623, rot: -1.1684, tx: 29.398, ty: -8.290 },
     hero_tee:   { s: 0.821018, rot: -1.0180, tx: 29.161, ty: -8.181 },
-    hero_bare:  { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 }
+    hero_bare:  { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 },
+    /* 라운드티는 hero_bare와 같은 대머리 베이스·좌표라 아핀값을 공유한다. */
+    hero_roundtee: { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 }
   };
   var HAIR_REF_W = 905;   // 위 아핀값을 실측한 주인공 PNG 폭(905×1200)
   var HAIR_CANVAS_W = 720;
@@ -102,7 +106,7 @@
     }
     return HAIR_STYLES[0];
   }
-  /* 이 캐릭터에 머리 파츠를 얹을 수 있는지 — 주인공 상반신 5벌만 좌표를 실측했다.
+  /* 이 캐릭터에 머리 파츠를 얹을 수 있는지 — 주인공 상반신 7벌만 좌표를 실측했다.
      (포즈 4종·오열·조연은 그림이 달라 머리 좌표가 맞지 않으므로 원래 머리 유지) */
   function hairSpec(pid) {
     var hid = S.hairId || 'none';
@@ -571,7 +575,7 @@
     var xf = HAIR_XF[pid];
     var st = hairStyle(S.hairId || 'none');
     if (note) {
-      note.textContent = xf ? '주인공 상반신 6벌에 적용' : '상반신 주인공에서만 적용돼요';
+      note.textContent = xf ? '주인공 상반신 7벌에 적용' : '상반신 주인공에서만 적용돼요';
     }
     if (!xf || !st.file || S.charMode === 'custom') {
       base.src = pr.frames.base;
