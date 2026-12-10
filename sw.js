@@ -89,8 +89,8 @@
 /* v127: 🧹 빈 회의실(업무-비서실·일상-비서실) 삭제 · 상단 바로가기 줄이 캘린더를 본 뒤 소재&접수·쇼츠로 오면 이전 방(CAL) 바로가기를 그리던 버그 수정 · 설정/더보기 버전 표기를 config.js appVersion(3.7.5)으로 통일 (v3.7.5) */
 /* v133: 💇 롱폼 제작실 머리 스타일 선택(댄디·리젠트·바가지·뽀글, 기본 포함 5버튼) + 캐릭터 위 합성 미리보기, 렌더 엔진이 머리 파츠를 아핀 좌표로 얹음 (v3.10.0) */
 /* v128: 🎬 롱폼 제작실 주인공 캐릭터 전면 교체 — 바가지머리 기본 점주·나락 3벌·옛 주인공 2벌 제거, 흰 피부·굵은 검은 선 주인공 5벌(후드·정장·셔츠·코트·반팔티)+포즈 4종(노트북·지하철·이삿짐·서명)+후드 오열 추가, 조연 6종 유지 (v3.7.6) */
-/* v138: 💇 롱폼 제작실 머리 6종 — 기본·8:2 가르마·아프로·리프 펌·바가지·내림머리 (hair_11_normal 추가) (v3.12.4) */
-const CACHE = 'pickle-meeting-room-v138';
+/* v139: 💇 롱폼 제작실 머리 6종 — 내림머리(hair_11_normal) 파츠 최종본 반영 (v3.12.5) */
+const CACHE = 'pickle-meeting-room-v139';
 const ASSETS = [
   './',
   './index.html',
@@ -104,7 +104,7 @@ const ASSETS = [
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.2.9',
   './app.js?v=3.9.1',
-  './longform.js?v=3.12.4',
+  './longform.js?v=3.12.5',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',
