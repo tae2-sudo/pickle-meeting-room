@@ -1,0 +1,117 @@
+{
+  "version": "1.0.0",
+  "series": "엑스의 고백",
+  "engine": "render_longform.py v1.7.0",
+  "support": {
+    "native": [
+      "kenburns(in/out/left/right)",
+      "sfx(scene)",
+      "overlay(PNG/MP4 + fade/start/end)",
+      "card",
+      "sub_style"
+    ],
+    "ignored_by_engine": [
+      "transitions",
+      "fx_hits",
+      "whoosh",
+      "scene.sfx_transition"
+    ],
+    "via_overlay": [
+      "flash",
+      "impact_lines",
+      "vignette_pulse"
+    ],
+    "not_supported": [
+      "background_shake (엔진 패치 필요)"
+    ]
+  },
+  "presets": {
+    "calm_hold": {
+      "kenburns": "in",
+      "zoom_amount": "1.0→1.085",
+      "sfx": null,
+      "note": "잔잔한 대화·설명. 기본값"
+    },
+    "slow_reveal": {
+      "kenburns": "out",
+      "sfx": {
+        "name": "whoosh",
+        "volume": 0.08
+      },
+      "note": "정보 공개·전환. 줌아웃으로 여운"
+    },
+    "pan_left": {
+      "kenburns": "left",
+      "sfx": null,
+      "note": "두 인물·공간 훑기"
+    },
+    "pan_right": {
+      "kenburns": "right",
+      "sfx": null,
+      "note": "두 인물·공간 훑기(반대)"
+    },
+    "tension_build": {
+      "kenburns": "in",
+      "sfx": {
+        "name": "drum_tension",
+        "volume": 0.09
+      },
+      "fx": {
+        "overlay": "fx/fx_vignette.png",
+        "fade": 0.8,
+        "opacity": 0.55
+      },
+      "note": "사건 예고. 비네트 서서히"
+    },
+    "shock_impact": {
+      "kenburns": "in",
+      "fx": [
+        {
+          "overlay": "fx/fx_flash_white.png",
+          "start": 0.0,
+          "end": 0.14,
+          "fade": 0.05,
+          "opacity": 0.85
+        },
+        {
+          "overlay": "fx/fx_impact_lines.png",
+          "start": 0.0,
+          "end": 0.6,
+          "fade": 0.12,
+          "opacity": 0.7
+        }
+      ],
+      "sfx": {
+        "name": "impact_deep",
+        "volume": 0.1
+      },
+      "note": "반전·충격. 플래시 2~3프레임 + 집중선"
+    },
+    "despair_slow": {
+      "kenburns": "out",
+      "sfx": {
+        "name": "heartbeat",
+        "volume": 0.1
+      },
+      "fx": {
+        "overlay": "fx/fx_vignette.png",
+        "fade": 1.2,
+        "opacity": 0.7
+      },
+      "note": "오열·절망. 느린 줌아웃 + 심장박동"
+    },
+    "hopeful_end": {
+      "kenburns": "in",
+      "sfx": {
+        "name": "whoosh",
+        "volume": 0.08
+      },
+      "note": "마무리. 밝은 방향 줌인"
+    },
+    "dialogue_two": {
+      "kenburns": "in",
+      "characters": "two_shot (characters[] 사용, char:none 금지)",
+      "note": "2편식 마주보는 통째 컷"
+    }
+  }
+}
