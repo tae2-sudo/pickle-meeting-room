@@ -1,0 +1,62 @@
+{
+  "_template": {
+    "name": "xgoback_job_template",
+    "version": "1.0.0",
+    "created": "2026-12-10",
+    "based_on": "~/ep02/job_ep02e.json (EP02 영끌 최종본, 59컷)",
+    "purpose": "「엑 스의 고백」 롱폼 job 고정 기본값. 새 편은 이 파일을 복사해 title·scenes·audio 만 채운다.",
+    "must_keep": [
+      "sub_style=underline (한 줄 밑줄 자막) — longform_qc precheck 가 없으면 FAIL",
+      "주인공 이름은 '이나락' — 옛 이름 김민우·민우 는 FAIL",
+      "오디오는 말끝 0.18초만 남긴 트림본 — 끝 무음 0.32초 초과는 FAIL",
+      "풀컬러 배경 + 피부는 순백 #FFFFFF — 흑백 컷·살색 피부는 FAIL",
+      "이미지를 바꾸면 캐시를 무효화한다 (render_longform 이 이미지 지문으로 자동 무효화)",
+      "모든 컷 char=\"none\" (통째 컷 — 기본 캐릭터 겹침 방지)"
+    ],
+    "notes": [
+      "tts:true 는 새 편(대본→TTS) 기준. audio 배열을 주면 엔진이 TTS 를 건너뛰고 그 파일을 쓴다.",
+      "scene_gap 은 render_longform.py SCENE_TAIL(0.45초) 과 같아야 한다.",
+      "number_color(#FFD400)는 자막 숫자 노란색 기준값이고, 엔진은 highlight_numbers 로 켠다.",
+      "job 최상위 characters 는 반드시 객체({}) — 리스트 [{\"id\":\"none\"}] 를 넣으면 render_longform.py 2048줄에서 AttributeError 로 죽는다. 통째 컷은 scenes[].char=\"none\" 만으로 충분하다."
+    ]
+  },
+  "title": "",
+  "resolution": "720p",
+  "fps": 20,
+  "channel": "kr",
+  "voice": "ko-KR-Chirp3-HD-Algenib",
+  "speed": 1.1,
+  "sub_style": "underline",
+  "subtitle": true,
+  "font": "Pretendard-Bold.otf",
+  "sub_scale": 1.19,
+  "highlight_numbers": true,
+  "speaker_color": "#8A3E4A",
+  "number_color": "#FFD400",
+  "bgm": {
+    "volume": 0.1,
+    "duck": false
+  },
+  "end_tail_s": 2.0,
+  "scene_gap": 0.45,
+  "notice": "실제 사례와 통계를 바탕으로 재구성한 창작물",
+  "tts": true,
+  "auto_tts_numbers": true,
+  "characters": {},
+  "scenes": [
+    {
+      "id": "S01",
+      "text": "[첫 장면 대본을 여기에 넣으세요 — 화면 자막. 숫자는 그대로 쓴다]",
+      "tts_text": "",
+      "speaker": "",
+      "image": "",
+      "char": "none",
+      "characters": [
+        {
+          "id": "none"
+        }
+      ],
+      "kenburns": "in"
+    }
+  ]
+}

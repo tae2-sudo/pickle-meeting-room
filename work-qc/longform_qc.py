@@ -1,0 +1,2785 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""롱폼(16:9) 대본·자막 사전체크 + 완성 MP4 오디오 역전사 검수 (longform_qc)
+
+`render_longform.py`(태블릿 8788 롱폼 엔진)를 **건드리지 않는 독립 모듈**이다.
+job.json 만 읽고, 완성 MP4 는 오디오만 뽑아 무료 Groq Whisper 로 받아쓴다.
+50~60장면짜리 5~10분 롱폼을 전제로 만들어졌다(쇼츠용 `shorts_qc.py` 의 롱폼 판).
+
+사용법
+  # 1) 렌더 전 검수 — 숫자 미변환 · 자막↔나레이션 자릿수 불일치 · 자막 2줄/폭 초과
+  python3 longform_qc.py precheck --job longform_job.json
+  python3 longform_qc.py precheck --job job.json --fix job.qc.json   # 숫자 변환본 저장
+  python3 longform_qc.py precheck --job job.json --json --out report.json
+
+  # 2) 렌더 후 검수 — 5~10분 오디오를 청크로 나눠 역전사 → 장면별 대본·핵심 숫자 대조
+  python3 longform_qc.py postcheck --mp4 out.mp4 --job longform_job.json
+  python3 longform_qc.py postcheck --mp4 out.mp4 --job job.json --chunk-seconds 120
+  python3 longform_qc.py postcheck --mp4 out.mp4 --job job.json --backend gemini
+
+  # 3) 자체 점검 (60장면 샘플 · 1,500만 vs 천오백 회귀 · 자막 레이아웃 · 대조 로직)
+  python3 longform_qc.py selftest
+
+  # 보조: 숫자 → TTS 한글 수사
+  python3 longform_qc.py ttsnum "1,500만 원"
+
+설치 위치
+  · PC 작업공간 : scripts/longform_qc.py
+  · 태블릿      : ~/tablet-render/engine/longform_qc.py
+      cd ~/tablet-render/engine && python3 longform_qc.py precheck --job ~/ep02/job_ep02e.json
+      cd ~/tablet-render/engine && python3 longform_qc.py postcheck \
+          --mp4 ~/ep02/out4/longform_final.mp4 --job ~/ep02/job_ep02e.json
+  · Groq 키   : 환경변수 GROQ_API_KEY 또는 ~/.groq_key / downloads/api-backup/keys.json
+  · Gemini 폴백: GEMINI_TTS_KEY 또는 keys.json 의 gemini 키
+  · 리포트 기본 저장 위치: <longform_qc.py 폴더>/../reports/qc/  (태블릿은 ~/tablet-render/reports/qc)
+
+롱폼 job 구조 (render_longform.py 기준)
+  {
+    "resolution": "1080p", "fps": 30, "title": "...", "voice": "ko-KR-Chirp3-HD-Algenib",
+    "speed": 1.10, "subtitle": true, "sub_scale": 1.0, "font": "Pretendard-Bold.otf",
+    "auto_tts_numbers": true,          // false 면 엔진이 숫자를 한글로 안 바꾼다
+    "scenes": [
+      {"text": "보증금 1,500만 원이나 올리라는데",   // ← 화면 자막(숫자 그대로)
+       "tts_text": "보증금 천오백만 원이나 올리라는데",  // ← 음성(있으면 이걸 그대로 합성)
+       "voice": "gemini:...:Aoede", "speed": 1.0, "speaker": "아내",
+       "image": "...", "seconds": 4.5, "expression": "base", "kenburns": "in"},
+      ...
+    ]
+  }
+  · 음성 원문 우선순위: scenes[].tts_text → scenes[].say → scenes[].narration
+    → (auto_tts_numbers 가 꺼져 있지 않으면) 엔진 변환(ko_num_to_tts) → scenes[].text
+  · 서버(/render-longform·브리지)는 tts_text 칸을 걸러 낸다 → 그 경로로 렌더하면
+    엔진이 text 를 스스로 변환한다. `--fix` 로 만든 tts_text 는 render_longform.py 를
+    직접 부를 때만 반영되므로, 서버 경로에서는 precheck 결과를 대본(text) 수정에 쓴다.
+
+종료 코드: 0 PASS · 1 WARN · 2 FAIL · 3 실행 오류
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+VERSION = "2.0.0"
+QC_DIR = Path(__file__).resolve().parent
+
+# ════════════════════════════════════════════════════════════════════════
+# 1. 숫자 → 한글 수사 (TTS용 · shorts_qc.py 1.0.0 엔진 이식)
+# ════════════════════════════════════════════════════════════════════════
+DIGITS = ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"]
+DIGIT_VAL = {c: i for i, c in enumerate(DIGITS)}
+SMALL_UNITS = [(1000, "천"), (100, "백"), (10, "십")]
+BIG_UNITS = [(10 ** 12, "조"), (10 ** 8, "억"), (10 ** 4, "만")]
+BIG_VAL = {"조": 10 ** 12, "억": 10 ** 8, "만": 10 ** 4}
+SMALL_VAL = {"천": 1000, "백": 100, "십": 10}
+
+NATIVE_ONES = ["", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"]
+NATIVE_TENS = {1: "열", 2: "스무", 3: "서른", 4: "마흔", 5: "쉰",
+               6: "예순", 7: "일흔", 8: "여든", 9: "아흔"}
+NATIVE_TENS_LINK = {1: "열", 2: "스물", 3: "서른", 4: "마흔", 5: "쉰",
+                    6: "예순", 7: "일흔", 8: "여든", 9: "아흔"}
+NATIVE_WORDS = {
+    "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50,
+    "예순": 60, "일흔": 70, "여든": 80, "아흔": 90,
+    "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9,
+    "하나": 1, "둘": 2, "셋": 3, "넷": 4, "한": 1, "두": 2, "세": 3, "네": 4,
+    "열": 10, "한두": 2, "두세": 3, "너덧": 4, "몇": 0,
+}
+
+
+def sino_group(g: int) -> str:
+    """1~9999 한자어 읽기. 1000→천, 1200→천이백, 118→백십팔."""
+    out = ""
+    for base, name in SMALL_UNITS:
+        d, g = divmod(g, base)
+        if d:
+            out += ("" if d == 1 else DIGITS[d]) + name
+    if g:
+        out += DIGITS[g]
+    return out
+
+
+def sino_int(n: int) -> str:
+    """정수를 한자어 수사로. 0→영, 118→백십팔, 1200→천이백, 11800000→천백팔십만."""
+    n = int(n)
+    if n == 0:
+        return "영"
+    if n < 0:
+        return "마이너스 " + sino_int(-n)
+    parts = []
+    rest = n
+    for base, name in BIG_UNITS:
+        if rest >= base:
+            g, rest = divmod(rest, base)
+            part = sino_group(g)
+            if name == "만" and g == 1:
+                part = ""          # 1만 → '만' (만 원)
+            parts.append(part + name)
+    if rest:
+        parts.append(sino_group(rest))
+    return " ".join(parts)
+
+
+def native_int(n: int) -> str:
+    """1~99 고유어 수사. 1→한, 10→열, 20→스무, 21→스물한, 65→예순다섯."""
+    n = int(n)
+    if n < 10:
+        return NATIVE_ONES[n]
+    if n < 100:
+        t, r = divmod(n, 10)
+        if r == 0:
+            return NATIVE_TENS[t]
+        return NATIVE_TENS_LINK[t] + NATIVE_ONES[r]
+    return sino_int(n)
+
+
+def read_decimal(s: str) -> str:
+    """'3.5' → '삼 점 오', '0.8' → '영 점 팔'."""
+    s = s.replace(",", "")
+    if "." not in s:
+        return sino_int(int(s)) if s.isdigit() else s
+    ip, fp = s.split(".", 1)
+    head = sino_int(int(ip)) if ip.isdigit() else ip
+    tail = " ".join(DIGITS[int(c)] for c in fp if c.isdigit())
+    return f"{head} 점 {tail}"
+
+
+# 단위 사전 — (표기, 버킷, 고유어 수사 모드)
+UNIT_TABLE = [
+    ("퍼센트", "percent", "native"),
+    ("%", "percent", "native"),
+    ("달러", "money", "sino"),
+    ("원", "money", "sino"),
+    ("엔", "money", "sino"),
+    ("유로", "money", "sino"),
+    ("위안", "money", "sino"),
+    ("개월", "time", "sino"),
+    ("시간", "time", "native99"),
+    ("분", "time", "sino"),
+    ("초", "time", "sino"),
+    ("년", "time", "sino"),
+    ("월", "time", "sino"),
+    ("일", "time", "sino"),
+    ("시", "time", "native99"),
+    ("주년", "time", "sino"),
+    ("주", "time", "sino"),
+    ("명", "count", "native99"),
+    ("살", "count", "native99"),
+    ("세", "count", "native99"),
+    ("개", "count", "native99"),
+    ("대", "count", "native9"),
+    ("마리", "count", "native99"),
+    ("권", "count", "native99"),
+    ("장", "count", "native99"),
+    ("잔", "count", "native99"),
+    ("병", "count", "native99"),
+    ("곳", "count", "native99"),
+    ("군데", "count", "native99"),
+    ("가지", "count", "native99"),
+    ("사람", "count", "native99"),
+    ("벌", "count", "native99"),
+    ("켤레", "count", "native99"),
+    ("채", "count", "native99"),
+    ("알", "count", "native99"),
+    ("송이", "count", "native99"),
+    ("조각", "count", "native99"),
+    ("봉지", "count", "native99"),
+    ("통", "count", "sino"),
+    ("상자", "count", "sino"),
+    ("배", "times", "sino"),
+    ("위", "rank", "sino"),
+    ("등", "rank", "sino"),
+    ("층", "rank", "sino"),
+    ("호", "rank", "sino"),
+    ("점", "rank", "sino"),
+    ("도", "rank", "sino"),
+    ("회", "times", "sino"),
+    ("km", "length", "sino"),
+    ("kg", "weight", "sino"),
+    ("cm", "length", "sino"),
+    ("mm", "length", "sino"),
+    ("ml", "volume", "sino"),
+    ("L", "volume", "sino"),
+    ("m", "length", "sino"),
+    ("g", "weight", "sino"),
+]
+UNIT_LOOKUP = {u: (b, mode) for u, b, mode in UNIT_TABLE}
+UNIT_ALT = "|".join(re.escape(u) for u, _, _ in sorted(UNIT_TABLE, key=lambda x: -len(x[0])))
+UNIT_ALIASES = {"%": "퍼센트", "km": "킬로미터", "kg": "킬로그램", "cm": "센티미터",
+                "mm": "밀리미터", "ml": "밀리리터", "L": "리터", "m": "미터", "g": "그램"}
+
+_NUM = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+_GROUP_SUFFIX = r"[조억만천백십]*"
+_GROUP_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])({_NUM}(?:\s*{_GROUP_SUFFIX})?"
+    rf"(?:\s+(?:{_NUM}(?:\s*{_GROUP_SUFFIX})?|{_GROUP_SUFFIX}))*)(?![A-Za-z0-9_])"
+)
+# 한 묶음 안의 조각: '5천'(수+단위) 또는 '천만'(단위만, 앞 수를 이어받는다)
+_GROUP_TOKEN_RE = re.compile(rf"({_NUM})([{''.join(BIG_VAL)}{''.join(SMALL_VAL)}]*)|([{''.join(BIG_VAL)}{''.join(SMALL_VAL)}]+)")
+_GROUP_VAL = {**BIG_VAL, **SMALL_VAL}
+_GROUP_BIG_CHARS = set(BIG_VAL)
+
+
+def _group_value(grp: str) -> Decimal:
+    """'593만 7,000' · '1억 2,000만' · '8억 8천만' · '1억 천만' → 값.
+
+    한국어 수사처럼 **작은 단위를 모아 만/억 배율을 곱한다** —
+    '1억 5천 50만'(ASR 표기) = 1억 + (5천+50)만 = 150,500,000.
+    """
+    total = Decimal(0)
+    cur = Decimal(0)          # 아직 만/억 배율을 못 만난 값
+    for m in _GROUP_TOKEN_RE.finditer(grp):
+        if m.group(1):
+            v = _num_value(m.group(1))
+            units = m.group(2) or ""
+        else:
+            v = Decimal(1)
+            units = m.group(3) or ""
+        small = Decimal(1)
+        big = Decimal(1)
+        for u in units:
+            if u in _GROUP_BIG_CHARS:
+                big *= _GROUP_VAL[u]
+            else:
+                small *= _GROUP_VAL[u]
+        v = v * small
+        if big > 1:
+            total += (cur + v) * big
+            cur = Decimal(0)
+        else:
+            cur += v
+    return total + cur
+
+
+_UNIT_HEAD = re.compile(rf"\s*({UNIT_ALT})")
+# 단위 뒤에 붙는 조사 — 이게 오면 단위로 인정('4개면'·'1위부터'·'35만원대')
+_PARTICLE = re.compile(
+    r"(?:이|입|예|인|가|은|는|을|를|의|에|도|만|과|와|로|면|까지|부터|씩|보다|밖에|나|이나|정도|가량|짜리|어치|대)")
+
+
+def _match_unit(text: str, pos: int) -> tuple[str | None, int]:
+    """pos 위치의 단위를 찾는다. '개인'·'원래'처럼 단어 일부면 단위가 아니다.
+
+    한 글자 한글 단위(원·개·명·대…)만 뒤 글자를 따진다 — '원래'·'개인'을 거르기 위해서다.
+    '%'·'km' 같은 기호/영문 단위와 '퍼센트'·'시간'처럼 두 글자 이상인 단위는
+    '2%일 때'·'퍼센트일'처럼 조사가 붙어도 단위로 본다.
+    """
+    m = _UNIT_HEAD.match(text, pos)
+    if not m:
+        return None, pos
+    end = m.end()
+    unit = m.group(1)
+    nxt = text[end:end + 4]
+    if (len(unit) == 1 and re.match(r"[가-힣]", unit)
+            and nxt and re.match(r"[가-힣]", nxt) and not _PARTICLE.match(nxt)):
+        return None, pos
+    return unit, end
+
+
+def _num_value(s: str) -> Decimal:
+    try:
+        return Decimal(s.replace(",", ""))
+    except InvalidOperation:
+        return Decimal(0)
+
+
+def _read_number(value: Decimal, unit: str | None) -> str:
+    """값 + 단위 → 읽기."""
+    mode = UNIT_LOOKUP.get(unit, ("none", "sino"))[1] if unit else "sino"
+    is_int = value == value.to_integral_value()
+    if not is_int:
+        body = read_decimal(str(value))
+    elif mode.startswith("native") and 0 < value < 100:
+        cap = 99 if mode == "native99" else 9
+        body = native_int(int(value)) if value <= cap else sino_int(int(value))
+    else:
+        body = sino_int(int(value))
+    if not unit:
+        return body
+    word = UNIT_ALIASES.get(unit, unit)
+    return f"{body} {word}"
+
+
+def text_to_tts(text: str) -> str:
+    """화면/대본 텍스트의 아라비아 숫자를 TTS용 한글 수사로 바꾼다.
+
+    화면 자막에는 쓰지 말 것(숫자 그대로 유지). TTS 음성 합성 텍스트에만 쓴다.
+    일본어(가나 포함) 대본은 한글 수사로 바꾸면 안 되므로 그대로 돌려준다.
+    """
+    if not text:
+        return text or ""
+    if re.search(r"[\u3040-\u30ff]", text):
+        return text
+    out = []
+    pos = 0
+    for m in _GROUP_RE.finditer(text):
+        if m.start() < pos:
+            continue
+        grp = m.group(1)
+        total = _group_value(grp)
+
+        tail_start = m.end()
+        unit, tail_start = _match_unit(text, tail_start)
+
+        # 범위: '3,000~6,000' → '삼천에서 육천'
+        range_sep = None
+        rm = re.match(r"\s*[~∼]\s*", text[tail_start:])
+        if rm:
+            nm = _GROUP_RE.match(text, tail_start + rm.end())
+            if nm:
+                grp2 = nm.group(1)
+                total2 = _group_value(grp2)
+                unit2 = unit
+                t2 = nm.end()
+                u2, t2b = _match_unit(text, t2)
+                if u2:
+                    unit2, t2 = u2, t2b
+                range_sep = f"{_read_number(total, unit)}에서 {_read_number(total2, unit2)}"
+                tail_start = t2
+
+        out.append(text[pos:m.start()])
+        if range_sep is not None:
+            out.append(range_sep)
+        else:
+            out.append(_read_number(total, unit))
+
+        # ↑/↓
+        arrow = re.match(r"\s*([↑↓])", text[tail_start:])
+        if arrow:
+            out.append(" 이상" if arrow.group(1) == "↑" else " 이하")
+            tail_start += arrow.end()
+        pos = tail_start
+    out.append(text[pos:])
+    return "".join(out)
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 2. 렌더 엔진이 실제로 쓰는 변환 (render_longform.ko_num_to_tts 이식)
+#    — 자막 숫자와 '실제로 들릴 나레이션'을 비교하려면 엔진과 같은 변환이 필요하다.
+# ════════════════════════════════════════════════════════════════════════
+_SINO_DIGIT = ("", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구")
+_SINO_SMALL = ("", "십", "백", "천")
+_SINO_BIG = ("", "만", "억", "조", "경")
+_UNIT_READ = {
+    "킬로그램": "킬로그램", "킬로미터": "킬로미터", "센티미터": "센티미터", "페이지": "페이지",
+    "퍼센트": "퍼센트", "개월": "개월", "마리": "마리", "프로": "프로",
+    "원": "원", "년": "년", "월": "월", "일": "일", "시": "시", "분": "분", "초": "초",
+    "개": "개", "명": "명", "대": "대", "곳": "곳", "평": "평", "층": "층", "호": "호",
+    "번": "번", "도": "도", "배": "배", "%": "퍼센트", "℃": "도",
+    "kg": "킬로그램", "km": "킬로미터", "cm": "센티미터",
+}
+_ENG_UNIT_ALT = "|".join(sorted((re.escape(k) for k in _UNIT_READ), key=len, reverse=True))
+_ENG_NUM = r"\d[\d,]*(?:\.\d+)?"
+_ENG_BIG_ALT = "만|억|조"
+
+
+def _read_group4(g: str) -> str:
+    """4자리 이하 한 묶음 → 천/백/십 읽기(앞의 '일'은 생략)."""
+    out: list[str] = []
+    n = len(g)
+    for idx, ch in enumerate(g):
+        d = ord(ch) - 48
+        if d <= 0 or d > 9:
+            continue
+        pos = n - 1 - idx
+        if d == 1:
+            out.append(_SINO_SMALL[pos] if pos > 0 else "일")
+        else:
+            out.append(_SINO_DIGIT[d] + _SINO_SMALL[pos])
+    return "".join(out)
+
+
+def _sino_int(digits: str) -> str:
+    """정수 문자열 → 한자어 읽기(만·억 묶음 사이만 띄어 쓴다)."""
+    digits = (digits or "").lstrip("0")
+    if not digits:
+        return "영"
+    groups: list[str] = []
+    while digits:
+        groups.append(digits[-4:])
+        digits = digits[:-4]
+    parts: list[str] = []
+    for i in range(len(groups) - 1, -1, -1):
+        g = groups[i]
+        try:
+            if int(g) == 0:
+                continue
+        except ValueError:
+            continue
+        read = _read_group4(g)
+        if not read:
+            continue
+        big = _SINO_BIG[i] if i < len(_SINO_BIG) else ""
+        if big and read == "일":      # 10000 → 만, 100000000 → 억
+            read = ""
+        parts.append(read + big)
+    return " ".join(parts) if parts else "영"
+
+
+def _sino_number(num: str) -> str:
+    """콤마·소수 포함 숫자 하나 → 한글 읽기."""
+    num = (num or "").replace(",", "")
+    if "." in num:
+        ip, _, dp = num.partition(".")
+        dec = " ".join(_SINO_DIGIT[int(c)] if c.isdigit() else c for c in dp if c)
+        return f"{_sino_int(ip)} 점 {dec}" if dec else _sino_int(ip)
+    return _sino_int(num)
+
+
+def engine_num_to_tts(text: str) -> str:
+    """render_longform.ko_num_to_tts 와 같은 변환(엔진이 실제로 합성하는 나레이션).
+
+    엔진은 어떤 경우에도 예외를 던지지 않고 실패하면 원문을 돌려준다 — 여기서도 같게.
+    """
+    if not text:
+        return text
+    try:
+        s = str(text)
+        saved: list[str] = []
+
+        def _keep(m) -> str:
+            saved.append(m.group(0))
+            return "\x00" + chr(65 + (len(saved) - 1) % 26) + "\x00"
+
+        # 1) 하이픈 숫자(날짜 2026-12-05 · 전화 010-1234-5678)는 보호
+        s = re.sub(r"(?<![\d.])\d{1,6}(?:-\d{1,6})+", _keep, s)
+
+        # 2) 범위: 1,000~1,200원 / 1,200원~1,500원 → 천에서 천이백 원
+        def _range(m) -> str:
+            a, b = m.group(1), m.group(3)
+            ua, ub = m.group(2) or "", m.group(4) or ""
+            ua = _UNIT_READ.get(ua, ua)
+            u = _UNIT_READ.get(ub or ua, ub or ua)
+            head = _sino_number(a) + (f" {ua}" if ua else "")
+            return f"{head}에서 {_sino_number(b)}" + (f" {u}" if u else "")
+
+        s = re.sub(rf"(?<![\w.])({_ENG_NUM})(?:\s*({_ENG_UNIT_ALT}))?\s*[~∼〜]\s*"
+                   rf"({_ENG_NUM})(?:\s*({_ENG_UNIT_ALT}))?", _range, s)
+
+        # 3) 숫자 (+만/억/조) (+단위)
+        def _num_unit(m) -> str:
+            n, big, u = m.group(1), m.group(2) or "", m.group(3) or ""
+            read = _sino_number(n)
+            if big:
+                read += big                      # 8,200만 → 팔천이백만
+            if u:
+                read += " " + _UNIT_READ.get(u, u)
+            return read
+
+        s = re.sub(rf"(?<![A-Za-z0-9_.])({_ENG_NUM})(?:\s*({_ENG_BIG_ALT}))?(?:\s*({_ENG_UNIT_ALT}))?"
+                   rf"(?![A-Za-z0-9_])(?!\.\d)", _num_unit, s)
+
+        # 4) 보호해 둔 하이픈 숫자 복원
+        for i, raw in enumerate(saved):
+            s = s.replace("\x00" + chr(65 + i % 26) + "\x00", raw)
+        return s
+    except Exception:  # noqa: BLE001 — 엔진과 같이 조용히 원문 반환
+        return text
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 3. 한글 수사 / 숫자 추출 (사후·사전 대조 공용)
+# ════════════════════════════════════════════════════════════════════════
+_HANGUL_NUM_CHARS = set("영일이삼사오육칠팔구십백천만억조점")
+_HANGUL_NATIVE_TOKENS = sorted(NATIVE_WORDS.keys(), key=len, reverse=True)
+_TOKEN_RE = re.compile(
+    r"(?:[영일이삼사오육칠팔구십백천만억조점]|"
+    + "|".join(re.escape(t) for t in _HANGUL_NATIVE_TOKENS)
+    + r")+"
+)
+# '오백구십삼만 칠천'처럼 띄어 쓴 수사 덩어리를 한 번에 잡는다
+#   앞 토큰이 만/억/조로 끝날 때만 이어 붙인다 — '건강보험이 칠십'의 '이'를 삼키지 않도록.
+_HANGUL_GROUP_RE = re.compile(
+    rf"{_TOKEN_RE.pattern}(?:(?<=[만억조])\s+(?=[영일이삼사오육칠팔구십백천만억조점]){_TOKEN_RE.pattern})*"
+)
+
+
+def _parse_sino_words(s: str) -> int | None:
+    s = s.replace(" ", "")
+    if not s:
+        return None
+    total = 0
+    cur = 0
+    pending = None
+    seen = False
+    for ch in s:
+        if ch in DIGIT_VAL:
+            pending = (pending or 0) * 10 + DIGIT_VAL[ch]
+            seen = True
+        elif ch in SMALL_VAL:
+            cur += (pending if pending is not None else 1) * SMALL_VAL[ch]
+            pending = None
+            seen = True
+        elif ch in BIG_VAL:
+            sub = cur + (pending or 0)
+            total += sub * BIG_VAL[ch]
+            cur = 0
+            pending = None
+            seen = True
+        elif ch == "점":
+            break
+        else:
+            return None
+    if not seen:
+        return None
+    return total + cur + (pending or 0)
+
+
+def _parse_native_words(s: str) -> int | None:
+    s = s.replace(" ", "")
+    total = 0
+    i = 0
+    matched = False
+    while i < len(s):
+        for tok in _HANGUL_NATIVE_TOKENS:
+            if s.startswith(tok, i):
+                total += NATIVE_WORDS[tok]
+                i += len(tok)
+                matched = True
+                break
+        else:
+            return None
+    return total if matched else None
+
+
+_NATIVE_ONLY = re.compile(
+    r"^(?:스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔|다섯|여섯|일곱|여덟|아홉|"
+    r"하나|둘|셋|넷|한|두|세|네|열)(?:스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔|"
+    r"다섯|여섯|일곱|여덟|아홉|하나|둘|셋|넷|한|두|세|네|열)*$"
+)
+
+
+def parse_korean_number(token: str) -> int | None:
+    token = token.strip()
+    if not token:
+        return None
+    if re.fullmatch(r"\d[\d,]*", token):
+        try:
+            return int(token.replace(",", ""))
+        except ValueError:
+            return None
+    if _NATIVE_ONLY.match(token):
+        v = _parse_native_words(token)
+        if v is not None:
+            return v
+    if any(c in _HANGUL_NUM_CHARS for c in token):
+        return _parse_sino_words(token)
+    return None
+
+
+_AMBIGUOUS_SINGLE = set("영일이삼사오육칠팔구한두세네열점")
+
+# '이 점 육 퍼센트'처럼 띄어 쓴 소수 — 대출금리·확률은 롱폼에 자주 나온다
+_DEC_HANGUL_RE = re.compile(
+    r"([영일이삼사오육칠팔구십백천만억조]+)\s*점\s*((?:[영일이삼사오육칠팔구]\s*)+)")
+# 달 이름은 수사가 아니라 관용어다 — 시월(10월)·정월(1월)
+_MONTH_WORDS = {"정월": 1, "시월": 10, "동짓달": 11, "섣달": 12}
+_MONTH_RE = re.compile("|".join(_MONTH_WORDS))
+
+
+def _dec_hangul_value(head: str, tail: str) -> float | None:
+    h = parse_korean_number(head)
+    if h is None:
+        return None
+    digits = "".join(str(DIGIT_VAL[c]) for c in tail.replace(" ", "") if c in DIGIT_VAL)
+    if not digits:
+        return None
+    return float(f"{int(h)}.{digits}")
+
+
+def extract_numbers(text: str) -> list[dict]:
+    """텍스트에서 (값, 단위, 버킷, 원문) 목록을 뽑는다. 아라비아/한글 수사 모두."""
+    if not text:
+        return []
+    found = []
+    for m in _GROUP_RE.finditer(text):
+        grp = m.group(1)
+        total = _group_value(grp)
+        unit, end = _match_unit(text, m.end())
+        found.append({"value": float(total), "unit": unit,
+                      "bucket": UNIT_LOOKUP.get(unit, ("none", ""))[0] if unit else "none",
+                      "raw": text[m.start():end], "start": m.start()})
+    # 한글 소수(이 점 육) — 정수 수사보다 먼저 잡아야 '육 퍼센트'로 새지 않는다
+    for m in _DEC_HANGUL_RE.finditer(text):
+        v = _dec_hangul_value(m.group(1), m.group(2))
+        if v is None:
+            continue
+        unit, end = _match_unit(text, m.end())
+        found.append({"value": v, "unit": unit,
+                      "bucket": UNIT_LOOKUP.get(unit, ("none", ""))[0] if unit else "none",
+                      "raw": text[m.start():end], "start": m.start()})
+    # 달 이름 관용어(시월 = 10월)
+    for m in _MONTH_RE.finditer(text):
+        unit, end = _match_unit(text, m.end())
+        found.append({"value": float(_MONTH_WORDS[m.group(0)]), "unit": unit or "월",
+                      "bucket": "time", "raw": text[m.start():end], "start": m.start()})
+
+    covered = [(f["start"], f["start"] + len(f["raw"])) for f in found]
+    for m in _HANGUL_GROUP_RE.finditer(text):
+        s, e = m.span()
+        if any(a <= s < b for a, b in covered):
+            continue
+        tok = m.group(0)
+        unit, end = _match_unit(text, e)
+        if len(tok) == 1 and not unit:
+            continue
+        if len(tok) == 1 and tok in _AMBIGUOUS_SINGLE and not unit:
+            continue
+        # '사이'(42)·'오이'(52)·'이사'(24) 같은 일반 단어를 숫자로 오인하지 않도록
+        plain = tok.replace(" ", "")
+        if (not unit and len(plain) < 3
+                and not any(c in plain for c in "십백천만억조")
+                and plain not in NATIVE_WORDS):
+            continue
+        val = parse_korean_number(tok)
+        if val is None:
+            continue
+        found.append({"value": float(val), "unit": unit,
+                      "bucket": UNIT_LOOKUP.get(unit, ("none", ""))[0] if unit else "none",
+                      "raw": text[s:end], "start": s})
+    found.sort(key=lambda x: x["start"])
+    out = []
+    last_end = -1
+    for f in found:
+        if f["start"] < last_end:
+            continue
+        out.append(f)
+        last_end = f["start"] + len(f["raw"])
+    return out
+
+
+def _fmt_num(v: float) -> str:
+    if v == int(v):
+        return f"{int(v):,}"
+    return f"{v:,.2f}"
+
+
+def num_key(v: float, bucket: str) -> tuple:
+    """2.6% 와 2.6% 가 같아지도록 소수를 살려 키를 만든다(2.1 vs 2.6 을 뭉개지 않는다)."""
+    return (round(float(v), 3), bucket)
+
+
+def same_value(a: float, b: float) -> bool:
+    """값 비교 — 소수 오차·천 단위 반올림을 허용한다."""
+    return abs(float(a) - float(b)) <= max(0.005, abs(float(a)) * 0.0005)
+
+
+def fmt_ts(sec) -> str:
+    """362.4 → '06:02.4'"""
+    if not isinstance(sec, (int, float)):
+        return "-"
+    m, s = divmod(float(sec), 60)
+    return f"{int(m):02d}:{s:04.1f}"
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 4. 롱폼 job 읽기
+# ════════════════════════════════════════════════════════════════════════
+NARRATION_KEYS = ("tts_text", "say", "narration")
+TEXT_KEYS = ("text", "subtitle")
+
+
+def _first_str(obj: dict, keys) -> tuple[str, str]:
+    for k in keys:
+        v = obj.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip(), k
+    return "", ""
+
+
+def normalize_job(raw: dict) -> dict:
+    """서버 job(script=설정 JSON + timeline=장면) 과 직접 job(scenes) 을 모두 받는다."""
+    job = dict(raw or {})
+    if isinstance(job.get("job"), dict):
+        job = {**job["job"], **{k: v for k, v in job.items() if k != "job"}}
+    script = job.get("script")
+    if isinstance(script, str) and script.strip().startswith("{"):
+        try:
+            cfg = json.loads(script)
+        except Exception:
+            cfg = {}
+        if isinstance(cfg, dict):
+            for k, v in cfg.items():
+                job.setdefault(k, v)
+    elif isinstance(job.get("config"), dict):
+        for k, v in job["config"].items():
+            job.setdefault(k, v)
+    keys = [k for k in ("scenes", "timeline") if isinstance(job.get(k), list) and job.get(k)]
+    job["_scenes_key"] = keys[0] if keys else "scenes"
+    scenes = job.get(job["_scenes_key"]) if keys else []
+    job["scenes"] = [s if isinstance(s, dict) else {} for s in scenes or []]
+    return job
+
+
+def narration_of(scene: dict, job: dict) -> tuple[str, str]:
+    """장면의 음성 원문과 출처. 렌더 엔진의 우선순위와 같다."""
+    txt, key = _first_str(scene, NARRATION_KEYS)
+    if txt:
+        return txt, key
+    body, _ = _first_str(scene, TEXT_KEYS)
+    if job.get("auto_tts_numbers") is False:
+        return body, "text"
+    return engine_num_to_tts(body), "engine"
+
+
+def subtitle_of(scene: dict) -> str:
+    return _first_str(scene, TEXT_KEYS)[0]
+
+
+def load_job(path: str) -> dict:
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(str(p))
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("job.json 은 JSON 객체여야 합니다")
+    job = normalize_job(raw)
+    if not job["scenes"]:
+        raise ValueError("scenes(장면)가 비어 있습니다 — 롱폼 job 인지 확인하세요")
+    job["_source"] = str(p)
+    return job
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 5. 자막 레이아웃 — render_longform.py 와 같은 규칙으로 미리 그려 본다
+#    (sub_chunks 32자 → 80% 폭 줄바꿈 → 자막 박스는 2줄까지가 정상)
+# ════════════════════════════════════════════════════════════════════════
+SUB_MAX_CHARS = 32          # render_longform.sub_chunks(max_chars=32)
+SUB_MAX_LINES = 2           # 박스가 2줄까지 안정적
+SUB_FONT_RATIO = 0.046      # fs = H * 0.046 * sub_scale
+SUB_SAFE_W_RATIO = 0.80     # max_w = W * 0.80
+
+_FONT_DIRS = [
+    QC_DIR / "fonts",
+    QC_DIR.parent / "pickle-meeting-room/render/fonts",
+    Path.home() / "tablet-render/engine/fonts",
+]
+_FONT_CACHE: dict = {}
+
+
+def load_font(name: str, px: int):
+    key = (name, px)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    font = None
+    try:
+        from PIL import ImageFont
+    except Exception:
+        return None
+    names = [name, "Pretendard-Bold.otf"]
+    for d in _FONT_DIRS:
+        for nm in names:
+            try:
+                p = d / nm
+                if p.exists():
+                    font = ImageFont.truetype(str(p), px)
+                    _FONT_CACHE[key] = font
+                    return font
+            except Exception:
+                continue
+    for d in _FONT_DIRS:
+        try:
+            cands = sorted(d.glob("*.otf")) + sorted(d.glob("*.ttf"))
+            if cands:
+                font = ImageFont.truetype(str(cands[0]), px)
+                _FONT_CACHE[key] = font
+                return font
+        except Exception:
+            continue
+    return None
+
+
+def split_lines(text: str, font, max_w: int, max_lines: int = 2) -> list[str]:
+    """render_longform.split_lines 와 동일 (폰트가 없으면 글자수 근사)."""
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return []
+    if font is None:
+        # 폰트 없이: 한글 1자 ≈ fs*1.0px 로 근사
+        per_line = max(4, int(max_w / 1.0))
+        return [text[i:i + per_line] for i in range(0, len(text), per_line)][:max_lines + 1]
+    words, lines, cur = text.split(" "), [], ""
+    for word in words:
+        test = (cur + " " + word).strip()
+        if font.getlength(test) <= max_w or not cur:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:  # 넘치면 글자 단위로 다시 나눈다
+        lines, cur = [], ""
+        for ch in text:
+            if font.getlength(cur + ch) <= max_w:
+                cur += ch
+            else:
+                lines.append(cur)
+                cur = ch
+        if cur:
+            lines.append(cur)
+    return lines
+
+
+_UNIT_RE = re.compile(r"^(원|만|억|천|년|월|일|개|명|시|분|초|번|개월|시간)(만|도|씩|째|짜리)?$|^%$")
+
+
+def _balanced_cut(p: str, max_chars: int) -> int:
+    """긴 한 줄을 띄어쓰기에서 자른다 — 두 줄이면 가운데, 아니면 max_chars 근처."""
+    target = len(p) // 2 if len(p) <= max_chars * 2 else max_chars
+    cands = [i for i, ch in enumerate(p) if ch == " " and 6 <= i <= max_chars]
+    if not cands:
+        return max_chars
+    good = []
+    for i in cands:
+        nxt = p[i + 1:].split(" ", 1)[0]
+        if _UNIT_RE.match(nxt):
+            continue
+        good.append(i)
+    pool = good or cands
+    return min(pool, key=lambda i: abs(i - target))
+
+
+def sub_chunks(text: str, max_chars: int = SUB_MAX_CHARS) -> list[str]:
+    """render_longform.sub_chunks 와 동일한 자막 조각 나누기."""
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return []
+    parts = re.split(r"(?<=[.!?。？！])\s+|(?<=,)\s+", text)
+    out: list[str] = []
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        while len(p) > max_chars:
+            cut = _balanced_cut(p, max_chars)
+            out.append(p[:cut].strip())
+            p = p[cut:].strip()
+        if p:
+            out.append(p)
+    return out or [text]
+
+
+def layout_scene(text: str, W: int, H: int, sub_scale: float, font_name: str,
+                 speaker: str = "") -> dict:
+    """장면 자막이 실제 화면에서 몇 줄·어느 폭으로 그려지는지 계산한다."""
+    fs = max(10, int(H * SUB_FONT_RATIO * (sub_scale or 1.0)))
+    max_w = int(W * SUB_SAFE_W_RATIO)
+    font = load_font(font_name, fs)
+    chunks = sub_chunks(text)
+    rows = []
+    for ch in chunks:
+        lines = split_lines(ch, font, max_w, SUB_MAX_LINES)
+        if font is not None:
+            widths = [float(font.getlength(l)) for l in lines] or [0.0]
+        else:
+            widths = [len(l) * fs * 1.0 for l in lines] or [0.0]
+        widest = max(widths)
+        rows.append({
+            "chunk": ch,
+            "lines": lines,
+            "n_lines": len(lines),
+            "chars": [len(l) for l in lines],
+            "width_px": int(round(widest)),
+            "width_ratio": round(widest / max_w, 3),
+            "overflow_w": widest > max_w * 1.001,
+        })
+    label_w = int(len(speaker) * fs * 0.62 + fs * 0.8) if speaker else 0
+    box_w = max((r["width_px"] for r in rows), default=0) + int(fs * 1.7) + label_w
+    return {
+        "font_px": fs,
+        "max_w": max_w,
+        "chunks": rows,
+        "max_lines": max((r["n_lines"] for r in rows), default=0),
+        "max_width_ratio": max((r["width_ratio"] for r in rows), default=0.0),
+        "box_width_ratio": round(box_w / W, 3),
+        "font_found": font is not None,
+    }
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 6. 렌더 전 검수 (precheck)
+# ════════════════════════════════════════════════════════════════════════
+def compare_numbers(sub_text: str, narr_text: str) -> list[dict]:
+    """화면 자막 숫자 ↔ 나레이션(음성) 숫자 대조 — 자릿수 착오(1,500만 vs 천오백) 검출."""
+    issues = []
+    if not sub_text.strip() or not narr_text.strip():
+        return issues
+    narr = extract_numbers(narr_text)
+    used = set()
+    for n in extract_numbers(sub_text):
+        key = num_key(n["value"], n["bucket"])
+        hit = next((x for x in narr if num_key(x["value"], x["bucket"]) == key and id(x) not in used), None)
+        if hit:
+            used.add(id(hit))
+            continue
+        hit = next((x for x in narr if same_value(x["value"], n["value"]) and id(x) not in used), None)
+        if hit:                     # 단위만 다른 경우(세/살, 원/달러)는 같은 값으로 본다
+            used.add(id(hit))
+            continue
+        # 자막이 반올림 표기인 경우(자막 593만 ↔ 나레이션 593만 7,000)는 정상
+        rnd = [x for x in narr if x["bucket"] == n["bucket"]
+               and n["value"] <= x["value"] <= n["value"] * 1.01 and id(x) not in used]
+        if rnd:
+            used.add(id(rnd[0]))
+            continue
+        # 만/억 배율이 빠진 자릿수 착오 — '1,500만'(15,000,000) vs '천오백'(1,500)
+        scaled = [x for x in narr
+                  if same_value(x["value"] * 10 ** 4, n["value"])
+                  or same_value(x["value"] * 10 ** 8, n["value"])
+                  or same_value(x["value"], n["value"] * 10 ** 4)
+                  or same_value(x["value"], n["value"] * 10 ** 8)]
+        if scaled and n["bucket"] in ("money", "none", "count"):
+            issues.append({
+                "value": n["value"], "unit": n["unit"], "raw": n["raw"],
+                "narration_value": scaled[0]["value"], "narration_raw": scaled[0]["raw"],
+                "severity": "error",
+                "why": "자막과 나레이션의 자릿수가 다름(만/억 배율 누락 의심)",
+            })
+            used.add(id(scaled[0]))
+            continue
+        same = [x for x in narr if x["bucket"] == n["bucket"] and id(x) not in used]
+        if same:
+            near = min(same, key=lambda x: abs(x["value"] - n["value"]))
+            ratio = max(n["value"], near["value"]) / max(1.0, min(n["value"], near["value"]))
+            issues.append({
+                "value": n["value"], "unit": n["unit"], "raw": n["raw"],
+                "narration_value": near["value"], "narration_raw": near["raw"],
+                "severity": "error" if ratio >= 9 else "warn",
+                "why": "자막 숫자가 나레이션에 없음" + (" (자릿수 착오 의심)" if ratio >= 9 else ""),
+            })
+            used.add(id(near))
+    return issues
+
+
+def digits_left(text: str) -> list[dict]:
+    """변환 후에도 남은 아라비아 숫자 — TTS가 '삼점오' 대신 '3.5'로 읽을 수 있는 곳."""
+    out = []
+    for m in re.finditer(r"\d+(?:[.,]\d+)*", text or ""):
+        a, b = max(0, m.start() - 14), min(len(text), m.end() + 14)
+        out.append({"raw": m.group(0), "context": text[a:b]})
+    return out
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 7b. v2.0.0 강제 규칙 — 엑스의 고백 2편 기준 고정 (2026-12-10)
+#   ① 자막양식 underline 고정  ② 주인공 이름 '이나락' 고정
+#   ③ 컷 간 억지 무음 패딩 금지(말끝 0.18초 트림)  ④ 풀컬러 배경 + 순백 피부
+#   ⑤ 이미지 교체 시 캐시 무효화 강제
+#   각 규칙은 precheck 에서 FAIL, postcheck 에서도 재확인한다.
+# ════════════════════════════════════════════════════════════════════════
+RULE_SUB_STYLE = "underline"
+RULE_NUMBER_COLOR = "#FFD400"
+RULE_SPEAKER_COLOR = "#8A3E4A"
+RULE_PROTAGONIST = "이나락"
+RULE_BANNED_NAMES = ("김민우", "민우 씨", "민우")
+RULE_AUDIO_TAIL_TARGET = 0.18          # 말끝 뒤에 남겨야 하는 무음
+RULE_AUDIO_TAIL_MAX = 0.32             # 이보다 길면 패딩본으로 본다
+RULE_SCENE_TAIL = 0.45                 # render_longform.SCENE_TAIL
+RULE_TOTAL_TOL = 0.60                  # 총 길이 검산 허용 오차(초)
+RULE_CACHE_GRACE = 1.0                 # 파일시스템 mtime 오차 여유(초)
+RULE_GRAY_PHRASES = ("grayscale", "grey scale", "gray scale", "black and white",
+                     "black-and-white", "monochrome", "muted accent color",
+                     "muted accent colour", "desaturated", "desaturate",
+                     "흑백", "무채색", "저채도")
+RULE_TEXT_KEYS = ("text", "tts_text", "say", "narration", "speaker", "voice",
+                  "tts_style", "prompt", "image_prompt", "style", "expression",
+                  "notice", "title")
+
+
+def _xp(path) -> Path | None:
+    """'~/...' 같은 job 경로를 실제 경로로. data:/http 는 None(원격·인라인)."""
+    s = str(path or "").strip()
+    if not s or s.startswith(("data:", "http://", "https://")):
+        return None
+    try:
+        return Path(s).expanduser()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _text_fields(job: dict) -> list[tuple[str, str]]:
+    """검사할 (필드명, 문자열) 목록 — 대본·음성·화자·프롬프트 쪽 전부."""
+    out: list[tuple[str, str]] = []
+    for k in ("title", "notice", "voice", "style", "prompt", "image_style",
+              "style_prompt", "sub_style", "image_prompt"):
+        v = job.get(k)
+        if isinstance(v, str) and v.strip():
+            out.append((k, v))
+    key = job.get("_scenes_key") or "scenes"
+    for i, sc in enumerate(job.get(key) or []):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        for k, v in sc.items():
+            if isinstance(v, str) and v.strip() and k in RULE_TEXT_KEYS:
+                out.append((f"{sid}.{k}", v))
+            elif isinstance(v, dict) and k in ("prompt", "style", "image_prompt"):
+                for kk, vv in v.items():
+                    if isinstance(vv, str) and vv.strip():
+                        out.append((f"{sid}.{k}.{kk}", vv))
+    return out
+
+
+def _img_fp(path) -> str:
+    """이미지 내용 지문 — 크기·mtime + 앞부분 sha1. (render_longform.py 와 같은 방식)"""
+    p = _xp(path)
+    if not p or not p.exists() or not p.is_file():
+        return ""
+    try:
+        st = p.stat()
+        h = hashlib.sha1()
+        with open(p, "rb") as f:
+            h.update(f.read(65536))
+        return f"{st.st_size}:{int(st.st_mtime)}:{h.hexdigest()[:16]}"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _trailing_silence(path: str, dur: float) -> float | None:
+    """파일 끝 무음 길이(초). ffmpeg 없으면 None. 발화가 없으면 dur 전체."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or dur <= 0:
+        return None
+    try:
+        r = subprocess.run([ffmpeg, "-hide_banner", "-nostats", "-i", path,
+                            "-af", "silencedetect=noise=-40dB:d=0.05", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=90)
+    except Exception:  # noqa: BLE001
+        return None
+    txt = (r.stderr or "") + (r.stdout or "")
+    starts = [float(x) for x in re.findall(r"silence_start:\s*([0-9.]+)", txt)]
+    ends = [float(x) for x in re.findall(r"silence_end:\s*([0-9.]+)", txt)]
+    if not starts:
+        return 0.0
+    if len(starts) > len(ends):                 # 마지막 무음이 파일 끝까지 이어짐
+        return max(0.0, dur - starts[-1])
+    if ends and abs(ends[-1] - dur) <= 0.06 and starts[-1] <= ends[-1]:
+        return max(0.0, dur - starts[-1])
+    return 0.0
+
+
+def _audio_paths(job: dict) -> list[tuple[str, Path]]:
+    """장면별 오디오 파일 (장면id, 경로). job['audio'] 리스트 또는 scenes[].audio."""
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    lst = job.get("audio") or []
+    out: list[tuple[str, Path]] = []
+    for i, sc in enumerate(scenes):
+        raw = lst[i] if i < len(lst) and lst[i] else (sc.get("audio") if isinstance(sc, dict) else None)
+        p = _xp(raw)
+        if p is not None:
+            out.append((str((sc or {}).get("id") or f"scene {i + 1}"), p))
+    return out
+
+
+# ── 규칙 1: 자막양식 underline 고정 ────────────────────────────────────────
+def check_sub_style(job: dict) -> dict:
+    errors, warns, info = [], [], []
+    style = job.get("sub_style")
+    if style is None or str(style).strip() == "":
+        errors.append({"type": "sub_style_missing", "field": "sub_style",
+                       "message": "job 최상위에 sub_style 이 없음 — 'underline' 필수"})
+    elif str(style).strip() != RULE_SUB_STYLE:
+        errors.append({"type": "sub_style_wrong", "field": "sub_style",
+                       "message": f"sub_style '{style}' — '{RULE_SUB_STYLE}'(한 줄 밑줄 자막)만 허용"})
+    if job.get("highlight_numbers") is not True:
+        warns.append({"type": "highlight_numbers", "field": "highlight_numbers",
+                      "message": "highlight_numbers 가 true 가 아님 — 자막 숫자 노란색 규칙 확인"})
+    sc = str(job.get("speaker_color") or "").upper()
+    if sc != RULE_SPEAKER_COLOR:
+        warns.append({"type": "speaker_color", "field": "speaker_color",
+                      "message": f"speaker_color '{job.get('speaker_color')}' — {RULE_SPEAKER_COLOR} 기준"})
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+# ── 규칙 2: 주인공 이름 '이나락' 고정 ──────────────────────────────────────
+def _banned_in(text: str) -> str | None:
+    if "김민우" in text:
+        return "김민우"
+    if re.search(r"(?<![가-힣])민우(?![가-힣])", text):
+        return "민우"
+    return None
+
+
+def check_name_fixed(job: dict) -> dict:
+    errors, warns, info = [], [], []
+    hits = 0
+    for field, text in _text_fields(job):
+        bad = _banned_in(text)
+        if not bad:
+            continue
+        hits += 1
+        if len(errors) < 12:
+            a, b = max(0, text.find(bad) - 14), text.find(bad) + 18
+            errors.append({"type": "old_name", "field": field,
+                           "message": f"옛 주인공 이름 '{bad}' 발견 — '{RULE_PROTAGONIST}' 로 고정해야 함",
+                           "context": text[a:b]})
+    if hits > 12:
+        errors.append({"type": "old_name", "field": "job",
+                       "message": f"옛 이름 검출 총 {hits}곳(위 12곳만 표시)"})
+    found = any(RULE_PROTAGONIST in t for _, t in _text_fields(job))
+    if not found:
+        info.append(f"'{RULE_PROTAGONIST}' 가 대본 문자열에 없음(이름이 안 나오는 편이면 무시)")
+    status = "FAIL" if errors else "PASS"
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+# ── 규칙 3: 컷 간 억지 무음 패딩 금지 ──────────────────────────────────────
+def check_audio_trim(job: dict, mp4: str | None = None) -> dict:
+    errors, warns, info = [], [], []
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    try:
+        gap = float(job.get("scene_gap") if job.get("scene_gap") is not None else RULE_SCENE_TAIL)
+    except (TypeError, ValueError):
+        gap = RULE_SCENE_TAIL
+    try:
+        end_tail = float(job.get("end_tail_s", 2.0))
+    except (TypeError, ValueError):
+        end_tail = 2.0
+
+    pairs = _audio_paths(job)
+    if not pairs:
+        info.append("오디오 파일 목록(job.audio · scenes[].audio)이 없어 오디오 트림 검사를 건너뜀")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+
+    total = 0.0
+    missing = 0
+    padded: list[str] = []
+    long_tail: list[tuple[str, float]] = []
+    for i, (sid, p) in enumerate(pairs):
+        if not p.exists():
+            missing += 1
+            if missing <= 3:
+                warns.append({"type": "audio_missing", "field": sid,
+                              "message": f"오디오 파일이 로컬에 없어 검사 불가: {p}"})
+            continue
+        dur = probe_duration(str(p))
+        if dur <= 0.2:
+            warns.append({"type": "audio_probe", "field": sid,
+                          "message": f"오디오 길이를 읽지 못함: {p.name}"})
+            continue
+        total += dur
+        tail = _trailing_silence(str(p), dur)
+        if tail is None:
+            info.append("ffmpeg 없음 — 끝 무음 측정 생략")
+        elif tail > RULE_AUDIO_TAIL_MAX:
+            long_tail.append((sid, tail))
+        scr = scenes[i].get("seconds") if i < len(scenes) else None
+        try:
+            cut = float(scr) if scr not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            cut = 0.0
+        if cut > 0 and abs(dur - cut) <= 0.03:
+            padded.append(sid)
+    if missing > 3:
+        warns.append({"type": "audio_missing", "field": "job",
+                      "message": f"오디오 파일 {missing}개가 로컬에 없음"})
+
+    for sid, tail in long_tail[:12]:
+        errors.append({"type": "audio_padded_tail", "field": sid,
+                       "message": f"말끝 뒤 무음이 {tail:.2f}초 — 0.18초만 남긴 트림본이어야 함"
+                                  f"(억지 패딩본)"})
+    if len(long_tail) > 12:
+        errors.append({"type": "audio_padded_tail", "field": "job",
+                       "message": f"끝 무음 과다 장면 총 {len(long_tail)}개(위 12개만 표시)"})
+    for sid in padded[:12]:
+        errors.append({"type": "audio_padded_cut", "field": sid,
+                       "message": "오디오 길이가 컷 길이와 같음 — 컷에 맞춰 무음을 채운 패딩본"})
+    if padded and len(padded) > 12:
+        errors.append({"type": "audio_padded_cut", "field": "job",
+                       "message": f"컷 길이와 같은 오디오 {len(padded)}개"})
+
+    expected = total + gap * len(scenes) + end_tail
+    if mp4 and Path(mp4).exists():
+        real = probe_duration(mp4)
+        if real > 0 and abs(real - expected) > RULE_TOTAL_TOL:
+            errors.append({"type": "total_mismatch", "field": "mp4",
+                           "message": f"총 길이 검산 실패 — 오디오 {total:.2f}+gap {gap:.2f}×{len(scenes)}"
+                                      f"+여운 {end_tail:.2f} = {expected:.2f}초, 실제 {real:.2f}초"
+                                      f"(차 {real - expected:+.2f})"})
+    info.append(f"오디오 {len(pairs)}개 · 합 {total:.2f}초 · 검산 총 길이 {expected:.2f}초")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+# ── 규칙 4: 풀컬러 배경 + 순백(#FFFFFF) 피부 ───────────────────────────────
+def _skin_white_ratios(im) -> tuple[float, float, float]:
+    """(평균 채도, 살색 비율, 순백 비율) — 화면 전체 기준(작게 줄여 계산)."""
+    import colorsys
+    from PIL import ImageStat
+    small = im.convert("RGB")
+    small.thumbnail((192, 108))
+    sat = float(ImageStat.Stat(small.convert("HSV")).mean[1]) / 255.0
+    px = small.load()
+    w, h = small.size
+    n = max(1, w * h)
+    skin = white = 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y][:3]
+            mx, mn = max(r, g, b), min(r, g, b)
+            if mx - mn < 10 and (r + g + b) / 3.0 > 244:      # #FFFFFF 근처
+                white += 1
+                continue
+            hh, ll, ss = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+            if 5 <= hh * 360.0 <= 45 and 0.15 <= ss <= 0.75 and 0.35 <= ll <= 0.98 and mx > 60:
+                skin += 1                                   # 살색 피부·살색 배경
+    return sat, skin / n, white / n
+
+
+def check_color_skin(job: dict, images: bool = True) -> dict:
+    errors, warns, info = [], [], []
+    low = " ".join(t for _, t in _text_fields(job)).lower()
+    for ph in RULE_GRAY_PHRASES:
+        if ph in low:
+            errors.append({"type": "gray_keyword", "field": "job",
+                           "message": f"흑백·저채도 문구 '{ph}' 발견 — 풀컬러 배경 + 순백 피부 규칙 위반"})
+            break
+    if not images:
+        return {"errors": errors, "warnings": warns, "info": info,
+                "status": "FAIL" if errors else "SKIP"}
+    try:
+        from PIL import Image  # noqa: F401
+    except Exception:  # noqa: BLE001
+        warns.append({"type": "no_pil", "field": "images",
+                      "message": "Pillow 없음 — 이미지 채도·피부 검사 생략"})
+        return {"errors": errors, "warnings": warns, "info": info,
+                "status": "FAIL" if errors else "WARN"}
+
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    checked = 0
+    gray_scenes, low_white = [], []
+    whites: list[float] = []
+    skins: list[float] = []
+    for i, sc in enumerate(scenes):
+        p = _xp((sc or {}).get("image"))
+        if not p or not p.exists():
+            continue
+        sid = str((sc or {}).get("id") or f"scene {i + 1}")
+        try:
+            from PIL import Image
+            with Image.open(p) as im:
+                sat, skin, white = _skin_white_ratios(im)
+        except Exception as e:  # noqa: BLE001
+            warns.append({"type": "image_open", "field": sid,
+                          "message": f"이미지 분석 실패({type(e).__name__})"})
+            continue
+        checked += 1
+        whites.append(white)
+        skins.append(skin)
+        if sat < 0.06:
+            gray_scenes.append((sid, sat))
+        elif white < 0.0005:
+            low_white.append((sid, white, skin))
+    for sid, sat in gray_scenes[:10]:
+        errors.append({"type": "gray_cut", "field": sid,
+                       "message": f"이미지 평균 채도 {sat:.3f} — 흑백 컷(풀컬러 배경 규칙 위반)"})
+    # 편 전체 판정 — 2편(순백 피부) 기준선: 화면 어디에도 #FFFFFF 에 가까운 살색 없는 피부가 없으면
+    #   (2편 실측: 순백 비율 중간값 1.0%, 최소 0.08% / 컬러 배경 3편: 최대 0.02%)
+    if len(whites) >= 3:
+        med_white = sorted(whites)[len(whites) // 2]
+        med_skin = sorted(skins)[len(skins) // 2]
+        if med_white < 0.0005:
+            errors.append({"type": "skin_colored", "field": "job",
+                           "message": f"순백(#FFFFFF) 피부 컷이 없음 — 순백 {med_white * 100:.2f}% · "
+                                      f"살색 {med_skin * 100:.0f}% (피부는 살색이 아닌 순백으로 그려야 함)"})
+        elif med_white < 0.005:
+            warns.append({"type": "white_low", "field": "job",
+                          "message": f"순백 피부 확인이 적음 — 순백 비율 중간값 {med_white * 100:.2f}%"})
+    for sid, white, skin in low_white[:5]:
+        warns.append({"type": "white_low", "field": sid,
+                      "message": f"순백 피부 확인 안 됨(순백 {white * 100:.2f}% · 살색 {skin * 100:.0f}%) — 컷 확인"})
+    if not checked:
+        warns.append({"type": "image_none", "field": "images",
+                      "message": "장면 이미지 파일이 없어 채도·피부 검사 불가"})
+    else:
+        info.append(f"이미지 {checked}컷 검사 · 평균 채도 ")
+        info[-1] = (f"이미지 {checked}컷 검사 · 흑백 {len(gray_scenes)}컷 · "
+                    f"순백 미확인 {len(low_white)}컷 · "
+                    f"순백 비율 중간값 {sorted(whites)[len(whites) // 2] * 100:.2f}%")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+# ── 규칙 5: 이미지 교체 시 캐시 무효화 강제 ────────────────────────────────
+def check_cache_freshness(job: dict) -> dict:
+    errors, warns, info = [], [], []
+    raw = str(job.get("cache_dir") or "").strip()
+    if not raw:
+        info.append("cache_dir 미지정 — 캐시 신선도 검사 생략")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+    croot = Path(raw).expanduser()
+    if not croot.exists():
+        info.append(f"cache_dir 없음({croot}) — 첫 렌더로 생성됨")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    clips = []
+    for meta_p in sorted((croot / "scene").glob("*/meta.json")):
+        clip = meta_p.parent / "scene.mp4"
+        if not clip.exists():
+            continue
+        try:
+            m = json.loads(meta_p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            m = {}
+        try:
+            mt = clip.stat().st_mtime
+        except OSError:
+            continue
+        clips.append({"key": meta_p.parent.name, "mtime": mt,
+                      "text": str(m.get("text") or "").strip()})
+    if not clips:
+        info.append("캐시 폴더에 장면 클립이 없음 — 첫 렌더로 생성됨")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+
+    by_text: dict[str, dict] = {}
+    for c in clips:
+        if c["text"]:
+            by_text.setdefault(c["text"], c)
+    newest = max(c["mtime"] for c in clips)
+    stale, unknown = [], []
+    for i, sc in enumerate(scenes):
+        p = _xp((sc or {}).get("image"))
+        if not p or not p.exists():
+            continue
+        sid = str((sc or {}).get("id") or f"scene {i + 1}")
+        try:
+            imt = p.stat().st_mtime
+        except OSError:
+            continue
+        hit = by_text.get(str((sc or {}).get("text") or "").strip())
+        if hit:
+            if imt > hit["mtime"] + RULE_CACHE_GRACE:
+                stale.append((sid, imt - hit["mtime"]))
+        elif imt > newest + RULE_CACHE_GRACE:
+            unknown.append(sid)
+    for sid, dt in stale[:12]:
+        errors.append({"type": "cache_stale", "field": sid,
+                       "message": f"이미지가 캐시 클립보다 {dt / 60:.1f}분 최신 — 옛 클립이 재사용된다. 캐시 무효화 필요"})
+    if len(stale) > 12:
+        errors.append({"type": "cache_stale", "field": "job",
+                       "message": f"캐시가 낡은 장면 총 {len(stale)}개"})
+    if unknown:
+        errors.append({"type": "cache_stale", "field": ",".join(unknown[:8]),
+                       "message": f"이미지가 캐시 전체보다 최신인 장면 {len(unknown)}개 — 캐시 키에 안 잡힌 교체 의심"})
+    if len(clips) < len(scenes):
+        warns.append({"type": "cache_partial", "field": "cache_dir",
+                      "message": f"캐시 클립 {len(clips)}개 < 장면 {len(scenes)}개 — 일부는 새로 렌더됨"})
+    info.append(f"캐시 클립 {len(clips)}개 검사")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+def enforce_v2(job: dict, images: bool = True, audio: bool = True,
+               mp4: str | None = None) -> dict:
+    """v2.0.0 강제 규칙 5개를 한 번에 검사한다."""
+    res = {
+        "sub_style": check_sub_style(job),
+        "name_fixed": check_name_fixed(job),
+        "audio_trim": check_audio_trim(job, mp4=mp4) if audio else
+                      {"errors": [], "warnings": [], "info": [], "status": "SKIP"},
+        "color_skin": check_color_skin(job, images=images),
+        "cache_freshness": check_cache_freshness(job),
+    }
+    errors = [e for r in res.values() for e in r["errors"]]
+    warns = [w for r in res.values() for w in r["warnings"]]
+    info = [i for r in res.values() for i in r["info"]]
+    return {"errors": errors, "warnings": warns, "info": info,
+            "checks": {k: v["status"] for k, v in res.items()}}
+
+
+def selftest_v2(check) -> None:
+    """v2.0.0 규칙 회귀 테스트 — 정상 1개 PASS, 규칙별 결함 FAIL."""
+    def norm(**kw) -> dict:
+        base = {"title": f"{RULE_PROTAGONIST}의 고백", "resolution": "720p", "fps": 20,
+                "sub_style": "underline", "highlight_numbers": True,
+                "speaker_color": RULE_SPEAKER_COLOR, "end_tail_s": 2.0,
+                "scenes": [{"id": "S01", "text": f"{RULE_PROTAGONIST}은 29살이었습니다."},
+                           {"id": "S02", "text": "통장에 남은 건 1,420원이었습니다."}]}
+        base.update(kw)
+        return normalize_job(base)
+
+    good = norm()
+    rep = enforce_v2(good, images=False, audio=False)
+    check(not rep["errors"] and rep["checks"]["sub_style"] == "PASS",
+          "v2 정상 job 통과", f"checks={rep['checks']}")
+
+    r1 = enforce_v2(norm(sub_style="box"), images=False, audio=False)
+    check(any(e["type"] == "sub_style_wrong" for e in r1["errors"]), "규칙1 sub_style=box → FAIL")
+    j_nos = norm()
+    j_nos.pop("sub_style", None)
+    r1b = enforce_v2(j_nos, images=False, audio=False)
+    check(any(e["type"] == "sub_style_missing" for e in r1b["errors"]), "규칙1 sub_style 없음 → FAIL")
+
+    j2 = norm()
+    j2["scenes"][1]["tts_text"] = "김민우 씨의 통장 잔고"
+    r2 = enforce_v2(j2, images=False, audio=False)
+    check(any(e["type"] == "old_name" for e in r2["errors"]), "규칙2 '김민우' → FAIL")
+    j2b = norm()
+    j2b["scenes"][1]["speaker"] = "민우"
+    r2b = enforce_v2(j2b, images=False, audio=False)
+    check(any(e["type"] == "old_name" for e in r2b["errors"]), "규칙2 화자 '민우' → FAIL")
+
+    r4 = enforce_v2(norm(title="grayscale 톤의 영상"), images=False, audio=False)
+    check(any(e["type"] == "gray_keyword" for e in r4["errors"]), "규칙4 흑백 문구 → FAIL")
+
+    # 이미지: 회색 이미지 → 흑백 컷, 살색 얼굴 → 순백 위반, 컬러 배경+흰 얼굴 → 통과
+    try:
+        from PIL import Image, ImageDraw
+        tmpd = Path(tempfile.mkdtemp(prefix="qc_v2_"))
+        g = Image.new("RGB", (320, 180), (128, 128, 128))
+        g.save(tmpd / "gray.jpg", quality=88)
+        sk = Image.new("RGB", (320, 180), (40, 90, 160))
+        d = ImageDraw.Draw(sk)
+        d.ellipse((120, 40, 200, 120), fill=(224, 172, 138))
+        sk.save(tmpd / "skin.jpg", quality=88)
+        wt = Image.new("RGB", (320, 180), (40, 90, 160))
+        d = ImageDraw.Draw(wt)
+        d.ellipse((120, 40, 200, 120), fill=(255, 255, 255))
+        wt.save(tmpd / "white.jpg", quality=88)
+        j4 = norm()
+        j4["scenes"].append({"id": "S03", "text": "세 번째 장면입니다."})
+
+        def with_img(path: str) -> dict:
+            j = json.loads(json.dumps(j4, ensure_ascii=False))
+            for sc in j["scenes"]:
+                sc["image"] = path
+            return j
+
+        r4b = enforce_v2(with_img(str(tmpd / "gray.jpg")), images=True, audio=False)
+        check(any(e["type"] == "gray_cut" for e in r4b["errors"]), "규칙4 회색 이미지 → 흑백 컷 FAIL")
+        r4c = enforce_v2(with_img(str(tmpd / "skin.jpg")), images=True, audio=False)
+        check(any(e["type"] == "skin_colored" for e in r4c["errors"]), "규칙4 살색 피부만 있는 편 → FAIL")
+        r4d = enforce_v2(with_img(str(tmpd / "white.jpg")), images=True, audio=False)
+        check(not [e for e in r4d["errors"] if e["type"] in ("gray_cut", "skin_colored")],
+              "규칙4 컬러 배경+순백 얼굴 → 통과")
+    except Exception as e:  # noqa: BLE001
+        check(False, "규칙4 이미지 테스트 실행", f"{type(e).__name__}: {e}")
+
+    # 오디오: 0.18초 트림본 → 통과, 1.2초 무음 패딩본 → FAIL
+    if shutil.which("ffmpeg"):
+        try:
+            import wave, struct, math
+            tmpd = Path(tempfile.mkdtemp(prefix="qc_v2_aud_"))
+            rate = 24000
+
+            def make_wav(path: Path, tone_s: float, silence_s: float) -> None:
+                with wave.open(str(path), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(rate)
+                    frames = b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * 240 * i / rate)))
+                                      for i in range(int(tone_s * rate)))
+                    frames += b"\x00\x00" * int(silence_s * rate)
+                    wf.writeframes(frames)
+
+            make_wav(tmpd / "trim.wav", 1.0, RULE_AUDIO_TAIL_TARGET)
+            make_wav(tmpd / "pad.wav", 1.0, 1.2)
+            jt = norm(audio=[str(tmpd / "trim.wav"), str(tmpd / "pad.wav")])
+            rt = enforce_v2(jt, images=False, audio=True)
+            bad_fields = {e["field"] for e in rt["errors"] if e["type"] == "audio_padded_tail"}
+            check("S02" in bad_fields and "S01" not in bad_fields,
+                  "규칙3 0.18초 트림 통과·1.2초 패딩 FAIL", f"FAIL 필드={sorted(bad_fields)}")
+        except Exception as e:  # noqa: BLE001
+            check(False, "규칙3 오디오 테스트 실행", f"{type(e).__name__}: {e}")
+    else:
+        print("  · ffmpeg 없음 — 규칙3 오디오 테스트 생략")
+
+    # 캐시: 이미지가 클립보다 최신이면 FAIL
+    try:
+        tmpd = Path(tempfile.mkdtemp(prefix="qc_v2_cache_"))
+        croot = tmpd / "cache"
+        sdir = croot / "scene" / "deadbeef"
+        sdir.mkdir(parents=True)
+        (sdir / "scene.mp4").write_bytes(b"\x00" * 2000)
+        (sdir / "meta.json").write_text(json.dumps({"text": "통장에 남은 건 1,420원이었습니다."}),
+                                        encoding="utf-8")
+        img = tmpd / "S02.jpg"
+        img.write_bytes(b"\xff\xd8\xff\xd9")
+        old = time.time() - 600
+        for f in (sdir / "scene.mp4", sdir / "meta.json"):
+            os.utime(f, (old, old))
+        jc = norm(cache_dir=str(croot))
+        jc["scenes"][1]["image"] = str(img)
+        rc = enforce_v2(jc, images=False, audio=False)
+        check(any(e["type"] == "cache_stale" for e in rc["errors"]),
+              "규칙5 이미지>캐시 클립 → FAIL", f"{rc['checks']['cache_freshness']}")
+        os.utime(img, (old - 600, old - 600))
+        rc2 = enforce_v2(jc, images=False, audio=False)
+        check(not [e for e in rc2["errors"] if e["type"] == "cache_stale"],
+              "규칙5 이미지가 더 오래됨 → 통과")
+    except Exception as e:  # noqa: BLE001
+        check(False, "규칙5 캐시 테스트 실행", f"{type(e).__name__}: {e}")
+
+
+def precheck(job: dict, strict: bool = False, images: bool = True,
+             audio: bool = True, mp4: str | None = None) -> dict:
+    errors, warns, info = [], [], []
+    scenes = job.get("scenes") or []
+    res = str(job.get("resolution") or "1080p")
+    W, H = (1920, 1080) if res.startswith("1080") else (1280, 720)
+    try:
+        fps = int(job.get("fps") or 30)
+    except (TypeError, ValueError):
+        fps = 30
+    sub_scale = float(job.get("sub_scale") or 1.0)
+    font_name = str(job.get("font") or "Pretendard-Bold.otf")
+    subtitle_on = job.get("subtitle", True) is not False
+    auto_num = job.get("auto_tts_numbers") is not False
+    job_voice = str(job.get("voice") or "").strip()
+
+    rows = []                   # 장면별 검수 결과
+    seen_text = {}
+    digit_scenes, num_scenes, long_scenes = [], [], []
+    fix_needed = 0
+
+    for i, sc in enumerate(scenes):
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        text = subtitle_of(sc)
+        narr, narr_src = narration_of(sc, job)
+        row = {"index": i + 1, "id": sid, "chars": len(text), "narr_chars": len(narr),
+               "narr_source": narr_src, "errors": 0, "warnings": 0}
+
+        # 빈 장면 · 중복 대본
+        if not text.strip() and not narr.strip():
+            errors.append({"type": "empty", "field": sid,
+                           "message": f"{i + 1}번 장면 대본이 비어 있음(무음·자막 없음)"})
+            row["errors"] += 1
+        elif text.strip():
+            if text in seen_text:
+                warns.append({"type": "duplicate", "field": sid,
+                              "message": f"{i + 1}번 장면 대본이 {seen_text[text]}번과 같음"})
+                row["warnings"] += 1
+            else:
+                seen_text[text] = i + 1
+
+        # 서버가 잘라 내는 길이(900자) — 넘으면 음성이 잘린다
+        if len(text) > 900:
+            errors.append({"type": "too_long", "field": sid,
+                           "message": f"{i + 1}번 장면 대본 {len(text)}자 — 렌더 서버가 900자에서 자름"})
+            row["errors"] += 1
+        elif len(text) > 420:
+            warns.append({"type": "too_long", "field": sid,
+                          "message": f"{i + 1}번 장면 대본 {len(text)}자 — 한 장면이 너무 김(자막·호흡 확인)"})
+            row["warnings"] += 1
+
+        # ── 숫자: 음성에 아라비아 숫자가 남아 있는가
+        left = digits_left(narr)
+        if left:
+            if narr_src in NARRATION_KEYS or narr_src == "text":
+                sev_reason = ("tts_text(음성 원문)에 아라비아 숫자가 그대로 — TTS가 숫자로 읽거나 어색하게 읽음"
+                              if narr_src in NARRATION_KEYS else
+                              ("auto_tts_numbers=false 인데 숫자가 남음" if not auto_num else "숫자 남음"))
+                errors.append({"type": "tts_digit", "field": sid, "narration_source": narr_src,
+                               "message": f"{i + 1}번 장면 {sev_reason}",
+                               "before": narr, "proposal": text_to_tts(text),
+                               "left": left[:4]})
+                row["errors"] += 1
+            else:
+                warns.append({"type": "tts_digit", "field": sid, "narration_source": narr_src,
+                              "message": f"{i + 1}번 장면 엔진 자동 변환으로도 숫자가 남음: "
+                                         + ", ".join(x['raw'] for x in left[:4]),
+                              "before": text, "proposal": text_to_tts(text), "left": left[:4]})
+                row["warnings"] += 1
+            digit_scenes.append(i + 1)
+
+        # ── 자막(숫자) ↔ 나레이션(한글 수사) 자릿수
+        for it in compare_numbers(text, narr):
+            item = {"type": "num_mismatch", "field": sid, **it,
+                    "message": f"자막 '{it['raw']}' ↔ 나레이션 '{it.get('narration_raw', '')}' — {it['why']}",
+                    "subtitle": text, "narration": narr}
+            (errors if it["severity"] == "error" else warns).append(item)
+            row["errors" if it["severity"] == "error" else "warnings"] += 1
+        if any(True for it in compare_numbers(text, narr) if it["severity"] == "error"):
+            num_scenes.append(i + 1)
+
+        # ── 자막 줄·폭
+        if subtitle_on and text.strip():
+            lay = layout_scene(text, W, H, sub_scale, font_name, str(sc.get("speaker") or ""))
+            row["sub_lines"] = lay["max_lines"]
+            row["sub_width_ratio"] = lay["max_width_ratio"]
+            bad_lines = [c for c in lay["chunks"] if c["n_lines"] > SUB_MAX_LINES]
+            bad_w = [c for c in lay["chunks"] if c["overflow_w"]]
+            if bad_lines:
+                c = bad_lines[0]
+                errors.append({"type": "sub_len", "field": sid,
+                               "message": f"{i + 1}번 장면 자막이 {c['n_lines']}줄 — 박스 밖으로 넘침",
+                               "chunk": c["chunk"]})
+                row["errors"] += 1
+                long_scenes.append(i + 1)
+            if bad_w:
+                c = bad_w[0]
+                errors.append({"type": "sub_width", "field": sid,
+                               "message": f"{i + 1}번 장면 자막 한 줄이 폭 {c['width_ratio'] * 100:.0f}%"
+                                          f" — 줄바꿈이 안 된 긴 단어",
+                               "chunk": c["chunk"]})
+                row["errors"] += 1
+            elif lay["max_width_ratio"] > 0.97:
+                warns.append({"type": "sub_width", "field": sid,
+                              "message": f"{i + 1}번 장면 자막이 폭 {lay['max_width_ratio'] * 100:.0f}%까지 꽉 참"})
+                row["warnings"] += 1
+            if lay["box_width_ratio"] > 0.98:
+                warns.append({"type": "sub_width", "field": sid,
+                              "message": f"{i + 1}번 장면 자막 박스가 화면 폭 {lay['box_width_ratio'] * 100:.0f}%"
+                                         f"(화자 라벨 포함) — 잘릴 수 있음"})
+                row["warnings"] += 1
+
+        # ── 장면별 음성·속도 지정
+        sc_voice = str(sc.get("voice") or "").strip()
+        if not sc_voice and not job_voice:
+            warns.append({"type": "voice", "field": sid,
+                          "message": f"{i + 1}번 장면 목소리 미지정 — 엔진 기본값 사용"})
+            row["warnings"] += 1
+        sp = sc.get("speed")
+        if sp not in (None, ""):
+            try:
+                sv = float(sp)
+                if not 0.75 <= sv <= 1.6:
+                    warns.append({"type": "speed", "field": sid,
+                                  "message": f"{i + 1}번 장면 속도 {sv} — 엔진이 0.75~1.6으로 자름"})
+                    row["warnings"] += 1
+            except (TypeError, ValueError):
+                warns.append({"type": "speed", "field": sid,
+                              "message": f"{i + 1}번 장면 속도 '{sp}' 를 숫자로 못 읽음"})
+                row["warnings"] += 1
+        if len(str(sc.get("tts_style") or "")) > 600:
+            warns.append({"type": "style", "field": sid,
+                          "message": f"{i + 1}번 장면 tts_style 이 600자 초과 — 서버가 자름"})
+            row["warnings"] += 1
+        if len(str(sc.get("speaker") or "")) > 16:
+            warns.append({"type": "speaker", "field": sid,
+                          "message": f"{i + 1}번 장면 화자 라벨이 16자 초과 — 서버가 자름"})
+            row["warnings"] += 1
+
+        rows.append(row)
+
+    # ── job 수준
+    if not scenes:
+        errors.append({"type": "empty_job", "message": "장면(scenes)이 없음"})
+    if not str(job.get("title") or "").strip():
+        warns.append({"type": "title", "message": "title 이 비어 있음(롱폼 제목)"})
+    if len(scenes) < 8:
+        warns.append({"type": "scene_count",
+                      "message": f"장면 {len(scenes)}개 — 롱폼치고 적음(쇼츠 job 아닌지 확인)"})
+    if fps not in (15, 20, 24, 25, 30):
+        warns.append({"type": "fps", "message": f"fps {fps} — 엔진이 30으로 대체"})
+    if not auto_num:
+        info.append("auto_tts_numbers=false — 엔진이 숫자를 한글로 바꾸지 않음(tts_text 로 직접 지정 필요)")
+
+    # ── v2.0.0 강제 규칙 5개 (엑스의 고백 2편 기준 고정)
+    v2 = enforce_v2(job, images=images, audio=audio, mp4=mp4)
+    errors.extend(v2["errors"])
+    warns.extend(v2["warnings"])
+    info.extend(v2["info"])
+
+    # --fix 대상 장면 수 (음성 쪽에 숫자가 남은 장면)
+    for i, sc in enumerate(scenes):
+        narr, src = narration_of(sc, job)
+        if src not in ("engine",) and digits_left(narr):
+            fix_needed += 1
+
+    total_chars = sum(len(subtitle_of(s)) for s in scenes)
+    info.append(f"장면 {len(scenes)}개 · 자막 {total_chars}자 · {W}x{H}@{fps} · "
+                f"자막 {'ON' if subtitle_on else 'OFF'} · 숫자 자동변환 {'ON' if auto_num else 'OFF'}")
+    if scenes:
+        info.append(f"장면당 평균 {total_chars / len(scenes):.0f}자 · "
+                    f"최대 {max(len(subtitle_of(s)) for s in scenes)}자")
+    est_chunks = sum(len(sub_chunks(subtitle_of(s))) for s in scenes)
+    info.append(f"자막 조각 {est_chunks}개(장면당 평균 {est_chunks / max(1, len(scenes)):.1f}개)")
+
+    verdict = "FAIL" if errors else ("WARN" if warns or (strict and warns) else "PASS")
+    if strict and warns:
+        verdict = "FAIL"
+    return {
+        "tool": "longform_qc",
+        "version": VERSION,
+        "kind": "precheck",
+        "verdict": verdict,
+        "source": job.get("_source", ""),
+        "job": {"title": job.get("title", ""), "resolution": f"{W}x{H}", "fps": fps,
+                "scenes": len(scenes), "subtitle": subtitle_on, "auto_tts_numbers": auto_num},
+        "counts": {
+            "errors": len(errors), "warnings": len(warns),
+            "tts_digits": len([e for e in errors + warns if e["type"] == "tts_digit"]),
+            "num_mismatch": len([e for e in errors + warns if e["type"] == "num_mismatch"]),
+            "sub_issues": len([e for e in errors + warns if e["type"] in ("sub_len", "sub_width")]),
+            "digit_scenes": sorted(set(digit_scenes)),
+            "num_scenes": sorted(set(num_scenes)),
+            "line_scenes": sorted(set(long_scenes)),
+            "fix_scenes": fix_needed,
+        },
+        "rules_v2": v2["checks"],
+        "errors": errors,
+        "warnings": warns,
+        "info": info,
+        "scenes": rows,
+    }
+
+
+def fix_job(job: dict) -> tuple[dict | None, int]:
+    """음성 쪽 숫자를 바로잡은 job 사본 — 화면 자막(text)은 그대로 둔다.
+
+    · 음성에 아라비아 숫자가 남았으면 → 그 음성 원문을 한글 수사로 바꿔 넣는다.
+      (예: tts_text '보증금 1,500만 원' → '보증금 천오백만 원')
+    · 음성은 이미 한글인데 자막 숫자와 자릿수가 다르면 → 자막 숫자를 기준으로 다시 쓴다.
+      (예: 자막 '보증금 1,500만 원' ↔ 음성 '천오백 원' → '천오백만 원')
+    tts_text 칸이 없던 장면은 새로 만든다(자막은 원본 유지).
+    반환: (fixed_job, 바꾼 장면 수)
+    """
+    fixed = json.loads(json.dumps({k: v for k, v in job.items() if k != "_source"},
+                                  ensure_ascii=False))
+    key = job.get("_scenes_key") or "scenes"
+    changed, notes = 0, []
+    for i, sc in enumerate(fixed.get("scenes") or []):
+        text = subtitle_of(sc)
+        narr, src = narration_of(sc, job)
+        if not narr.strip():
+            continue
+        left = digits_left(narr)
+        wrong_num = any(x["severity"] == "error" for x in compare_numbers(text, narr))
+        if not left and not wrong_num:
+            continue
+        if left:
+            new = text_to_tts(narr)
+            if digits_left(new):          # 그래도 남으면 더 넓은 변환기(shorts_qc 계열)로 한 번 더
+                new = text_to_tts(text_to_tts(narr))
+        else:
+            new = text_to_tts(text) if text.strip() else text_to_tts(narr)
+        old_key = src if src in NARRATION_KEYS else None
+        if new and new != narr:
+            sc[old_key or "tts_text"] = new
+            changed += 1
+            notes.append({"scene": i + 1, "id": str(sc.get("id") or i + 1),
+                          "before": narr[:120], "after": new[:120]})
+    if changed:
+        # 서버·브리지 형태(timeline)로 들어온 job 은 그 칸에 되돌려 써야 렌더에 반영된다
+        if key != "scenes":
+            fixed[key] = fixed["scenes"]
+            fixed.pop("scenes", None)
+        fixed.pop("_scenes_key", None)
+        fixed["_qc_note"] = (f"longform_qc {VERSION}: 음성 숫자만 바로잡음 "
+                             f"(화면 자막 text 는 원본 유지 · {changed}장면)")
+    return (fixed if changed else None), changed
+
+
+def print_precheck(rep: dict, verbose: bool = True) -> None:
+    icon = {"PASS": "✅ PASS", "WARN": "⚠️ WARN", "FAIL": "❌ FAIL"}[rep["verdict"]]
+    print(f"[longform precheck] {icon}" + (f" — {rep['source']}" if rep.get("source") else ""))
+    c, jb = rep["counts"], rep["job"]
+    print(f"  장면 {jb['scenes']}개 · {jb['resolution']}@{jb['fps']} · 오류 {c['errors']}건 · 경고 {c['warnings']}건")
+    print(f"  TTS 미변환 숫자 {c['tts_digits']}건 · 자막↔나레이션 숫자 불일치 {c['num_mismatch']}건 · "
+          f"자막 줄/폭 {c['sub_issues']}건")
+    rv = rep.get("rules_v2") or {}
+    if rv:
+        print("  v2 규칙: " + " · ".join(
+            f"{k}={v}" for k, v in rv.items()))
+    shown = 0
+    for e in rep["errors"]:
+        if e["type"] == "tts_digit":
+            print(f"  ❌ [{e['field']}] {e['message']}")
+            if e.get("before"):
+                print(f"     지금: {e['before'][:110]}")
+            if e.get("proposal"):
+                print(f"     제안: {e['proposal'][:110]}")
+        elif e["type"] == "num_mismatch":
+            print(f"  ❌ [{e['field']}] 자막 '{e['raw']}'({_fmt_num(e['value'])}{e['unit'] or ''}) ↔ "
+                  f"나레이션 '{e.get('narration_raw', '')}'({_fmt_num(e.get('narration_value') or 0)}) — {e['why']}")
+            print(f"     자막: {e['subtitle'][:100]}")
+        else:
+            print(f"  ❌ [{e.get('field', '-')}] {e.get('message', '')}")
+            if e.get("chunk"):
+                print(f"     '{e['chunk']}'")
+        shown += 1
+        if shown >= 25:
+            print(f"  … 오류 {max(0, len(rep['errors']) - 25)}건 더 (--json 으로 전체 확인)")
+            break
+    warn_kinds = {}
+    for w in rep["warnings"]:
+        warn_kinds.setdefault(w["type"], []).append(w)
+    for k, items in warn_kinds.items():
+        for w in items[:3]:
+            if w["type"] == "num_mismatch":
+                print(f"  ⚠️ [{w['field']}] 자막 '{w['raw']}'({_fmt_num(w['value'])}{w['unit'] or ''}) ↔ "
+                      f"나레이션 '{w.get('narration_raw', '')}' — {w['why']}")
+            else:
+                print(f"  ⚠️ [{w.get('field', '-')}] {w.get('message', '')}")
+        if len(items) > 3:
+            print(f"  ⚠️ … {k} 경고 {len(items) - 3}건 더")
+    if verbose:
+        for line in rep["info"]:
+            print(f"  · {line}")
+    print(f"  판정: {rep['verdict']}")
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 7. 오디오 추출 + 청크 분할 + 역전사
+# ════════════════════════════════════════════════════════════════════════
+def find_groq_key() -> str | None:
+    if os.environ.get("GROQ_API_KEY"):
+        return os.environ["GROQ_API_KEY"].strip()
+    cands = [
+        Path.home() / ".groq_key",
+        QC_DIR.parent / "downloads/api-backup/keys.json",
+        Path.cwd() / "downloads/api-backup/keys.json",
+        QC_DIR.parent / "secrets/groq.json",
+    ]
+    for p in cands:
+        try:
+            if not p.exists():
+                continue
+            if p.suffix == ".json":
+                d = json.loads(p.read_text(encoding="utf-8"))
+                k = (d.get("groq") or {}).get("api_key") or d.get("api_key")
+                if k:
+                    return str(k).strip()
+            else:
+                k = p.read_text(encoding="utf-8").strip()
+                if k:
+                    return k
+        except Exception:
+            continue
+    return None
+
+
+def find_gemini_key() -> str | None:
+    if os.environ.get("GEMINI_TTS_KEY"):
+        return os.environ["GEMINI_TTS_KEY"].strip()
+    for p in (QC_DIR.parent / "downloads/api-backup/keys.json",
+              Path.cwd() / "downloads/api-backup/keys.json"):
+        try:
+            if p.exists():
+                d = json.loads(p.read_text(encoding="utf-8"))
+                k = (d.get("gemini") or {}).get("api_key")
+                if k:
+                    return str(k).strip()
+        except Exception:
+            continue
+    return None
+
+
+def probe_duration(mp4: str) -> float:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return 0.0
+    r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=nw=1:nk=1", mp4], capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except Exception:
+        return 0.0
+
+
+def extract_audio(mp4: str, out_path: str | None = None) -> tuple[str, float]:
+    """MP4 → 모노 16kHz 64k MP3. 롱폼(수십 분)도 25MB 안쪽으로 들어간다."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg 없음")
+    dur = probe_duration(mp4)
+    if not out_path:
+        out_path = str(Path(tempfile.mkdtemp(prefix="longform_qc_")) / "audio.mp3")
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    cmd = [ffmpeg, "-v", "error", "-y", "-i", mp4, "-vn", "-ac", "1", "-ar", "16000",
+           "-c:a", "libmp3lame", "-b:a", "64k", out_path]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not Path(out_path).exists():
+        raise RuntimeError(f"ffmpeg 오디오 추출 실패: {r.stderr[-300:]}")
+    return out_path, dur
+
+
+def plan_chunks(dur: float, chunk_seconds: int = 480) -> list[tuple[float, float]]:
+    """(시작, 길이) 목록. 기본 8분 — Groq 25MB·긴 오디오 안정 구간."""
+    if chunk_seconds <= 0 or dur <= chunk_seconds:
+        return [(0.0, float(dur or 0))]
+    out, t = [], 0.0
+    while t < dur - 0.05:
+        out.append((round(t, 3), round(min(float(chunk_seconds), dur - t), 3)))
+        t += chunk_seconds
+    return out
+
+
+def split_audio(audio: str, chunks: list[tuple[float, float]], workdir: Path) -> list[str]:
+    if len(chunks) <= 1:
+        return [audio]
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg 없음")
+    paths = []
+    for i, (start, length) in enumerate(chunks):
+        p = workdir / f"chunk{i + 1:02d}.mp3"
+        cmd = [ffmpeg, "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{length:.3f}",
+               "-i", audio, "-c", "copy", str(p)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0 or not p.exists() or p.stat().st_size == 0:
+            raise RuntimeError(f"오디오 분할 실패(chunk {i + 1}): {r.stderr[-200:]}")
+        paths.append(str(p))
+    return paths
+
+
+def _multipart(fields: dict, file_path: str) -> tuple[bytes, str]:
+    boundary = "----longformqc" + str(int(time.time() * 1000))
+    body = b""
+    for k, v in fields.items():
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
+    body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\n"
+             "Content-Type: audio/mpeg\r\n\r\n").encode()
+    body += Path(file_path).read_bytes()
+    body += f"\r\n--{boundary}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={boundary}"
+
+
+def transcribe_groq(audio_path: str, key: str, model: str = "whisper-large-v3",
+                    lang: str = "ko") -> dict:
+    fields = {"model": model, "language": lang, "response_format": "verbose_json",
+              "temperature": "0"}
+    body, ctype = _multipart(fields, audio_path)
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/audio/transcriptions", data=body,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": ctype,
+                 "User-Agent": f"longform_qc/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        d = json.loads(r.read().decode("utf-8", "replace"))
+    d["_backend"] = f"groq:{model}"
+    return d
+
+
+def transcribe_gemini(audio_path: str, key: str, model: str = "gemini-3.5-flash-lite",
+                      lang: str = "ko") -> dict:
+    b64 = base64.b64encode(Path(audio_path).read_bytes()).decode()
+    ask = {"ko": "한국어로", "ja": "일본어로", "en": "영어로"}.get(lang, "그 언어 그대로")
+    payload = {
+        "contents": [{"parts": [
+            {"text": f"다음 오디오를 {ask} 정확히 받아쓰기만 해. 설명·요약 없이 들리는 문장 그대로. 숫자는 숫자로."},
+            {"inline_data": {"mime_type": "audio/mpeg", "data": b64}},
+        ]}],
+        "generationConfig": {"temperature": 0},
+    }
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{model}:generateContent?key={key}")
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": f"longform_qc/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        d = json.loads(r.read().decode("utf-8", "replace"))
+    text = ""
+    for c in d.get("candidates") or []:
+        for p in (c.get("content") or {}).get("parts") or []:
+            text += p.get("text") or ""
+    return {"text": text.strip(), "segments": [], "_backend": f"gemini:{model}"}
+
+
+def transcribe_chunk(audio_path: str, backend: str = "auto", lang: str = "ko") -> dict:
+    errors = []
+    if backend in ("auto", "groq"):
+        key = find_groq_key()
+        if key:
+            for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
+                try:
+                    return transcribe_groq(audio_path, key, model, lang=lang)
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"groq:{model} → {e}")
+        else:
+            errors.append("groq 키 없음")
+    if backend in ("auto", "gemini"):
+        key = find_gemini_key()
+        if key:
+            for model in ("gemini-3.5-flash-lite", "gemini-4-hydrogen"):
+                try:
+                    return transcribe_gemini(audio_path, key, model, lang=lang)
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"gemini:{model} → {e}")
+        else:
+            errors.append("gemini 키 없음")
+    raise RuntimeError("역전사 실패 — " + " | ".join(errors))
+
+
+def split_sentences(text: str) -> list[str]:
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return []
+    parts = re.split(r"(?<=[.!?。？！])\s+", text)
+    out = []
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        if len(p) > 90:
+            sub = re.split(r"(?<=니다\.)\s*|(?<=죠\.)\s*|(?<=요\.)\s*", p)
+            out.extend([x.strip() for x in sub if x.strip()])
+        else:
+            out.append(p)
+    return out
+
+
+def segments_to_sentences(d: dict) -> list[dict]:
+    segs = d.get("segments") or []
+    out = []
+    if segs:
+        for s in segs:
+            txt = (s.get("text") or "").strip()
+            if not txt:
+                continue
+            for part in split_sentences(txt) or [txt]:
+                out.append({"text": part, "start": float(s.get("start") or 0),
+                            "end": float(s.get("end") or 0)})
+    else:
+        for part in split_sentences(d.get("text") or ""):
+            out.append({"text": part, "start": None, "end": None})
+    return out
+
+
+def _norm_for_match(s: str) -> str:
+    s = engine_num_to_tts(s or "")
+    s = re.sub(r"[^가-힣a-zA-Z0-9\u3040-\u30ff\u4e00-\u9fff]", "", s)
+    return s.lower()
+
+
+def _ratio(a: str, b: str) -> float:
+    if not a and not b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+STOPWORDS = set("""
+그리고 그런데 그래서 하지만 근데 진짜 이거 저거 그것 이게 그게 저게 우리 저희 여러분
+있습니다 없습니다 합니다 입니다 이다 한다 됩니다 뭐 좀 잘 더 또 다 그 수 것 등 때
+""".split())
+
+
+def align_sentences(exp: list[str], tr: list[str], thresh: float = 0.55,
+                    window: int = 45, span: int = 3) -> list[dict]:
+    """대본 문장을 역전사 문장에 **순서대로** 붙인다(롱폼은 길어서 전역 최근접은 엉킨다).
+
+    한 역전사 조각이 대본 문장 2~3개를 덮는 경우가 많아 span개 연속 조각을 붙여 비교한다.
+    반환: [{'index','ratio','j','span'}] (j = 시작 조각, span = 덮은 조각 수)
+    """
+    exp_n = [_norm_for_match(s) for s in exp]
+    tr_n = [_norm_for_match(s) for s in tr]
+    out = []
+    cursor = 0
+    for i, e in enumerate(exp_n):
+        best = (0.0, -1, 1)
+        lo = max(0, cursor - 1)
+        hi = min(len(tr_n), cursor + window)
+        for j in range(lo, hi):
+            combo = ""
+            for k in range(span):
+                if j + k >= len(tr_n):
+                    break
+                combo += tr_n[j + k]
+                r = _ratio(e, combo)
+                if r > best[0]:
+                    best = (r, j, k + 1)
+        r, j, sp = best
+        if r < thresh and j >= 0:
+            pass
+        out.append({"index": i, "ratio": round(r, 3), "j": j, "span": sp})
+        if r >= thresh:
+            cursor = j + sp
+    return out
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 8. 렌더 후 검수 (postcheck)
+# ════════════════════════════════════════════════════════════════════════
+def compare_numbers_by_scene(exp_by_scene: list[list[dict]], heard_by_scene: list[str],
+                             all_heard: list[dict]) -> dict:
+    """장면별 숫자 대조 — 장면 안에서 먼저 맞추고, 남은 것만 전역 잔여와 견준다.
+
+    · 장면 안에서 같은 값(단위 무관)이 들렸으면 일치.
+    · 그 장면에서 못 찾았지만 다른 장면에서 같은 값이 들렸으면 'shifted'(경계 밀림) — 실패 아님.
+    · 그래도 없으면 'missing'(누락·오독) — 실패.
+    · 장면 안에서 남은 숫자는 'extra'. 같은 장면의 missing 과 2배 이상 차이면 자릿수 착오 후보.
+    """
+    global_pool = list(all_heard)
+    missing, extra, shifted, off = [], [], [], []
+    exp_total = matched = 0
+    for si, exp_scene in enumerate(exp_by_scene):
+        pool = extract_numbers(heard_by_scene[si] if si < len(heard_by_scene) else "")
+        exp_total += len(exp_scene)
+        for n in exp_scene:
+            hit = next((p for p in pool if num_key(p["value"], p["bucket"]) == num_key(n["value"], n["bucket"])), None)
+            if not hit:
+                hit = next((p for p in pool if same_value(p["value"], n["value"])), None)
+            if not hit:
+                hit = next((p for p in pool if p.get("bucket") == n["bucket"]
+                            and abs(p["value"] - n["value"]) <= max(1.0, n["value"] * 0.01)), None)
+            if hit:
+                pool.remove(hit)
+                g = next((p for p in global_pool if same_value(p["value"], hit["value"])), None)
+                if g:
+                    global_pool.remove(g)
+                matched += 1
+                continue
+            g = next((p for p in global_pool if same_value(p["value"], n["value"])), None)
+            if g:                                # 다른 장면 구간에서 들림
+                global_pool.remove(g)
+                shifted.append({**n, "heard": g["raw"]})
+                matched += 1
+                continue
+            # 같은 자릿수에서 한 글자만 다른 경우(6,100만 ↔ 6,200만)는 ASR 오독 후보 —
+            # 편 자체를 FAIL 로 몰지 않고 경고로 남겨 사람이 한 번만 확인하게 한다.
+            near = next((p for p in pool if p.get("bucket") == n["bucket"]
+                         and 1.0 < max(p["value"], n["value"]) / max(1.0, min(p["value"], n["value"])) <= 1.2), None)
+            if near:
+                pool.remove(near)
+                gn = next((p for p in global_pool if same_value(p["value"], near["value"])), None)
+                if gn:
+                    global_pool.remove(gn)
+                off.append({**n, "heard": near["raw"], "heard_value": near["value"]})
+                matched += 1
+                continue
+            missing.append(n)
+        scene_no = si + 1
+        scene_id = exp_scene[0].get("id") if exp_scene else str(scene_no)
+        for p in pool:
+            if p.get("unit") is None and p["value"] < 10:      # '한'·'두' 같은 수관형사 잡음
+                continue
+            cand = None
+            for m in missing:                       # 같은 장면에서 사라진 숫자와만 짝을 본다
+                if m.get("scene") != scene_no or m["bucket"] != p["bucket"]:
+                    continue
+                r = max(m["value"], p["value"]) / max(1.0, min(m["value"], p["value"]))
+                if r >= 2:
+                    cand = (m, r)
+                    break
+            extra.append({"scene": scene_no, "id": scene_id, "heard": p["raw"],
+                          "value": p["value"],
+                          "expected_guess": cand[0]["raw"] if cand else None,
+                          "ratio": round(cand[1], 1) if cand else None})
+    return {"expected": exp_total, "matched": matched, "missing": missing,
+            "extra": extra, "shifted": shifted, "off": off}
+
+
+def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
+              chunk_seconds: int = 480, keep_audio: str | None = None,
+              allow_extra: list[str] | None = None) -> dict:
+    if not Path(mp4).exists():
+        raise FileNotFoundError(mp4)
+    t0 = time.time()
+    scenes = job.get("scenes") or []
+    if keep_audio:
+        kp = Path(keep_audio).expanduser()
+        if kp.suffix.lower() in (".mp3", ".wav", ".m4a", ".aac"):
+            audio, dur = extract_audio(mp4, str(kp))     # 파일 경로로 지정한 경우
+            workdir = kp.parent
+        else:                                            # 폴더로 지정한 경우
+            kp.mkdir(parents=True, exist_ok=True)
+            audio, dur = extract_audio(mp4, str(kp / "audio.mp3"))
+            workdir = kp
+    else:
+        audio, dur = extract_audio(mp4, None)
+        workdir = Path(tempfile.mkdtemp(prefix="longform_qc_"))
+    plan = plan_chunks(dur, chunk_seconds)
+    parts = split_audio(audio, plan, workdir)
+
+    tr_sents: list[dict] = []
+    used_backends: list[str] = []
+    chunk_rows = []
+    for (start, length), path in zip(plan, parts):
+        asr = transcribe_chunk(path, backend, lang=lang)
+        used_backends.append(asr.get("_backend") or "?")
+        segs = segments_to_sentences(asr)
+        for s in segs:
+            if s["start"] is not None:
+                s["start"] += start
+            if s["end"] is not None:
+                s["end"] += start
+        tr_sents.extend(segs)
+        chunk_rows.append({"start": round(start, 2), "length": round(length, 2),
+                           "sentences": len(segs), "backend": asr.get("_backend")})
+        if not keep_audio:
+            try:
+                Path(path).unlink()
+            except OSError:
+                pass
+    tr_text = " ".join(s["text"] for s in tr_sents)
+
+    # ── 기대 문장(장면 순서) — 음성 원문 기준
+    exp: list[dict] = []
+    for i, sc in enumerate(scenes):
+        narr, src = narration_of(sc, job)
+        for sent in split_sentences(narr):
+            exp.append({"scene": i + 1, "id": str(sc.get("id") or i + 1), "text": sent,
+                        "source": src})
+    exp_texts = [e["text"] for e in exp]
+    tr_texts = [s["text"] for s in tr_sents]
+    al = align_sentences(exp_texts, tr_texts)
+
+    matched, missing = [], []
+    covered: set[int] = set()
+    for e, a in zip(exp, al):
+        if a["ratio"] >= 0.55 and a["j"] >= 0:
+            seg = tr_sents[a["j"]]
+            matched.append({**e, "heard": seg["text"], "start": seg["start"], "ratio": a["ratio"]})
+            for k in range(a["span"]):
+                if a["j"] + k < len(tr_sents):
+                    covered.add(a["j"] + k)
+        else:
+            missing.append({**e, "heard": tr_sents[a["j"]]["text"] if a["j"] >= 0 else "",
+                            "start": tr_sents[a["j"]]["start"] if a["j"] >= 0 else None,
+                            "ratio": a["ratio"]})
+
+    # ── 장면별 요약
+    scene_rows = []
+    for i in range(len(scenes)):
+        e_idxs = [k for k, e in enumerate(exp) if e["scene"] == i + 1]
+        m_idxs = {k for k, m in enumerate(matched) if m["scene"] == i + 1}
+        starts = [m["start"] for m in matched if m["scene"] == i + 1 and m["start"] is not None]
+        scene_rows.append({
+            "index": i + 1,
+            "id": str(scenes[i].get("id") or i + 1),
+            "sentences": len(e_idxs),
+            "matched": len(m_idxs),
+            "coverage": round(len(m_idxs) / len(e_idxs), 2) if e_idxs else 1.0,
+            "start": min(starts) if starts else None,
+            "end": max([m.get("start") or 0 for m in matched if m["scene"] == i + 1], default=None),
+        })
+    silent_scenes = [r for r in scene_rows if r["sentences"] and r["matched"] == 0]
+
+    # ── 숫자 대조 (핵심) — 장면별로 본다.
+    if lang == "ko":
+        exp_by_scene = []
+        for i, sc in enumerate(scenes):
+            narr, _ = narration_of(sc, job)
+            sid = str(sc.get("id") or i + 1)
+            exp_by_scene.append([{**{k: v for k, v in n.items() if k != "start"},
+                                  "scene": i + 1, "id": sid}
+                                 for n in extract_numbers(narr)])
+        heard_by_scene = [" ".join(m.get("heard") or "" for m in matched if m["scene"] == i + 1)
+                          for i in range(len(scenes))]
+        nres = compare_numbers_by_scene(exp_by_scene, heard_by_scene, extract_numbers(tr_text))
+        num_missing, num_extra = nres["missing"], nres["extra"]
+        num_shifted, num_off = nres["shifted"], nres["off"]
+        exp_total, matched_total = nres["expected"], nres["matched"]
+    else:
+        num_missing, num_extra, num_shifted, num_off = [], [], [], []
+        exp_total = matched_total = 0
+    digit_mixups = [x for x in num_extra if x["ratio"] and x["ratio"] >= 9]
+    # ── 키워드 커버리지
+    def kw(t):
+        words = re.findall(r"[가-힣]{2,}", t or "")
+        return [w for w in words if w not in STOPWORDS]
+    exp_kw = kw(" ".join(exp_texts)) if lang == "ko" else []
+    tr_join = _norm_for_match(tr_text)
+    missing_kw = sorted({w for w in exp_kw if _norm_for_match(w) not in tr_join})
+    cov = 1.0 - (len(missing_kw) / len(set(exp_kw))) if exp_kw else 1.0
+
+    # ── 대본에 없는 음성
+    allow = [a for a in (allow_extra or []) if (a or "").strip()]
+    extra_speech = []
+    for j, s in enumerate(tr_sents):
+        if j in covered:
+            continue
+        if any(_norm_for_match(a) in _norm_for_match(s["text"]) for a in allow):
+            continue
+        best = max((_ratio(_norm_for_match(s["text"]), _norm_for_match(e)) for e in exp_texts), default=0.0)
+        if best < 0.5 and len(_norm_for_match(s["text"])) >= 5:
+            extra_speech.append({"text": s["text"], "start": s["start"], "ratio": round(best, 3)})
+
+    # ── 판정 (롱폼: 장면 다수 → 비율로 본다)
+    failures, warnings = [], []
+    miss_ratio = len(missing) / max(1, len(exp))
+    if num_missing:
+        failures.append(f"핵심 숫자 {len(num_missing)}개가 음성에서 다르게/누락")
+    if digit_mixups:
+        failures.append(f"자릿수 착오 의심 {len(digit_mixups)}건 (예: "
+                        + ", ".join(f"'{x['heard']}'↔'{x['expected_guess']}'" for x in digit_mixups[:3]) + ")")
+    if silent_scenes:
+        failures.append(f"음성이 확인되지 않은 장면 {len(silent_scenes)}개 "
+                        f"(예: {', '.join(str(r['index']) for r in silent_scenes[:6])}번)")
+    if miss_ratio > 0.05:
+        failures.append(f"대본 {len(missing)}문장({miss_ratio * 100:.1f}%)이 음성에서 확인되지 않음")
+    elif miss_ratio > 0.01:
+        warnings.append(f"대본 {len(missing)}문장({miss_ratio * 100:.1f}%) 미확인 — 발음·속도 확인")
+    if extra_speech:
+        msg = f"대본에 없는 음성 {len(extra_speech)}문장(음성 혼입·군말 의심)"
+        (warnings if len(extra_speech) <= 3 else failures).append(msg)
+    if num_extra and not digit_mixups:
+        warnings.append(f"대본에 없는 숫자 {len(num_extra)}개(ASR 오인식일 수 있음)")
+    if num_shifted:
+        warnings.append(f"숫자 {len(num_shifted)}개가 다른 장면에서 들림(자막·음성 경계 밀림)")
+    if num_off:
+        warnings.append("숫자 " + ", ".join(f"'{x['raw']}'→'{x['heard']}'" for x in num_off[:3])
+                        + f" {len(num_off)}건 — 한 글자 차이(ASR 오독 가능성)")
+
+    # ── v2.0.0 강제 규칙 재확인 (렌더 단계에서도 같은 규칙)
+    v2 = enforce_v2(job, images=False, audio=True, mp4=str(mp4))
+    for e in v2["errors"]:
+        failures.append(f"[규칙] {e.get('message', '')}")
+
+    # 4) report 파일명에 job 이름을 붙여 같은 MP4 이름끼리 덮어쓰지 않게 한다
+    if cov < 0.9:
+        warnings.append(f"키워드 커버리지 {cov * 100:.0f}%")
+
+    verdict = "FAIL" if failures else ("WARN" if warnings else "PASS")
+    return {
+        "tool": "longform_qc",
+        "version": VERSION,
+        "kind": "postcheck",
+        "verdict": verdict,
+        "file": str(mp4),
+        "job": job.get("_source", ""),
+        "title": job.get("title", ""),
+        "duration": round(dur, 2),
+        "chunks": chunk_rows,
+        "backend": ", ".join(sorted(set(used_backends))),
+        "elapsed_s": round(time.time() - t0, 1),
+        "scenes": scene_rows,
+        "sentences": {"expected": len(exp), "matched": len(matched),
+                      "missing_ratio": round(miss_ratio, 3), "missing": missing},
+        "numbers": {"expected": exp_total, "matched": matched_total,
+                    "missing": num_missing, "extra": num_extra, "shifted": num_shifted,
+                    "off": num_off},
+        "keywords": {"coverage": round(cov, 3), "missing": missing_kw[:40]},
+        "extra_speech": extra_speech,
+        "rules_v2": v2["checks"],
+        "rules_v2_errors": v2["errors"],
+        "failures": failures,
+        "warnings": warnings,
+        "transcript": tr_text,
+        "matched": matched,
+    }
+
+
+def print_postcheck(rep: dict) -> None:
+    icon = {"PASS": "✅ PASS", "WARN": "⚠️ WARN", "FAIL": "❌ FAIL"}[rep["verdict"]]
+    print(f"[longform postcheck] {icon} — {Path(rep['file']).name} "
+          f"({rep['duration']:.1f}초 · 청크 {len(rep['chunks'])}개 · {rep['backend']} · {rep['elapsed_s']}초)")
+    s, n = rep["sentences"], rep["numbers"]
+    print(f"  장면 {len(rep['scenes'])}개 · 문장 {s['matched']}/{s['expected']} 일치"
+          f"(미확인 {s['missing_ratio'] * 100:.1f}%) · 핵심 숫자 {n['matched']}/{n['expected']} · "
+          f"키워드 {rep['keywords']['coverage'] * 100:.0f}%")
+    for f in rep["failures"]:
+        print(f"  ❌ {f}")
+    for m in s["missing"][:20]:
+        print(f"  ❌ [{m['id']} · {fmt_ts(m.get('start'))}] 문장 미확인 (유사도 {m['ratio']:.2f})")
+        print(f"     대본: {m['text']}")
+        print(f"     음성: {m.get('heard', '')}")
+    if len(s["missing"]) > 20:
+        print(f"  … 미확인 문장 {len(s['missing']) - 20}개 더 (--json 으로 전체 확인)")
+    for m in n["missing"][:20]:
+        print(f"  ❌ [{m.get('id', '-')}] 숫자 누락/오독: 대본 '{m['raw']}' "
+              f"({_fmt_num(m['value'])}{m['unit'] or ''})")
+    for e in n["extra"][:12]:
+        if e.get("expected_guess"):
+            print(f"  ❌ 숫자 불일치 의심: 음성 '{e['heard']}' ↔ 대본 '{e['expected_guess']}' ({e['ratio']}배)")
+        else:
+            print(f"  ⚠️ 대본에 없는 숫자: 음성 '{e['heard']}'")
+    for w in rep["warnings"]:
+        print(f"  ⚠️ {w}")
+    for x in rep["extra_speech"][:3]:
+        print(f"  ⚠️ 음성 혼입 의심 [{fmt_ts(x.get('start'))}] {x['text']}")
+    if len(rep["extra_speech"]) > 3:
+        print(f"  ⚠️ … 음성 혼입 의심 {len(rep['extra_speech']) - 3}문장 더")
+    low = [r for r in rep["scenes"] if r["coverage"] < 0.6 and r["sentences"]]
+    if low:
+        print(f"  · 대본 대비 음성 확인이 낮은 장면: "
+              + ", ".join(f"{r['index']}번({int(r['coverage'] * 100)}%)" for r in low[:10]))
+
+
+def slug(name: str) -> str:
+    return re.sub(r"[^0-9A-Za-z가-힣._-]+", "_", name)[:80]
+
+
+def save_report(rep: dict, out: str | None, src: str) -> str:
+    if out:
+        p = Path(out)
+    else:
+        d = QC_DIR.parent / "reports/qc"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"longform-{slug(Path(src).stem if src else 'report')}-{rep['kind']}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    return str(p)
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 9. 자체 점검
+# ════════════════════════════════════════════════════════════════════════
+TTS_CASES = [
+    ("1,500만 원", "천오백만 원"),
+    ("1,500만", "천오백만"),
+    ("593만 7,000원", "오백구십삼만 칠천 원"),
+    ("1억 2,000만 원", "일억 이천만 원"),
+    ("2억 4,000만 원", "이억 사천만 원"),
+    ("1,200명", "천이백 명"),
+    ("65세", "예순다섯 세"),
+    ("38세", "서른여덟 세"),
+    ("70%", "칠십 퍼센트"),
+    ("3,000~6,000달러", "삼천에서 육천 달러"),
+    ("1,200만↑", "천이백만 이상"),
+    ("12월 6일", "십이 월 육 일"),
+]
+
+NUM_CASES = [
+    ("1,500만 원", 15000000, "money"),
+    ("천오백", 1500, "none"),
+    ("이억 사천만 원", 240000000, "money"),
+    ("2억 4,000만 원", 240000000, "money"),
+    ("1,500만", 15000000, "none"),
+    ("이 점 육 퍼센트", 2.6, "percent"),
+    ("시월", 10, "time"),
+    ("삼 점 오 퍼센트", 3.5, "percent"),
+    ("백십팔만 원", 1180000, "money"),
+    ("예순다섯 살", 65, "count"),
+]
+
+NUM_MIXUP_CASES = [
+    # (자막, 나레이션, 기대: 자릿수 착오 검출 여부)
+    ("보증금 1,500만 원이나 올랐다", "보증금 천오백 원이나 올랐다", True),
+    ("보증금 1,500만 원이나 올랐다", "보증금 천오백만 원이나 올랐다", False),
+    ("월 매출 2억 4,000만 원", "월 매출 이억 사천만 원", False),
+    ("직원 38명", "직원 서른여덟 명", False),
+    ("직원 38명", "직원 삼백팔십 명", True),
+]
+
+
+def sample_job(n: int = 60) -> dict:
+    """50~60장면 롱폼 샘플 — 장면마다 숫자·화자·자막 길이가 다른 실제 형태.
+
+    짝수 장면은 사람이 쓴 tts_text(한글 수사), 홀수 장면은 tts_text 없이 엔진 변환을 쓴다.
+    """
+    scenes = []
+    for i in range(n):
+        r = i // 10                       # 10장면마다 값이 바뀐다 → 대본 중복 없음
+        y = 2019 + r
+        m1 = f"{2 + r}억 {(4 + r) * 1000:,}만 원"
+        m2 = f"{1500 + r * 100:,}만 원"
+        m3 = f"{320 + r * 10:,}만 원"
+        m4 = f"{90 + r * 5:,}만 원"
+        m5 = f"{2 + r}억 {(1 + r) * 1000:,}만 원"
+        pct = f"{3.5 + r * 0.4:.1f}%"
+        age = 38 + r
+        cnt = 3 + r
+        cnt2 = 12 + r
+        mon = 1 + r * 2
+        day = 15 + r
+        tmpl = [
+            (f"{y}년 봄, 전세 만기가 다가왔습니다.", ""),
+            (f"제게 남은 전 재산은 {m1}뿐이었습니다.", ""),
+            (f"집주인이 보증금 {m2}을 더 올리라 했습니다.", "아내"),
+            (f"월급 {m3}에서 {m4}씩 모았습니다.", ""),
+            (f"은행 금리는 {pct}라고 했습니다.", "은행원"),
+            (f"그때 제 나이는 {age}세였습니다.", ""),
+            (f"직장 동료 {cnt}명이 모두 집을 샀습니다.", ""),
+            (f"계약서에 적힌 숫자는 {m5}였습니다.", ""),
+            (f"하루에 {cnt2}통의 전화가 왔습니다.", ""),
+            (f"그날 밤 {mon}월 {day}일, 저는 서류를 다시 폈습니다.", ""),
+        ][i % 10]
+        text, sp = tmpl
+        scenes.append({
+            "id": f"S{i + 1:02d}",
+            "text": text,
+            "tts_text": text_to_tts(text) if i % 2 == 0 else None,
+            "speaker": sp,
+            "voice": "ko-KR-Chirp3-HD-Algenib" if not sp else "gemini:gemini-2.5-flash-preview-tts:Aoede",
+            "speed": "1.1",
+            "image": f"ai:scene {i + 1}",
+            "seconds": 6.0,
+            "expression": "base",
+            "kenburns": ["in", "right", "out", "left"][i % 4],
+        })
+        if scenes[-1]["tts_text"] is None:
+            scenes[-1].pop("tts_text")
+    return {"resolution": "720p", "fps": 20, "title": "1,500만 원 보증금과 2억 4,000만 원의 꿈",
+            "voice": "ko-KR-Chirp3-HD-Algenib", "speed": 1.1, "subtitle": True,
+            "auto_tts_numbers": True, "sub_style": "underline", "highlight_numbers": True,
+            "speaker_color": "#8A3E4A", "end_tail_s": 2.0, "scenes": scenes}
+
+
+def selftest() -> int:
+    bad = 0
+
+    def check(ok: bool, label: str, detail: str = "") -> None:
+        nonlocal bad
+        bad += 0 if ok else 1
+        print(f"  {'✓' if ok else '✗'} {label}" + (f" — {detail}" if detail else ""))
+
+    print("── ttsnum (숫자 → 한글 수사) ──")
+    for src_t, want in TTS_CASES:
+        got = text_to_tts(src_t)
+        check(got == want, f"{src_t!r} → {got!r}", "" if got == want else f"기대 {want!r}")
+
+    print("── 엔진 변환 (render_longform.ko_num_to_tts 이식) ──")
+    for src_t, want in [("1,500만 원", "천오백만 원"), ("8,200만 원", "팔천이백만 원"),
+                        ("23,000원", "이만 삼천 원"), ("8.4%", "팔 점 사 퍼센트")]:
+        got = engine_num_to_tts(src_t)
+        check(got == want, f"{src_t!r} → {got!r}", "" if got == want else f"기대 {want!r}")
+
+    print("── extract_numbers (아라비아·한글·소수·관용 월) ──")
+    for src_t, val, bucket in NUM_CASES:
+        nums = extract_numbers(src_t)
+        ok = any(abs(n["value"] - val) < 1e-6 and n["bucket"] == bucket for n in nums)
+        check(ok, f"{src_t!r} → " + ", ".join(f"{n['value']:g}/{n['bucket']}/{n['raw']}" for n in nums))
+
+    print("── 자릿수 착오 검출 (1,500만 vs 천오백) ──")
+    for sub, narr, want in NUM_MIXUP_CASES:
+        issues = compare_numbers(sub, narr)
+        got = any(i["severity"] == "error" for i in issues)
+        check(got == want, f"자막 {sub!r} ↔ 나레이션 {narr!r} → {'검출' if got else '정상'}",
+              "" if got == want else f"기대 {'검출' if want else '정상'}")
+
+    print("── 자막 레이아웃 (32자 규칙 · 2줄/폭) ──")
+    lay = layout_scene("보증금 1,500만 원을 더 올리라고 했습니다.", 1280, 720, 1.0, "Pretendard-Bold.otf")
+    check(lay["max_lines"] <= 2 and not any(c["overflow_w"] for c in lay["chunks"]),
+          f"25자 자막 → {lay['max_lines']}줄, 최대폭 {lay['max_width_ratio'] * 100:.0f}%",
+          f"font={'ok' if lay['font_found'] else '없음'}")
+    long_word = ("아주긴한단어가계속이어지는자막이라서줄바꿈이되지않습니다정말로"
+                 "정말로그렇습니다")                                            # 32자 무공백
+    long_word = long_word[:32]
+    lay2 = layout_scene(long_word, 1280, 720, 1.6, "Pretendard-Bold.otf")   # 확대 렌더 가드
+    over = any(c["overflow_w"] for c in lay2["chunks"])
+    check(over, f"{len(long_word)}자 무공백(1.6배) → 폭 {lay2['max_width_ratio'] * 100:.0f}%",
+          "안전폭(80%) 초과 검출" if over else "놓침")
+    spaced = "보증금을 다시 계산해 보니 생각보다 큰 금액이었습니다"
+    lay3 = layout_scene(spaced, 1280, 720, 3.6, "Pretendard-Bold.otf")      # 규칙 변경 가드
+    check(lay3["max_lines"] > 2, f"{len(spaced)}자 문장(3.6배) → {lay3['max_lines']}줄",
+          "2줄 초과 검출" if lay3["max_lines"] > 2 else "놓침")
+
+    print("── precheck 정상 60장면 ──")
+    job = normalize_job(sample_job(60))
+    rep = precheck(job, images=False, audio=False)
+    check(rep["verdict"] == "PASS" and rep["counts"]["errors"] == 0,
+          f"정상 60장면 → {rep['verdict']} (오류 {rep['counts']['errors']} · 경고 {rep['counts']['warnings']})")
+    for e in rep["errors"][:5]:
+        print(f"      · {e.get('field')}: {e.get('message')}")
+
+    print("── precheck 결함 주입 (숫자·자릿수·폭·중복) ──")
+    broken = normalize_job(sample_job(52))
+    broken["scenes"][3]["tts_text"] = broken["scenes"][3]["text"]          # 아라비아 숫자 그대로
+    broken["scenes"][6]["text"] = "집주인이 보증금 1,500만 원을 더 올리라 했습니다."
+    broken["scenes"][6]["tts_text"] = "집주인이 보증금 천오백 원을 더 올리라 했습니다."  # 자릿수 착오
+    broken["scenes"][9]["text"] = long_word                                 # 32자 무공백 → 폭 초과
+    broken["scenes"][9]["tts_text"] = text_to_tts(long_word)
+    broken["sub_scale"] = 1.6                       # 확대 렌더에서 무공백 자막이 안전폭을 넘는다
+    broken["scenes"][11]["text"] = broken["scenes"][10]["text"]             # 중복
+    rep2 = precheck(broken)
+    types = [e["type"] for e in rep2["errors"]]
+    check("tts_digit" in types, "tts_text 아라비아 숫자 검출")
+    check(rep2["counts"]["num_mismatch"] >= 1, "1,500만 ↔ 천오백 자릿수 검출",
+          f"{rep2['counts']['num_mismatch']}건")
+    check("sub_width" in types, "자막 폭 초과 검출")
+    check(any(w["type"] == "duplicate" for w in rep2["warnings"]), "중복 대본 경고")
+    check(rep2["verdict"] == "FAIL", "결함 job → FAIL")
+    for e in rep2["errors"][:6]:
+        print(f"      · [{e.get('field')}] {e.get('message')}")
+
+    print("── precheck 자막 2줄 초과 (확대 렌더) ──")
+    tall = normalize_job(sample_job(4))
+    tall["sub_scale"] = 3.6
+    rep_t = precheck(tall)
+    check(any(e["type"] == "sub_len" for e in rep_t["errors"]),
+          "sub_scale 3.6 → 2줄 초과 검출",
+          f"{len([e for e in rep_t['errors'] if e['type'] == 'sub_len'])}장면")
+
+    print("── fix_job (음성만 바로잡고 자막은 유지) ──")
+    fixed, n_fix = fix_job(broken)
+    ok = bool(fixed) and n_fix >= 2
+    if ok:
+        s3, s6 = fixed["scenes"][3], fixed["scenes"][6]
+        ok = (not digits_left(s3["tts_text"])
+              and s3["text"] == broken["scenes"][3]["text"]
+              and "천오백만" in s6["tts_text"] and "1,500만" in s6["text"])
+    check(ok, f"변환 {n_fix}장면 · tts_text 숫자 제거 · 자막 원문 유지 · 자릿수 교정")
+    if fixed:
+        rep3 = precheck(normalize_job(fixed))
+        check(rep3["counts"]["tts_digits"] == 0,
+              f"변환본 재검수 → TTS 미변환 숫자 {rep3['counts']['tts_digits']}건")
+
+    print("── 서버·브리지 형태 job (script 설정 + timeline 장면) ──")
+    srv = normalize_job({"script": json.dumps({"resolution": "1080p", "fps": 30, "title": "서버형",
+                                               "voice": "ko-KR-Chirp3-HD-Algenib"}, ensure_ascii=False),
+                         "timeline": [{"text": "보증금 1,500만 원을 더 올리라 했습니다.", "seconds": 5},
+                                      {"text": "월급 320만 원입니다.", "seconds": 5}]})
+    check(len(srv["scenes"]) == 2 and srv["resolution"] == "1080p", "script 설정·timeline 장면 읽기")
+    srv["timeline"][0]["tts_text"] = "보증금 1,500만 원을 더 올리라 했습니다."
+    fixed_srv, n_srv = fix_job(normalize_job({k: srv[k] for k in ("script", "timeline")}))
+    ok = bool(fixed_srv) and "timeline" in fixed_srv and "scenes" not in fixed_srv \
+        and "천오백만" in fixed_srv["timeline"][0]["tts_text"]
+    check(ok, "timeline job → 같은 칸(timeline)에 교정", f"{n_srv}장면")
+
+    print("── 역전사 대조 로직 (오프라인 mock) ──")
+    job_m = normalize_job(sample_job(10))
+    exp = []
+    for i, sc in enumerate(job_m["scenes"]):
+        narr, _ = narration_of(sc, job_m)
+        exp.extend([{"scene": i + 1, "id": str(sc.get("id") or i + 1), "text": t}
+                    for t in split_sentences(narr)])
+    tr = [{"text": e["text"], "start": float(k * 5), "end": float(k * 5 + 4)}
+          for k, e in enumerate(exp)]
+    tgt = next((k for k, e in enumerate(exp) if "천오백만" in e["text"]), None)
+    if tgt is not None:
+        tr[tgt]["text"] = tr[tgt]["text"].replace("천오백만", "천오백")     # 자릿수 오독 주입
+    al = align_sentences([e["text"] for e in exp], [t["text"] for t in tr])
+    good = sum(1 for a in al if a["ratio"] >= 0.55)
+    check(good >= len(exp) - 1, f"순서 정렬 {good}/{len(exp)}문장")
+    tr_text = " ".join(t["text"] for t in tr)
+    heard, pool, num_missing = extract_numbers(tr_text), [], []
+    pool = list(heard)
+    for e in exp:
+        for n in extract_numbers(e["text"]):
+            hit = next((p for p in pool if same_value(p["value"], n["value"])), None)
+            if hit:
+                pool.remove(hit)
+            else:
+                num_missing.append(n)
+    check(any(n["value"] == 15000000 for n in num_missing) and bool(pool),
+          "숫자 오독 검출",
+          f"누락 {[m['raw'] for m in num_missing][:3]} · 들린 잉여 {[p['raw'] for p in pool][:3]}")
+
+    print("── 장면별 숫자 대조 (경계 밀림·자릿수 착오) ──")
+    exp_by_scene = [
+        [{**{k: v for k, v in n.items() if k != "start"}, "scene": 1, "id": "S01"}
+         for n in extract_numbers("보증금 1,500만 원과 2억 4,000만 원")],
+        [{**{k: v for k, v in n.items() if k != "start"}, "scene": 2, "id": "S02"}
+         for n in extract_numbers("월급 320만 원에서 90만 원씩")],
+    ]
+    r_ok = compare_numbers_by_scene(exp_by_scene,
+                                   ["보증금 천오백만 원과 이억 사천만 원", "월급 삼백이십만 원에서 구십만 원씩"],
+                                   extract_numbers("보증금 천오백만 원과 이억 사천만 원 월급 삼백이십만 원에서 구십만 원씩"))
+    check(r_ok["missing"] == [] and r_ok["shifted"] == [], "정상 장면 → 누락 0",
+          f"{r_ok['matched']}/{r_ok['expected']}")
+    r_shift = compare_numbers_by_scene(exp_by_scene,
+                                      ["보증금 천오백만 원과", "이억 사천만 원 월급 삼백이십만 원에서 구십만 원씩"],
+                                      extract_numbers("보증금 천오백만 원과 이억 사천만 원 월급 삼백이십만 원에서 구십만 원씩"))
+    check(not r_shift["missing"] and len(r_shift["shifted"]) >= 1,
+          "장면 경계 밀림 → 실패 아님(shifted)", f"shifted {[x['raw'] for x in r_shift['shifted']]}")
+    r_bad = compare_numbers_by_scene(exp_by_scene,
+                                    ["보증금 천오백 원과 이억 사천만 원", "월급 삼백이십만 원에서 구십만 원씩"],
+                                    extract_numbers("보증금 천오백 원과 이억 사천만 원 월급 삼백이십만 원에서 구십만 원씩"))
+    check(any(m["value"] == 15000000 for m in r_bad["missing"])
+          and any(x.get("ratio") for x in r_bad["extra"]),
+          "한 장면 안 자릿수 착오 → 누락+짝 검출",
+          f"누락 {[m['raw'] for m in r_bad['missing']]} · 잉여 {[x['heard'] for x in r_bad['extra']]}")
+
+    print("── 청크 나누기 ──")
+    check(plan_chunks(362.1, 120) == [(0.0, 120.0), (120.0, 120.0), (240.0, 120.0), (360.0, 2.1)],
+          f"362초 ÷ 120초 → {plan_chunks(362.1, 120)}")
+    check(plan_chunks(362.1, 480) == [(0.0, 362.1)], "362초 ÷ 480초 → 1청크")
+
+    print("── v2.0.0 강제 규칙 회귀 (자막양식·이름·오디오 트림·색/피부·캐시) ──")
+    selftest_v2(check)
+
+    print(f"\n{'✅ selftest PASS' if bad == 0 else f'❌ selftest FAIL — {bad}건'}")
+    return 0 if bad == 0 else 1
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 10. CLI
+# ════════════════════════════════════════════════════════════════════════
+def main() -> int:
+    ap = argparse.ArgumentParser(description="롱폼 대본·자막 사전체크 + MP4 오디오 역전사 검수")
+    ap.add_argument("--version", action="version", version=f"longform_qc {VERSION}")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p1 = sub.add_parser("ttsnum", help="숫자를 TTS 한글 수사로 변환")
+    p1.add_argument("text", nargs="+")
+    p1.add_argument("--engine", action="store_true", help="렌더 엔진과 같은 변환으로")
+
+    p2 = sub.add_parser("precheck", help="렌더 전 숫자·자막·장면 검수")
+    p2.add_argument("--job", required=True)
+    p2.add_argument("--fix", nargs="?", const="__auto__", default=None,
+                    help="음성 숫자 변환본 저장 경로(생략 시 <job>.qc.json)")
+    p2.add_argument("--strict", action="store_true", help="경고도 FAIL로")
+    p2.add_argument("--no-images", action="store_true", help="이미지 채도·피부 검사 생략")
+    p2.add_argument("--no-audio", action="store_true", help="오디오 트림·총 길이 검사 생략")
+    p2.add_argument("--mp4", help="렌더된 MP4 — 총 길이 검산에 사용(선택)")
+    p2.add_argument("--json", action="store_true")
+    p2.add_argument("--out", help="리포트 JSON 저장 경로")
+
+    p3 = sub.add_parser("postcheck", help="완성 MP4 역전사 + 장면별 대본·숫자 대조")
+    p3.add_argument("--mp4", required=True)
+    p3.add_argument("--job", required=True)
+    p3.add_argument("--backend", default="auto", choices=["auto", "groq", "gemini"])
+    p3.add_argument("--lang", default="ko", choices=["ko", "ja", "en"])
+    p3.add_argument("--chunk-seconds", type=int, default=480,
+                    help="역전사 청크 길이(초) — 기본 480(8분)")
+    p3.add_argument("--keep-audio", help="오디오·청크를 남길 폴더")
+    p3.add_argument("--allow-extra", action="append", default=[],
+                    help="대본에 없는 음성으로 허용할 문구")
+    p3.add_argument("--json", action="store_true")
+    p3.add_argument("--out")
+
+    sub.add_parser("selftest", help="숫자·자막·대조 로직 회귀 테스트")
+
+    a = ap.parse_args()
+    if not a.cmd:
+        ap.print_help()
+        return 3
+
+    if a.cmd == "ttsnum":
+        text = " ".join(a.text)
+        print(engine_num_to_tts(text) if a.engine else text_to_tts(text))
+        return 0
+
+    if a.cmd == "selftest":
+        return selftest()
+
+    if a.cmd == "precheck":
+        try:
+            job = load_job(a.job)
+        except Exception as e:  # noqa: BLE001
+            print(f"입력 오류: {e}", file=sys.stderr)
+            return 3
+        rep = precheck(job, strict=a.strict, images=not a.no_images,
+                       audio=not a.no_audio, mp4=a.mp4)
+        if a.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            print_precheck(rep)
+        if a.fix is not None:
+            path = (str(Path(a.job).with_suffix(".qc.json")) if a.fix == "__auto__" else a.fix)
+            fixed, n = fix_job(job)
+            if fixed:
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_text(json.dumps(fixed, ensure_ascii=False, indent=2), encoding="utf-8")
+                print(f"  → 음성 숫자 변환본 저장: {path} ({n}장면)")
+                print("    주의: 8788 렌더 서버 경로는 tts_text 칸을 걸러 낸다. "
+                      "서버로 보낼 때는 수정된 대본(text)을 쓰고, "
+                      "tts_text 는 render_longform.py 를 직접 부를 때만 반영된다.")
+            else:
+                print("  → 변환할 숫자가 없습니다(원본 그대로 사용).")
+        if a.out:
+            print("  → 리포트:", save_report(rep, a.out, a.job))
+        return {"PASS": 0, "WARN": 1, "FAIL": 2}[rep["verdict"]]
+
+    if a.cmd == "postcheck":
+        try:
+            job = load_job(a.job)
+        except Exception as e:  # noqa: BLE001
+            print(f"입력 오류: {e}", file=sys.stderr)
+            return 3
+        try:
+            rep = postcheck(a.mp4, job, backend=a.backend, lang=a.lang,
+                            chunk_seconds=a.chunk_seconds, keep_audio=a.keep_audio,
+                            allow_extra=a.allow_extra)
+        except Exception as e:  # noqa: BLE001
+            print(f"검수 실행 오류: {e}", file=sys.stderr)
+            return 3
+        if a.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            print_postcheck(rep)
+        tag = f"{Path(a.mp4).stem}-{Path(a.job).stem}"
+        print("  → 리포트:", save_report(rep, a.out, tag))
+        return {"PASS": 0, "WARN": 1, "FAIL": 2}[rep["verdict"]]
+
+    return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
