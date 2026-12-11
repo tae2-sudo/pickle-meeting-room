@@ -261,7 +261,26 @@
     { id: 'subway_train', label: '실사운드: 지하철 진입' },
     { id: 'cafe_ambience', label: '실사운드: 카페 소음' },
     { id: 'office_ambience', label: '실사운드: 사무실 소음' },
-    { id: 'hospital_monitor', label: '실사운드: 병원 모니터' }
+    { id: 'hospital_monitor', label: '실사운드: 병원 모니터' },
+    /* 실사운드 2차(CC0 실제 녹음) — 2026-12-12 태블릿 engine/sfx/ 에 추가 */
+    { id: 'door_knock', label: '실사운드: 문 노크' },
+    { id: 'alarm_clock', label: '실사운드: 아침 알람 시계' },
+    { id: 'clock_tick', label: '실사운드: 시계 초침 똑딱' },
+    { id: 'coin_drop', label: '실사운드: 동전 떨어지는 소리' },
+    { id: 'card_swipe', label: '실사운드: 카드 결제 태그' },
+    { id: 'mouse_click', label: '실사운드: 마우스 클릭' },
+    { id: 'water_pour', label: '실사운드: 물 따르기' },
+    { id: 'key_jingle', label: '실사운드: 열쇠 쨍그랑' },
+    { id: 'zipper', label: '실사운드: 지퍼' },
+    { id: 'camera_shutter', label: '실사운드: 카메라 셔터' },
+    { id: 'car_start', label: '실사운드: 자동차 시동' },
+    { id: 'thunder', label: '실사운드: 천둥' },
+    { id: 'wind_night', label: '실사운드: 밤바람' },
+    { id: 'crowd_murmur', label: '실사운드: 사람들 웅성거림' },
+    { id: 'restaurant_ambience', label: '실사운드: 식당 소음' },
+    { id: 'police_siren', label: '실사운드: 먼 사이렌' },
+    { id: 'heartbeat_real', label: '실사운드: 심장 박동(실제)' },
+    { id: 'sigh', label: '실사운드: 한숨' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
