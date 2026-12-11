@@ -102,7 +102,13 @@
     "ui_notice_card.png"
    ],
    "cut_fx": "~/tablet-render/engine/assets/xgoback_cut_effects.json",
-   "min_overlays": 1
+   "min_overlays": 1,
+   "fx_map": {
+    "flash": "fx_flash_white.png",
+    "impact": "fx_impact_lines.png",
+    "impact_dark": "fx_impact_lines_dark.png",
+    "vignette": "fx_vignette.png"
+   }
   },
   "subtitles": {
    "style": "8788_underline",
@@ -174,7 +180,9 @@
     "fx"
    ],
    "note": "새로 만든 조연·소품·배경도 part save 로 공용 저장소에 넣고 다음 편에 그대로 쓴다"
-  }
+  },
+  "voices": {},
+  "voices_note": "화자 이름 → 성우. 장면 speaker 와 맞으면 자동으로 voice 가 붙는다(예: {\"아내\":\"ko-KR-Chirp3-HD-Aoede\"})"
  },
  "scenes": [
   {

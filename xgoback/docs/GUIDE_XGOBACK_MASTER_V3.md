@@ -82,6 +82,7 @@ python3 xgoback_master.py part list [--kind side|prop|bg|fx]
 ```
 
 - 저장 위치: `assets/characters/_parts/{kind}/{id}.png` + 같은 이름 `.json`(설명·md5), 인덱스 `assets/characters/parts_index.json`.
+- 화자별 성우: 스펙 `master.voices` 에 `{"아내": "ko-KR-Chirp3-HD-Aoede"}` 처럼 적으면 장면 `speaker` 와 맞을 때 `voice` 가 자동으로 붙는다(장면 `voice` 가 있으면 그 값이 우선).
 - 기존 공용 저장소는 그대로 쓴다: 배경·2인 컷·주인공/조연 파츠는 `assets/xgoback_asset_bank.json` 의 id(`ep02_bg/BG07` 등)를 `image` 에 그대로 적으면 실제 경로로 바뀐다.
 - 조연을 컷에 세우려면 스펙 `master.side_characters` 에 선언한다: `{"id":"side_boss","preset":"bogle_shirt","side":"left"}` → 빌더가 `job.characters` 에 넣고, 장면에서 `char2: "side_boss"`, `side2: "left"` 로 부른다.
 - 소품은 `overlay.src` 에 파일 경로(또는 `part save` 한 경로)를 적어 화면 위에 얹는다.
@@ -122,6 +123,8 @@ python3 xgoback_master.py part list [--kind side|prop|bg|fx]
 | `expression` | O | 표정 12종 중 하나. `cry`/`is_cry` 는 확정 오열 컷 |
 | `is_cry` | — | `true` 면 표정을 `cry` 로 고정(확정 오열) |
 | `overlay` | 권장 | `assets/overlay/ui_*.png` — 시인성 카드 |
+| `fx` | — | 컷 효과: `flash`·`impact`·`impact_dark`·`vignette` → 자동으로 `assets/fx/*.png` 오버레이(0~0.5초, 투명도 0.75). `overlay` 와 함께 쓰면 `overlays` 로 둘 다 들어간다 |
+| `speaker` | — | `master.voices` 의 키와 같으면 그 성우 voice 가 자동으로 붙는다 |
 | `sfx` | — | `{name, volume}`. 금지목록·1회·0.10 이하 |
 | `image` | O | 뱅크 id(`ep02_bg/BG07`) 또는 실제 경로 |
 

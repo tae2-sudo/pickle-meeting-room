@@ -580,15 +580,31 @@ def build(args) -> int:
             "place": s.get("place", ""), "time": s.get("time", ""),
             "outfit": outfit, "master_expr": expr,
         }
-        if s.get("voice"):
-            sc["voice"] = s["voice"]
+        voice = s.get("voice") or (master.get("voices") or {}).get(sc.get("speaker") or "")
+        if voice:
+            sc["voice"] = voice
         if s.get("speed"):
             sc["speed"] = s["speed"]
         if s.get("char2"):
             sc["char2"] = str(s["char2"])
             sc["side2"] = s.get("side2") or "left"
+        ovs = []
         if s.get("overlay"):
-            sc["overlay"] = s["overlay"]
+            ovs.append(s["overlay"])
+        if s.get("fx"):
+            fx = str(s["fx"]).strip()
+            fmap = {"flash": "fx_flash_white.png", "impact": "fx_impact_lines.png",
+                    "impact_dark": "fx_impact_lines_dark.png", "vignette": "fx_vignette.png"}
+            fname = fmap.get(fx, fx if fx.endswith(".png") else "")
+            if fname:
+                ovs.append({"src": str(ENGINE / "assets" / "fx" / fname), "pos": "center",
+                            "fit": "cover", "start": 0.0, "end": float(s.get("fx_end") or 0.5),
+                            "fade": 0.12, "opacity": float(s.get("fx_opacity") or 0.75)})
+                sc["fx"] = fx
+        if len(ovs) == 1:
+            sc["overlay"] = ovs[0]
+        elif ovs:
+            sc["overlays"] = ovs
         if s.get("sfx"):
             sc["sfx"] = s["sfx"]
         scenes_out.append(sc)
