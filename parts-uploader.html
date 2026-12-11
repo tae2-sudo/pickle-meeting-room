@@ -328,14 +328,17 @@
     });
   }
 
+  var presetsInFlight = null;
+
   function loadPresets() {
     if (!S.token) {
       $('presets').innerHTML = '<div class="empty">토큰이 필요합니다.</div>';
       return Promise.resolve();
     }
     if (!S.render) return Promise.resolve();
+    if (presetsInFlight) return presetsInFlight;
     $('presets').innerHTML = '<div class="empty">불러오는 중…</div>';
-    return fetch(S.render + '/presets', { headers: rHeaders(), cache: 'no-store' })
+    presetsInFlight = fetch(S.render + '/presets', { headers: rHeaders(), cache: 'no-store' })
       .then(function (r) {
         return r.json().then(function (j) { return { status: r.status, j: j }; });
       })
@@ -355,6 +358,13 @@
       .catch(function () {
         $('presets').innerHTML = '<div class="empty">태블릿 서버에 못 붙었습니다 — <b>주소 다시 찾기</b>를 눌러 보세요.</div>';
         setPill('stRender', 'bad', '연결 실패');
+      })
+      .then(function (r) {
+        presetsInFlight = null;
+        return r;
+      }, function (e) {
+        presetsInFlight = null;
+        throw e;
       });
   }
 
@@ -819,6 +829,8 @@
     $('dbg').style.color = 'var(--bad)';
   });
   loadCfg();
+  // 저장된 주소가 있으면 브리지를 기다리지 않고 바로 목록부터 띄운다
+  if (S.token && S.render) loadPresets();
   $('dbg').textContent = 'Luna parts uploader · ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
   lookup().then(function () {
     if (S.token) return loadPresets();
