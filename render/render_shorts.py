@@ -2934,7 +2934,7 @@ def _timeline_crop_vf(crop):
 
 
 def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0,
-                 motion: str = "") -> str:
+                 motion: str = "", fill: bool = False, fill_x: float = 0.5) -> str:
     """컷 한 구간의 화면 필터 — 폭 1080 기준으로 맞추고 남는 자리는 **순수 검정**으로 채운다.
 
     2026-12-05 사용자 지시: 뿌연 블러 패드(16:9 원본을 1080×1240에 넣으며 위아래를
@@ -2942,13 +2942,25 @@ def _tl_media_vf(media_h: int, crop=None, punch: float = 0.0, dur: float = 1.0,
       · 원본이 밴드보다 세로로 길면(세로 영상) 가운데를 잘라 밴드를 꽉 채우고(cover),
       · 원본이 밴드보다 세로로 짧으면(가로 영상) 위아래를 #000000 으로 채운다(letterbox).
     블러·반투명 배경은 어떤 경우에도 쓰지 않는다.
+
+    2026-12-12 태희님 지시: 가로 원본도 위아래 검정 없이 중앙 밴드를 100% 채운다.
+      job["media_fill"]=true(또는 컷별 "fill":true)면 세로를 밴드 높이에 맞춰 키우고
+      남는 좌우를 잘라 낸다 — fill_x(0~1)로 남길 가로 위치를 정한다(기본 0.5 = 가운데).
+      기본값 False 는 기존 letterbox 동작 그대로.
     """
     s = _timeline_crop_vf(crop)
-    s += (f"scale={W}:-2:flags=lanczos,"
-          f"crop={W}:'min(ih,{media_h})':0:'(ih-min(ih,{media_h}))/2',"
-          f"pad={W}:{media_h}:0:'({media_h}-ih)/2':color=0x000000,"
-          "unsharp=5:5:0.7:5:5:0.0,"
-          f"fps={FPS},setsar=1")
+    if fill:
+        bx = min(1.0, max(0.0, float(fill_x if fill_x is not None else 0.5)))
+        s += (f"scale={W}:{media_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+              f"crop={W}:{media_h}:(iw-{W})*{bx:.3f}:(ih-{media_h})/2,"
+              "unsharp=5:5:0.7:5:5:0.0,"
+              f"fps={FPS},setsar=1")
+    else:
+        s += (f"scale={W}:-2:flags=lanczos,"
+              f"crop={W}:'min(ih,{media_h})':0:'(ih-min(ih,{media_h}))/2',"
+              f"pad={W}:{media_h}:0:'({media_h}-ih)/2':color=0x000000,"
+              "unsharp=5:5:0.7:5:5:0.0,"
+              f"fps={FPS},setsar=1")
     if punch and punch > 0.001:
         frames = max(1, int(round(dur * FPS)))
         s += (f",zoompan=z='min(1+{punch:.3f}*on/{frames},{1 + punch:.3f})'"
@@ -3239,6 +3251,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     #   단, theme 에 3단 프리셋 이름(hook_3tier 등)을 **명시**한 경우만 프리셋 룩으로 그린다
     #   (프리셋은 상단 320 / 영상 1200 / 하단 400 — 프리셋 밴드 좌표와 맞춘다).
     preset = _preset_key(job, quiet=True)
+    # 2026-12-12 태희님 지시 — 가로 원본도 중앙 1080×1240 칸을 꺼 채운다(검정 여백 없음)
+    fill_mode = str(job.get("media_fill", "")).strip().lower() in ("1", "true", "yes", "on", "fill", "cover")
     media_y, media_h = MEDIA_Y, min(MEDIA_MAX_H, SUB_BAND_TOP - MEDIA_Y)
     bot_y = media_y + media_h
     if preset and TH is not None:
@@ -3254,6 +3268,9 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             "dur": round(_time_s(e.get("dur"), 0.0), 3) if e.get("dur") not in (None, "") else None,
             "crop": e.get("crop"),
             "punch": float(e.get("punch", 0) or 0),
+            # 2026-12-12: 중앙 밴드를 검정 없이 꺼 채우기(cover) — job 전역 또는 컷별
+            "fill": bool(e.get("fill", False)),
+            "fill_x": float(e.get("fill_x", 0.5) if e.get("fill_x") not in (None, "") else 0.5),
             "sub": (e.get("sub") or "").strip(),
             "color": (e.get("color") or "gold").strip().lower(),
             "voice": (e.get("voice") or "").strip(),
@@ -3364,7 +3381,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         xt = 0.0
         pre = 0.0
         mv = ""
-        vf = _tl_media_vf(media_h, e["crop"], e["punch"], e["dur"], motion=mv)
+        vf = _tl_media_vf(media_h, e["crop"], e["punch"], e["dur"], motion=mv,
+                          fill=(fill_mode or e["fill"]), fill_x=e["fill_x"])
         if xt - pre > 0.001:        # 원본 앞부분이 모자라면 첫 프레임을 복제해 채운다
             vf += f",tpad=start_mode=clone:start_duration={xt - pre:.3f}"
         seg_len = e["dur"] + xt
