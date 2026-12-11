@@ -193,6 +193,67 @@ def _preview_sheet(images: List[Tuple[str, Image.Image]], out: Path, pad: int = 
     sheet.save(out, quality=86)
 
 
+PARTS_INDEX = ACHARS / "parts_index.json"
+
+
+def parts_load() -> dict:
+    if PARTS_INDEX.exists():
+        try:
+            return read_json(PARTS_INDEX)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"meta": {"name": "xgoback_parts_index", "version": "1.0.0", "updated": ""},
+            "parts": []}
+
+
+def parts_upsert(entry: dict) -> None:
+    idx = parts_load()
+    items = [p for p in idx.get("parts", []) if p.get("id") != entry["id"]]
+    items.append(entry)
+    idx["parts"] = sorted(items, key=lambda p: (p.get("kind", ""), p.get("id", "")))
+    idx["meta"]["updated"] = datetime.now().isoformat(timespec="seconds")
+    idx["meta"]["count"] = len(items)
+    write_json(PARTS_INDEX, idx, backup=False)
+
+
+def part_save(args) -> int:
+    """조연·소품·배경 파츠를 공용 저장소에 저장한다(새로 만든 것도 재사용)."""
+    src = expand(args.file)
+    if not src.exists():
+        log(f"파일이 없습니다: {src}", "ERROR")
+        return 3
+    kind = args.kind
+    pid = args.id or f"{kind}_{src.stem}"
+    if not re.match(r"^[A-Za-z0-9_/-]{2,60}$", pid):
+        log(f"part id 형식 오류: {pid}", "ERROR")
+        return 3
+    dst_dir = ACHARS / "_parts" / kind
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / f"{pid.split('/')[-1]}{src.suffix.lower()}"
+    shutil.copy2(src, dst)
+    entry = {"id": pid, "kind": kind, "name": args.name or pid, "desc": args.desc or "",
+             "path": str(dst), "md5": md5_of(dst), "bytes": dst.stat().st_size,
+             "created": datetime.now().isoformat(timespec="seconds"),
+             "source": str(src)}
+    parts_upsert(entry)
+    (dst_dir / f"{pid.split('/')[-1]}.json").write_text(
+        json.dumps(entry, ensure_ascii=False, indent=1), encoding="utf-8")
+    log(f"파츠 저장: {dst} · id={pid} kind={kind}", "OK")
+    print(json.dumps(entry, ensure_ascii=False))
+    return 0
+
+
+def part_list(args) -> int:
+    idx = parts_load()
+    items = [p for p in idx.get("parts", []) if not args.kind or p.get("kind") == args.kind]
+    if not items:
+        log("저장된 파츠가 없습니다 — `part save` 로 추가하세요", "WARN")
+        return 1
+    for p in items:
+        print(f"{p.get('kind',''):6s} {p['id']:28s} {p.get('name',''):20s} {p.get('path','')}")
+    return 0
+
+
 def index_load() -> dict:
     if INDEX.exists():
         try:
@@ -523,11 +584,29 @@ def build(args) -> int:
             sc["voice"] = s["voice"]
         if s.get("speed"):
             sc["speed"] = s["speed"]
+        if s.get("char2"):
+            sc["char2"] = str(s["char2"])
+            sc["side2"] = s.get("side2") or "left"
         if s.get("overlay"):
             sc["overlay"] = s["overlay"]
         if s.get("sfx"):
             sc["sfx"] = s["sfx"]
         scenes_out.append(sc)
+
+    # 조연·소품: master.side_characters 로 선언한 캐릭터는 job.characters 에 등록
+    sides = []
+    for sc in (master.get("side_characters") or []):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or "").strip()
+        preset_name = str(sc.get("preset") or sid).strip()
+        if not sid or not preset_name:
+            continue
+        sides.append(sid)
+        job["characters"][sid] = {"preset": preset_name,
+                                  "side": sc.get("side") or "left",
+                                  "scale": sc.get("scale") or cpreset and cpreset.get("scale") or 1.19,
+                                  "bottom_ratio": sc.get("bottom_ratio") or 1.24}
 
     if cpreset and char_id:
         for outfit in outfits_used:
@@ -649,10 +728,22 @@ def master_rules(job: dict) -> List[Tuple[str, str, str]]:
         idx = index_load()
         if char_id not in [c.get("id") for c in idx.get("characters", [])]:
             out.append(("FAIL", "parts_saved", f"index.json 에 {char_id} 없음"))
+        declared = set(_job_char_map(job))
+        families = set()
         for sc in scenes:
-            c = str(sc.get("char") or "none")
-            if c != "none" and not c.startswith(char_id):
-                out.append(("FAIL", "protagonist", f"{sc.get('id')}: 주인공({char_id}) 아닌 캐릭터 '{c}'"))
+            for key in ("char", "char2"):
+                c = str(sc.get(key) or "none")
+                if c == "none":
+                    continue
+                if c.startswith(char_id):
+                    families.add(c.split("__")[0])
+                elif c in declared:
+                    continue          # 선언된 조연 — 허용
+                else:
+                    out.append(("FAIL", "protagonist",
+                                f"{sc.get('id')}: 선언되지 않은 캐릭터 '{c}' (조연은 master.side_characters 에 등록)"))
+        if len(families) > 1:
+            out.append(("FAIL", "protagonist", f"주인공 계열이 {len(families)}개 섞였습니다: {', '.join(sorted(families))}"))
 
     # 3) 오열 화이트리스트
     cry_ids = set((master.get("cry_policy") or {}).get("allowed_ids") or CRY_WHITELIST)
@@ -1080,6 +1171,17 @@ def main(argv=None) -> int:
     th.add_argument("--line-b", default="")
     th.add_argument("--badge", default="")
 
+    pt = sub.add_parser("part", help="조연·소품·배경 파츠 저장·조회")
+    ptsub = pt.add_subparsers(dest="part_cmd", required=True)
+    ps = ptsub.add_parser("save")
+    ps.add_argument("--id", default=None)
+    ps.add_argument("--file", required=True)
+    ps.add_argument("--kind", default="prop", choices=["side", "prop", "bg", "fx"])
+    ps.add_argument("--name", default="")
+    ps.add_argument("--desc", default="")
+    pl = ptsub.add_parser("list")
+    pl.add_argument("--kind", default=None)
+
     r = sub.add_parser("run", help="build→gate→trim→render→postcheck→thumbs")
     r.add_argument("--spec", required=True)
     r.add_argument("--outdir", required=True)
@@ -1100,6 +1202,11 @@ def main(argv=None) -> int:
             return cmd_char_list(args)
         if args.char_cmd == "show":
             return cmd_char_show(args)
+    if args.cmd == "part":
+        if args.part_cmd == "save":
+            return part_save(args)
+        if args.part_cmd == "list":
+            return part_list(args)
     if args.cmd == "spec":
         return spec_new(args)
     if args.cmd == "build":

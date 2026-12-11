@@ -73,8 +73,21 @@ python3 xgoback_master.py char show --id char_ep07     # preset.json 전체(프�
 - 결과 확인: `assets/characters/{char_id}/preview.jpg` — `[의상 base | 의상 cry]` 를 한 장에 붙여 보여준다. **반드시 눈으로 확인**하고 어긋나면 `--dx/--dy/--width-ratio/--hairline` 으로 다시 만든다.
 - 프레임 1장은 약 0.3MB. 의상 2벌 × 15장 ≈ 11MB.
 
-### 3-3. 한 편 안의 일관성
-`build` 는 모든 컷을 `char = "{char_id}__{outfit}"` 로 묶는다. 다른 캐릭터 id 가 섞이면 게이트 **FAIL**. 조연은 `characters` 에 따로 넣되, 주인공 얼굴·머리를 재사용하지 않는다.
+### 3-3. 조연·소품·배경 파츠 저장 (새로 만든 것도 재사용)
+
+```bash
+python3 xgoback_master.py part save --id side_boss --file ~/ep07/parts/boss.png --kind side --name "부장" --desc "압박하는 상사"
+python3 xgoback_master.py part save --id prop_calc --file ~/ep07/parts/calc.png --kind prop --name "계산기"
+python3 xgoback_master.py part list [--kind side|prop|bg|fx]
+```
+
+- 저장 위치: `assets/characters/_parts/{kind}/{id}.png` + 같은 이름 `.json`(설명·md5), 인덱스 `assets/characters/parts_index.json`.
+- 기존 공용 저장소는 그대로 쓴다: 배경·2인 컷·주인공/조연 파츠는 `assets/xgoback_asset_bank.json` 의 id(`ep02_bg/BG07` 등)를 `image` 에 그대로 적으면 실제 경로로 바뀐다.
+- 조연을 컷에 세우려면 스펙 `master.side_characters` 에 선언한다: `{"id":"side_boss","preset":"bogle_shirt","side":"left"}` → 빌더가 `job.characters` 에 넣고, 장면에서 `char2: "side_boss"`, `side2: "left"` 로 부른다.
+- 소품은 `overlay.src` 에 파일 경로(또는 `part save` 한 경로)를 적어 화면 위에 얹는다.
+
+### 3-4. 한 편 안의 일관성
+`build` 는 주인공 컷을 `char = "{char_id}__{outfit}"` 로 묶는다. 선언되지 않은 캐릭터 id 가 섞이면 게이트 **FAIL** — 조연은 `master.side_characters` 에 선언하고 `char2` 로 부른다. 조연에 주인공 얼굴·머리를 재사용하지 않는다.
 
 ---
 
@@ -134,7 +147,7 @@ python3 xgoback_master.py selftest
 | # | 규칙 | FAIL 조건 | WARN 조건 |
 |---|---|---|---|
 | 1 | `duration` | 180초 미만 · 360초 초과 | 200~330초 밖 |
-| 2 | `protagonist` | `char_id` 없음 · 주인공이 아닌 캐릭터가 컷에 섞임 | — |
+| 2 | `protagonist` | `char_id` 없음 · 선언되지 않은 캐릭터가 컷에 섞임 · 주인공 계열 2개 이상 | — |
 | 3 | `parts_saved` | `assets/characters/{char_id}/preset.json` 없음 · `index.json` 미등록 | — |
 | 4 | `cry_whitelist` | 오열 컷의 출처가 확정 8종 밖 · 확정 원본 md5 변경 · 오열인데 출처 정보 없음 | — |
 | 5 | `outfit_change` | 8컷 이상인데 의상 1벌 | 같은 옷 3컷 이상 이어지는데 장소가 바뀜 |
@@ -198,6 +211,7 @@ python3 xgoback_master.py selftest
 | `[outfit_change] 의상 1벌` | 8컷 이상인데 `outfit` 을 하나만 씀 | 장면(장소·시간)에 맞춰 의상 추가 |
 | `[duration] 180~360초 밖` | 컷 수·`seconds` 오류 | 컷을 늘리거나 `seconds` 조정 |
 | 엔진 precheck 가 순백 피부 FAIL | 캐릭터를 이미지에 굽지 않고 엔진 합성으로 돌림 | `gate` 를 쓴다(자동으로 `--no-images` + `skin_white`) |
+| `[protagonist] 선언되지 않은 캐릭터` | 조연을 `master.side_characters` 에 안 넣음 | 조연 선언 후 `char2` 로 호출 |
 | 주인공 얼굴이 어색함 | 머리 위치·크기 | `char new --dx/--dy/--width-ratio/--hairline` 로 재생성 |
 | 렌더가 `characters` 오류로 즉사 | 최상위 `characters` 를 리스트로 씀 | 빌더가 만든 job 을 그대로 쓴다(절대 손으로 리스트 금지) |
 
