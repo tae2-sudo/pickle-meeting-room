@@ -311,7 +311,7 @@ def char_new(args) -> int:
         "name": char_id, "label": label, "version": PARTS_VERSION,
         "created": datetime.now().isoformat(timespec="seconds"),
         "theme": theme,
-        "base": "순백 대머리 워잭(확정 파츠에서 머리카락만 제거) + 헤어 파츠",
+        "base": "순백 대머리 워잭(두개골 윤곽 복원 v2) + 헤어 파츠",
         "hair": {"id": hair_path.stem, "src": f"hair/{hair_path.name}", "md5": md5_of(hair_path),
                  "width_ratio": args.width_ratio, "hairline": args.hairline},
         "scale": 1.19, "side": "right", "bottom_ratio": 1.24,
@@ -349,7 +349,8 @@ def char_new(args) -> int:
         made: Dict[str, str] = {}
         cry_md5 = ""
         for key, src in src_map.items():
-            im, _ = parts.baldify(Image.open(src).convert("RGBA"), mask=mask, metrics=metrics)
+            im, _ = parts.baldify(parts.strip_inner_ghost(Image.open(src).convert("RGBA")),
+                                  mask=mask, metrics=metrics)
             im = parts.apply_hair(im, hair, spec)
             if args.height and im.height != args.height:
                 r = args.height / im.height
@@ -364,7 +365,8 @@ def char_new(args) -> int:
             src = HERO_LIP / f"{prefix}_base_neutral_{rig}.png"
             if not src.exists():
                 continue
-            im, _ = parts.baldify(Image.open(src).convert("RGBA"), mask=mask, metrics=metrics)
+            im, _ = parts.baldify(parts.strip_inner_ghost(Image.open(src).convert("RGBA")),
+                                  mask=mask, metrics=metrics)
             im = parts.apply_hair(im, hair, spec)
             if args.height and im.height != args.height:
                 r = args.height / im.height
@@ -411,7 +413,7 @@ def char_new(args) -> int:
     (cdir / "CHAR.md").write_text(
         f"# {label} ({char_id})\n\n"
         f"- 생성: {preset['created']} · 주제: {theme or '-'}\n"
-        f"- 베이스: 순백 대머리 워잭(확정 파츠에서 머리카락만 제거) + `{hair_path.name}`\n"
+        f"- 베이스: 순백 대머리 워잭(두개골 윤곽 복원 v2) + `{hair_path.name}`\n"
         f"- 의상: {', '.join(preset['outfits'])}\n"
         f"- 오열: 확정 오열 파츠만 (`hero/<outfit>_v4_cry`) — 새 오열 생성 금지\n"
         f"- 엔진 프리셋: " + ", ".join(i['preset_name'] for i in preset['outfits'].values()) + "\n"
@@ -506,6 +508,58 @@ def spec_new(args) -> int:
     return 0
 
 
+SFX_BANK = ENGINE / "assets" / "xgoback_sfx_bank.json"
+SFX_DIRS = [ENGINE / "sfx", ENGINE.parent / "render" / "sfx"]
+
+
+def _sfx_bank() -> dict:
+    try:
+        return (read_json(SFX_BANK).get("presets") or {}) if SFX_BANK.exists() else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _sfx_exists(name: str) -> bool:
+    for d in SFX_DIRS:
+        for ext in (".mp3", ".wav", ".m4a", ".ogg"):
+            p = d / f"{name}{ext}"
+            if p.exists() and p.stat().st_size > 500:
+                return True
+    return False
+
+
+def _resolve_sfx(spec):
+    """장면 sfx 이름 → 엔진이 실제로 찾는 파일명.
+
+    뱅크 프리셋 이름(heartbeat·drum_tension·paper …)을 파일명(heartbeat_tense …)으로 바꾼다.
+    원래 이름의 파일이 이미 있으면 그대로 둔다. 둘 다 없으면 경고를 남긴다(조용히 사라지지 않게).
+    """
+    items = spec if isinstance(spec, list) else [spec]
+    out = []
+    bank = _sfx_bank()
+    for it in items:
+        if isinstance(it, dict):
+            name = str(it.get("name") or it.get("sfx") or "").strip()
+            d = dict(it)
+        else:
+            name, d = str(it or "").strip(), {"name": str(it or "").strip()}
+        if not name:
+            continue
+        if not _sfx_exists(name):
+            alt = (bank.get(name) or {}).get("file")
+            if alt and _sfx_exists(str(alt)):
+                d["name"] = str(alt)
+            else:
+                log(f"[sfx] 효과음 '{name}' 파일을 찾지 못했습니다(assets/sfx·engine/sfx) — 버립니다", "WARN")
+                continue
+        else:
+            d["name"] = name
+        out.append(d)
+    if not out:
+        return None
+    return out[0] if len(out) == 1 else out
+
+
 def _job_char_map(job: dict) -> dict:
     return job.get("characters") if isinstance(job.get("characters"), dict) else {}
 
@@ -598,7 +652,9 @@ def build(args) -> int:
             fname = fmap.get(fx, fx if fx.endswith(".png") else "")
             if fname:
                 ovs.append({"src": str(ENGINE / "assets" / "fx" / fname), "pos": "center",
-                            "fit": "cover", "start": 0.0, "end": float(s.get("fx_end") or 0.5),
+                            "fit": "cover", "w_ratio": 1.0, "h_ratio": 1.0, "margin": 0.0,
+                            "border": 0, "shadow": False, "radius": 0,
+                            "start": 0.0, "end": float(s.get("fx_end") or 0.5),
                             "fade": 0.12, "opacity": float(s.get("fx_opacity") or 0.75)})
                 sc["fx"] = fx
         if len(ovs) == 1:
@@ -606,7 +662,7 @@ def build(args) -> int:
         elif ovs:
             sc["overlays"] = ovs
         if s.get("sfx"):
-            sc["sfx"] = s["sfx"]
+            sc["sfx"] = _resolve_sfx(s["sfx"])
         scenes_out.append(sc)
 
     # 조연·소품: master.side_characters 로 선언한 캐릭터는 job.characters 에 등록

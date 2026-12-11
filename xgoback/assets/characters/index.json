@@ -2,11 +2,49 @@
  "meta": {
   "name": "xgoback_character_index",
   "version": "1.0.0",
-  "updated": "2026-12-12T01:57:52",
+  "updated": "2026-12-12T03:13:43",
   "path": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters",
-  "count": 1
+  "count": 2
  },
  "characters": [
+  {
+   "id": "char_smoke_cafe",
+   "label": "카페 홀 알바 20대",
+   "theme": "카페 알바 1년의 고백",
+   "outfits": [
+    "apron",
+    "casual"
+   ],
+   "hair": {
+    "id": "hair_11_normal",
+    "src": "hair/hair_11_normal.png",
+    "md5": "4991a6c1cdc62df3ebc9ce4178ddea59",
+    "width_ratio": 1.06,
+    "hairline": 0.34
+   },
+   "cry_sources": {
+    "apron": "hero/apron_v4_cry",
+    "casual": "hero/casual_v4_cry"
+   },
+   "created": "2026-12-12T03:12:06",
+   "frames": 32,
+   "frames_dir": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_smoke_cafe/frames",
+   "preview": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_smoke_cafe/preview.jpg",
+   "presets": [
+    "char_smoke_cafe__apron",
+    "char_smoke_cafe__casual"
+   ],
+   "backup": {
+    "github_path": "xgoback/assets/characters/char_smoke_cafe",
+    "files": [
+     "preset.json",
+     "backup.json",
+     "CHAR.md",
+     "preview.jpg",
+     "hair/"
+    ]
+   }
+  },
   {
    "id": "char_test01",
    "label": "테스트 대리",
@@ -26,7 +64,7 @@
     "shirt": "hero/shirt_v4_cry",
     "casual": "hero/casual_v4_cry"
    },
-   "created": "2026-12-12T01:57:20",
+   "created": "2026-12-12T03:12:54",
    "frames": 32,
    "frames_dir": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_test01/frames",
    "preview": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_test01/preview.jpg",

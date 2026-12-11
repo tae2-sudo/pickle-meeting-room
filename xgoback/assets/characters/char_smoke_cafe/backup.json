@@ -1,0 +1,217 @@
+{
+ "char_id": "char_smoke_cafe",
+ "preset": {
+  "name": "char_smoke_cafe",
+  "label": "카페 홀 알바 20대",
+  "version": "1.0.0",
+  "created": "2026-12-12T03:12:06",
+  "theme": "카페 알바 1년의 고백",
+  "base": "순백 대머리 워잭(두개골 윤곽 복원 v2) + 헤어 파츠",
+  "hair": {
+   "id": "hair_11_normal",
+   "src": "hair/hair_11_normal.png",
+   "md5": "4991a6c1cdc62df3ebc9ce4178ddea59",
+   "width_ratio": 1.06,
+   "hairline": 0.34
+  },
+  "scale": 1.19,
+  "side": "right",
+  "bottom_ratio": 1.24,
+  "cry_policy": "confirmed_only",
+  "outfits": {
+   "apron": {
+    "label": "카페 홀 알바 20대 · apron",
+    "preset_name": "char_smoke_cafe__apron",
+    "frames": {
+     "base": "frames/apron/base.png",
+     "smile": "frames/apron/smile.png",
+     "bitter": "frames/apron/bitter.png",
+     "cry": "frames/apron/cry.png",
+     "despair": "frames/apron/despair.png",
+     "exhausted": "frames/apron/exhausted.png",
+     "fluster": "frames/apron/fluster.png",
+     "insomnia": "frames/apron/insomnia.png",
+     "nervous": "frames/apron/nervous.png",
+     "numb": "frames/apron/numb.png",
+     "rage": "frames/apron/rage.png",
+     "shock": "frames/apron/shock.png",
+     "teary": "frames/apron/teary.png",
+     "mouth_open": "frames/apron/mouth_open.png",
+     "mouth_half": "frames/apron/mouth_half.png",
+     "eyes_closed": "frames/apron/eyes_closed.png"
+    },
+    "source_parts": {
+     "base": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_base_smile.png",
+     "smile": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_base_smile.png",
+     "bitter": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_bitter.png",
+     "cry": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_cry.png",
+     "despair": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_despair.png",
+     "exhausted": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_exhausted.png",
+     "fluster": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_fluster.png",
+     "insomnia": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_insomnia.png",
+     "nervous": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_nervous.png",
+     "numb": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_numb.png",
+     "rage": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_rage.png",
+     "shock": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_shock.png",
+     "teary": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_teary.png"
+    },
+    "hair_spec": {
+     "w": 0.487174,
+     "ax": 0.202623,
+     "ay": -0.001434,
+     "rot": 0
+    },
+    "md5": {
+     "base": "5453fcab486be12f1844f33e0806a389",
+     "smile": "5453fcab486be12f1844f33e0806a389",
+     "bitter": "1edacb05480c66394136ec97fd20fdb0",
+     "cry": "db1be37f61db818768ab793edc859de6",
+     "despair": "9ed44e73bb2e98f54397e6e21f160449",
+     "exhausted": "e17382d545740f466a2e7a60dce07a72",
+     "fluster": "cff103586bbbf30996fdf2a2b457d3a9",
+     "insomnia": "3e404c54cff3e287d02e08f4d24bcf95",
+     "nervous": "6a98c4fcec0b59b94913b4cb76324b74",
+     "numb": "1b21d3e6467660281e735d968fb73cd0",
+     "rage": "510303e0ac5ea2a850b293ef1a625124",
+     "shock": "ae2a9be6d8d555fcea18ff0ccf171286",
+     "teary": "bc36fc9c98b419d445fd62d1a115e601",
+     "mouth_open": "ea4b1a849ffabd7a6cfe2ba6c40d52c4",
+     "mouth_half": "b24c25589ceb2b81ab845d64cd9fef1f",
+     "eyes_closed": "039ac8cde571bb29b4ed9947c62f9565"
+    }
+   },
+   "casual": {
+    "label": "카페 홀 알바 20대 · casual",
+    "preset_name": "char_smoke_cafe__casual",
+    "frames": {
+     "base": "frames/casual/base.png",
+     "smile": "frames/casual/smile.png",
+     "bitter": "frames/casual/bitter.png",
+     "cry": "frames/casual/cry.png",
+     "despair": "frames/casual/despair.png",
+     "exhausted": "frames/casual/exhausted.png",
+     "fluster": "frames/casual/fluster.png",
+     "insomnia": "frames/casual/insomnia.png",
+     "nervous": "frames/casual/nervous.png",
+     "numb": "frames/casual/numb.png",
+     "rage": "frames/casual/rage.png",
+     "shock": "frames/casual/shock.png",
+     "teary": "frames/casual/teary.png",
+     "mouth_open": "frames/casual/mouth_open.png",
+     "mouth_half": "frames/casual/mouth_half.png",
+     "eyes_closed": "frames/casual/eyes_closed.png"
+    },
+    "source_parts": {
+     "base": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_base_smile.png",
+     "smile": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_base_smile.png",
+     "bitter": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_bitter.png",
+     "cry": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_cry.png",
+     "despair": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_despair.png",
+     "exhausted": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_exhausted.png",
+     "fluster": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_fluster.png",
+     "insomnia": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_insomnia.png",
+     "nervous": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_nervous.png",
+     "numb": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_numb.png",
+     "rage": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_rage.png",
+     "shock": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_shock.png",
+     "teary": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_teary.png"
+    },
+    "hair_spec": {
+     "w": 0.487174,
+     "ax": 0.202623,
+     "ay": -0.001434,
+     "rot": 0
+    },
+    "md5": {
+     "base": "911ed2744f2e1947145c5fbd35ab76a8",
+     "smile": "911ed2744f2e1947145c5fbd35ab76a8",
+     "bitter": "586a0f6b4432043a23702719720ad58a",
+     "cry": "108cf3a3ed3bf5c2c75fae47fe6bd03f",
+     "despair": "01320e4b5f85fe541cb7fd725daa56f4",
+     "exhausted": "cdb1fcaf17a6f75a5d03bd5b0ba49017",
+     "fluster": "25f5d29e0bd98de7eda60ebc4b938c5d",
+     "insomnia": "b1abf3a5b1b0579c1c8643bf11840e19",
+     "nervous": "a9a50191ac0afb957dd14518e31ca961",
+     "numb": "91f297927e4fb02a5d77d9c69c8ef934",
+     "rage": "b0a93d51f5aa1a97ef57cdde33c09623",
+     "shock": "227a9cf6db06c7bf90f9aa000237db6e",
+     "teary": "e4e0420f40c2c858863c946e7e1bc4e1",
+     "mouth_open": "f61245dd60975a4dbb715a9becc950ff",
+     "mouth_half": "f5365dcb94e9347334bb35ea18602419",
+     "eyes_closed": "2a8fc9803e7f6a1e4dcacadaf0cb96d5"
+    }
+   }
+  },
+  "cry": {
+   "apron": {
+    "source_id": "hero/apron_v4_cry",
+    "source": "/data/data/com.termux/files/home/ep03_hanwoo/hero/apron_v4_cry.png",
+    "source_md5": "ad69951ce96300cabd3ce01530fd6d4a",
+    "frame_md5": "db1be37f61db818768ab793edc859de6"
+   },
+   "casual": {
+    "source_id": "hero/casual_v4_cry",
+    "source": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_cry.png",
+    "source_md5": "108a8d5899e732e3252de5fa80da5286",
+    "frame_md5": "108cf3a3ed3bf5c2c75fae47fe6bd03f"
+   }
+  },
+  "frames": {
+   "apron/base": "frames/apron/base.png",
+   "apron/smile": "frames/apron/smile.png",
+   "apron/bitter": "frames/apron/bitter.png",
+   "apron/cry": "frames/apron/cry.png",
+   "apron/despair": "frames/apron/despair.png",
+   "apron/exhausted": "frames/apron/exhausted.png",
+   "apron/fluster": "frames/apron/fluster.png",
+   "apron/insomnia": "frames/apron/insomnia.png",
+   "apron/nervous": "frames/apron/nervous.png",
+   "apron/numb": "frames/apron/numb.png",
+   "apron/rage": "frames/apron/rage.png",
+   "apron/shock": "frames/apron/shock.png",
+   "apron/teary": "frames/apron/teary.png",
+   "apron/mouth_open": "frames/apron/mouth_open.png",
+   "apron/mouth_half": "frames/apron/mouth_half.png",
+   "apron/eyes_closed": "frames/apron/eyes_closed.png",
+   "casual/base": "frames/casual/base.png",
+   "casual/smile": "frames/casual/smile.png",
+   "casual/bitter": "frames/casual/bitter.png",
+   "casual/cry": "frames/casual/cry.png",
+   "casual/despair": "frames/casual/despair.png",
+   "casual/exhausted": "frames/casual/exhausted.png",
+   "casual/fluster": "frames/casual/fluster.png",
+   "casual/insomnia": "frames/casual/insomnia.png",
+   "casual/nervous": "frames/casual/nervous.png",
+   "casual/numb": "frames/casual/numb.png",
+   "casual/rage": "frames/casual/rage.png",
+   "casual/shock": "frames/casual/shock.png",
+   "casual/teary": "frames/casual/teary.png",
+   "casual/mouth_open": "frames/casual/mouth_open.png",
+   "casual/mouth_half": "frames/casual/mouth_half.png",
+   "casual/eyes_closed": "frames/casual/eyes_closed.png"
+  }
+ },
+ "index_entry": {
+  "id": "char_smoke_cafe",
+  "label": "카페 홀 알바 20대",
+  "theme": "카페 알바 1년의 고백",
+  "outfits": [
+   "apron",
+   "casual"
+  ],
+  "hair": {
+   "id": "hair_11_normal",
+   "src": "hair/hair_11_normal.png",
+   "md5": "4991a6c1cdc62df3ebc9ce4178ddea59",
+   "width_ratio": 1.06,
+   "hairline": 0.34
+  },
+  "cry_sources": {
+   "apron": "hero/apron_v4_cry",
+   "casual": "hero/casual_v4_cry"
+  },
+  "created": "2026-12-12T03:12:06",
+  "frames": 32,
+  "path": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_smoke_cafe"
+ }
+}

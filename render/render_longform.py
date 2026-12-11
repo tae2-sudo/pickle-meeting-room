@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.6.0 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.7.0 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -10,6 +10,21 @@
 
 사용 (워커가 부른다):
     OUT_DIR=<작업>/out python3 render_longform.py job.json
+
+v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자동 후처리
+    python3 render_longform.py job.json --preset xgoback
+    · --preset xgoback 또는 job "preset":"xgoback" → 2편 고정 규격 강제
+      (1280x720@20 · sub_style underline · Pretendard-Bold · sub_scale 1.19 ·
+       highlight_numbers · speaker #8A3E4A · BGM vol 0.1/duck 없음 ·
+       end_tail 2.0 · scene_gap 0.45 · notice 고정)
+    · 장면 오디오 끝 무음을 -40dBFS 기준 0.18초만 남기고 자동 트림(--auto-trim)
+      → 임시 사본 <OUT_DIR>/_src/trim_XX.wav 사용, TTS 캐시 원본은 그대로
+    · 렌더 전 longform_qc.precheck 자동(FAIL 이면 중단, --skip-qc 로만 우회)
+      렌더 뒤 longform_qc.postcheck 자동 → <OUT_DIR>/qc_post.json
+    · 최종 MP4 를 -14.5 LUFS / TP -2.0 dBTP 로 정규화(영상 copy, --no-normalize 로 생략)
+    · <OUT_DIR>/longform_final_preview540.mp4 (960x540·48kHz 스테레오·저용량 검수본)
+      자동 생성(--no-preview 로 생략)
+    · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
 
 job.json 주요 필드
     resolution  "720p"(기본) | "1080p"       fps 20(기본) | 30
@@ -231,6 +246,401 @@ def _enc_aargs() -> List[str]:
     if ENCODE_SPEED == "qc":
         return ["-c:a", "aac", "-b:a", "96k"]
     return ["-c:a", "aac", "-b:a", "192k"]
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.7.0 (2026-12-11) — ① xgoback 프리셋 ② 자동 끝무음 트림 + QC 게이트
+#                      ③ -14.5 LUFS 정규화 + 검수용 540p 저용량 MP4
+# ════════════════════════════════════════════════════════════════════════════
+# 「엑스의 고백」 2편(EP02) 고정 규격 — --preset xgoback 또는 job "preset":"xgoback"
+XGOBACK_PRESET: Dict[str, object] = {
+    "resolution": "720p", "width": 1280, "height": 720, "fps": 20,
+    "sub_style": "underline", "sub_font": "Pretendard-Bold.otf", "sub_scale": 1.19,
+    "highlight_numbers": True, "speaker_color": "#8A3E4A",
+    "bgm": {"volume": 0.1, "duck": False},
+    "end_tail_s": 2.0, "scene_gap": 0.45,
+    "notice": "실제 사례와 통계를 바탕으로 재구성한 창작물",
+}
+PRESETS: Dict[str, dict] = {"xgoback": XGOBACK_PRESET}
+# 끝 무음 자동 트림 — 말끝 0.18초만 남긴다(longform_qc 강제 규칙 3과 같은 값)
+AUTO_TRIM_KEEP_S = 0.18
+AUTO_TRIM_DB = -40.0
+# 자동 후처리 기본값
+LOUDNORM_I = -14.5
+LOUDNORM_TP = -2.0
+LOUDNORM_LRA = 11.0
+
+
+def normalize_characters(job: dict) -> dict:
+    """job 최상위 `characters` 를 항상 dict 로 만든다 — 리스트·누락·빈 값에도 죽지 않는다.
+
+    - 리스트  [{"id":"c0",...}, "c1"] → {"c0": {...}, "c1": {"id":"c1"}}
+    - dict    {"c0": {...}}           → 그대로(값이 문자열이면 {"preset": 값})
+    - 그 외/빈 값/누락                → {}
+    씬별 `scenes[].characters` 는 _scene_placements 가 이미 안전하게 처리하므로 건드리지 않는다.
+    (2026-12-11: 리스트가 오면 `(job.get("characters") or {}).items()` 에서 AttributeError 로 죽던 문제)
+    """
+    raw = job.get("characters")
+    out: Dict[str, dict] = {}
+    skipped_none = 0
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            cid = str(k)
+            if isinstance(v, dict):
+                item = dict(v)
+            elif isinstance(v, str) and v.strip():
+                item = {"preset": v.strip()}
+            else:
+                item = {}
+            item.setdefault("id", cid)
+            if cid.lower() == "none":       # {"id":"none"} 은 '캐릭터 없음' 표시 — 실제 캐릭터로 만들지 않는다
+                skipped_none += 1
+                continue
+            out[cid] = item
+    elif isinstance(raw, list):
+        for n, it in enumerate(raw):
+            if isinstance(it, str) and it.strip():
+                out[it.strip()] = {"id": it.strip()}
+            elif isinstance(it, dict):
+                cid = str(it.get("id") or it.get("char") or it.get("preset") or f"c{n}")
+                item = dict(it)
+                item.setdefault("id", cid)
+                if cid.lower() == "none":   # '캐릭터 없음' 표시 — 기본 캐릭터가 겹치지 않게 여기서 걸러 낸다
+                    skipped_none += 1
+                    continue
+                out[cid] = item
+            elif it is not None:
+                log(f"[characters] {n + 1}번 항목({type(it).__name__})은 무시합니다")
+    elif raw not in (None, "", 0):
+        log(f"[warn] job.characters 형식({type(raw).__name__})이 잘못돼 빈 객체로 처리합니다")
+    job["characters"] = out
+    log(f"[characters] 최상위 characters={len(out)}명"
+        + (f" ({', '.join(out)})" if out else " — 기본 캐릭터를 씁니다")
+        + (f" · 'none' 표시 {skipped_none}개 제외" if skipped_none else ""))
+    return out
+
+
+def apply_preset(job: dict) -> dict:
+    """job["preset"] 이 있으면 그 프리셋의 고정 규격을 **강제로 덮어쓴다**.
+
+    프리셋 값이 job 이 준 값보다 항상 이긴다(규격이 흔들리면 편마다 달라진다).
+    `scene_gap` 은 concat_wavs 가 쓰는 전역 SCENE_TAIL 에도 반영한다.
+    """
+    global SCENE_TAIL
+    name = str(job.get("preset") or "").strip().lower()
+    if name in PRESETS:
+        p = PRESETS[name]
+        for k, v in p.items():
+            if k == "bgm" and isinstance(v, dict):
+                # BGM 은 통째로 갈아치우지 않고 볼륨·덕킹만 강제한다(작업이 고른 track 은 유지)
+                cur = job.get("bgm") if isinstance(job.get("bgm"), dict) else {}
+                merged = dict(cur)
+                merged.update(v)
+                job["bgm"] = merged
+            else:
+                job[k] = dict(v) if isinstance(v, dict) else v
+        job["font"] = str(p.get("sub_font") or job.get("font") or "Pretendard-Bold.otf")
+        job["preset"] = name
+        log("[preset] xgoback — 2편 고정 규격 강제 적용 "
+            "(1280x720@20 · underline · sub_scale 1.19 · speaker #8A3E4A · "
+            "BGM 0.1/덕킹없음 · end_tail 2.0 · scene_gap 0.45)")
+    elif name and name not in ("none", "off", "default"):
+        log(f"[warn] 알 수 없는 preset '{name}' — 무시합니다(사용 가능: {', '.join(PRESETS)})")
+    normalize_characters(job)
+    # scene_gap → 전역 SCENE_TAIL (프리셋 없이 템플릿만 넣은 job 도 반영)
+    if job.get("scene_gap") not in (None, ""):
+        try:
+            SCENE_TAIL = max(0.0, min(1.5, float(job["scene_gap"])))
+        except (TypeError, ValueError):
+            log(f"[warn] scene_gap '{job.get('scene_gap')}' 무시 — {SCENE_TAIL:.2f}초 유지")
+    return job
+
+
+def auto_trim_on(job: dict) -> bool:
+    """끝무음 자동 트림 여부 — xgoback 프리셋이거나 --auto-trim/job auto_trim."""
+    return bool(job.get("auto_trim")) or str(job.get("preset") or "").lower() == "xgoback"
+
+
+def trim_trailing_silence(src: Path, dst: Path, keep_s: float = AUTO_TRIM_KEEP_S,
+                          threshold_db: float = AUTO_TRIM_DB) -> Tuple[float, float]:
+    """WAV 끝의 무음(-40dBFS 미만)을 `keep_s` 만 남기고 잘라 **임시 사본**을 만든다.
+
+    TTS 캐시 원본은 절대 덮어쓰지 않는다. 반환: (원래 길이, 잘린 뒤 길이).
+    """
+    try:
+        with wave.open(str(src), "rb") as wf:
+            ch, sw, rate = wf.getnchannels(), wf.getsampwidth(), wf.getframerate()
+            n = wf.getnframes()
+            data = wf.readframes(n)
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 트림: WAV 읽기 실패 {src.name} — {type(e).__name__}: {e}")
+        return 0.0, 0.0
+    rate = rate or 24000
+    orig = n / float(rate)
+    if sw != 2 or not data:
+        try:
+            shutil.copyfile(src, dst)
+        except Exception:  # noqa: BLE001
+            pass
+        return orig, orig
+    a = array.array("h")
+    a.frombytes(data)
+    if sys.byteorder != "little":
+        a.byteswap()
+    thr = int(32768 * (10 ** (threshold_db / 20.0)))       # -40dBFS ≈ 328
+    frames = len(a) // max(1, ch)
+    last = 0
+    for i in range(frames - 1, -1, -1):
+        base = i * ch
+        for c in range(ch):
+            v = a[base + c]
+            if v > thr or v < -thr:
+                last = i + 1
+                break
+        if last:
+            break
+    cut = min(frames, last + int(round(rate * keep_s)))
+    if cut >= frames or cut <= 0:                          # 자를 게 없으면 그대로
+        try:
+            shutil.copyfile(src, dst)
+        except Exception:  # noqa: BLE001
+            pass
+        return orig, orig
+    b = a[:cut * ch]
+    if sys.byteorder != "little":
+        b.byteswap()
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(dst), "wb") as wf:
+            wf.setnchannels(ch)
+            wf.setsampwidth(sw)
+            wf.setframerate(rate)
+            wf.writeframes(b.tobytes())
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 트림 사본 쓰기 실패 {dst.name} — 원본 사용: {e}")
+        return orig, orig
+    return orig, cut / float(rate)
+
+
+def trim_scene_wavs(scene_wavs: List[Optional[Path]], work: Path,
+                    scenes: List[dict]) -> List[Optional[Path]]:
+    """모든 장면 오디오의 끝 무음을 잘라 임시 사본 목록을 돌려준다.
+
+    트림이 실제로 일어난 장면만 `scenes[i]["seconds"]` 를 실측값으로 갱신한다
+    (자를 게 없던 장면은 원래 값을 그대로 둔다 — job.audio 검사와 어긋나지 않게).
+    """
+    out: List[Optional[Path]] = []
+    cut_n = removed = 0.0
+    for i, w in enumerate(scene_wavs):
+        if not w or not Path(w).exists():
+            out.append(w)
+            continue
+        dst = work / f"trim_{i:02d}.wav"
+        orig, new = trim_trailing_silence(Path(w), dst)
+        if new > 0 and new < orig - 0.02:
+            out.append(dst)
+            cut_n += 1
+            removed += (orig - new)
+            if i < len(scenes):
+                scenes[i]["seconds"] = round(new, 2)
+            log(f"[trim] scene {i + 1} {orig:.2f}s → {new:.2f}s (끝무음 {orig - new:.2f}s 제거)")
+        else:
+            out.append(w)
+    if cut_n:
+        log(f"[trim] 끝무음 트림 {cut_n}/{len(scene_wavs)}장면 · 총 {removed:.2f}s 제거 "
+            f"(말끝 {AUTO_TRIM_KEEP_S:.2f}초 유지, -40dBFS 기준)")
+    else:
+        log("[trim] 끝무음 트림 없음(자를 무음이 없거나 오디오 없음)")
+    return out
+
+
+# ── QC 게이트 (longform_qc.py) ──────────────────────────────────────────────
+def qc_precheck(job: dict) -> bool:
+    """렌더 전 대본·자막·이미지 검수. FAIL 이면 False(렌더 중단). 모듈이 없으면 통과."""
+    try:
+        import longform_qc  # 같은 engine 폴더
+    except Exception as e:  # noqa: BLE001
+        log(f"[qc] ⚠ longform_qc 불러오기 실패 — precheck 건너뜀 ({type(e).__name__}: {e})")
+        return True
+    audio_on = not auto_trim_on(job)
+    if not audio_on:
+        log("[qc] 자동 끝무음 트림이 켜져 있어 precheck 오디오 길이 검사는 생략합니다"
+            "(엔진이 말끝 0.18초로 맞춰 렌더)")
+    try:
+        rep = longform_qc.precheck(job, images=bool(job.get("qc_images", True)), audio=audio_on)
+    except Exception as e:  # noqa: BLE001
+        log(f"[qc] ⚠ precheck 실행 오류 — 건너뜀 ({type(e).__name__}: {e})")
+        return True
+    try:
+        longform_qc.print_precheck(rep)
+    except Exception:  # noqa: BLE001
+        pass
+    verdict = str((rep or {}).get("verdict") or "")
+    log(f"[qc] precheck verdict={verdict or '?'}")
+    return verdict != "FAIL"
+
+
+def qc_postcheck(mp4: Path, job: dict, out_dir: Path) -> Optional[str]:
+    """완성 MP4 역전사 검수(비치명적). 결과는 qc_post.json + 로그."""
+    try:
+        import longform_qc
+    except Exception as e:  # noqa: BLE001
+        log(f"[qc] ⚠ longform_qc 없음 — postcheck 건너뜀 ({type(e).__name__})")
+        return None
+    qc_job = job
+    if auto_trim_on(job):
+        # 엔진이 오디오를 트림해 만들었으므로 원본 파일 길이로 총 길이를 검산하면 어긋난다.
+        #   → 오디오 길이 규칙은 SKIP 되도록 job 사본에서 audio 참조만 뺀다(렌더 결과는 그대로).
+        qc_job = dict(job)
+        qc_job.pop("audio", None)
+        qc_job["scenes"] = [{k: v for k, v in (sc or {}).items() if k != "audio"}
+                            for sc in (job.get("scenes") or [])]
+        log("[qc] 자동 트림 모드 — postcheck 오디오 길이 검사는 SKIP(트림은 엔진이 보장)")
+    try:
+        rep = longform_qc.postcheck(str(mp4), qc_job)
+    except Exception as e:  # noqa: BLE001
+        log(f"[qc] ⚠ postcheck 실행 오류 — 렌더 결과는 그대로 둡니다 ({type(e).__name__}: {e})")
+        return None
+    try:
+        (out_dir / "qc_post.json").write_text(
+            json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        longform_qc.print_postcheck(rep)
+    except Exception:  # noqa: BLE001
+        pass
+    verdict = str((rep or {}).get("verdict") or "?")
+    log(f"[qc] postcheck verdict={verdict} → {out_dir / 'qc_post.json'}")
+    return verdict
+
+
+# ── 오디오 정규화 · 검수용 540p ─────────────────────────────────────────────
+def _has_audio(mp4: Path) -> bool:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a",
+                            "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(mp4)],
+                           capture_output=True, text=True, timeout=60)
+        return "audio" in (r.stdout or "")
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def measure_loudness(mp4: Path) -> dict:
+    """ffmpeg loudnorm 1패스로 input_i/input_tp 등을 읽는다(실패하면 빈 dict)."""
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp4), "-map", "0:a:0",
+             "-af", f"loudnorm=I={LOUDNORM_I}:TP={LOUDNORM_TP}:LRA={LOUDNORM_LRA}:print_format=json",
+             "-f", "null", "-"], capture_output=True, text=True, timeout=900)
+        txt = r.stderr or ""
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 라우드니스 측정 실패: {type(e).__name__}: {e}")
+        return {}
+    out: Dict[str, str] = {}
+    for key in ("input_i", "input_lra", "input_tp", "input_thresh"):
+        m = re.search(rf'"{key}"\s*:\s*"?(-?\d+(?:\.\d+)?)"?', txt)
+        if m:
+            out[key] = m.group(1)
+    return out
+
+
+def normalize_loudness(mp4: Path) -> Optional[dict]:
+    """-14.5 LUFS / TP -2.0 dBTP 로 오디오만 정규화한다(영상은 copy).
+
+    2패스(측정값 적용) → 실패하면 1패스 → 그것도 실패하면 원본 유지.
+    """
+    if not _has_audio(mp4):
+        log("[audio] 오디오 스트림이 없어 라우드니스 정규화를 건너뜁니다")
+        return None
+    before = measure_loudness(mp4)
+    base = f"loudnorm=I={LOUDNORM_I}:TP={LOUDNORM_TP}:LRA={LOUDNORM_LRA}"
+    chains: List[str] = []
+    if before.get("input_i") and before["input_i"] not in ("-inf", "inf"):
+        chains.append(base + f":measured_I={before['input_i']}"
+                             f":measured_LRA={before.get('input_lra', '11')}"
+                             f":measured_TP={before.get('input_tp', '-2')}"
+                             f":measured_thresh={before.get('input_thresh', '-25')}:linear=true")
+    chains.append(base)
+    tmp = mp4.with_name(mp4.stem + ".norm.mp4")
+    for n, af in enumerate(chains):
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
+                 "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", af,
+                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                 "-movflags", "+faststart", str(tmp)],
+                capture_output=True, text=True, timeout=1200)
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] loudnorm {'2패스' if n == 0 else '1패스'} 실행 오류: {e}")
+            continue
+        if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 10000:
+            tmp.replace(mp4)
+            after = measure_loudness(mp4)
+            log(f"[audio] -{abs(LOUDNORM_I)} LUFS 정규화 완료 "
+                f"({'2패스' if n == 0 else '1패스'}) · I={after.get('input_i', '?')} LUFS "
+                f"· TP={after.get('input_tp', '?')} dBTP (전: {before.get('input_i', '?')} LUFS)")
+            return after
+        log(f"[warn] loudnorm {'2패스' if n == 0 else '1패스'} 실패(rc={r.returncode}): "
+            f"{(r.stderr or '').strip()[-200:]}")
+    if tmp.exists():
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    log("[warn] 라우드니스 정규화 실패 — 원본 오디오를 그대로 씁니다")
+    return None
+
+
+def make_preview540(mp4: Path, out_dir: Path) -> Optional[Path]:
+    """검수용 540p 저용량 MP4(960x540 · 48kHz 스테레오 · aac 96k) 생성."""
+    p = out_dir / f"{mp4.stem}_preview540.mp4"
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
+             "-vf", "scale=960:540:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast",
+             "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+             "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(p)],
+            capture_output=True, text=True, timeout=900)
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] 540p 검수본 생성 오류: {type(e).__name__}: {e}")
+        return None
+    if r.returncode == 0 and p.exists() and p.stat().st_size > 10000:
+        log(f"[preview] 검수용 540p 저용량 MP4 생성 — {p.name} "
+            f"({p.stat().st_size / 1048576:.1f}MB)")
+        return p
+    log(f"[warn] 540p 검수본 생성 실패(rc={r.returncode}): {(r.stderr or '').strip()[-200:]}")
+    return None
+
+
+def postprocess_output(mp4: Path, out_dir: Path, job: dict) -> dict:
+    """최종 MP4 후처리 — ① 라우드니스 정규화 ② 540p 검수본 ③ postcheck."""
+    rep: Dict[str, object] = {}
+    if job.get("normalize", True) is not False:
+        rep["loudness"] = normalize_loudness(mp4)
+        # 2026-12-12: 첫 패스가 -25 LUFS 대에서 2.5dB 모자라게 끝나는 사례가 있어
+        #  목표(-14.5) 오차 0.4dB 이내가 될 때까지 최대 2회 더 돌린다(같은 파일에 반복 적용은 수렴한다).
+        for _ in range(2):
+            try:
+                cur = float((rep.get("loudness") or {}).get("input_i", "-99"))
+            except (TypeError, ValueError):
+                break
+            if cur <= -90 or abs(cur - LOUDNORM_I) <= 0.4:
+                break
+            log(f"[audio] 정규화 결과 {cur:.2f} LUFS — 목표 {LOUDNORM_I} 에 맞춰 한 번 더")
+            again = normalize_loudness(mp4)
+            if not again:
+                break
+            rep["loudness"] = again
+    else:
+        log("[audio] 정규화 건너뜀(normalize=false)")
+    if job.get("preview540", True) is not False:
+        rep["preview540"] = str(make_preview540(mp4, out_dir) or "")
+    else:
+        log("[preview] 540p 검수본 생략(--no-preview)")
+    if job.get("skip_qc") is not True and (auto_trim_on(job) or job.get("qc") is True):
+        rep["qc_post"] = qc_postcheck(mp4, job, out_dir)
+    return rep
 
 
 # ──────────────────────────── 유틸 ────────────────────────────
@@ -732,13 +1142,12 @@ SUB_NUM_COLOR = (255, 224, 51, 255)
 SUB_STYLE = "box"
 SUB_BAND_RGB = (130, 62, 74)   # 톤 다운 버건디 RGB(130,62,74)
 SUB_UL_DIALOG = (74, 62, 88)     # 대사 컷 밑줄 띠(톤 다운 먹보라)
-_SUB_UNIT_CHARS = ("억", "만", "천", "원", "년", "개월", "월", "일", "시간", "시", "분", "초", "마리",
-                   "평", "미터", "킬로그램", "톤", "퍼센트", "대", "곳", "개", "명", "페이지", "조",
-                   "째", "짜리", "번", "회", "층", "살", "세", "박스", "%")
-# 숫자 + 바로 붙은 쉼표·소수점·물결·단위까지 한 토큰으로 (끝의 마침표·쉼표는 숫자에 안 넣는다)
+_SUB_UNIT_CHARS = ("억", "만", "천", "원", "년", "개월", "월", "일", "시간", "분", "초", "마리",
+                   "평", "미터", "킬로그램", "퍼센트", "대", "곳", "개", "명", "페이지", "조",
+                   "째", "짜리", "%")
+# 숫자 + 바로 붙은 쉼표·소수점·물결·단위까지 한 토큰으로
 _SUB_NUM_RE = re.compile(
-    r"\d[\d,]*(?:\.\d+)?"
-    r"(?:\s*~\s*\d[\d,]*(?:\.\d+)?)?"
+    r"\d[\d,.]*(?:\s*~\s*\d[\d,.]*)?"
     r"(?:" + "|".join(sorted(_SUB_UNIT_CHARS, key=len, reverse=True)) + r")*"
 )
 # '8,200만 원' 처럼 억/만/천 뒤에 띄어 쓴 단위도 같은 토큰으로 묶는다
@@ -842,8 +1251,7 @@ def _ul_set_font(UL, font_path: Path) -> None:
 
 
 def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
-                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
-                             hl_numbers: bool = False):
+                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0):
     """밑줄 자막 — underline_subtitles.build_block(각진 파스텔 형광펜 띠 + 화자 태그).
 
     롱폼은 16:9 라 글자 크기만 화면 높이에 맞추고, 두 줄이 되면 줄마다 블록을 쌓는다.
@@ -867,11 +1275,8 @@ def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
             accent = UL.assign_colors([speaker]).get(speaker)
         blocks = []
         for i, line in enumerate(lines):
-            segs = sub_segments(line) if hl_numbers else None
             blk = UL.build_block(line, speaker if i == 0 else None, accent,
-                                 max_w, px, max(18, int(px * 0.62)),
-                                 segs=[(s, n) for s, n in segs] if segs else None,
-                                 num_color=SUB_NUM_COLOR[:3])
+                                 max_w, px, max(18, int(px * 0.62)))
             blocks.append(blk)
         gap = max(2, int(px * 0.10))
         bw = max(b.width for b in blocks)
@@ -901,8 +1306,7 @@ def subtitle_layer(text: str, font_path: Path, w: int, h: int,
         return None
     style_key = norm_sub_style(style if style is not None else SUB_STYLE)
     if style_key == "underline":
-        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale,
-                                        hl_numbers)
+        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale)
     fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
     band = style_key == "band"
     label_rgb = tuple(speaker_color) if speaker_color else (58, 96, 170)
@@ -1159,7 +1563,7 @@ def _overlay_box(spec: dict, iw: int, ih: int, W: int, H: int) -> Tuple[int, int
         w = max(16, int(h * iw / max(1, ih)))
     else:
         w = max(16, int(W * float(w_ratio if w_ratio not in (None, "") else 0.32)))
-        h = max(16, int(h * 0 + (H * float(h_ratio)))) if h_ratio not in (None, "") else max(16, int(w * ih / max(1, iw)))
+        h = max(16, int(H * float(h_ratio))) if h_ratio not in (None, "") else max(16, int(w * ih / max(1, iw)))
     w, h = min(w, W), min(h, H)
     pos = str(spec.get("pos") or spec.get("position") or "top_right").strip().lower()
     hx, hy = OVERLAY_POS.get(pos, ("right", "top"))
@@ -1236,6 +1640,10 @@ def prepare_overlay(spec: dict, work: Path, idx: int, W: int, H: int, fps: int):
         try:
             with Image.open(path) as im:
                 iw, ih = im.size
+                if spec.get("trim", True) is not False and im.mode in ("RGBA", "LA"):
+                    _bb = im.convert("RGBA").getchannel("A").getbbox()
+                    if _bb:
+                        iw, ih = max(1, _bb[2] - _bb[0]), max(1, _bb[3] - _bb[1])
         except Exception as e:  # noqa: BLE001
             log(f"[warn] 오버레이 이미지 열기 실패: {e}")
             return None
@@ -1263,10 +1671,18 @@ def prepare_overlay(spec: dict, work: Path, idx: int, W: int, H: int, fps: int):
     if not is_video:
         try:
             with Image.open(path) as im:
-                content = _fit_overlay(im.convert("RGBA"), cw, ch, fit)
+                content = im.convert("RGBA")
+                if spec.get("trim", True) is not False:  # 투명 여백 제거(카드가 박스를 꽉 채운다)
+                    _bb = content.getchannel("A").getbbox()
+                    if _bb:
+                        content = content.crop(_bb)
+                content = _fit_overlay(content, cw, ch, fit)
         except Exception as e:  # noqa: BLE001
             log(f"[warn] 오버레이 이미지 변환 실패: {e}")
             return None
+        if content.size != (cw, ch):  # 2026-12-12: cover 경로는 w,h 크기라 마스크(cw,ch)와 어긋난다
+            content = ImageOps.fit(content, (cw, ch), method=Image.Resampling.LANCZOS,
+                                   centering=(0.5, 0.5))
         content.putalpha(Image.composite(content.getchannel("A"), Image.new("L", (cw, ch), 0), mask))
         full = plate.copy()
         full.alpha_composite(content, (pad, pad))
@@ -1650,6 +2066,34 @@ def _spec_hash(spec: str) -> str:
     return hashlib.sha1(str(spec).encode("utf-8")).hexdigest()[:20] if spec else ""
 
 
+# ── IMG_FP_PATCH (2026-12-10, longform_qc v2.0.0 규칙 5) ──────────────────
+#   캐시 키가 이미지 '경로' 기준이라 이미지 내용만 바꾸면 옛 클립이 재사용됐다.
+#   이미지 지문(크기·mtime·앞 64KB sha1)으로 그 장면 캐시를 자동 무효화한다.
+def _img_path(spec):
+    s = str(spec or "").strip()
+    if not s or s.startswith(("ai:", "data:", "http://", "https://")):
+        return None
+    try:
+        return Path(s).expanduser()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _img_fp(spec) -> str:
+    """이미지 지문 — 없거나 원격·인라인 이미지면 빈 문자열."""
+    p = _img_path(spec)
+    if not p or not p.is_file():
+        return ""
+    try:
+        st = p.stat()
+        h = hashlib.sha1()
+        with open(p, "rb") as f:
+            h.update(f.read(65536))
+        return f"{st.st_size}:{int(st.st_mtime)}:{h.hexdigest()[:16]}"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def wav_seconds(p: Path) -> float:
     try:
         with wave.open(str(p), "rb") as wf:
@@ -1838,6 +2282,8 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
 # ──────────────────────────── 본체 ────────────────────────────
 def render(job: dict, out_dir: Path) -> int:
     t_start = time.time()
+    # ── 프리셋 적용은 해상도·fps 를 읽기 **전**에 (2026-12-11 v1.7.0)
+    job = apply_preset(job)
     global ENCODE_SPEED
     ENCODE_SPEED = encode_speed_from_job(job)
     res = str(job.get("resolution") or DEFAULT_RESOLUTION)
@@ -1860,6 +2306,17 @@ def render(job: dict, out_dir: Path) -> int:
     scenes = job.get("scenes") or []
     if not scenes:
         log("[longform] ❌ scenes 가 비어 있습니다")
+        return 2
+
+    # ── 렌더 전 자동 검수(precheck) — FAIL 이면 무거운 작업 전에 즉시 중단 (2026-12-11)
+    if job.get("skip_qc") is True:
+        log("[qc] precheck 생략(--skip-qc)")
+    elif not (auto_trim_on(job) or job.get("qc") is True):
+        log("[qc] 프리셋/auto_trim 이 아니라 precheck 생략 — 기존 렌더 동작 유지"
+            "(QC 는 --preset xgoback 또는 job qc:true 일 때)")
+    elif not qc_precheck(job):
+        log("[longform] ❌ longform_qc precheck FAIL — 렌더를 중단합니다 "
+            "(고친 뒤 다시, 또는 --skip-qc 로 우회)")
         return 2
 
     # ── 샘플 프리뷰 — 본편 전에 4장면만 20~30초로 뽑아 BGM·발음·배치를 확인한다
@@ -2023,16 +2480,16 @@ def render(job: dict, out_dir: Path) -> int:
         cs = load_charset(job.get("character") or {}, "default")
         if cs:
             charsets["default"] = cs
-    for cid, spec in (job.get("characters") or {}).items():
+    for cid, spec in (job.get("characters")
+                      if isinstance(job.get("characters"), dict) else {}).items():
         cs = load_charset(spec or {}, str(cid))
         if cs:
             charsets[str(cid)] = cs
     if not charsets:
         cs = load_charset({}, "builtin")
         if not cs:
-            # 로컬 실행(전 컷 char="none" 통째 컷 job)에서는 기본 캐릭터가 필요 없다
-            log("[longform] 기본 캐릭터 없음 — 전 컷 char=none 이면 정상")
-            cs = {}
+            log("[longform] ❌ 기본 캐릭터 이미지가 없습니다")
+            return 2
         charsets["default"] = cs
     default_cs = charsets.get("default") or next(iter(charsets.values()))
 
@@ -2235,6 +2692,9 @@ def render(job: dict, out_dir: Path) -> int:
     if tts_hits:
         log(f"[cache] TTS 캐시 재사용 {tts_hits}/{len(scenes)}장면")
 
+    # ── 끝 무음 자동 트림 — xgoback 프리셋/--auto-trim 이면 말끝 0.18초만 남긴다 (2026-12-11)
+    if auto_trim_on(job):
+        scene_wavs = trim_scene_wavs(scene_wavs, work, scenes)
     narration = work / "narration.wav"
     aud_lens = concat_wavs(scene_wavs, narration)
     # 엔딩 여운 — 마지막 장면 뒤에 end_tail 초만큼 화면을 더 붙이므로 소리도 같은 길이로 늘려 둔다.
@@ -2357,10 +2817,13 @@ def render(job: dict, out_dir: Path) -> int:
         dur = durations[i]
         nframes = frame_counts[i]
         kb = str(sc.get("kenburns") or "in")
-        chunks = sub_chunks(str(sc.get("text") or ""))
+        sc_style = norm_sub_style(sc.get("sub_style") or SUB_STYLE)
+        # 밑줄 자막은 한 컷 = 한 줄 — 문장부호로 1초짜리 조각을 만들지 않는다(2026-12-10).
+        #   폭이 넘치면 subtitle_layer 가 두 줄로 쌓아 준다.
+        _txt = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
+        chunks = ([_txt] if _txt else []) if sc_style == "underline" else sub_chunks(_txt)
         speaker = str(sc.get("speaker") or "")
         placements = _scene_placements(sc)
-        sc_style = norm_sub_style(sc.get("sub_style") or SUB_STYLE)
         ov_specs = overlay_specs(sc)
         card = sc.get("card") or {}
         # 마지막 장면은 엔딩 여운만큼 프레임을 더 그린다(마지막 화면을 그대로 유지).
@@ -2381,9 +2844,29 @@ def render(job: dict, out_dir: Path) -> int:
             vkey_payload["subburn"] = False
         else:
             vkey_payload.update({"sub": bool(job.get("subtitle", True)), "text": " ".join(chunks),
+                                 "nsub": len(chunks),
                                  "hl": hl_numbers, "sub_scale": sub_scale, "font": font_name})
         vkey = _hash_obj(vkey_payload)
         hit = cache_get(croot, "scene", vkey)
+        # IMG_FP_PATCH — 이미지가 바뀐 장면은 캐시를 버린다(옛 클립 재사용 금지)
+        if hit:
+            _fp_now = _img_fp(sc.get("image"))
+            _fp_old = str(hit.get("imgfp") or "")
+            _stale = False
+            if _fp_now and _fp_old and _fp_now != _fp_old:
+                _stale = True
+            elif _fp_now and not _fp_old:      # 이 패치 이전에 저장된 캐시
+                try:
+                    _clip = Path(hit.get("dir") or "") / "scene.mp4"
+                    _ip = _img_path(sc.get("image"))
+                    if _clip.exists() and _ip and _ip.exists() and \
+                            _ip.stat().st_mtime > _clip.stat().st_mtime + 1.0:
+                        _stale = True
+                except Exception:  # noqa: BLE001
+                    pass
+            if _stale:
+                log(f"[cache] scene {i+1} 이미지 변경 감지 → 캐시 무효화(다시 그립니다)")
+                hit = None
         if hit and hit.get("img_missing") and want_retry_img:
             log(f"[cache] scene {i+1} 배경 재생성 요청 → 다시 그립니다")
             hit = None
@@ -2521,6 +3004,7 @@ def render(job: dict, out_dir: Path) -> int:
         cache_put(croot, "scene", vkey, {}, {
             "seconds": round(dur, 3), "frames": nframes, "fps": fps, "w": W, "h": H,
             "img_missing": bool(str(sc.get("image") or "").startswith("ai:")) and img_fail["n"] > 0,
+            "imgfp": _img_fp(sc.get("image")),
             "text": str(sc.get("text") or "")[:200],
         })
         video_parts.append(sdir / "scene.mp4")
@@ -2646,6 +3130,9 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[longform] ❌ ffmpeg 실패 rc={rc}")
         return rc or 3
 
+    # ── 자동 후처리 — -14.5 LUFS 정규화 → 검수용 540p → postcheck (2026-12-11)
+    postprocess_output(out_mp4, out_dir, job)
+
     # 썸네일 — 전체 길이의 40% 지점 장면 조각에서 가져온다
     acc, pick = 0.0, 0
     for i, d in enumerate(durations):
@@ -2682,10 +3169,37 @@ def render(job: dict, out_dir: Path) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: render_longform.py job.json", file=sys.stderr)
+    """사용법: render_longform.py job.json [--preset xgoback] [--auto-trim]
+                                        [--skip-qc] [--no-preview]
+
+    기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
+    """
+    import argparse
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.7.0")
+    ap.add_argument("job", help="job.json 경로")
+    ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback)")
+    ap.add_argument("--auto-trim", action="store_true",
+                    help="장면 오디오 끝 무음을 0.18초만 남기고 자동 트림")
+    ap.add_argument("--skip-qc", action="store_true", help="longform_qc precheck/postcheck 생략")
+    ap.add_argument("--no-preview", action="store_true", help="검수용 540p MP4 생략")
+    ap.add_argument("--no-normalize", action="store_true", help="-14.5 LUFS 정규화 생략")
+    a = ap.parse_args()
+
+    job_path = Path(a.job).expanduser()
+    if not job_path.exists():
+        print(f"job.json 이 없습니다: {job_path}", file=sys.stderr)
         return 2
-    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    job = json.loads(job_path.read_text(encoding="utf-8"))
+    if a.preset:
+        job["preset"] = a.preset
+    if a.auto_trim:
+        job["auto_trim"] = True
+    if a.skip_qc:
+        job["skip_qc"] = True
+    if a.no_preview:
+        job["preview540"] = False
+    if a.no_normalize:
+        job["normalize"] = False
     out = Path(os.environ.get("OUT_DIR") or (HERE / "out")).expanduser()
     return render(job, out)
 
