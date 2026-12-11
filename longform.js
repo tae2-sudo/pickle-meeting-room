@@ -145,7 +145,54 @@
     { id: 'restaurant', label: '식당', en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall', bg: 'restaurant', file: 'restaurant.jpg'},
     { id: 'subway', label: '지하철', en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth', bg: 'subway', file: 'subway.jpg'},
     { id: 'hospital', label: '병원 복도', en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors', bg: 'hospital', file: 'hospital.jpg'},
+    /* 직업별 배경 8종 — 2026-12-12 태블릿 presets/backgrounds/ 에 추가(manifest 1.1.0) */
+    { id: 'taxi_night', label: '택시 운전석(야간)', en: 'inside a Korean taxi at night in heavy rain, dashboard, steering wheel and meter lit, wet windshield, city lights ahead, no people', bg: 'street', file: 'taxi_night.jpg'},
+    { id: 'construction_site', label: '건설 공사 현장', en: 'Korean construction site at dusk, exposed steel frame, blue safety fence, tower crane, rebar bundles, no people', bg: 'warehouse', file: 'construction_site.jpg'},
+    { id: 'restaurant_kitchen', label: '식당 주방', en: 'Korean restaurant kitchen, stainless steel counter, gas burner range with pots, exhaust hood, hanging ladles, no people', bg: 'restaurant', file: 'restaurant_kitchen.jpg'},
+    { id: 'hair_salon', label: '동네 미용실', en: 'small Korean neighborhood hair salon, row of mirrors with ring lights, black salon chairs, shampoo basin, no people', bg: 'cafe', file: 'hair_salon.jpg'},
+    { id: 'factory_line', label: '공장·물류 작업장', en: 'Korean factory and logistics warehouse floor at night, pallets of boxes, tall shelving racks, work lamps, forklift, no people', bg: 'warehouse', file: 'factory_line.jpg'},
+    { id: 'pcbang_counter', label: 'PC방 카운터(야간)', en: 'Korean PC bang internet cafe at night, front counter, rows of glowing monitors, black gaming chairs, dim lights, no people', bg: 'convenience', file: 'pcbang_counter.jpg'},
+    { id: 'chicken_hof', label: '치킨·호프집 홀(야간)', en: 'small Korean chicken and beer hof hall at night, wooden tables, warm pendant lamps, beer tap counter, no people', bg: 'restaurant', file: 'chicken_hof.jpg'},
+    { id: 'delivery_alley', label: '배달 골목(비 오는 밤)', en: 'first person view from a delivery motorcycle in a rainy Korean alley at night, wet asphalt reflecting neon signs, handlebars and phone mount, no people', bg: 'street', file: 'delivery_alley.jpg'},
     { id: 'none', label: '단색 배경', en: '' }
+  ];
+
+  /* 공용 소품·UI 31종 — 태블릿 ~/tablet-render/presets/props/ 의 manifest 1.2.0 과 1:1 대응.
+     file 은 그 폴더의 PNG 이름이다. (렌더 job 의 scene 화이트리스트에 overlay 가 아직 없어
+     선택 UI 대신 목록만 둔다 — 엔진이 overlay 를 받게 되면 장면별 소품 선택을 붙인다.) */
+  var PROP_PRESETS = [
+    { file: 'prop_envelope_docs.png', label: '봉투·서류 묶음', use: '서류 제출·고지서·계약' },
+    { file: 'prop_calculator.png', label: '계산기', use: '원가·손익 계산' },
+    { file: 'prop_receipt.png', label: '영수증·카드전표', use: '결제·매출 확인' },
+    { file: 'prop_phone.png', label: '휴대폰(기기)', use: '전화·문자·앱 화면' },
+    { file: 'prop_cash_coins.png', label: '지폐·동전 묶음', use: '현금·자본금·매출' },
+    { file: 'prop_paper_cup.png', label: '종이컵', use: '카페·커피 판매' },
+    { file: 'prop_coffee_beans.png', label: '원두 봉지', use: '원두·재료·매입' },
+    { file: 'prop_syrup_bottle.png', label: '시럽병', use: '시럽·부재료' },
+    { file: 'prop_box.png', label: '박스(초도물량)', use: '초도물량·재고·택배' },
+    { file: 'prop_ledger.png', label: '가계부·장부', use: '장부·정산·기록' },
+    { file: 'prop_stamp.png', label: '도장', use: '도장·날인·서류 마감' },
+    { file: 'prop_tape_scissors.png', label: '테이프·가위', use: '포장·개봉' },
+    { file: 'prop_trash_bag.png', label: '쓰레기봉투', use: '폐업·정리' },
+    { file: 'prop_bank_ui.png', label: '은행 앱 계좌 화면', use: '잔액·지출·대출' },
+    { file: 'prop_kakao_ui.png', label: '카톡 대화창 UI', use: '카드값·독촉·연락' },
+    { file: 'prop_chart_ui.png', label: '코인 하락 차트 UI', use: '코인·주식 손실' },
+    { file: 'prop_credit_card.png', label: '신용카드', use: '결제·카드값' },
+    { file: 'prop_contract.png', label: '계약서·도장', use: '계약·서명·날인' },
+    { file: 'prop_laptop.png', label: '노트북', use: '검색·재택·업무' },
+    { file: 'prop_car_key.png', label: '스마트 차키', use: '차량·이사·이동' },
+    { file: 'prop_soju_glass.png', label: '소주병·소주잔', use: '술자리·야식' },
+    { file: 'prop_cup_ramen.png', label: '컵라면', use: '야식·생활고' },
+    { file: 'prop_gimbap.png', label: '삼각김밥', use: '편의점 식사' },
+    /* 직업별 소품·UI 8종 — 2026-12-12 추가 */
+    { file: 'prop_delivery_helmet_bag.png', label: '배달 헬멧+배달가방', use: '배달 라이더', added: '2026-12-12' },
+    { file: 'prop_delivery_call_ui.png', label: '배달콜 수락 카드 UI', use: '배달 주문·콜 수락', added: '2026-12-12' },
+    { file: 'prop_safety_helmet_tools.png', label: '안전모+공구 벨트', use: '건설·현장 작업', added: '2026-12-12' },
+    { file: 'prop_chef_knife_board.png', label: '식칼+도마', use: '주방·조리', added: '2026-12-12' },
+    { file: 'prop_hairdryer_scissors.png', label: '드라이기+미용 가위', use: '미용실·시술', added: '2026-12-12' },
+    { file: 'prop_barcode_scanner.png', label: '바코드 스캐너', use: '편의점·마트 계산', added: '2026-12-12' },
+    { file: 'prop_stethoscope_chart.png', label: '청진기+진료 차트', use: '병원·진료', added: '2026-12-12' },
+    { file: 'prop_taxi_call_ui.png', label: '택시 요금·호출 카드 UI', use: '택시 호출·요금', added: '2026-12-12' }
   ];
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
@@ -158,12 +205,13 @@
     { re: /(법원|판결|소송|변호사|고소|재판|구치소|교도소)/, en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats' , bg: 'court' },
     { re: /(회사|사무실|부서|과장|팀장|퇴사|구조조정|회의|본사)/, en: 'Korean office meeting room, long table, documents, fluorescent lights, closed blinds' , bg: 'office' },
     { re: /(창고|물류|상하차|센터|택배|지게차|박스)/, en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck' , bg: 'warehouse' },
+    { re: /(배달|라이더|오토바이|퀵서비스|대리운전)/, en: 'first person view from a delivery motorcycle in a rainy Korean alley at night, wet asphalt reflecting neon signs, handlebars and phone mount, no people', bg: 'delivery_alley' },
     { re: /(식당|국밥|포차|술집|음식|배달|라면|혼밥)/, en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall' , bg: 'restaurant' },
     { re: /(지하철|버스|환승|출근|퇴근|막차)/, en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth' , bg: 'subway' },
     { re: /(병원|응급|진료|수술|약|입원)/, en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors' , bg: 'hospital' },
-    { re: /(피시방|pc방|게임|오락실)/, en: 'Korean PC bang interior, rows of monitors, empty gaming chairs, dim blue light', bg: 'office'},
+    { re: /(피시방|pc방|게임|오락실)/, en: 'Korean PC bang internet cafe at night, front counter, rows of glowing monitors, black gaming chairs, dim lights, no people', bg: 'pcbang_counter'},
     { re: /(노래방|코인노래|가라오케)/, en: 'Korean karaoke room, worn sofa, microphone on the table, neon light', bg: 'cafe'},
-    { re: /(주차장|주차|차안|운전|택시|대리)/, en: 'underground Korean parking garage, concrete pillars, parked cars, dim light', bg: 'street'},
+    { re: /(주차장|주차|차안|운전|택시|대리)/, en: 'inside a Korean taxi at night in heavy rain, dashboard, steering wheel and meter lit, wet windshield, city lights ahead, no people', bg: 'taxi_night'},
     { re: /(추탑|옥탑|빌라|아파트|이사|이삿짐)/, en: 'old Korean apartment living room with moving boxes, worn sofa, single window', bg: 'room'},
     { re: /(골목|거리|가로등|편의점 앞|밤거리)/, en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights', bg: 'room'},
     { re: /(한강|다리|교량|강변)/, en: 'Han river bridge at night, metal railing, distant city lights, dark water', bg: 'street'},
@@ -171,7 +219,10 @@
     { re: /(장례|장례식장|상주|떠났|저세상)/, en: 'Korean funeral hall interior, white chrysanthemum flowers, wooden floor, empty chairs', bg: 'hospital'},
     { re: /(시장|마트|전통시장|상인)/, en: 'Korean traditional market alley at dawn, closed shutters, awnings, crates', bg: 'street'},
     { re: /(학교|교실|학원|고등학교|대학)/, en: 'Korean high school classroom, rows of desks, blackboard, afternoon light', bg: 'office'},
-    { re: /(공장|건설|공사|야근|현장)/, en: 'Korean factory floor at dawn, machines, steel beams, cold light', bg: 'warehouse'},
+    { re: /(공장|건설|공사|야근|현장)/, en: 'Korean construction site at dusk, exposed steel frame, blue safety fence, tower crane, rebar bundles, no people', bg: 'construction_site'},
+    { re: /(주방|조리|칼질|설거지|가스레인지)/, en: 'Korean restaurant kitchen, stainless steel counter, gas burner range with pots, exhaust hood, hanging ladles, no people', bg: 'restaurant_kitchen'},
+    { re: /(미용실|이발|헤어|파마|염색)/, en: 'small Korean neighborhood hair salon, row of mirrors with ring lights, black salon chairs, shampoo basin, no people', bg: 'hair_salon'},
+    { re: /(치킨|호프|생맥|맥주|야식)/, en: 'small Korean chicken and beer hof hall at night, wooden tables, warm pendant lamps, beer tap counter, no people', bg: 'chicken_hof'},
     { re: /(독촉|전화|문자|사채|빚|연락)/, en: 'cramped Korean office desk with scattered papers and an old phone, dim lamp', bg: 'office'},
     { re: /(집|거실|부엌|엄마|아내|가족)/, en: 'old Korean apartment living room, worn sofa, small television, warm lamp' , bg: 'room' },
     { re: /(부동산|중개|계약서|등기)/, en: 'small Korean real estate office, desk, papers, wall covered with listings', bg: 'office'}
@@ -309,7 +360,20 @@
     { id: 'applause_crowd', label: '실사운드: 박수·환호' },
     { id: 'crickets_night', label: '실사운드: 밤 풀벌레' },
     { id: 'sniffle_cry', label: '실사운드: 흐느끼는 울음' },
-    { id: 'gasp_shock', label: '실사운드: 놀라 숨 들이켜기' }
+    { id: 'gasp_shock', label: '실사운드: 놀라 숨 들이켜기' },
+    /* 실사운드 4차(CC0 실제 녹음) — 2026-12-12 태블릿 engine/sfx/ 에 추가 · 직업별·생활음 12종 */
+    { id: 'atm_beep', label: '실사운드: ATM 키패드 비프' },
+    { id: 'receipt_print', label: '실사운드: 영수증 프린터' },
+    { id: 'barcode_scan', label: '실사운드: 바코드 스캔' },
+    { id: 'light_switch', label: '실사운드: 전등 스위치' },
+    { id: 'drawer_open', label: '실사운드: 서랍 열기' },
+    { id: 'cup_place', label: '실사운드: 컵 내려놓기' },
+    { id: 'boiling_water', label: '실사운드: 물 끓는 소리' },
+    { id: 'dishes_sink', label: '실사운드: 싱크대 설거지' },
+    { id: 'tv_static', label: '실사운드: TV 지직거림' },
+    { id: 'bus_stop', label: '실사운드: 버스 정류장·버스 진입' },
+    { id: 'dog_bark', label: '실사운드: 개 짖는 소리' },
+    { id: 'coffee_pour', label: '실사운드: 커피 따르기' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
