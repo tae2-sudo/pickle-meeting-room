@@ -1,0 +1,151 @@
+{
+  "_master": {
+    "name": "xgoback_master_template",
+    "version": "2.0.0",
+    "created": "2026-12-12",
+    "based_on": "templates/xgoback_job_template.json v1.0.0 (EP02 고정 규격) + 태쁘님 2026-12-12 01:36~01:41 확정 사양",
+    "purpose": "『엑스의 고백』 마스터 제작 템플릿. 이 파일 하나를 복사해 title·master·scenes 만 채우면 주인공 생성·파츠 저장·검수·썸네일까지 자동으로 흐른다.",
+    "must_keep": [
+      "sub_style=underline (한 줄 밑줄 자막) — 다르면 게이트 FAIL",
+      "숫자는 노란색 #FFD400, 화자 칩은 버건디 #8A3E4A 유지",
+      "주인공 이름은 '이나락' — 옛 이름 김민우·민우 는 FAIL",
+      "오열 장면은 확정 오열 파츠(2·3·5편 v4_cry)만 — 다른 오열 생성·사용 금지",
+      "분량은 3~6분(180~360초). 6분 강제 아님",
+      "장면(상황/장소/시간)이 바뀌면 의상도 바뀐다",
+      "피부는 순백 #FFFFFF, 배경은 풀컬러",
+      "이미지를 바꾸면 캐시를 무효화한다 (render_longform 이 이미지 지문으로 자동 무효화)",
+      "완료 시 확정 오열 파츠로 썸네일 2종(A/B) + 540p 검수본"
+    ],
+    "notes": [
+      "이 템플릿은 job.json 형식과 호환된다(모든 기존 키 유지). master 블록은 빌더 전용 메타데이터이고, 빌드 결과 job.json 에도 그대로 남는다.",
+      "scenes[].text 는 화면 자막, tts_text 는 읽는 말. 숫자는 화면에 그대로, 음성은 auto_tts_numbers 가 한글로 읽는다.",
+      "scenes[].char 대신 scenes[].outfit 을 채우면 빌더가 '{char_id}__{outfit}' 프리셋으로 바꾼다.",
+      "characters 는 반드시 객체({}) — 빌더가 주인공 프리셋을 넣는다. 리스트를 직접 넣지 않는다.",
+      "scene_gap 0.45 는 render_longform.py SCENE_TAIL 과 같아야 검산식이 맞는다."
+    ]
+  },
+  "title": "",
+  "resolution": "720p",
+  "fps": 20,
+  "channel": "kr",
+  "voice": "ko-KR-Chirp3-HD-Algenib",
+  "speed": 1.1,
+  "sub_style": "underline",
+  "subtitle": true,
+  "font": "Pretendard-Bold.otf",
+  "sub_scale": 1.19,
+  "highlight_numbers": true,
+  "speaker_color": "#8A3E4A",
+  "number_color": "#FFD400",
+  "bgm": {
+    "volume": 0.1,
+    "duck": false
+  },
+  "end_tail_s": 2.0,
+  "scene_gap": 0.45,
+  "notice": "실제 사례와 통계를 바탕으로 재구성한 창작물",
+  "tts": true,
+  "auto_tts_numbers": true,
+  "preset": "xgoback",
+  "characters": {},
+  "master": {
+    "version": "2.0.0",
+    "theme": "",
+    "protagonist": {
+      "char_id": "",
+      "label": "",
+      "parts_dir": "~/tablet-render/engine/assets/characters/{char_id}",
+      "index": "~/tablet-render/engine/assets/characters/index.json",
+      "auto_save": true,
+      "github_backup": "xgoback/assets/characters/{char_id}",
+      "consistency": "한 편의 모든 컷은 이 주인공 1명의 얼굴·머리로만 합성한다(조연 제외)"
+    },
+    "duration": {
+      "min_s": 180,
+      "max_s": 360,
+      "preferred": [200, 330],
+      "force_six_minutes": false,
+      "note": "3분도 가능. 180초 미만·360초 초과는 게이트 FAIL"
+    },
+    "cry_policy": {
+      "mode": "confirmed_only",
+      "allowed_ids": [
+        "hero/apron_v4_cry",
+        "hero/casual_v4_cry",
+        "hero/jumper_v4_cry",
+        "hero/shirt_v4_cry",
+        "hero/suit_v4_cry",
+        "ep02_char/v4_cry",
+        "ep02_char/v4_cry_waterfall",
+        "thumb_cry_hero"
+      ],
+      "forbid_new_cry": true,
+      "note": "오열 표정 파츠는 위 확정 파츠만. 새 오열 표정 생성·사용 금지"
+    },
+    "outfit_policy": {
+      "change_on": ["place", "time", "situation"],
+      "min_outfits_per_episode": 2,
+      "note": "장면의 장소·시간·상황이 바뀌면 의상도 바꾼다. 같은 장소·같은 시간의 연속 컷은 유지 가능"
+    },
+    "ui": {
+      "overlay_dir": "~/tablet-render/engine/assets/overlay/",
+      "available": ["ui_balance_card.png", "ui_kakao_window.png", "ui_notice_card.png"],
+      "cut_fx": "~/tablet-render/engine/assets/xgoback_cut_effects.json",
+      "min_overlays": 1
+    },
+    "subtitles": {
+      "style": "8788_underline",
+      "underline": true,
+      "number_color": "#FFD400",
+      "speaker_chip": "#8A3E4A"
+    },
+    "audio": {
+      "lufs": -14.5,
+      "trim_keep_s": 0.18,
+      "sfx_max_per_scene": 1,
+      "sfx_max_volume": 0.1,
+      "sfx_forbidden": ["alarm_3am", "liquidation_alert", "bank_notify", "kakao_msg"],
+      "note": "삐뽀삐뽀·과다 알림음 금지. 필수 효과음만 작은 볼륨 1회"
+    },
+    "qc": {
+      "engine": "longform_qc.py",
+      "version": "2.0.0",
+      "master_rules": ["duration", "protagonist", "cry_whitelist", "outfit_change", "subtitles", "audio_policy", "ui", "parts_saved"]
+    },
+    "thumbnail": {
+      "count": 2,
+      "size": [1280, 720],
+      "cry_parts_only": true,
+      "a_b": true,
+      "naming": ["thumb_A.jpg", "thumb_B.jpg"],
+      "lines": {"a": "", "b": "", "badge": ""},
+      "note": "확정 오열 파츠만 사용. A/B 두 장을 같은 배경에서 문구·반전만 달리해 만든다"
+    },
+    "preview540": true,
+    "publish": {
+      "title_from": "raon",
+      "pinned_comment": true,
+      "ai_disclosure": "예",
+      "tags_limit": 500
+    }
+  },
+  "scenes": [
+    {
+      "id": "S01",
+      "text": "[첫 장면 자막 — 숫자는 그대로]",
+      "tts_text": "",
+      "speaker": "",
+      "seconds": 4.0,
+      "image": "",
+      "char": "",
+      "outfit": "",
+      "place": "",
+      "time": "",
+      "expression": "base",
+      "is_cry": false,
+      "kenburns": "in",
+      "overlay": null,
+      "sfx": null
+    }
+  ]
+}

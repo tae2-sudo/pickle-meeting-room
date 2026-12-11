@@ -1,0 +1,34 @@
+{
+  "title": "코인 10배 롱 쳤다가 잔고 1,420원이 된 대리의 고백",
+  "voice": "ko-KR-Chirp3-HD-Algenib",
+  "speed": 1.1,
+  "master": {
+    "version": "2.0.0",
+    "theme": "코인 롱",
+    "protagonist": {"char_id": "char_test01", "label": "테스트 대리", "auto_save": true},
+    "duration": {"min_s": 180, "max_s": 360, "preferred": [200, 330], "force_six_minutes": false},
+    "cry_policy": {"mode": "confirmed_only"},
+    "outfit_policy": {"change_on": ["place", "time", "situation"], "min_outfits_per_episode": 2},
+    "ui": {"min_overlays": 1},
+    "subtitles": {"style": "8788_underline", "underline": true, "number_color": "#FFD400", "speaker_chip": "#8A3E4A"},
+    "audio": {"lufs": -14.5, "trim_keep_s": 0.18, "sfx_max_per_scene": 1, "sfx_max_volume": 0.1,
+              "sfx_forbidden": ["alarm_3am", "liquidation_alert", "bank_notify", "kakao_msg"]},
+    "thumbnail": {"count": 2, "size": [1280, 720], "cry_parts_only": true, "a_b": true,
+                  "lines": {"a": "코인 10배|잔고는 [[1,420원]]", "b": "7,800만 원이|[[1,420원]]이 됐다", "badge": "실화 재구성"}},
+    "preview540": true
+  },
+  "scenes": [
+    {"id": "S01", "text": "스물아홉 살, 제 통장에 남은 건 1,420원이었습니다.", "tts_text": "스물아홉 살, 제 통장에 남은 건 천사백이십 원이었습니다.", "seconds": 15.0, "image": "ep02_bg/BG07", "outfit": "shirt", "place": "자취방", "time": "밤", "expression": "numb", "kenburns": "in"},
+    {"id": "S02", "text": "적금 1,500만 원, 마이너스 통장 6,300만 원. 딱 7,800만 원이었습니다.", "tts_text": "적금 천오백만 원, 마이너스 통장 육천삼백만 원. 딱 칠천팔백만 원이었습니다.", "seconds": 15.0, "image": "ep02_bg/BG05", "outfit": "shirt", "place": "사무실", "time": "낮", "expression": "bitter", "kenburns": "right", "overlay": {"src": "~/tablet-render/engine/assets/overlay/ui_balance_card.png", "pos": "top_right", "w_ratio": 0.3, "fit": "contain"}},
+    {"id": "S03", "text": "동료들이 코인으로 3배, 5배를 벌었다고 했습니다.", "tts_text": "동료들이 코인으로 세 배, 다섯 배를 벌었다고 했습니다.", "seconds": 15.0, "image": "ep02_bg/BG06", "outfit": "shirt", "place": "회의실", "time": "낮", "expression": "fluster", "kenburns": "in"},
+    {"id": "S04", "text": "저는 10배 롱을 쳤습니다. 3일 만에 2,100만 원이 벌렸습니다.", "tts_text": "저는 열 배 롱을 쳤습니다. 사흘 만에 이천백만 원이 벌렸습니다.", "seconds": 15.0, "image": "ep02_bg/BG05", "outfit": "shirt", "place": "사무실", "time": "밤", "expression": "shock", "kenburns": "out"},
+    {"id": "S05", "text": "그날 밤, 저는 30년 만기 적금을 깼습니다.", "tts_text": "그날 밤, 저는 삼십 년 만기 적금을 깼습니다.", "seconds": 15.0, "image": "ep02_bg/BG09", "outfit": "shirt", "place": "지하철", "time": "밤", "expression": "nervous", "kenburns": "in"},
+    {"id": "S06", "text": "다음 날 아침, 화면은 초록색이었습니다.", "tts_text": "다음 날 아침, 화면은 초록색이었습니다.", "seconds": 15.0, "image": "ep02_bg/BG04", "outfit": "casual", "place": "집", "time": "아침", "expression": "despair", "kenburns": "in"},
+    {"id": "S07", "text": "청산가까지 4%. 손가락이 떨렸습니다.", "tts_text": "청산가까지 사 퍼센트. 손가락이 떨렸습니다.", "seconds": 15.0, "image": "ep02_bg/BG04_angle2", "outfit": "casual", "place": "집", "time": "밤", "expression": "insomnia", "kenburns": "right"},
+    {"id": "S08", "text": "버티면 온다고 했습니다. 저는 버텼습니다.", "tts_text": "버티면 온다고 했습니다. 저는 버텼습니다.", "seconds": 15.0, "image": "ep02_bg/BG07_angle2", "outfit": "casual", "place": "자취방", "time": "밤", "expression": "exhausted", "kenburns": "in"},
+    {"id": "S09", "text": "그리고 3주 뒤, 전부 사라졌습니다.", "tts_text": "그리고 삼 주 뒤, 전부 사라졌습니다.", "seconds": 15.0, "image": "ep02_bg/BG08", "outfit": "casual", "place": "베란다", "time": "밤", "expression": "numb", "kenburns": "out", "is_cry": true},
+    {"id": "S10", "text": "남은 건 1,420원과 카톡 한 줄이었습니다.", "tts_text": "남은 건 천사백이십 원과 카톡 한 줄이었습니다.", "seconds": 15.0, "image": "ep02_bg/BG10", "outfit": "casual", "place": "아파트 입구", "time": "밤", "expression": "teary", "kenburns": "in"},
+    {"id": "S11", "text": "그래서 이제는 계산부터 합니다.", "tts_text": "그래서 이제는 계산부터 합니다.", "seconds": 15.0, "image": "ep02_bg/BG03", "outfit": "shirt", "place": "새 집", "time": "낮", "expression": "bitter", "kenburns": "in"},
+    {"id": "S12", "text": "이 영상은 실제 사례와 통계를 바탕으로 재구성한 창작물입니다.", "tts_text": "이 영상은 실제 사례와 통계를 바탕으로 재구성한 창작물입니다.", "seconds": 15.0, "image": "ep02_bg/BG01", "outfit": "shirt", "place": "사무실", "time": "낮", "expression": "base", "kenburns": "out"}
+  ]
+}

@@ -1,6 +1,25 @@
 # 「엑스의 고백」 표준 제작 도구 (xgoback)
 
-2026-12-11 추가. 누가 만들어도 같은 결과가 나오게 하는 3종 세트.
+2026-12-11 추가 · 2026-12-12 v3.0.0 마스터 파이프라인 추가. 누가 만들어도 같은 결과가 나오게 하는 3종 세트.
+
+
+## 0. 마스터 파이프라인 v3.0.0 (2026-12-12) — 먼저 이걸 읽는다
+
+주제 → **주인공 자동 생성(순백 대머리 + 헤어)** → 공용 파츠 저장 → 검수 → 렌더 → 확정 오열 썸네일 2종까지 한 줄로 흐른다.
+
+```bash
+cd ~/tablet-render/engine
+python3 xgoback_master.py char new --id char_ep07 --label "20대 대리" --theme "코인 롱" \
+        --outfits shirt,casual --hair hair_11_normal
+python3 xgoback_master.py spec new --out ~/ep07/spec.json --char-id char_ep07
+python3 xgoback_master.py run    --spec ~/ep07/spec.json --outdir ~/ep07
+```
+
+- 저장 위치: `engine/assets/characters/{char_id}/` (+ `index.json`) · 엔진 프리셋 shim `presets/characters/{char_id}__{outfit}/`
+- 분량 3~6분(180~360초), 6분 강제 없음
+- 오열은 확정 오열 파츠 8종만(게이트 FAIL), 썸네일도 확정 오열만으로 2종(A/B)
+- 정본 문서: `docs/GUIDE_XGOBACK_MASTER_V3.md`
+- 이 폴더의 `xgoback_master.py`·`xgoback_parts.py`·`templates/xgoback_master_template.json` 은 태블릿 사본의 백업이다.
 
 ## 1. 원클릭 빌더 — `make_xgoback.py`
 태블릿 `~/tablet-render/engine/make_xgoback.py` (이 폴더는 백업본)

@@ -1,0 +1,49 @@
+{
+ "meta": {
+  "name": "xgoback_character_index",
+  "version": "1.0.0",
+  "updated": "2026-12-12T01:57:52",
+  "path": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters",
+  "count": 1
+ },
+ "characters": [
+  {
+   "id": "char_test01",
+   "label": "테스트 대리",
+   "theme": "코인 롱",
+   "outfits": [
+    "shirt",
+    "casual"
+   ],
+   "hair": {
+    "id": "hair_11_normal",
+    "src": "hair/hair_11_normal.png",
+    "md5": "4991a6c1cdc62df3ebc9ce4178ddea59",
+    "width_ratio": 1.06,
+    "hairline": 0.34
+   },
+   "cry_sources": {
+    "shirt": "hero/shirt_v4_cry",
+    "casual": "hero/casual_v4_cry"
+   },
+   "created": "2026-12-12T01:57:20",
+   "frames": 32,
+   "frames_dir": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_test01/frames",
+   "preview": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_test01/preview.jpg",
+   "presets": [
+    "char_test01__shirt",
+    "char_test01__casual"
+   ],
+   "backup": {
+    "github_path": "xgoback/assets/characters/char_test01",
+    "files": [
+     "preset.json",
+     "backup.json",
+     "CHAR.md",
+     "preview.jpg",
+     "hair/"
+    ]
+   }
+  }
+ ]
+}

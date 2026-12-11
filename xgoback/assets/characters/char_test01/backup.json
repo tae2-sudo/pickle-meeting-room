@@ -1,0 +1,217 @@
+{
+ "char_id": "char_test01",
+ "preset": {
+  "name": "char_test01",
+  "label": "테스트 대리",
+  "version": "1.0.0",
+  "created": "2026-12-12T01:57:20",
+  "theme": "코인 롱",
+  "base": "순백 대머리 워잭(확정 파츠에서 머리카락만 제거) + 헤어 파츠",
+  "hair": {
+   "id": "hair_11_normal",
+   "src": "hair/hair_11_normal.png",
+   "md5": "4991a6c1cdc62df3ebc9ce4178ddea59",
+   "width_ratio": 1.06,
+   "hairline": 0.34
+  },
+  "scale": 1.19,
+  "side": "right",
+  "bottom_ratio": 1.24,
+  "cry_policy": "confirmed_only",
+  "outfits": {
+   "shirt": {
+    "label": "테스트 대리 · shirt",
+    "preset_name": "char_test01__shirt",
+    "frames": {
+     "base": "frames/shirt/base.png",
+     "smile": "frames/shirt/smile.png",
+     "bitter": "frames/shirt/bitter.png",
+     "cry": "frames/shirt/cry.png",
+     "despair": "frames/shirt/despair.png",
+     "exhausted": "frames/shirt/exhausted.png",
+     "fluster": "frames/shirt/fluster.png",
+     "insomnia": "frames/shirt/insomnia.png",
+     "nervous": "frames/shirt/nervous.png",
+     "numb": "frames/shirt/numb.png",
+     "rage": "frames/shirt/rage.png",
+     "shock": "frames/shirt/shock.png",
+     "teary": "frames/shirt/teary.png",
+     "mouth_open": "frames/shirt/mouth_open.png",
+     "mouth_half": "frames/shirt/mouth_half.png",
+     "eyes_closed": "frames/shirt/eyes_closed.png"
+    },
+    "source_parts": {
+     "base": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_base_smile.png",
+     "smile": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_base_smile.png",
+     "bitter": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_bitter.png",
+     "cry": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_cry.png",
+     "despair": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_despair.png",
+     "exhausted": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_exhausted.png",
+     "fluster": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_fluster.png",
+     "insomnia": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_insomnia.png",
+     "nervous": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_nervous.png",
+     "numb": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_numb.png",
+     "rage": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_rage.png",
+     "shock": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_shock.png",
+     "teary": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_teary.png"
+    },
+    "hair_spec": {
+     "w": 0.503973,
+     "ax": 0.193912,
+     "ay": -0.020992,
+     "rot": 0
+    },
+    "md5": {
+     "base": "b7431a9400b9b5bef4df7c09ffa2571e",
+     "smile": "b7431a9400b9b5bef4df7c09ffa2571e",
+     "bitter": "df80c1b97780f3186fd23bc68b5bb9ce",
+     "cry": "965ecedcebe3f1a75b2c7c36a1948215",
+     "despair": "eaa685af5e2bbdb5b7b07c11323ec100",
+     "exhausted": "007c2f12e533ca7aaa60a9f66bdd0bcc",
+     "fluster": "aeed5cb240c95eb674282f0e40b9e5a4",
+     "insomnia": "8117c6eaeee85a7d095e88007851ea93",
+     "nervous": "c2b1a4a814d76161261fc716f3f34a56",
+     "numb": "613e48c8b42290294ea39a75e8c59b25",
+     "rage": "b41892ec07ea6d9e5927ab017e07e37d",
+     "shock": "30fcc2b2faa7fc213979994816b374cd",
+     "teary": "794def994f52783de3b740192dd1d3dc",
+     "mouth_open": "a2c61107e8384895ece00821f6b338c5",
+     "mouth_half": "a5641b743c62f721b681cd3eafcb13a8",
+     "eyes_closed": "b01a4cf2c41a84ae14d19114facbcb22"
+    }
+   },
+   "casual": {
+    "label": "테스트 대리 · casual",
+    "preset_name": "char_test01__casual",
+    "frames": {
+     "base": "frames/casual/base.png",
+     "smile": "frames/casual/smile.png",
+     "bitter": "frames/casual/bitter.png",
+     "cry": "frames/casual/cry.png",
+     "despair": "frames/casual/despair.png",
+     "exhausted": "frames/casual/exhausted.png",
+     "fluster": "frames/casual/fluster.png",
+     "insomnia": "frames/casual/insomnia.png",
+     "nervous": "frames/casual/nervous.png",
+     "numb": "frames/casual/numb.png",
+     "rage": "frames/casual/rage.png",
+     "shock": "frames/casual/shock.png",
+     "teary": "frames/casual/teary.png",
+     "mouth_open": "frames/casual/mouth_open.png",
+     "mouth_half": "frames/casual/mouth_half.png",
+     "eyes_closed": "frames/casual/eyes_closed.png"
+    },
+    "source_parts": {
+     "base": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_base_smile.png",
+     "smile": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_base_smile.png",
+     "bitter": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_bitter.png",
+     "cry": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_cry.png",
+     "despair": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_despair.png",
+     "exhausted": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_exhausted.png",
+     "fluster": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_fluster.png",
+     "insomnia": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_insomnia.png",
+     "nervous": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_nervous.png",
+     "numb": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_numb.png",
+     "rage": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_rage.png",
+     "shock": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_shock.png",
+     "teary": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_teary.png"
+    },
+    "hair_spec": {
+     "w": 0.487174,
+     "ax": 0.202623,
+     "ay": -0.001434,
+     "rot": 0
+    },
+    "md5": {
+     "base": "137513842c706926fa152d33d693432e",
+     "smile": "137513842c706926fa152d33d693432e",
+     "bitter": "12285f7b1d27ebc72fe71261be37d535",
+     "cry": "c3f9922903f1546f1575ef727bc6d06a",
+     "despair": "7a0bc18542dbe6d78538269f1e8b9d1a",
+     "exhausted": "d87c0c5736c5e9d10912633048e3da5e",
+     "fluster": "042478c3fa5859e4d55f569138bfa593",
+     "insomnia": "c3356a24dbab05bd0127116bf3793a3a",
+     "nervous": "03dfa94f4b83bc0d190f67e71e5744a2",
+     "numb": "3615536d0e29fa108f3b036cf6fe87b1",
+     "rage": "a941cbc1aa7efa205397f4b86f0660e6",
+     "shock": "d19c70fc8eb8cf39fadb9510b189ab93",
+     "teary": "de4b84edf99d86d5afc3d82e6927ae2c",
+     "mouth_open": "dbaebbd30daa8baa7d019e949c7956e7",
+     "mouth_half": "208e85b30ac1b68965b5c19119816973",
+     "eyes_closed": "cda3b775f629fa09727365b30c498078"
+    }
+   }
+  },
+  "cry": {
+   "shirt": {
+    "source_id": "hero/shirt_v4_cry",
+    "source": "/data/data/com.termux/files/home/ep03_hanwoo/hero/shirt_v4_cry.png",
+    "source_md5": "563bc6936b76391c95e9637d0232c718",
+    "frame_md5": "965ecedcebe3f1a75b2c7c36a1948215"
+   },
+   "casual": {
+    "source_id": "hero/casual_v4_cry",
+    "source": "/data/data/com.termux/files/home/ep03_hanwoo/hero/casual_v4_cry.png",
+    "source_md5": "108a8d5899e732e3252de5fa80da5286",
+    "frame_md5": "c3f9922903f1546f1575ef727bc6d06a"
+   }
+  },
+  "frames": {
+   "shirt/base": "frames/shirt/base.png",
+   "shirt/smile": "frames/shirt/smile.png",
+   "shirt/bitter": "frames/shirt/bitter.png",
+   "shirt/cry": "frames/shirt/cry.png",
+   "shirt/despair": "frames/shirt/despair.png",
+   "shirt/exhausted": "frames/shirt/exhausted.png",
+   "shirt/fluster": "frames/shirt/fluster.png",
+   "shirt/insomnia": "frames/shirt/insomnia.png",
+   "shirt/nervous": "frames/shirt/nervous.png",
+   "shirt/numb": "frames/shirt/numb.png",
+   "shirt/rage": "frames/shirt/rage.png",
+   "shirt/shock": "frames/shirt/shock.png",
+   "shirt/teary": "frames/shirt/teary.png",
+   "shirt/mouth_open": "frames/shirt/mouth_open.png",
+   "shirt/mouth_half": "frames/shirt/mouth_half.png",
+   "shirt/eyes_closed": "frames/shirt/eyes_closed.png",
+   "casual/base": "frames/casual/base.png",
+   "casual/smile": "frames/casual/smile.png",
+   "casual/bitter": "frames/casual/bitter.png",
+   "casual/cry": "frames/casual/cry.png",
+   "casual/despair": "frames/casual/despair.png",
+   "casual/exhausted": "frames/casual/exhausted.png",
+   "casual/fluster": "frames/casual/fluster.png",
+   "casual/insomnia": "frames/casual/insomnia.png",
+   "casual/nervous": "frames/casual/nervous.png",
+   "casual/numb": "frames/casual/numb.png",
+   "casual/rage": "frames/casual/rage.png",
+   "casual/shock": "frames/casual/shock.png",
+   "casual/teary": "frames/casual/teary.png",
+   "casual/mouth_open": "frames/casual/mouth_open.png",
+   "casual/mouth_half": "frames/casual/mouth_half.png",
+   "casual/eyes_closed": "frames/casual/eyes_closed.png"
+  }
+ },
+ "index_entry": {
+  "id": "char_test01",
+  "label": "테스트 대리",
+  "theme": "코인 롱",
+  "outfits": [
+   "shirt",
+   "casual"
+  ],
+  "hair": {
+   "id": "hair_11_normal",
+   "src": "hair/hair_11_normal.png",
+   "md5": "4991a6c1cdc62df3ebc9ce4178ddea59",
+   "width_ratio": 1.06,
+   "hairline": 0.34
+  },
+  "cry_sources": {
+   "shirt": "hero/shirt_v4_cry",
+   "casual": "hero/casual_v4_cry"
+  },
+  "created": "2026-12-12T01:57:20",
+  "frames": 32,
+  "path": "/data/data/com.termux/files/home/tablet-render/engine/assets/characters/char_test01"
+ }
+}
