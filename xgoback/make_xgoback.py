@@ -239,7 +239,7 @@ def cmd_build(args) -> dict:
     if expect < 180:
         log(f"3분(180초)에 못 미칩니다. 긴 나레이션 컷으로 +{int(180 - expect)}초 필요", "WARN")
     elif expect > 360:
-        log("6분(360초)을 넘습니다. 컷을 줄이거나 seconds 를 줄이세요", "WARN")
+        log("6분(360초)을 넘습니다. 컷을 줄이거나 seconds를 줄이세요", "WARN")
     elif expect < 200 or expect > 330:
         log(f"권장 200~330초 밖입니다(허용 180~360초, 현재 {expect:.0f}초)", "WARN")
     if empty_text:
@@ -573,12 +573,48 @@ def draw_badge(canvas: Image.Image, text: str, x: int = 44, y: int = 44, fs: int
     draw.text((x + pad_x, y + pad_y - 2), text, font=f, fill=WHITE)
 
 
+def _strip_white_bg(im: Image.Image, tol: int = 30) -> Image.Image:
+    """바깥에서 이어진 흰 배경만 투명으로 딴다(얼굴 안 순백 피부는 테두리에 둘러싸여 남는다).
+
+    2026-12-11 사용자 지시 — 흰 배경 주인공 PNG 를 그대로 붙여 흰 사각형이 남던 문제.
+    이미 알파가 있는 PNG 는 그대로 쓴다.
+    """
+    rgba = im.convert("RGBA")
+    alpha = rgba.split()[-1]
+    lo, _hi = alpha.getextrema()
+    if lo < 250:                      # 이미 누끼된 파일
+        bbox = alpha.getbbox()
+        return rgba.crop(bbox) if bbox else rgba
+
+    rgb = rgba.convert("RGB")
+    w, h = rgb.size
+    # 흰색에 가까운 픽셀 = 255, 나머지 = 0
+    thr = 255 - tol
+    r, g, b = rgb.split()
+    near = ImageChops.multiply(
+        r.point(lambda v: 255 if v > thr else 0),
+        ImageChops.multiply(g.point(lambda v: 255 if v > thr else 0),
+                            b.point(lambda v: 255 if v > thr else 0)))
+    # 테두리에서 이어진 흰 영역만 128 로 채운다
+    for x in range(0, w, max(1, w // 24)):
+        for y in (0, h - 1):
+            if near.getpixel((x, y)) == 255:
+                ImageDraw.floodfill(near, (x, y), 128, thresh=0)
+    for y in range(0, h, max(1, h // 24)):
+        for x in (0, w - 1):
+            if near.getpixel((x, y)) == 255:
+                ImageDraw.floodfill(near, (x, y), 128, thresh=0)
+    cut = near.point(lambda v: 0 if v == 128 else 255)
+    cut = cut.filter(ImageFilter.GaussianBlur(0.8))
+    out = rgba.copy()
+    out.putalpha(ImageChops.multiply(alpha, cut))
+    bbox = out.split()[-1].getbbox()
+    return out.crop(bbox) if bbox else out
+
+
 def place_hero(canvas: Image.Image, hero_path: Path, height: int = 700, right_margin: int = 6,
                overflow: int = 8, mirror: bool = False) -> None:
-    hero = Image.open(hero_path).convert("RGBA")
-    bbox = hero.split()[-1].getbbox()
-    if bbox:
-        hero = hero.crop(bbox)
+    hero = _strip_white_bg(Image.open(hero_path))
     if mirror:
         hero = hero.transpose(Image.FLIP_LEFT_RIGHT)
     s = height / hero.height
@@ -615,9 +651,13 @@ def make_thumbs(outdir: Path, mp4: str | None, args) -> list[Path]:
 
     outdir.mkdir(parents=True, exist_ok=True)
     made = []
-    specs = [("thumb_1", bg, lines_a, getattr(args, "badge", "") or "", False)]
+    # 2026-12-11 사용자 지시 — A·B 모두 주인공이 왼쪽(텍스트 방향)을 본다
+    # 기본은 좌우 반전(mirror)으로 주인공이 왼쪽(텍스트 방향)을 보게 한다.
+    # --no-mirror 는 기준 이미지가 이미 왼쪽을 볼 때(EP06 오열 파츠 등) 쓴다.
+    mirror = True if not getattr(args, "no_mirror", False) else False
+    specs = [("thumb_1", bg, lines_a, getattr(args, "badge", "") or "", mirror)]
     if lines_b:
-        specs.append(("thumb_2", bg, lines_b, getattr(args, "badge", "") or "", True))
+        specs.append(("thumb_2", bg, lines_b, getattr(args, "badge", "") or "", mirror))
 
     for name, bgp, lines, badge, mirror in specs:
         base = Image.open(bgp).convert("RGB")
@@ -625,12 +665,12 @@ def make_thumbs(outdir: Path, mp4: str | None, args) -> list[Path]:
         base = _shade(base, 140)
         base = _vignette(base, 95)
         canvas = base.convert("RGBA")
-        place_hero(canvas, hero, height=int(getattr(args, "hero_h", 700)), mirror=mirror)
+        place_hero(canvas, hero, height=int(getattr(args, "hero_h", 720)), mirror=mirror)
         canvas = canvas.convert("RGB")
-        draw_badge(canvas, badge, fs=int(getattr(args, "badge_fs", 30)))
+        draw_badge(canvas, badge, fs=int(getattr(args, "badge_fs", 32)))
         canvas = canvas.convert("RGBA")
-        size = draw_lines(canvas, lines, size_start=int(getattr(args, "size", 104)),
-                          max_w=int(getattr(args, "max_w", 760)))
+        size = draw_lines(canvas, lines, size_start=int(getattr(args, "size", 116)),
+                          max_w=int(getattr(args, "max_w", 790)))
         out = outdir / f"{name}.jpg"
         canvas.convert("RGB").save(out, quality=95)
         log(f"썸네일: {out} (글자 {size}px, {len(lines)}줄)", "OK")
@@ -752,8 +792,10 @@ def main(argv=None) -> int:
     th.add_argument("--line-b", default="", help="B안 문구(비우면 A안만)")
     th.add_argument("--badge", default="")
     th.add_argument("--hero-h", type=int, default=700)
-    th.add_argument("--size", type=int, default=104)
-    th.add_argument("--max-w", type=int, default=760)
+    th.add_argument("--size", type=int, default=116)
+    th.add_argument("--max-w", type=int, default=790)
+    th.add_argument("--no-mirror", action="store_true",
+                    help="기준 이미지가 이미 왼쪽을 볼 때 반전을 끈다")
     th.add_argument("--badge-fs", type=int, default=30)
 
     sp = sub.add_parser("spec", help="빈 스펙 양식")
