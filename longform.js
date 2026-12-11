@@ -280,7 +280,36 @@
     { id: 'restaurant_ambience', label: '실사운드: 식당 소음' },
     { id: 'police_siren', label: '실사운드: 먼 사이렌' },
     { id: 'heartbeat_real', label: '실사운드: 심장 박동(실제)' },
-    { id: 'sigh', label: '실사운드: 한숨' }
+    { id: 'sigh', label: '실사운드: 한숨' },
+    /* 실사운드 3차(CC0 실제 녹음) — 2026-12-12 태블릿 engine/sfx/ 에 추가 · 직업별 현장음 */
+    { id: 'motorcycle_delivery', label: '실사운드: 배달 오토바이 주행' },
+    { id: 'car_turn_signal', label: '실사운드: 자동차 깜빡이(운전석)' },
+    { id: 'taxi_meter_beep', label: '실사운드: 택시 미터기·영수증' },
+    { id: 'kitchen_chopping', label: '실사운드: 도마 칼질' },
+    { id: 'frying_pan_sizzle', label: '실사운드: 기름 튀김 지글' },
+    { id: 'espresso_machine', label: '실사운드: 카페 에스프레소 머신' },
+    { id: 'construction_drill', label: '실사운드: 전동 드릴' },
+    { id: 'hammer_nail', label: '실사운드: 망치 못질' },
+    { id: 'factory_machinery', label: '실사운드: 공장 기계음' },
+    { id: 'pallet_jack', label: '실사운드: 물류 대차 끄는 소리' },
+    { id: 'hair_dryer', label: '실사운드: 미용실 드라이기' },
+    { id: 'scissors_snip', label: '실사운드: 가위질' },
+    { id: 'cash_register', label: '실사운드: 계산대·포스기' },
+    { id: 'office_printer', label: '실사운드: 사무실 프린터' },
+    { id: 'gavel_court', label: '실사운드: 법정 판사봉' },
+    { id: 'paper_tear', label: '실사운드: 종이·계약서 찢기' },
+    { id: 'stamp_hit', label: '실사운드: 도장 찍기' },
+    { id: 'pen_scribble', label: '실사운드: 볼펜 사인' },
+    { id: 'phone_dialing', label: '실사운드: 전화 발신음' },
+    { id: 'phone_hangup', label: '실사운드: 통화 끊김음' },
+    { id: 'doorbell_home', label: '실사운드: 현관 초인종' },
+    { id: 'door_lock', label: '실사운드: 도어락 잠금' },
+    { id: 'elevator_ding', label: '실사운드: 엘리베이터 도착' },
+    { id: 'car_door_slam', label: '실사운드: 자동차 문 닫기' },
+    { id: 'applause_crowd', label: '실사운드: 박수·환호' },
+    { id: 'crickets_night', label: '실사운드: 밤 풀벌레' },
+    { id: 'sniffle_cry', label: '실사운드: 흐느끼는 울음' },
+    { id: 'gasp_shock', label: '실사운드: 놀라 숨 들이켜기' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';

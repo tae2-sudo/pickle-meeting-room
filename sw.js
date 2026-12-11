@@ -93,7 +93,7 @@
 /* v142: 🧩 파츠 업로더 UI 다듬기 — 칩 한 줄·scale/bottom/side 한 줄 (v3.12.8) */
 /* v141: 🧩 롱폼 제작실에 8788 프리셋 업로더 — 파츠 PNG를 태블릿 presets/characters 로 저장, 등록 프리셋 목록·썸네일 표시 (v3.12.7) */
 /* v140: 👕 롱폼 제작실 라운드티(차콜) 의상 프리셋 — 대머리 베이스 4프레임 + 바가지 머리 조합 (v3.12.6) */
-const CACHE = 'pickle-meeting-room-v143';
+const CACHE = 'pickle-meeting-room-v144';
 const ASSETS = [
   './',
   './index.html',
@@ -107,7 +107,7 @@ const ASSETS = [
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.2.9',
   './app.js?v=3.9.1',
-  './longform.js?v=3.12.9',
+  './longform.js?v=3.12.10',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',
