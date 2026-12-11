@@ -476,9 +476,9 @@
                   '<input class="lf-in" id="lfPULabel" placeholder="표시 이름" style="flex:1" />' +
                 '</div>' +
                 '<div class="lf-row" style="gap:6px">' +
-                  '<input class="lf-in" id="lfPUScale" type="number" step="0.0001" placeholder="scale 0.62" style="width:96px" />' +
-                  '<input class="lf-in" id="lfPUBottom" type="number" step="0.0001" placeholder="bottom 1.02" style="width:110px" />' +
-                  '<select class="lf-select" id="lfPUSide" style="width:88px"><option value="right">오른쪽</option><option value="left">왼쪽</option></select>' +
+                  '<input class="lf-in" id="lfPUScale" type="number" step="0.0001" placeholder="scale 0.62" style="flex:1 1 0;min-width:0" />' +
+                  '<input class="lf-in" id="lfPUBottom" type="number" step="0.0001" placeholder="bottom 1.02" style="flex:1 1 0;min-width:0" />' +
+                  '<select class="lf-select" id="lfPUSide" style="flex:0 0 78px"><option value="right">오른쪽</option><option value="left">왼쪽</option></select>' +
                 '</div>' +
                 '<label id="lfPUDrop" style="display:block;border:1.5px dashed #2b3442;border-radius:10px;padding:12px;text-align:center;font-size:12px;color:#8b98ab;cursor:pointer">' +
                   'PNG · WEBP · JPG — 끌어다 놓거나 눌러서 고르기 (여러 개 가능, 투명 PNG 권장)' +
@@ -807,7 +807,7 @@
     box.innerHTML = '<button type="button" data-pu="" title="새 프리셋으로 저장"' +
       ' style="flex:none;display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:8px;cursor:pointer;' +
       'border:1px dashed ' + (PU.target ? '#2b3442' : '#5b8cff') + ';background:transparent;color:' +
-      (PU.target ? '#9aa7ba' : '#9fb8ff') + ';font-size:12px">＋ 새 프리셋</button>' +
+      (PU.target ? '#9aa7ba' : '#9fb8ff') + ';font-size:12px;white-space:nowrap">＋ 새 프리셋</button>' +
       PU.presets.map(function (p) {
       var on = PU.target === p.name;
       var thumb = p.thumb
@@ -816,7 +816,7 @@
         : '';
       return '<button type="button" data-pu="' + esc(p.name) + '" title="' + esc(p.label || p.name) + ' · 프레임 ' + (p.frames || 0) + '개"' +
         ' style="flex:none;display:flex;align-items:center;gap:6px;padding:3px 8px 3px 3px;border-radius:8px;cursor:pointer;' +
-        'border:1px solid ' + (on ? '#5b8cff' : '#2b3442') + ';background:' + (on ? 'rgba(91,140,255,.16)' : '#151b24') + ';color:#cdd7e5;font-size:12px">' +
+        'border:1px solid ' + (on ? '#5b8cff' : '#2b3442') + ';background:' + (on ? 'rgba(91,140,255,.16)' : '#151b24') + ';color:#cdd7e5;font-size:12px;white-space:nowrap">' +
         thumb + '<span>' + esc(p.name) + '</span><span style="color:#5b6779">' + (p.frames || 0) + '</span></button>';
     }).join('');
   }
