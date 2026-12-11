@@ -124,6 +124,7 @@ BAND_TOP_F = 0.42       # 띠 상단 — 한글 글자 높이의 위에서 42% �
 BAND_BOT_F = 0.17       # 띠 하단 — 한글 하단선 아래로 이만큼(*size)
 BAND_ALPHA = 250
 SUB_PX = 70             # 기본 글자 크기
+NUM_COLOR = (255, 224, 51)   # 숫자 강조 노랑(롱폼 엔진 SUB_NUM_COLOR 와 같은 값)
 SUB_MIN_PX = 40
 SUB_MARGIN = 18         # 띠 안쪽 바닥 여백
 
@@ -269,8 +270,14 @@ def split_speaker_tag(text: str) -> tuple[str | None, str]:
 
 def build_block(text: str, speaker: str | None = None,
                 accent: tuple[int, int, int] | None = None,
-                max_w: int = 900, px: int = SUB_PX, min_px: int = SUB_MIN_PX) -> Image.Image:
-    """밑줄 자막 1줄 블록: 각진 화자 태그 + 글자 아래 절반을 덮는 각진 띠 + 흰 볼드/검은 외곽선."""
+                max_w: int = 900, px: int = SUB_PX, min_px: int = SUB_MIN_PX,
+                segs: list | None = None,
+                num_color: tuple[int, int, int] | None = None) -> Image.Image:
+    """밑줄 자막 1줄 블록: 각진 화자 태그 + 글자 아래 절반을 덮는 각진 띠 + 흰 볼드/검은 외곽선.
+
+    segs — [(글자, 숫자인가), …] 를 주면 숫자 조각만 num_color(기본 노랑)로 그린다.
+    (2026-12-11 EP06 — 밑줄 자막에도 모든 아라비아 숫자·단위 강조)
+    """
     text = (text or "").strip()
     accent = accent or (KNOWN_SPEAKER_COLORS.get((speaker or "").strip()) or DEFAULT_ACCENT)
 
@@ -328,10 +335,21 @@ def build_block(text: str, speaker: str | None = None,
             stroke_width=int(fs * 0.12), stroke_fill=(0, 0, 0, 210))
     img = Image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(int(fs * 0.045))), img)
 
-    # 흰 볼드 글자 + 두꺼운 검은 외곽선
+    # 흰 볼드 글자 + 두꺼운 검은 외곽선 (숫자 조각은 노랑)
     d = ImageDraw.Draw(img)
-    d.text((x_text, y_text), text, font=fnt, fill=WHITE,
-           stroke_width=int(fs * 0.12), stroke_fill=(6, 6, 8, 250))
+    ncol = tuple(num_color) if num_color else NUM_COLOR
+    if segs:
+        cx = x_text
+        for seg, is_num in segs:
+            if not seg:
+                continue
+            d.text((cx, y_text), seg, font=fnt,
+                   fill=(tuple(ncol) + (255,)) if is_num else WHITE,
+                   stroke_width=int(fs * 0.12), stroke_fill=(6, 6, 8, 250))
+            cx += fnt.getlength(seg)
+    else:
+        d.text((x_text, y_text), text, font=fnt, fill=WHITE,
+               stroke_width=int(fs * 0.12), stroke_fill=(6, 6, 8, 250))
 
     img = _shear(img, SHEAR)
     img = img.resize((max(2, img.width // SS), max(2, img.height // SS)), Image.LANCZOS)

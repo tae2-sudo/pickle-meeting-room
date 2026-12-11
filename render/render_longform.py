@@ -732,12 +732,13 @@ SUB_NUM_COLOR = (255, 224, 51, 255)
 SUB_STYLE = "box"
 SUB_BAND_RGB = (130, 62, 74)   # 톤 다운 버건디 RGB(130,62,74)
 SUB_UL_DIALOG = (74, 62, 88)     # 대사 컷 밑줄 띠(톤 다운 먹보라)
-_SUB_UNIT_CHARS = ("억", "만", "천", "원", "년", "개월", "월", "일", "시간", "분", "초", "마리",
-                   "평", "미터", "킬로그램", "퍼센트", "대", "곳", "개", "명", "페이지", "조",
-                   "째", "짜리", "%")
-# 숫자 + 바로 붙은 쉼표·소수점·물결·단위까지 한 토큰으로
+_SUB_UNIT_CHARS = ("억", "만", "천", "원", "년", "개월", "월", "일", "시간", "시", "분", "초", "마리",
+                   "평", "미터", "킬로그램", "톤", "퍼센트", "대", "곳", "개", "명", "페이지", "조",
+                   "째", "짜리", "번", "회", "층", "살", "세", "박스", "%")
+# 숫자 + 바로 붙은 쉼표·소수점·물결·단위까지 한 토큰으로 (끝의 마침표·쉼표는 숫자에 안 넣는다)
 _SUB_NUM_RE = re.compile(
-    r"\d[\d,.]*(?:\s*~\s*\d[\d,.]*)?"
+    r"\d[\d,]*(?:\.\d+)?"
+    r"(?:\s*~\s*\d[\d,]*(?:\.\d+)?)?"
     r"(?:" + "|".join(sorted(_SUB_UNIT_CHARS, key=len, reverse=True)) + r")*"
 )
 # '8,200만 원' 처럼 억/만/천 뒤에 띄어 쓴 단위도 같은 토큰으로 묶는다
@@ -841,7 +842,8 @@ def _ul_set_font(UL, font_path: Path) -> None:
 
 
 def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
-                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0):
+                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
+                             hl_numbers: bool = False):
     """밑줄 자막 — underline_subtitles.build_block(각진 파스텔 형광펜 띠 + 화자 태그).
 
     롱폼은 16:9 라 글자 크기만 화면 높이에 맞추고, 두 줄이 되면 줄마다 블록을 쌓는다.
@@ -865,8 +867,11 @@ def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
             accent = UL.assign_colors([speaker]).get(speaker)
         blocks = []
         for i, line in enumerate(lines):
+            segs = sub_segments(line) if hl_numbers else None
             blk = UL.build_block(line, speaker if i == 0 else None, accent,
-                                 max_w, px, max(18, int(px * 0.62)))
+                                 max_w, px, max(18, int(px * 0.62)),
+                                 segs=[(s, n) for s, n in segs] if segs else None,
+                                 num_color=SUB_NUM_COLOR[:3])
             blocks.append(blk)
         gap = max(2, int(px * 0.10))
         bw = max(b.width for b in blocks)
@@ -896,7 +901,8 @@ def subtitle_layer(text: str, font_path: Path, w: int, h: int,
         return None
     style_key = norm_sub_style(style if style is not None else SUB_STYLE)
     if style_key == "underline":
-        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale)
+        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale,
+                                        hl_numbers)
     fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
     band = style_key == "band"
     label_rgb = tuple(speaker_color) if speaker_color else (58, 96, 170)
@@ -2024,8 +2030,9 @@ def render(job: dict, out_dir: Path) -> int:
     if not charsets:
         cs = load_charset({}, "builtin")
         if not cs:
-            log("[longform] ❌ 기본 캐릭터 이미지가 없습니다")
-            return 2
+            # 로컬 실행(전 컷 char="none" 통째 컷 job)에서는 기본 캐릭터가 필요 없다
+            log("[longform] 기본 캐릭터 없음 — 전 컷 char=none 이면 정상")
+            cs = {}
         charsets["default"] = cs
     default_cs = charsets.get("default") or next(iter(charsets.values()))
 

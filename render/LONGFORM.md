@@ -26,12 +26,11 @@
   "bgm": {"track": "calm_soft_piano", "volume": 0.11, "duck": false},
   "character": {
     "side": "right", "scale": 0.62,
-    "frames": {"base": "https://…/base.png", "smile": "…", "surprise": "…", "sad": "…",
-               "mouth_half": "…", "mouth_open": "…", "eyes_closed": "…"}
+    "frames": {"base": "https://…/base.png"}
   },
   "scenes": [
     {"text": "하루 평균 420잔, 일 매출 75만 원.", "image": "ai:<영문 프롬프트>",
-     "expression": "base", "kenburns": "in", "seconds": 4.5, "speaker": ""}
+     "kenburns": "in", "seconds": 4.5, "speaker": ""}
   ]
 }
 ```
@@ -76,8 +75,6 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 
 - 기본 에셋은 왼쪽을 보고 있다. `side:"left"` 로 놓으면 **자동 좌우 반전**(`ImageOps.mirror`)해서 오른쪽(주인공)을 본다. `flip:false` 로 끈다.
 - 장면별 캐릭터는 `characters{id:{frames,side,…}}` + `scenes[].char` 로 고른다.
-- 커스텀 캐릭터에 없는 파츠(눈·입·표정)는 **그 캐릭터의 `base` 로만** 대체한다(다른 캐릭터로 튀지 않음).
-- `expression`: `base|smile|surprise|sad` — 입/눈 파츠는 프레임별로 자동 교체(립싱크·깜빡임).
 - `seconds`: 음성(TTS)이 있으면 음성 길이 + 0.45초를 쓰고, 없을 때만 이 값을 쓴다.
 - `frames` 가 없으면 `~/tablet-render/assets/wojak/*.png`(기본 백수탈 캐릭터)를 쓴다.
 
@@ -95,8 +92,12 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 ## 화면
 
 - 배경: cover-fit 후 1.0~1.085 배율 Ken Burns(줌인/줌아웃/좌팬/우팬), `smoothstep` 이징.
-- 캐릭터: 바닥 중앙 고정, 말할 때 바운스·기울기. RMS(1/fps 창) → 입 닫힘/반열림/열림(히스테리시스 2프레임).
+- 캐릭터: 컷별 장면 이미지에 맞게 배치.
+- 장면 이미지(2026-12-11 확정): **확정된 주인공 기본 이미지 1장을 기준으로 컷마다 `images --edit` 로 표정·행동을 새로 생성**한다.
+  기본 포즈 1장을 배경에 복붙하지 않는다. **오열 컷·썸네일만 고정 오열 기준**을 쓰고, 표정 파츠를 붙여 이식하지 않는다.
 - 자막: 하단 중앙 검은 라운드 박스 + 흰 굵은 글씨, 장면 대사를 문장 단위로 나눠 시간 비례로 표시. 화자 라벨 지원.
+  밑줄 자막(`sub_style: underline`)도 `highlight_numbers` 를 지원한다 — 자막의 모든 아라비아 숫자+단위가 노란색. `sub_scale` 1.45 권장(2026-12-11 시인성 상향).
+- 효과음(2026-12-11 확정): 삥삥·뿅뿅·빵빵 같은 튀는 소리 금지. 에어브레이크·시동·빗소리·종이·문 닫힘 등 **화면 상황에 맞는 현실 효과음만** `scenes[].sfx` 로 깐다(EP06 뱅크 `render/sfx/ep06_*.mp3`).
 - 인코딩: rawvideo 파이프 → libx264 `veryfast` crf20, AAC 192k, `+faststart`.
 
 ## 운영 메모
@@ -104,3 +105,20 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 - 태블릿 터널 주소는 재시작 때마다 바뀐다 → `tablet-bridge?action=render_status` 의 `url` 을 쓴다.
 - 배포: `python3 tools/deploy_tablet.py`(다운로드 서버 `/admin/update_file`). 서버 코드 교체 뒤에는 `sh ~/tablet-render/start-render.sh restart`.
 - 롱폼 job 은 `out/longform_final.mp4`, 썸네일은 `out/thumb.png`.
+
+## 자동 검수 — `longform_qc.py` (2026-12-07 · 담당: 보리)
+
+렌더 엔진을 건드리지 않는 독립 모듈. PC `scripts/longform_qc.py` = 태블릿 `~/tablet-render/engine/longform_qc.py` (같은 파일).
+
+```
+# 렌더 전 — 숫자 미변환 · 자막↔나레이션 자릿수 · 자막 2줄/폭 · 장면 이상
+python3 longform_qc.py precheck --job longform_job.json [--fix job.qc.json] [--json]
+# 렌더 후 — 5~10분+ 오디오를 청크로 나눠 Groq Whisper 역전사 → 장면별 대본·숫자 대조
+python3 longform_qc.py postcheck --mp4 out.mp4 --job longform_job.json [--chunk-seconds 480]
+python3 longform_qc.py selftest
+```
+
+- 판정: `0 PASS · 1 WARN · 2 FAIL · 3 실행 오류`. 리포트는 `../reports/qc/longform-<mp4>-<job>-<kind>.json`.
+- precheck 는 32자 자막 조각·80% 폭·`H×0.046×sub_scale` 폰트를 엔진과 같은 규칙으로 미리 그려 본다(Pretendard 실측 폭).
+- postcheck 숫자는 **장면별로** 대조한다. 장면 경계에서 조각이 밀린 숫자는 실패가 아니라 경고, 한 글자 차이(6,100만 ↔ 6,200만)는 ASR 오독 후보로 경고 처리.
+- 주의: 8788 서버 `build_longform_job()` 이 `scenes[].tts_text` 를 걸러 낸다 → 서버 경로 렌더는 엔진이 `text` 를 스스로 변환한다. `--fix` 가 만든 `tts_text` 는 `render_longform.py` 를 직접 부를 때만 반영된다.
