@@ -130,10 +130,14 @@ def md5_of(p: Path) -> str:
     return parts.md5_of(p)
 
 
-def run(cmd: List[str], cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
+def run(cmd: List[str], cwd: Optional[Path] = None,
+        env: Optional[dict] = None) -> subprocess.CompletedProcess:
     log("$ " + " ".join(str(c) for c in cmd), "INFO")
+    e = dict(os.environ)
+    if env:
+        e.update({k: str(v) for k, v in env.items()})
     return subprocess.run([str(c) for c in cmd], cwd=str(cwd) if cwd else None,
-                          text=True, capture_output=True)
+                          text=True, capture_output=True, env=e)
 
 
 # ────────────────────────────── 주인공 파츠 생성 ──────────────────────────────
@@ -881,11 +885,12 @@ def run_all(args) -> int:
         mk.cmd_trim(argparse.Namespace(job=str(job_path), out_dir=None, keep=0.18, dry_run=False))
 
     log("4/6 렌더 (태블릿 엔진 · 로컬 ffmpeg 금지)", "STEP")
-    cmd = [sys.executable, str(RENDER), str(job_path), "--preset", "xgoback"]
-    r = run(cmd, cwd=ENGINE)
+    # 마스터 게이트가 precheck 를 이미 돌렸으므로 엔진 자체 precheck 는 건너뛴다.
+    cmd = [sys.executable, str(RENDER), str(job_path), "--preset", "xgoback", "--skip-qc"]
+    r = run(cmd, cwd=ENGINE, env={"OUT_DIR": outdir / "out"})
     if r.returncode != 0:
         log("렌더 실패:", "ERROR")
-        print((r.stderr or "")[-1500:], file=sys.stderr)
+        print(((r.stdout or "")[-1200:] + "\n" + (r.stderr or "")[-1200:]), file=sys.stderr)
         return r.returncode
 
     mp4 = None
@@ -905,6 +910,8 @@ def run_all(args) -> int:
         print("   " + line)
     if r.returncode == 2:
         log("postcheck FAIL — 썸네일·업로드 금지", "ERROR")
+        if not args.force:
+            return 2
     else:
         log("postcheck PASS", "OK")
 

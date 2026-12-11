@@ -124,7 +124,10 @@ python3 xgoback_master.py run   --spec ~/ep07/spec.json --outdir ~/ep07
 python3 xgoback_master.py selftest
 ```
 
-`run` = **build → gate → 끝무음 트림(0.18초) → 렌더(`render_longform.py --preset xgoback`) → postcheck → 썸네일 2종**. 종료코드 `0 PASS · 1 WARN · 2 FAIL · 3 실행오류`.
+`run` = **build → gate → 끝무음 트림(0.18초) → 렌더(`render_longform.py --preset xgoback --skip-qc`) → postcheck → 썸네일 2종**. 종료코드 `0 PASS · 1 WARN · 2 FAIL · 3 실행오류`.
+
+- 렌더에 `--skip-qc` 를 주는 이유: 마스터 게이트가 이미 `precheck` 를 돌렸기 때문(중복 검회 방지). 엔진 자체 검사를 강제로 다시 돌리려면 `render_longform.py` 를 직접 실행한다.
+- `postcheck` 가 FAIL 이면 **썸네일을 만들지 않고 멈춘다**(`--force` 로만 통과). 검수본 540p는 렌더 단계에서 이미 만들어져 있다.
 
 ### 마스터 규칙 8종
 
@@ -208,6 +211,7 @@ python3 xgoback_master.py selftest
 - `gate` — 마스터 FAIL 0 · 엔진 precheck PASS(`--no-images` + `skin_white`).
 - 3컷 스모크 렌더 — `longform_final.mp4` 11.0초 · 540p 검수본 0.5MB · -15.86 LUFS(정규화 2패스) · 프레임 확인: base/cry 모두 같은 주인공, 오열은 확정 v4_cry.
 - `thumbs` — `thumb_A.jpg`/`thumb_B.jpg` 2장 생성, 히어로는 주인공 cry(확정 오열) 프레임.
+- `run` 전체 경로(스모크 3컷, `--force`) — build → gate → 트림 → 렌더(7초) → postcheck(내레이션 없는 시험본이라 FAIL, 정상) → 썸네일 2종 → `longform_final_preview540.mp4` 확인.
 
 ---
 
