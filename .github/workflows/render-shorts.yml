@@ -1,0 +1,257 @@
+name: Render YouTube Shorts
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "채널 (kr | jp | shortkkatte | rescenews)"
+        required: true
+        default: "kr"
+      top_line1:
+        description: "상단 1줄 (흰색)"
+        required: true
+      top_line2:
+        description: "상단 2줄 (골드)"
+        required: false
+        default: ""
+      script:
+        description: "전체 나레이션 대본"
+        required: true
+      subs:
+        description: "줄바꿈 자막 (비워두면 자동 분할)"
+        required: false
+        default: ""
+      source_url:
+        description: "원본 영상 (drive:<id> / Google Drive 링크 / MP4 URL)"
+        required: false
+        default: ""
+      bgm:
+        description: "BGM (auto | 분위기: tension·comic·emotional·trendy·calm | 곡: lucky7·modern_times·sunrise·ready_to_eat·tension_suspense·suspense_tense·comedy_cartoon·comedy_quirky·emotional_piano·emotional_epic·trendy_upbeat_pop·trendy_fashion_house·calm_white_clouds·calm_soft_piano | none)"
+        required: false
+        default: "auto"
+      start_time:
+        description: "시작 시간 (예: 02:15 / 1:02:15 / 135초 — 비우면 자동으로 하이라이트)"
+        required: false
+        default: ""
+      edit:
+        description: "✂️ 편집(JSON) — {\"cuts\":[{\"start\":\"0:12\",\"end\":\"0:16\",\"volume\":80}],\"crop\":{\"top\":0,\"bottom\":18},\"zoom\":1.2,\"orig\":65,\"theme\":\"mix\",\"title_theme\":\"news\",\"stat_theme\":\"mint\",\"caption_theme\":\"glass\"}"
+        required: false
+        default: ""
+      theme:
+        description: "🎨 디자인 세트 (auto | auto3tier | idol_3tier | gauge_3tier | hook_3tier | cine_3tier | mix | mint | coral | glass | news | classic) — 비우면 auto"
+        required: false
+        default: ""
+      title_theme:
+        description: "🧩 제목부만 (비우면 theme 따름 · news/glass/mint/coral/none)"
+        required: false
+        default: ""
+      stat_theme:
+        description: "🧩 배지부만 (비우면 theme 따름 · news/glass/mint/coral/none)"
+        required: false
+        default: ""
+      caption_theme:
+        description: "🧩 자막부만 (비우면 theme 따름 · news/glass/mint/coral/none)"
+        required: false
+        default: ""
+      bottom_credit:
+        description: "하단 원본 출처"
+        required: false
+        default: ""
+      fx:
+        description: "화려한 효과 (fancy: 자막 모션·컷 전환·배지·아웃트로·SFX·오토덕킹 / normal: 기존 단순 렌더)"
+        required: false
+        default: "fancy"
+        type: choice
+        options:
+          - fancy
+          - normal
+      transition:
+        description: "🎬 타임라인 컷 전환 (auto | none | fade | dissolve | smoothleft/right/up/down | circleopen | slideleft… | wiperight | zoomin) — 비우면 auto"
+        required: false
+        default: ""
+      motion:
+        description: "🎬 컷 모션 (auto | none | zoom_in | zoom_out | pan_left | pan_right) — 비우면 auto"
+        required: false
+        default: ""
+      cover:
+        description: "🖼️ 풀화면 썸네일/커버 (auto | off | hook_full | news_full | cine_full) — 커버 PNG 를 함께 만든다"
+        required: false
+        default: "auto"
+      cover_prepend:
+        description: "🖼️ 커버를 영상 맨 앞 0.18초에 붙일까? (yes | no)"
+        required: false
+        default: "no"
+        type: choice
+        options:
+          - "no"
+          - "yes"
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ffmpeg and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk fonts-noto-cjk-extra
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          pip install pillow gdown
+          # Google Cloud TTS(Chirp3-HD) 서비스 계정 인증용 — 리쎈뉴스 TTS(Enceladus)
+          pip install PyJWT cryptography
+          # 유튜브 쪽 변경을 따라가려면 yt-dlp 최신이 가장 중요하다
+          pip install -U yt-dlp
+
+      - name: Build job.json
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TOP1: ${{ inputs.top_line1 }}
+          INPUT_TOP2: ${{ inputs.top_line2 }}
+          INPUT_SCRIPT: ${{ inputs.script }}
+          INPUT_SUBS: ${{ inputs.subs }}
+          INPUT_SOURCE_URL: ${{ inputs.source_url }}
+          INPUT_BGM: ${{ inputs.bgm }}
+          INPUT_START_TIME: ${{ inputs.start_time }}
+          INPUT_EDIT: ${{ inputs.edit }}
+          INPUT_CREDIT: ${{ inputs.bottom_credit }}
+          INPUT_FX: ${{ inputs.fx }}
+          INPUT_TX: ${{ inputs.transition }}
+          INPUT_MOTION: ${{ inputs.motion }}
+          INPUT_THEME: ${{ inputs.theme }}
+          INPUT_TT: ${{ inputs.title_theme }}
+          INPUT_ST: ${{ inputs.stat_theme }}
+          INPUT_CT: ${{ inputs.caption_theme }}
+          INPUT_COVER: ${{ inputs.cover }}
+          INPUT_COVER_PREPEND: ${{ inputs.cover_prepend }}
+        run: |
+          python3 -c '
+          import base64, json, os
+          edit_raw = (os.environ.get("INPUT_EDIT", "") or "").strip()
+          try:
+              edit = json.loads(edit_raw) if edit_raw else {}
+          except ValueError:
+              edit = {}
+          if not isinstance(edit, dict):
+              edit = {}
+          # 화면이 source_url 끝(#edit=base64)에 실어 보낸 편집값 호환 — Edge Function 재배포 전에도 동작
+          source_url = os.environ["INPUT_SOURCE_URL"]
+          frag_theme = ""
+          frag_parts = {"title_theme": "", "stat_theme": "", "caption_theme": ""}
+          if "#edit=" in source_url:
+              base, frag = source_url.split("#edit=", 1)
+              source_url = base
+              try:
+                  pad = "=" * (-len(frag) % 4)
+                  packed = json.loads(base64.urlsafe_b64decode(frag + pad).decode("utf-8"))
+                  if not edit:
+                      edit = {"cuts": packed.get("c"), "crop": packed.get("k"),
+                              "zoom": packed.get("z"), "orig": packed.get("o")}
+                  frag_theme = str(packed.get("t") or "")
+                  # 🧩 부위별 조합 — tt(제목) · st(배지) · ct(자막)
+                  frag_parts = {"title_theme": str(packed.get("tt") or ""),
+                                "stat_theme": str(packed.get("st") or ""),
+                                "caption_theme": str(packed.get("ct") or "")}
+              except Exception:
+                  pass
+          job = {
+              "channel": os.environ["INPUT_CHANNEL"],
+              "top_line1": os.environ["INPUT_TOP1"],
+              "top_line2": os.environ["INPUT_TOP2"],
+              "script": os.environ["INPUT_SCRIPT"],
+              "subs": os.environ["INPUT_SUBS"],
+              "source_url": source_url,
+              "bgm": os.environ["INPUT_BGM"],
+              "start_time": os.environ.get("INPUT_START_TIME", ""),
+              "cuts": edit.get("cuts") or {},
+              "crop": edit.get("crop") or {},
+              "zoom": edit.get("zoom") or "1.0",
+              "orig_volume": edit.get("orig") if edit.get("orig") is not None else "0",
+              "bottom_credit": os.environ["INPUT_CREDIT"],
+              "allow_placeholder": "false",
+              "fx": os.environ.get("INPUT_FX", "fancy") or "fancy",
+              # 🎬 컷 전환·모션 (MoneyPrinterTurbo 이식) — edit JSON > 워크플로 입력 > auto
+              "transition": edit.get("transition") or os.environ.get("INPUT_TX", "") or "auto",
+              "motion": edit.get("motion") or os.environ.get("INPUT_MOTION", "") or "auto",
+              # 🎨 디자인 테마 — edit JSON(화면) > source_url#edit 안의 t > 워크플로 입력 > auto
+              "theme": edit.get("theme") or frag_theme or os.environ.get("INPUT_THEME", "") or "auto",
+              # 🧩 부위별 자유 조합 — 지정 안 한 부위는 theme 을 따른다
+              "title_theme": edit.get("title_theme") or frag_parts["title_theme"] or os.environ.get("INPUT_TT", ""),
+              "stat_theme": edit.get("stat_theme") or frag_parts["stat_theme"] or os.environ.get("INPUT_ST", ""),
+              "caption_theme": edit.get("caption_theme") or frag_parts["caption_theme"] or os.environ.get("INPUT_CT", ""),
+              "stat": edit.get("stat") or "",
+              "stat_label": edit.get("label") or "",
+              "hl": edit.get("hl") or "",
+              "tag": edit.get("tag") or "",
+              # 🖼️ 풀화면 썸네일/커버 (3·4·5번 시안) — 커버 PNG · 앞 0.18초 프리펜드
+              "cover": os.environ.get("INPUT_COVER", "auto") or "auto",
+              "cover_prepend": os.environ.get("INPUT_COVER_PREPEND", "no"),
+              # 🎞️ 3단 프리셋 추가 정보 (없으면 프리셋 기본값)
+              "speaker": edit.get("speaker") or "",
+              "point_title": edit.get("point_title") or "",
+              "point_sub": edit.get("point_sub") or "",
+              "gauge_label": edit.get("gauge_label") or "",
+              "progress": edit.get("progress") or "",
+              "year": edit.get("year") or "",
+              "episode": edit.get("episode") or "",
+          }
+          with open("job.json", "w", encoding="utf-8") as f:
+              json.dump(job, f, ensure_ascii=False, indent=2)
+          '
+
+      - name: Render Shorts MP4
+        env:
+          GEMINI_TTS_KEY: ${{ secrets.GEMINI_TTS_KEY }}
+          GEMINI_TTS_KEY_2: ${{ secrets.GEMINI_TTS_KEY_2 }}
+          GEMINI_TTS_KEY_3: ${{ secrets.GEMINI_TTS_KEY_3 }}
+          GEMINI_TTS_KEY_4: ${{ secrets.GEMINI_TTS_KEY_4 }}
+          GEMINI_TTS_KEY_5: ${{ secrets.GEMINI_TTS_KEY_5 }}
+          # Google Cloud TTS(Chirp3-HD) 서비스 계정 — 선택.
+          # 없으면 아래 GOOGLE_DRIVE_* 토큰으로 드라이브 🔐 백업 폴더의
+          # gen-lang-client-0972366065-9c00a56ccef7.json 을 내려받아 인증한다(리쎈뉴스 Enceladus).
+          GOOGLE_TTS_SA_JSON: ${{ secrets.GOOGLE_TTS_SA_JSON }}
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          # 태희님 샤오신 패드 다운로드 서버 (원본 1순위 · 실패하면 자동으로 yt-dlp 폴백)
+          # 태블릿이 새 터널 주소를 보고하면 tablet-bridge 가 저장소 변수(vars)를 갱신한다.
+          # 변수가 없을 때만 예전 시크릿 값을 쓴다.
+          TABLET_DL_URL: ${{ vars.TABLET_DL_URL || secrets.TABLET_DL_URL }}
+          TABLET_DL_TOKEN: ${{ secrets.TABLET_DL_TOKEN }}
+          OUT_DIR: out
+        run: python3 render/render_shorts.py job.json
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-${{ github.run_id }}
+          path: |
+            out/shorts_final.mp4
+            out/thumb.png
+            out/cover.png
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Publish Release Asset for Direct Download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="render-${{ github.run_id }}"
+          FILES="out/shorts_final.mp4 out/thumb.png"
+          if [ -f out/cover.png ]; then FILES="$FILES out/cover.png"; fi
+          gh release create "$TAG" $FILES \
+            --title "Shorts Render #${{ github.run_id }}" \
+            --notes "자동 렌더링 완료 (${{ inputs.channel }})" \
+            --prerelease

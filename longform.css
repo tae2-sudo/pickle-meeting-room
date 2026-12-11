@@ -1,0 +1,260 @@
+/* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오 */
+.lf-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: #0b0d12;
+  color: #e8ecf3;
+  font-family: inherit;
+}
+.lf-shell[hidden] { display: none !important; }
+
+.lf-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #1e2430;
+  background: #0e1119;
+}
+.lf-top h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.2px; }
+.lf-top .lf-sub { color: #7f8b9e; font-size: 12px; }
+.lf-back {
+  border: 1px solid #2a3242;
+  background: #151a24;
+  color: #cfd7e4;
+  border-radius: 10px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.lf-back:hover { background: #1c2330; }
+.lf-spacer { flex: 1; }
+.lf-pill {
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #171d28;
+  border: 1px solid #2a3242;
+  color: #9aa7ba;
+  white-space: nowrap;
+}
+.lf-pill[data-state="ok"] { color: #8ce3a2; border-color: #245038; background: #10231a; }
+.lf-pill[data-state="busy"] { color: #ffd479; border-color: #4d3f1c; background: #241d0c; }
+.lf-pill[data-state="off"] { color: #ff9a9a; border-color: #4d2020; background: #240f0f; }
+
+.lf-body { flex: 1; display: flex; min-height: 0; }
+.lf-left {
+  width: 320px;
+  flex: none;
+  padding: 12px;
+  border-right: 1px solid #1e2430;
+  overflow: auto;
+  background: #0d1017;
+}
+.lf-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+.lf-field { margin-bottom: 12px; }
+.lf-field > label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #9aa7ba;
+  margin-bottom: 5px;
+}
+.lf-in, .lf-select, .lf-text {
+  width: 100%;
+  box-sizing: border-box;
+  background: #121722;
+  border: 1px solid #262e3c;
+  color: #e8ecf3;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.lf-text { min-height: 130px; resize: vertical; line-height: 1.5; }
+.lf-in:focus, .lf-select:focus, .lf-text:focus { outline: none; border-color: #3d6ff0; }
+.lf-row { display: flex; gap: 8px; }
+.lf-row > * { flex: 1; min-width: 0; }
+.lf-hint { font-size: 11px; color: #6f7c8f; margin-top: 4px; line-height: 1.45; }
+
+.lf-btn {
+  border: 1px solid #2a3242;
+  background: #171d28;
+  color: #dbe3ef;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lf-btn:hover { background: #1e2531; }
+.lf-btn:disabled { opacity: .45; cursor: default; }
+.lf-btn.primary {
+  background: linear-gradient(180deg, #3f7bf6, #2b5fd6);
+  border-color: #2b5fd6;
+  color: #fff;
+}
+.lf-btn.green {
+  background: linear-gradient(180deg, #37b26a, #248a50);
+  border-color: #248a50;
+  color: #fff;
+}
+.lf-btn.preview {
+  background: linear-gradient(180deg, #b98a2b, #8a6318);
+  border-color: #8a6318;
+  color: #fff;
+}
+.lf-btn.wide { width: 100%; }
+
+.lf-chars { display: flex; gap: 8px; flex-wrap: wrap; }
+.lf-char {
+  width: 58px;
+  border: 1px solid #262e3c;
+  border-radius: 10px;
+  background: #121722;
+  padding: 3px;
+  cursor: pointer;
+  line-height: 0;
+}
+.lf-char img { width: 100%; height: 74px; object-fit: contain; filter: drop-shadow(0 2px 4px #0006); }
+.lf-char[aria-pressed="true"] { border-color: #3f7bf6; box-shadow: 0 0 0 2px #3f7bf655; }
+/* 캐릭터 프리셋 타일 — 그림 + 이름 */
+.lf-char-tile {
+  width: 76px;
+  padding: 4px 3px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.lf-char-tile img { height: 66px; }
+.lf-char-tile span {
+  font-size: 10px;
+  line-height: 1.2;
+  color: #9aa7ba;
+  text-align: center;
+  word-break: keep-all;
+}
+.lf-char-tile[aria-pressed="true"] span { color: #dbe6ff; }
+
+/* 머리 스타일 선택기 (캐릭터 아래) */
+.lf-hairbox { margin-top: 10px; padding: 8px; border: 1px solid #232b39; border-radius: 10px; background: #0e131c; }
+.lf-hair-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.lf-hair-head > span:first-child { font-size: 12px; color: #aab6c8; font-weight: 600; }
+.lf-hair-note { font-size: 10px; color: #5f6d82; }
+.lf-hair-body { display: flex; gap: 10px; align-items: flex-start; }
+.lf-hair-prev {
+  position: relative; flex: none; width: 74px; height: 98px; overflow: hidden;
+  border-radius: 8px; background: radial-gradient(circle at 50% 25%, #26303f, #131a25 70%);
+}
+.lf-hair-prev img { position: absolute; left: 0; top: 0; }
+.lf-hair-prev #lfPrevBase { width: 74px; height: auto; }
+.lf-hair-prev #lfPrevHair { transform-origin: 0 0; will-change: transform; }
+.lf-hair-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.lf-hair {
+  width: 52px; border: 1px solid #262e3c; border-radius: 9px; background: #121722;
+  padding: 2px 2px 3px; cursor: pointer; display: flex; flex-direction: column;
+  align-items: center; gap: 1px; color: #9aa7ba; font: inherit;
+}
+.lf-hair img { width: 100%; height: 34px; object-fit: contain; }
+.lf-hair-none {
+  display: flex; align-items: center; justify-content: center; height: 34px;
+  font-size: 10px; color: #6f7c8f;
+}
+.lf-hair > span:last-child { font-size: 9.5px; line-height: 1.2; color: #9aa7ba; }
+.lf-hair.on { border-color: #3f7bf6; box-shadow: 0 0 0 2px #3f7bf655; background: #16203a; }
+.lf-hair.on > span:last-child { color: #dbe6ff; }
+
+.lf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #1e2430;
+  background: #0e1119;
+  flex-wrap: wrap;
+}
+.lf-toolbar .lf-sum { font-size: 12px; color: #8b98ab; margin-right: auto; }
+
+.lf-scenes { flex: 1; overflow: auto; padding: 14px; display: grid; gap: 12px; }
+.lf-scene {
+  border: 1px solid #1f2632;
+  background: #0f141d;
+  border-radius: 14px;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: 168px 1fr;
+  gap: 12px;
+}
+.lf-thumb {
+  width: 168px;
+  height: 94px;
+  border-radius: 9px;
+  background: #0a0e15 center/cover no-repeat;
+  border: 1px solid #232b38;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #5b6779;
+  font-size: 11px;
+  overflow: hidden;
+}
+.lf-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.lf-thumb { position: relative; overflow: hidden; }
+.lf-char-badge {
+  position: absolute; left: 4px; bottom: 4px;
+  background: #0b1220cc; border: 1px solid #3f7bf666; color: #cfe0ff;
+  font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 6px;
+}
+.lf-scene-cast select { font-size: 11px; }
+.lf-scene-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.lf-idx {
+  width: 22px; height: 22px; border-radius: 7px; background: #2b5fd6;
+  color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; flex: none;
+}
+.lf-scene .lf-text { min-height: 58px; }
+.lf-scene-foot { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+.lf-scene-foot select, .lf-scene-foot input { width: auto; flex: 1; min-width: 90px; font-size: 12px; padding: 6px 8px; }
+.lf-mini {
+  font-size: 11px; padding: 5px 8px; border-radius: 8px;
+  border: 1px solid #2a3242; background: #161c26; color: #b9c4d4; cursor: pointer;
+}
+.lf-mini:hover { background: #1d2431; }
+
+.lf-foot {
+  border-top: 1px solid #1e2430;
+  background: #0e1119;
+  padding: 10px 14px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lf-progress { flex: 1; min-width: 220px; }
+.lf-bar { height: 8px; border-radius: 999px; background: #1a2130; overflow: hidden; }
+.lf-bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #37b26a, #3f7bf6); transition: width .4s; }
+.lf-stage { font-size: 12px; color: #8b98ab; margin-top: 4px; }
+
+.lf-result { padding: 12px 14px; border-top: 1px solid #1e2430; background: #0b0f16; }
+.lf-result video { display: block; margin: 0 auto; width: 100%; max-width: calc(46vh * 16 / 9); aspect-ratio: 16 / 9; background: #000; border-radius: 12px; object-fit: contain; }
+.lf-result[hidden] { display: none; }
+.lf-result-bar { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+
+.lf-toast {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  background: #1b2432; border: 1px solid #33405a; color: #e8ecf3;
+  padding: 9px 14px; border-radius: 10px; font-size: 13px; z-index: 70;
+  opacity: 0; transition: opacity .2s; pointer-events: none;
+}
+.lf-toast[data-on="1"] { opacity: 1; }
+
+@media (max-width: 900px) {
+  .lf-body { flex-direction: column; }
+  .lf-left { width: auto; max-height: 44vh; border-right: 0; border-bottom: 1px solid #1e2430; }
+  .lf-scene { grid-template-columns: 1fr; }
+  .lf-thumb { width: 100%; height: 160px; }
+}

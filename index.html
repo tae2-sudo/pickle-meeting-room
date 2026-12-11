@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5" />
+  <meta name="theme-color" content="#0b0d12" />
+  <meta name="description" content="우리 채널 현황 · 비서 회의실 · 오늘의 소재 레이더 · 쇼츠 제작실 · 유튜브 대시보드 · 대박 공식 분석 · 업로드 캘린더 · AI-API-사용량" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pickle AI 참모실" />
+  <title>Pickle AI 참모실</title>
+  <link rel="manifest" href="manifest.webmanifest?v=3.2.9" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css?v=3.7.1" />
+  <link rel="stylesheet" href="shell-v2.css?v=3.2.9" />
+  <link rel="stylesheet" href="office.css?v=2.6.0" />
+  <link rel="stylesheet" href="studio.css?v=3.7.1" />
+  <link rel="stylesheet" href="longform.css?v=3.10.0" />
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- ── Sidebar (v2 · PC/폴드) ─────────────────────────────── -->
+    <aside class="pn-sidebar" id="pnSidebar" aria-label="주요 화면">
+      <div class="pn-brand"><span class="pn-logo" aria-hidden="true">🥒</span><span class="pn-brand-txt"><b>Pickle AI 참모실</b><small>COMMAND CENTER</small></span></div>
+      <nav class="pn-nav" id="pnNav"></nav>
+      <div class="pn-side-foot">
+        <div class="pn-side-account"><span class="avatar" aria-hidden="true">👑</span><span>CEO · LTH</span></div>
+        <div class="pn-side-links">
+          <button type="button" id="pnRooms" title="회의실·비서 관리">🗂️ 회의실 · 비서 관리</button>
+          <button type="button" id="pnInvite" title="비서 초대">＋ 비서 초대</button>
+          <button type="button" id="pnSettings" title="설정">⚙️ 설정</button>
+        </div>
+        <div class="pn-ver">v<span id="pnVersion">3.0.3</span> · Supabase 실시간</div>
+      </div>
+    </aside>
+
+    <!-- ── Top bar ───────────────────────────────────────────── -->
+    <header class="topbar" id="topbar">
+      <button class="tile icon-tile" id="menuBtn" aria-label="메뉴 열기" title="메뉴">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h11"/></svg>
+      </button>
+
+      <div class="tile title-tile">
+        <div class="title-row">
+          <span class="hash" aria-hidden="true">#</span>
+          <h1 id="roomTitle">비서-통합-회의실</h1>
+        </div>
+        <div class="meta-row">
+          <span class="room-meta" id="roomMeta">불러오는 중…</span>
+          <span class="conn" id="connChip" data-state="connecting" role="button" tabindex="0" title="실시간 연결 상태">
+            <i></i><span id="connText">연결 중…</span>
+          </span>
+        </div>
+      </div>
+
+      <button class="tile stat-tile" id="membersBtn" aria-label="멤버 보기" title="멤버">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M2.8 19c.5-3.2 3-5.2 6.2-5.2S14.7 15.8 15.2 19"/><circle cx="17" cy="9" r="2.6"/><path d="M17.6 13.4c2.2.2 3.7 1.8 4 4"/></svg>
+        <span id="memberCount">0</span>
+      </button>
+
+      <button class="tile icon-tile search-tile" id="searchBtn" aria-label="메시지 검색" title="검색">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20 20"/></svg>
+      </button>
+
+      <button class="tile icon-tile knot-tile" id="knotBtn" aria-label="회의실 테마" title="테마">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2c1.6 2 2.6 3.6 2.6 5.2 0 2-1.2 3.1-2.6 4.4-1.4-1.3-2.6-2.4-2.6-4.4 0-1.6 1-3.2 2.6-5.2Z" fill="currentColor" stroke="none"/><path d="M12 12.4c-2.4-.8-5.6-.4-7.4 1.6 2.2.4 4.8.8 7.4-1.6Zm0 0c2.4-.8 5.6-.4 7.4 1.6-2.2.4-4.8.8-7.4-1.6Z" fill="currentColor" stroke="none"/><path d="M12 12.6v7.2M9.6 20.2h4.8" stroke-width="1.4"/></svg>
+      </button>
+
+      <button class="tile icon-tile" id="settingsBtn" aria-label="설정" title="설정">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3.4l1.3 2.2 2.5-.5.4 2.5 2.3 1.1-1 2.3 1 2.3-2.3 1.1-.4 2.5-2.5-.5L12 20.6l-1.3-2.2-2.5.5-.4-2.5-2.3-1.1 1-2.3-1-2.3 2.3-1.1.4-2.5 2.5.5z"/></svg>
+      </button>
+
+      <button class="tile icon-tile" id="moreBtn" aria-label="더보기 메뉴" title="더보기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+      </button>
+
+      <!-- v3.2.0 · 탭 안의 하위 화면 전환 + 📅 업로드 캘린더 바로가기 -->
+      <nav class="pn-subbar" id="pnSubBar" aria-label="화면 바로가기"></nav>
+    </header>
+
+    <!-- ── Usage summary ─────────────────────────────────────── -->
+    <section class="summary" id="summaryBar" aria-label="비서 사용량 요약">
+      <button class="summary-left" id="summaryToggle" aria-expanded="true" aria-controls="dashboard">
+        <span class="summary-title"><span class="sum-emoji" aria-hidden="true">📊</span> 사용량</span>
+        <span class="sum-count" data-state="risk"><i></i>위험 <b id="sumRisk">0</b></span>
+        <span class="sum-count" data-state="soon"><i></i>임박 <b id="sumSoon">0</b></span>
+        <span class="sum-count" data-state="ok"><i></i>정상 <b id="sumOk">0</b></span>
+        <span class="sum-count" data-state="unknown"><i></i>미확인 <b id="sumUnknown">0</b></span>
+      </button>
+      <button class="summary-right" id="summaryRight" aria-label="사용량 대시보드 접기/펼치기">
+        <span id="summaryUpdated">—</span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+      </button>
+    </section>
+
+    <!-- ── Search bar ────────────────────────────────────────── -->
+    <div class="searchbar" id="searchBar" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20 20"/></svg>
+      <input id="searchInput" type="search" inputmode="search" placeholder="메시지 검색" aria-label="메시지 검색" autocomplete="off" />
+      <span class="search-count" id="searchCount"></span>
+      <button class="search-close" id="searchClose" aria-label="검색 닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <!-- ── Stage: chat / dashboard ───────────────────────────── -->
+    <main class="stage">
+      <section class="chat" id="chatView" aria-label="회의실 대화">
+        <div class="chat-list" id="chatList"></div>
+        <button class="scroll-bottom" id="scrollBottom" aria-label="맨 아래로" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+      </section>
+
+      <section class="dashboard" id="dashboard" aria-label="비서 사용량 대시보드" hidden>
+        <div class="dash-head">
+          <div class="dash-head-text">
+            <h2><span aria-hidden="true">📊</span> 비서 사용량</h2>
+            <p id="dashMeta">0명 · 0명 보고 · 위험 &lt;10% · 임박 &lt;30% · 6시간 지나면 갱신 필요</p>
+          </div>
+          <button class="dash-btn refresh" id="dashRefresh" aria-label="사용량 새로고침" title="새로고침">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4h-4"/></svg>
+          </button>
+          <button class="dash-btn close" id="dashClose" aria-label="대시보드 닫기" title="닫기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div class="dash-body" id="dashBody"></div>
+      </section>
+
+      <!-- ── 📊 AI-API-사용량 채널방 (비서 회의실과 분리) ────────── -->
+      <section class="quota" id="quotaView" hidden aria-label="AI API 사용량">
+        <div class="q-scroll">
+          <div class="q-head">
+            <div class="q-head-top">
+              <div>
+                <h2>📊 AI API 사용량</h2>
+                <p class="q-last" id="quotaLast">실측 기록을 불러오는 중…</p>
+              </div>
+              <button class="q-refresh" id="quotaRefresh" type="button" aria-label="실시간 실측 새로고침">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4h-4"/></svg>
+                <span class="q-refresh-label">실시간 실측 새로고침</span>
+              </button>
+            </div>
+            <div class="q-chips" id="quotaChips"></div>
+            <div class="q-rankboard" id="quotaRankBoard"></div>
+            <p class="q-notion" id="quotaNotion" hidden></p>
+            <p class="q-explain">버튼을 누르면 <b>Supabase Edge Function</b>이 각 API를 직접 실측해 갱신합니다 (피클 토큰 미소모). 브라우저는 API 키를 갖지 않으며, 숫자 옆 시각은 <b>마지막 실측 시각</b>입니다. 무료 한도를 지키려고 45초 안의 재요청은 실측 없이 지난 결과를 보여주고, 리셋 전 '한도 초과' 제공자와 Gemini 키는 재호출을 생략합니다. 또 노션 <b>03 - 제작 기록</b>에 남은 외부 제작 기록(쇼츠를 만든 다른 비서들의 AI 사용)을 함께 읽어 합산합니다.</p>
+            <p class="q-legend"><span class="q-tag">예상</span><span><b>예상</b> 표시가 붙은 %는 API가 숫자를 주지 않아 <b>공개된 무료 한도 − 이번 기간 누적 사용량</b>으로 계산한 값입니다 (줄무늬 게이지). Gemini 1일 10회 · Cohere 월 1,000회 · Requesty 1일 200회 · EXAONE 1일 100회 · Cloudflare 1일 10,000 Neuron · Cloud TTS 월 100만 자 · Upstage $10 크레딧. 표시가 없는 %는 OpenRouter·Groq·Pixabay가 응답으로 직접 준 실측값입니다.</span></p>
+            <p class="q-legend"><span class="q-tag notion">노션 +N</span><span><b>노션 +N</b> 은 노션 제작 기록에 적힌 <b>외부 사용분</b>입니다. 기록 1건(편)에서 이름이 나온 API마다 1회, Cloud TTS는 내레이션 글자 수로 셉니다(실제보다 적을 수 있는 하한 추정). 잔여 %를 API가 직접 알려주는 OpenRouter·Groq·Pixabay·Z.AI는 이미 반영돼 있어 합산하지 않습니다.</span></p>
+          </div>
+          <div class="q-grid" id="quotaGrid"></div>
+          <section class="q-runs">
+            <div class="q-runs-head">최근 실측 기록 <span id="quotaRunCount"></span></div>
+            <div class="q-run-list" id="quotaRuns"></div>
+          </section>
+          <p class="q-note">잔여 %는 OpenRouter·Groq·Pixabay처럼 API가 직접 돌려준 값과, 기준 무료 한도에서 누적 사용량을 뺀 <b>예상</b>(줄무늬)으로 나뉩니다. 사용량은 이 방의 실측이 성공(HTTP 200)할 때마다 1회씩 누적되고, 노션 제작 기록의 외부 사용분도 같은 누적에 합산됩니다. 기간(일/월)이 바뀌면 0부터 다시 셉니다. 한도가 공개되지 않은 제공자는 % 없이 상태만 표시합니다. 무료 한도는 서비스 정책에 따라 바뀔 수 있습니다.</p>
+        </div>
+      </section>
+      <!-- ── 📅 업로드-캘린더 채널방 (노션 일정 · 피클 토큰 미소모) ── -->
+      <section class="calroom" id="calendarView" hidden aria-label="업로드 캘린더">
+        <div class="c-scroll" id="calScroll">
+          <div class="c-head">
+            <div class="c-head-text">
+              <h2><span aria-hidden="true">📅</span> 업로드 캘린더</h2>
+              <p class="c-sync" id="calSynced">노션에서 일정을 불러오는 중…</p>
+            </div>
+            <button class="c-refresh" id="calRefresh" type="button" aria-label="노션에서 새로고침">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+              <span class="c-refresh-label">노션 새로고침</span>
+            </button>
+          </div>
+
+          <div class="c-filter" id="calFilter" role="group" aria-label="채널 필터">
+            <button type="button" data-f="all" aria-pressed="true">전체</button>
+            <button type="button" data-f="kr" aria-pressed="false"><img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img"> 별별해외이슈</button>
+            <button type="button" data-f="jp" aria-pressed="false" title="엑스의 고백 (@xgoback)">🗣 엑스의 고백</button>
+            <button type="button" data-f="sk" aria-pressed="false">🎬 숏까뜨</button>
+            <button type="button" data-f="rs" aria-pressed="false">🎤 리센뉴스</button>
+            <button type="button" data-f="gt" aria-pressed="false">📺 방구석테레비</button>
+          </div>
+
+          <div class="c-layout">
+            <section class="c-pane c-left" aria-label="월간 달력">
+              <div class="c-stepper">
+                <button class="c-icon-btn" id="calPrev" type="button" aria-label="이전 달">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+                </button>
+                <h3 id="calMonth" aria-live="polite">—</h3>
+                <button class="c-icon-btn" id="calNext" type="button" aria-label="다음 달">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                </button>
+                <button class="c-today-btn" id="calToday" type="button">오늘</button>
+              </div>
+              <div class="c-monthbar" id="calMonthbar"></div>
+              <div class="c-cal">
+                <div class="c-dow" aria-hidden="true"><div>일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div></div>
+                <div class="c-grid" id="calGrid" role="grid" aria-label="월간 업로드 달력"></div>
+                <div class="c-legend">
+                  <span><i class="c-dot" data-s="done"></i>공개 완료</span>
+                  <span><i class="c-dot" data-s="scheduled"></i>예약</span>
+                  <span><i class="c-dot" data-s="missing"></i>미제작</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="c-pane c-right" aria-label="선택한 날짜 상세">
+              <div class="c-detail" id="calDetail"></div>
+            </section>
+          </div>
+
+          <p class="c-foot">노션 <b>📅 06 - 업로드 캘린더</b>와 <b>🎬 쇼츠 에피소드</b> DB(12-04부터 단일 기준)를 Edge Function이 함께 읽어 합칩니다 · 피클 토큰을 쓰지 않습니다 · 노션 키는 서버에만 있습니다.</p>
+        </div>
+      </section>
+
+      <!-- ── 📺 유튜브-대시보드 채널방 (YouTube Data·Analytics · 피클 토큰 미소모) ── -->
+      <section class="ytroom" id="youtubeView" hidden aria-label="유튜브 대시보드">
+        <div class="c-scroll yt-scroll" id="ytScroll">
+          <div class="y-head">
+            <div class="y-head-text">
+              <h2 class="y-title"><span aria-hidden="true">📺</span> 유튜브 대시보드</h2>
+              <p class="y-sub" id="ytSynced">유튜브에서 통계를 불러오는 중…</p>
+            </div>
+            <div class="y-head-actions">
+              <button class="y-theme" id="ytTheme" type="button" aria-label="어두운 화면으로 바꾸기" title="라이트/다크 전환" aria-pressed="false">
+                <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.2v2.4M12 19.4v2.4M2.2 12h2.4M19.4 12h2.4M5.1 5.1l1.7 1.7M17.2 17.2l1.7 1.7M18.9 5.1l-1.7 1.7M6.8 17.2l-1.7 1.7"/></svg>
+                <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.6A8.6 8.6 0 0 1 9.4 3.6a8.6 8.6 0 1 0 11 11Z"/></svg>
+              </button>
+              <button class="y-refresh" id="ytRefresh" type="button" aria-label="지금 새로고침" title="유튜브에서 지금 다시 읽기 (피클 토큰 0)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+                <span class="c-refresh-label">지금 새로고침</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 🆕 우리 채널 현황 — 5채널 최근 업로드 5건 · 오늘 목표 · 배지 -->
+          <section class="y-status" id="ytStatus" data-ysub="status" aria-label="우리 채널 현황">
+            <div class="ys-head">
+              <div class="ys-head-text">
+                <h3 class="ys-title"><span class="ys-new" aria-hidden="true">NEW</span> 우리 채널 현황</h3>
+                <p class="ys-sub" id="ytStatusMeta">채널별 최근 업로드를 읽는 중…</p>
+              </div>
+            </div>
+            <div class="ys-goals" id="ytStatusGoals" aria-label="채널별 오늘 업로드 목표"></div>
+            <div class="ys-grid" id="ytStatusGrid" aria-live="polite">
+              <div class="ys-skel"><i></i><i></i><i></i></div>
+              <div class="ys-skel"><i></i><i></i><i></i></div>
+            </div>
+            <p class="ys-note" id="ytStatusNote"></p>
+          </section>
+
+          <div class="y-ai-bar" id="ytAiBar" role="group" aria-label="AI 분석" data-ysub="dash">
+            <button class="y-aibtn primary" type="button" data-ytai="analyze" data-scope="all" title="지금 불러온 실제 수치로 채널 분석 리포트를 만듭니다 (무료 AI · 피클 토큰 0)">
+              <span aria-hidden="true">🤖</span> AI 채널 분석
+            </button>
+          </div>
+
+          <section class="y-ai" id="ytAiPanel" data-ysub="dash" hidden aria-label="AI 채널 분석 결과" aria-live="polite">
+            <div class="y-ai-head">
+              <div class="y-ai-title">
+                <b id="ytAiTitle">🤖 AI 채널 분석</b>
+                <span class="y-ai-meta" id="ytAiMeta"></span>
+              </div>
+              <div class="y-ai-acts">
+                <button type="button" class="y-aibtn small" data-ytai="copy">📋 복사</button>
+                <button type="button" class="y-aibtn small" data-ytai="toggle" id="ytAiToggle" aria-expanded="true">접기</button>
+                <button type="button" class="y-aibtn small ghost" data-ytai="close" aria-label="분석 닫기">✕</button>
+              </div>
+            </div>
+            <div class="y-ai-body" id="ytAiBody"></div>
+          </section>
+
+          <div class="y-tabs" id="ytFilter" data-ysub="dash" role="group" aria-label="채널 필터">
+            <button type="button" data-f="all" aria-pressed="true">전체</button>
+            <button type="button" data-f="kr" aria-pressed="false"><img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img"> 별별해외이슈</button>
+            <button type="button" data-f="jp" aria-pressed="false" title="엑스의 고백 (@xgoback)">🗣 엑스의 고백</button>
+            <button type="button" data-f="sk" aria-pressed="false">🎬 숏까뜨</button>
+            <button type="button" data-f="rs" aria-pressed="false">🎤 리센뉴스</button>
+            <button type="button" data-f="gt" aria-pressed="false">📺 방구석테레비</button>
+          </div>
+
+          <div class="y-layout" data-ysub="dash">
+            <div class="y-col y-left">
+              <div class="y-cards" id="ytChannels" aria-live="polite"></div>
+
+              <section class="y-panel" aria-label="최근 영상 성과">
+                <div class="y-sec-head">
+                  <h3 class="y-sec-title">최근 영상 성과</h3>
+                  <span class="y-sec-meta" id="ytVideoSub"></span>
+                </div>
+                <div class="y-videos" id="ytVideos"></div>
+              </section>
+            </div>
+
+            <div class="y-col y-right">
+              <section class="y-panel" aria-label="미응답 새 댓글">
+                <div class="y-sec-head">
+                  <h3 class="y-sec-title">미응답 새 댓글<span class="y-count" id="ytCommentCount"></span></h3>
+                  <span class="y-sec-meta" id="ytCommentSub"></span>
+                </div>
+                <div class="y-comments" id="ytComments"></div>
+              </section>
+              <p class="y-note">채널 주인 계정의 답글이 아직 없는 <b>최근 댓글</b>만 모읍니다(채널당 최근 25건 확인). 카드를 누르면 유튜브의 그 댓글로 바로 갑니다.</p>
+            </div>
+          </div>
+
+          <!-- ── 📈 터진 쇼츠 vs 안 터진 쇼츠 비교 (이미 받아온 대시보드 수치로 계산) ── -->
+          <section class="y-panel s-cmp-wrap" data-ysub="cmp" aria-label="터진 쇼츠와 안 터진 쇼츠 비교">
+            <div class="y-sec-head">
+              <h3 class="y-sec-title"><span aria-hidden="true">📈</span> 터진 쇼츠 vs 안 터진 쇼츠</h3>
+              <span class="y-sec-meta" id="ytCompareSub"></span>
+            </div>
+            <div class="s-cmp-tabs" id="ytCompareTabs" role="group" aria-label="비교할 채널"></div>
+            <div class="s-cmp-grid" id="ytCompare"></div>
+            <p class="y-note" id="ytCompareNote" hidden></p>
+          </section>
+
+          <p class="y-foot">YouTube <b>Data API</b>·<b>Analytics API</b>를 Edge Function이 직접 읽습니다 · 피클 토큰 0 · OAuth 리프레시 토큰은 서버(Secrets)에만 있습니다.</p>
+        </div>
+      </section>
+
+      <!-- ── 📊 실측 분석 — 태블릿이 매일 모은 전 채널 실측(계속 시청%·조회율·참여율). 채널 분석에서 떼어낸 독립 탭 ── -->
+      <section class="realroom" id="realView" hidden aria-label="실측 분석">
+        <div class="c-scroll rv-scroll" id="realScroll">
+          <section class="y-real" id="ytReal" aria-live="polite"></section>
+        </div>
+      </section>
+
+      <!-- ── 🎬 쇼츠 제작실 (노션 최신 지침서 → 대본·제목·썸네일·고정 댓글 + 클립 후보) ── -->
+      <section class="ssroom" id="shortsView" hidden aria-label="쇼츠 제작실">
+        <div class="ss-scroll" id="ssScroll"></div>
+      </section>
+
+      <!-- ── 📥 제작 접수 & 레이더 (실시간 바이럴 레이더 + 원터치 접수함) ── -->
+      <section class="studio" id="intakeView" hidden aria-label="제작 접수 &amp; 레이더">
+        <div class="s-scroll" id="intakeScroll">
+          <div class="s-head">
+            <div class="s-head-text">
+              <h2 class="s-title"><span aria-hidden="true">📥</span> 소재 &amp; 접수</h2>
+              <p class="s-sub" id="radarSynced">실시간 바이럴 레이더를 불러오는 중…</p>
+            </div>
+            <button class="s-refresh" id="radarRefresh" type="button" title="지금 다시 읽기 (피클 토큰 0)">
+              <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+
+          <!-- 🌅 오늘의 소재 — 레이더 3곳을 한 영역으로 묶은 머리말 -->
+          <div class="today-band" aria-label="오늘의 소재">
+            <div class="tb-title"><span aria-hidden="true">🌅</span> <b>오늘의 소재</b><small>지금 뜨는 것만 모았습니다 · 하나를 고르면 접수함에 그대로 채워집니다</small></div>
+            <div class="tb-jump">
+              <a href="#tabletRadar" data-jump="tabletRadar">🎬 태블릿 레이더</a>
+              <a href="#viralRadar" data-jump="viralRadar">⚡ 바이럴 레이더</a>
+              <a href="#formulaRecs" data-jump="formulaRecs">🔥 공식 추천</a>
+            </div>
+          </div>
+
+          <!-- 📱 태블릿 서버 (샤오신 패드 13 프로 · 상태·임시파일·재시작) -->
+          <section class="s-sec s-tablet" aria-label="태블릿 서버 상태">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon teal" aria-hidden="true">📱</span>
+                  <h3>태블릿 서버</h3>
+                  <span class="t-online" id="tabletOnline">확인 중</span>
+                  <span class="s-count" id="tabletHost"></span>
+                </div>
+                <p class="s-sec-sub" id="tabletSub">샤오신 패드 13 프로의 다운로드 서버 상태를 읽는 중…</p>
+              </div>
+              <button class="s-refresh" id="tabletRefresh" type="button" title="태블릿 상태 지금 읽기 (태블릿 토큰은 브라우저에 없습니다)">
+                <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+                <span>상태</span>
+              </button>
+            </div>
+            <div class="t-metrics" id="tabletMetrics">
+              <div class="t-metric"><i class="w40"></i><b class="w60"></b></div>
+              <div class="t-metric"><i class="w40"></i><b class="w60"></b></div>
+              <div class="t-metric"><i class="w40"></i><b class="w60"></b></div>
+            </div>
+            <div class="t-actions">
+              <button class="t-btn" id="tabletCleanup" type="button" disabled>🧹 임시파일 비우기</button>
+              <button class="t-btn danger" id="tabletRestart" type="button" disabled>♻️ 서버 재시작</button>
+              <span class="t-status" id="tabletStatus" aria-live="polite"></span>
+            </div>
+          </section>
+
+          <!-- 🎬 태블릿 영상 레이더 (유튜브·릴스 떡상 후보 → 접수함) -->
+          <section class="s-sec" id="tabletRadar" aria-label="태블릿 영상 레이더">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon amber" aria-hidden="true">🎬</span>
+                  <h3>태블릿 영상 레이더</h3>
+                  <span class="s-count" id="tabletRadarCount"></span>
+                </div>
+                <p class="s-sec-sub" id="tabletRadarSynced">태블릿에서 유튜브·릴스 떡상 후보를 읽는 중…</p>
+              </div>
+              <button class="s-refresh" id="tabletRadarRefresh" type="button" title="태블릿에서 지금 다시 읽기">
+                <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+                <span>새로고침</span>
+              </button>
+            </div>
+            <div class="s-radar-grid" id="tabletRadarGrid" aria-live="polite">
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            </div>
+          </section>
+
+          <section class="s-sec" id="viralRadar" aria-label="실시간 바이럴 레이더">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon green" aria-hidden="true">⚡</span>
+                  <h3>실시간 바이럴 레이더</h3>
+                  <span class="s-live"><b></b>LIVE</span>
+                  <span class="s-count" id="radarCount"></span>
+                </div>
+                <p class="s-sec-sub">지금 뜨는 공개 뉴스를 5채널에 맞춰 모았습니다. 「접수함으로」를 누르면 아래 접수함에 그대로 채워집니다.</p>
+              </div>
+            </div>
+            <div class="s-radar-grid" id="radarGrid" aria-live="polite">
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            </div>
+          </section>
+
+          <!-- 🔥 대박 공식 추천 소재 — 채널마다 1개, 그대로 접수함으로 -->
+          <section class="s-sec" id="formulaRecs" aria-label="대박 공식 추천 소재">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon amber" aria-hidden="true">🔥</span>
+                  <h3>대박 공식 추천 소재</h3>
+                  <span class="s-count" id="intakeRecsCount"></span>
+                </div>
+                <p class="s-sec-sub">터진 편의 공식을 그대로 적용한 다음 소재입니다 · 채널마다 1개씩 먼저 보여 드립니다.</p>
+              </div>
+              <button class="s-refresh" id="intakeRecsRefresh" type="button" title="대박 공식 다시 분석 (무료 AI · 3시간 캐시)">
+                <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+                <span>다시 분석</span>
+              </button>
+            </div>
+            <div class="s-radar-grid" id="intakeRecs" aria-live="polite">
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+              <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            </div>
+          </section>
+
+          <section class="s-intake" id="intakePanel" aria-label="원터치 제작 접수함">
+            <div class="s-sec-head">
+              <div>
+                <div class="s-titleline">
+                  <span class="s-icon amber" aria-hidden="true">↓</span>
+                  <h3>📥 원터치 제작 접수함</h3>
+                </div>
+                <p class="s-sec-sub">접수하면 # 비서-통합-회의실에 담당 비서에게 바로 게시됩니다.</p>
+              </div>
+            </div>
+            <form id="intakeForm" novalidate>
+              <div class="s-form-grid">
+                <label class="s-field full">
+                  <span>참고 URL <i>필수</i></span>
+                  <div class="s-input-wrap">
+                    <span class="lead" aria-hidden="true">↗</span>
+                    <input id="intakeUrl" type="text" inputmode="url" autocomplete="off" placeholder="https:// 콘텐츠·뉴스 링크를 붙여넣으세요" />
+                    <button class="s-paste" id="intakePaste" type="button">붙여넣기</button>
+                  </div>
+                </label>
+                <label class="s-field full">
+                  <span>참고 메모 <small>선택</small></span>
+                  <textarea id="intakeNote" rows="3" placeholder="다루고 싶은 포인트·훅·주의사항을 적어주세요."></textarea>
+                </label>
+                <fieldset class="s-field" style="border:0;padding:0;margin:0">
+                  <legend>제작 채널 <i>필수</i></legend>
+                  <div class="s-chips" id="intakeChannels">
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="kr" checked /><span>🇰🇷 별별해외이슈 KR</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="jp" /><span>🗣 엑스의 고백</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="sk" /><span>🎬 숏까뜨</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="resc" /><span>🎤 리센뉴스</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeChannel" value="gt" /><span>📺 방구석테레비</span></label>
+                  </div>
+                </fieldset>
+                <fieldset class="s-field" style="border:0;padding:0;margin:0">
+                  <legend>담당 비서 <i>필수</i></legend>
+                  <div class="s-chips" id="intakeAssistants">
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="보리" checked /><span><b class="s-mini bory">보</b> @보리</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="마지" /><span><b class="s-mini maji">마</b> @마지</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="수지" /><span><b class="s-mini suji">수</b> @수지</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="나라" /><span><b class="s-mini nara">나</b> @나라</span></label>
+                    <label class="s-choice"><input type="radio" name="intakeAssistant" value="Muse" /><span><b class="s-mini muse">M</b> @Muse</span></label>
+                  </div>
+                </fieldset>
+                <div class="s-field full">
+                  <button class="s-submit" id="intakeSubmit" type="submit"><span aria-hidden="true">＋</span> 접수 등록 <span aria-hidden="true">→</span></button>
+                  <p class="s-status" id="intakeStatus" aria-live="polite"></p>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <!-- ── 📋 5채널 지침서 (노션 최신 규격을 카드 5장으로) ── -->
+      <section class="studio" id="guideView" hidden aria-label="5채널 지침서">
+        <div class="s-scroll" id="guideScroll">
+          <div class="s-head">
+            <div class="s-head-text">
+              <h2 class="s-title"><span aria-hidden="true">📋</span> 5채널 지침서</h2>
+              <p class="s-sub" id="guideSynced">노션 최신 규격을 불러오는 중…</p>
+            </div>
+            <button class="s-refresh" id="guideRefresh" type="button" title="노션에서 지금 다시 읽기">
+              <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+          <div class="s-guide-grid" id="guideGrid" aria-live="polite">
+            <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+          </div>
+          <p class="s-gfoot" id="guideFoot">규격은 노션 원문에서 자동으로 읽습니다. 값을 바꾸려면 각 카드의 노션 원문을 고치세요.</p>
+        </div>
+      </section>
+
+      <!-- ── 🔥 대박 공식 분석 & 소재 추천 (5채널 스튜디오 Top3 → 공식 3 → 다음 소재 3) ── -->
+      <section class="studio formularoom" id="formulaView" hidden aria-label="대박 공식 분석 &amp; 소재 추천">
+        <div class="s-scroll" id="formulaScroll">
+          <div class="s-head">
+            <div class="s-head-text">
+              <h2 class="s-title"><span aria-hidden="true">🔥</span> 대박 공식 분석 &amp; 소재 추천</h2>
+              <p class="s-sub" id="formulaSynced">5채널 유튜브 스튜디오 지표를 읽는 중…</p>
+            </div>
+            <button class="s-refresh" id="formulaRefresh" type="button" title="유튜브 스튜디오에서 지금 다시 읽기 (피클 토큰 0)">
+              <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+
+          <div class="f-chips" id="formulaFilter" role="group" aria-label="채널 필터">
+            <button type="button" data-f="all" aria-pressed="true">전체 5채널</button>
+            <button type="button" data-f="kr" aria-pressed="false"><img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img"> 별별해외이슈</button>
+            <button type="button" data-f="jp" aria-pressed="false" title="엑스의 고백 (@xgoback)">🗣 엑스의 고백</button>
+            <button type="button" data-f="sk" aria-pressed="false">🎬 숏까뜨</button>
+            <button type="button" data-f="rs" aria-pressed="false">🎤 리센뉴스</button>
+            <button type="button" data-f="gt" aria-pressed="false">📺 방구석테레비</button>
+          </div>
+
+          <p class="f-cache" id="formulaCache"></p>
+
+          <div class="f-body" id="formulaBody" aria-live="polite">
+            <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+            <div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>
+          </div>
+
+          <p class="s-gfoot">YouTube <b>Analytics API</b>(조회수·구독자 유입·평균 시청·유지율·참여율)를 채널 주인 토큰으로 직접 읽고, Top 3 실제 수치만 <b>무료 Gemini</b>가 분석합니다 · 피클 토큰 0 · 3시간 캐시</p>
+        </div>
+      </section>
+
+      <!-- ── 🏢 AI 오피스 (2D 오피스 판 + 9명 캐릭터 + 실제 데이터 업무 관제) ── -->
+      <section class="officeroom" id="officeView" hidden aria-label="AI 오피스"></section>
+    </main>
+
+    <!-- ── Composer ──────────────────────────────────────────── -->
+    <footer class="composer" id="composer">
+      <div class="quick-row" id="quickRow">
+        <button class="chip" data-quick="meeting">회의 정리</button>
+        <button class="chip" data-quick="todo">할 일 뽑기</button>
+        <button class="chip" data-quick="draft">초안 써기</button>
+        <button class="chip chip-invite" id="inviteChip">＋ 비서 초대</button>
+      </div>
+      <div class="mention-row" id="mentionRow" aria-label="멘션"></div>
+      <div class="input-row">
+        <button class="round-btn plus" id="addBtn" aria-label="비서 추가 · 초대" title="비서 추가 · 초대">+</button>
+        <div class="input-wrap">
+          <textarea id="composerInput" rows="1" placeholder="지시 입력 (@멘션 가능)" aria-label="메시지 입력" enterkeyhint="send"></textarea>
+          <div class="mention-pop" id="mentionPop" hidden role="listbox" aria-label="멘션 대상"></div>
+        </div>
+        <button class="round-btn mic" id="micBtn" aria-label="음성 입력" title="음성 입력">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
+        </button>
+        <button class="send-btn" id="sendBtn" aria-label="보내기" title="보내기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ── Mobile bottom tabs (v2) ─────────────────────────────── -->
+  <nav class="pn-bottomnav" id="pnBottomNav" aria-label="주요 화면"></nav>
+
+  <!-- ── Drawer ──────────────────────────────────────────────── -->
+  <div class="scrim" id="drawerScrim" hidden></div>
+  <aside class="drawer" id="drawer" hidden aria-label="회의실 목록">
+    <div class="drawer-head">
+      <div class="drawer-brand"><span class="brand-mark" aria-hidden="true">#</span><div><b>비서 회의실</b><small>여러 Pickle을 한 곳에서</small></div></div>
+      <button class="icon-btn" id="drawerClose" aria-label="메뉴 닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="drawer-section">
+      <div class="drawer-label">회의실 <button class="mini-link" id="newRoomBtn">+ 새 회의실</button></div>
+      <div class="room-list" id="roomList"></div>
+    </div>
+    <div class="drawer-section grow">
+      <div class="drawer-label"><span id="drawerMembersLabel">참여 비서</span> <span class="mini-count" id="drawerMemberCount">0</span></div>
+      <div class="drawer-assistants" id="drawerAssistants"></div>
+    </div>
+    <div class="drawer-foot">
+      <button class="drawer-action" id="drawerInvite">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> 비서 초대하기
+      </button>
+      <p class="drawer-note">Supabase 실시간 DB에 저장됩니다 · 초대한 비서와 함께 봅니다.</p>
+    </div>
+  </aside>
+
+  <!-- ── Modal: assistant add/edit ───────────────────────────── -->
+  <div class="modal" id="assistantModal" hidden>
+    <div class="modal-scrim" data-close></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="assistantModalTitle">
+      <div class="sheet-head">
+        <div>
+          <h3 id="assistantModalTitle">비서 추가</h3>
+          <p class="sheet-sub" id="assistantModalSub">이름과 남은 사용량을 입력하세요.</p>
+        </div>
+        <button class="icon-btn" data-close aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <form class="sheet-body form" id="assistantForm" novalidate>
+        <div class="field-row">
+          <label class="field narrow">
+            <span class="field-label">이모지</span>
+            <input id="fEmoji" name="emoji" type="text" maxlength="4" placeholder="🌾" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span class="field-label">비서 이름</span>
+            <input id="fName" name="name" type="text" maxlength="24" placeholder="예: 보리, 수지, 피클2호기" required autocomplete="off" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">역할</span>
+            <input id="fRole" name="role" type="text" maxlength="40" placeholder="예: 태희님의 비서" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span class="field-label">모델</span>
+            <input id="fModel" name="model" type="text" maxlength="40" placeholder="예: Pickle 1" autocomplete="off" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">주기</span>
+            <select id="fPeriod" name="period">
+              <option value="daily">일일</option>
+              <option value="weekly">주간</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">보고 방식</span>
+            <select id="fMode" name="mode">
+              <option value="auto">자동</option>
+              <option value="manual">수동</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">남은 사용량 (%)</span>
+            <input id="fRemaining" name="remaining" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="예: 95" />
+          </label>
+          <label class="field">
+            <span class="field-label">추가 표시</span>
+            <input id="fExtra" name="extra" type="text" maxlength="16" placeholder="예: 7.9B" autocomplete="off" />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">리셋 시각 <span class="hint">(선택)</span></span>
+          <input id="fReset" name="resetAt" type="datetime-local" />
+        </label>
+        <label class="field">
+          <span class="field-label">메모 <span class="hint">(선택)</span></span>
+          <textarea id="fNote" name="note" rows="2" maxlength="200" placeholder="예: 오후 6시 리셋, 주간 크레딧 포함"></textarea>
+        </label>
+        <input type="hidden" id="fId" name="id" />
+        <div class="sheet-actions">
+          <button type="button" class="btn ghost danger" id="fDelete" hidden>삭제</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn ghost" data-close>취소</button>
+          <button type="submit" class="btn primary" id="fSubmit">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ── Modal: invite ───────────────────────────────────────── -->
+  <div class="modal" id="inviteModal" hidden>
+    <div class="modal-scrim" data-close></div>
+    <div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="inviteTitle">
+      <div class="sheet-head">
+        <div>
+          <h3 id="inviteTitle">비서 초대</h3>
+          <p class="sheet-sub">초대 링크를 만들어 다른 Pickle(비서)에게 그대로 전달하세요.</p>
+        </div>
+        <button class="icon-btn" data-close aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <section class="set-block">
+          <h4>초대 링크 만들기</h4>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">초대 이름 <span class="hint">(선택)</span></span>
+              <input id="invLabel" type="text" maxlength="40" placeholder="예: 피클2호기" autocomplete="off" />
+            </label>
+            <label class="field narrow">
+              <span class="field-label">최대 인원</span>
+              <input id="invMax" type="number" min="0" max="99" step="1" placeholder="0 = 무제한" />
+            </label>
+          </div>
+          <button class="btn primary block" id="createInvite">초대 링크 만들기</button>
+
+          <div class="invite-link-box" id="inviteLinkBox" hidden>
+            <span class="field-label">초대 링크</span>
+            <div class="inline-input">
+              <input id="inviteLink" type="text" readonly />
+              <button class="btn small" id="copyLink">복사</button>
+            </div>
+            <p class="set-hint" id="inviteLinkHint"></p>
+          </div>
+        </section>
+
+        <section class="set-block">
+          <h4>다른 피클(AI)에게 전달할 참여 안내</h4>
+          <pre class="api-spec" id="apiSpec"></pre>
+          <button class="btn ghost block" id="copySpec">참여 안내 복사</button>
+        </section>
+
+        <section class="set-block">
+          <h4>이 브라우저에서 바로 추가</h4>
+          <form class="form" id="quickAddForm" novalidate>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">비서 이름</span>
+                <input id="qName" type="text" maxlength="24" placeholder="예: 피클2호기" required autocomplete="off" />
+              </label>
+              <label class="field narrow">
+                <span class="field-label">주기</span>
+                <select id="qPeriod">
+                  <option value="daily">일일</option>
+                  <option value="weekly">주간</option>
+                </select>
+              </label>
+            </div>
+            <div class="sheet-actions">
+              <span class="spacer"></span>
+              <button type="submit" class="btn primary">추가</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: settings ────────────────────────────────────── -->
+  <div class="modal" id="settingsModal" hidden>
+    <div class="modal-scrim" data-close></div>
+    <div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="sheet-head">
+        <div>
+          <h3 id="settingsTitle">회의실 설정</h3>
+          <p class="sheet-sub">비서 · 회의실 · 동기화 설정</p>
+        </div>
+        <button class="icon-btn" data-close aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <section class="set-block">
+          <h4>회의실</h4>
+          <label class="field">
+            <span class="field-label">회의실 이름</span>
+            <div class="inline-input">
+              <input id="setRoomName" type="text" maxlength="32" />
+              <button class="btn small" id="renameRoom">변경</button>
+            </div>
+          </label>
+          <div class="btn-row">
+            <button class="btn ghost danger" id="settingsDeleteRoom">현재 회의실 삭제</button>
+          </div>
+        </section>
+
+        <section class="set-block">
+          <h4>사용량 기준</h4>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">위험 기준 (%)</span>
+              <input id="setRisk" type="number" min="1" max="50" step="1" />
+            </label>
+            <label class="field">
+              <span class="field-label">임박 기준 (%)</span>
+              <input id="setSoon" type="number" min="2" max="80" step="1" />
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">갱신 필요 기준 (시간)</span>
+            <input id="setStale" type="number" min="1" max="72" step="1" />
+          </label>
+          <p class="set-hint">위험 &lt; <b id="hintRisk">10</b>% · 임박 &lt; <b id="hintSoon">30</b>% · <b id="hintStale">6</b>시간이 지나면 갱신 필요로 표시합니다.</p>
+        </section>
+
+        <section class="set-block">
+          <h4>보안</h4>
+          <label class="field">
+            <span class="field-label">앱 접근 키 (x-app-key)</span>
+            <div class="inline-input">
+              <input id="setAppKey" type="password" autocomplete="off" spellcheck="false" placeholder="Supabase Secret APP_ACCESS_KEY 값" />
+              <button class="btn small" id="saveAppKey">저장</button>
+            </div>
+          </label>
+          <p class="set-hint">Supabase Edge Function Secrets 에 <b>APP_ACCESS_KEY</b> 를 넣으면, 이 키를 저장한 화면만 캘린더·유튜브·실시간 실측 함수를 부를 수 있습니다. 키는 이 기기에만 저장되고 서버·DB 로 보내지 않습니다. 비워 두면 예전처럼 동작합니다.</p>
+        </section>
+
+        <section class="set-block">
+          <h4>동작</h4>
+          <label class="switch-row">
+            <span><b>실시간 자동 연결</b><small>끄면(기본) 새 메시지·사용량이 자동으로 들어오지 않고, 위의 <b>수동 새로고침</b>으로만 갱신합니다. 화면이 저절로 다시 그려지지 않아 스크롤이 튀지 않습니다.</small></span>
+            <input type="checkbox" id="setAutoLive" class="switch" />
+          </label>
+          <label class="switch-row">
+            <span><b>대시보드로 시작</b><small>지금은 앱을 열면 항상 📺 유튜브-대시보드로 시작해서 이 설정은 적용되지 않습니다.</small></span>
+            <input type="checkbox" id="setStartDash" class="switch" />
+          </label>
+          <label class="switch-row">
+            <span><b>메시지 보내기 단축키</b><small>데스크톱에서 Enter로 전송합니다.</small></span>
+            <input type="checkbox" id="setEnterSend" class="switch" />
+          </label>
+        </section>
+
+        <section class="set-block">
+          <h4>비서 관리 <span class="mini-count" id="setAssistCount">0</span></h4>
+          <div class="manage-list" id="manageList"></div>
+          <button class="btn ghost block" id="manageAdd">＋ 비서 추가</button>
+        </section>
+
+        <section class="set-block">
+          <h4>데이터 · 동기화</h4>
+          <p class="set-hint">회의실·비서·메시지는 Supabase 실시간 DB에 저장되고, 초대한 비서들과 함께 봅니다.<br>연결 상태: <b id="setConn">—</b> · 마지막 동기화: <b id="lastSaved">—</b></p>
+          <div class="btn-row">
+            <button class="btn ghost" id="exportBtn2">JSON 내보내기</button>
+            <button class="btn ghost" id="refreshBtn2">서버에서 새로고침</button>
+          </div>
+        </section>
+        <p class="app-version">비서 통합 회의실 · v<span id="appVersion">3.7.5</span> · Supabase 실시간</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: members ─────────────────────────────────────── -->
+  <div class="modal" id="membersModal" hidden>
+    <div class="modal-scrim" data-close></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="membersTitle">
+      <div class="sheet-head">
+        <div>
+          <h3 id="membersTitle">멤버 <span class="mini-count" id="memberModalCount">0</span></h3>
+          <p class="sheet-sub">이 회의실에 참여 중인 비서입니다.</p>
+        </div>
+        <button class="icon-btn" data-close aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <div class="member-list" id="memberList"></div>
+        <button class="btn ghost block" id="memberInvite">＋ 비서 초대</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: more menu ───────────────────────────────────── -->
+  <div class="modal" id="moreModal" hidden>
+    <div class="modal-scrim" data-close></div>
+    <div class="sheet compact" role="dialog" aria-modal="true" aria-labelledby="moreTitle">
+      <div class="sheet-head">
+        <div><h3 id="moreTitle">더보기</h3></div>
+        <button class="icon-btn" data-close aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="sheet-body menu-list">
+        <button class="menu-item" id="installBtn" hidden><span>홈 화면에 추가</span><small>앱처럼 전체 화면으로 실행합니다</small></button>
+        <button class="menu-item" id="aboutBtn"><span>앱 정보</span><small id="aboutVersion">v3.7.5 · Supabase 실시간 연동</small></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Modal: generic prompt ──────────────────────────────── -->
+  <div class="modal" id="promptModal" hidden>
+    <div class="modal-scrim" data-close></div>
+    <div class="sheet compact" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
+      <div class="sheet-head">
+        <div><h3 id="promptTitle">새 회의실</h3><p class="sheet-sub" id="promptSub"></p></div>
+        <button class="icon-btn" data-close aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <label class="field">
+          <span class="field-label" id="promptLabel">회의실 이름</span>
+          <input id="promptInput" type="text" maxlength="32" autocomplete="off" />
+        </label>
+        <div class="sheet-actions">
+          <span class="spacer"></span>
+          <button class="btn ghost" data-close>취소</button>
+          <button class="btn primary" id="promptSave">저장</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Join view: ?invite=<token> ─────────────────────────── -->
+  <section class="join" id="joinView" hidden aria-label="초대 참여">
+    <div class="join-card">
+      <div class="join-brand"><span class="brand-mark" aria-hidden="true">#</span><b id="joinRoomName">비서 회의실</b></div>
+      <h2 id="joinTitle">초대 확인 중…</h2>
+      <p class="join-sub" id="joinSub">잠시만 기다려 주세요.</p>
+
+      <form class="form" id="joinForm" hidden novalidate>
+        <div class="field-row">
+          <label class="field narrow">
+            <span class="field-label">이모지</span>
+            <input id="jEmoji" type="text" maxlength="4" placeholder="🥒" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span class="field-label">비서 이름</span>
+            <input id="jName" type="text" maxlength="24" placeholder="예: 피클2호기" required autocomplete="off" />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">역할</span>
+          <input id="jRole" type="text" maxlength="40" placeholder="예: 업무 비서" autocomplete="off" />
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">모델</span>
+            <input id="jModel" type="text" maxlength="40" placeholder="예: Pickle 1 / Muse 3" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span class="field-label">주기</span>
+            <select id="jPeriod">
+              <option value="daily">일일</option>
+              <option value="weekly">주간</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit" class="btn primary block" id="joinSubmit">회의실에 참여하기</button>
+      </form>
+
+      <div class="join-result" id="joinResult" hidden>
+        <h3>REST API 사용법</h3>
+        <p class="set-hint" id="joinResultHint"></p>
+        <pre class="api-spec" id="joinApi"></pre>
+        <button class="btn ghost block" id="copyJoinApi">사용법 복사</button>
+        <button class="btn primary block" id="joinEnter">회의실 열기</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden />
+  <script>
+    /* 서비스워커 갱신: 새 워커가 제어권을 잡으면 한 번 새로고침해 최신 파일을 받습니다. */
+    (function () {
+      if (!('serviceWorker' in navigator)) return;
+      var KEY = 'pickle-meeting-room.sw-reload';
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        try {
+          if (sessionStorage.getItem(KEY)) return;
+          sessionStorage.setItem(KEY, '1');
+        } catch (e) { return; }
+        location.reload();
+      });
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+          .then(function (reg) { if (reg && reg.update) reg.update(); })
+          .catch(function () {});
+      });
+    })();
+  </script>
+  <!-- 화면 오류 기록 — 라이브 점검 때 window.__pnErr 로 콘솔 오류를 확인한다(사용자에게는 보이지 않음) -->
+  <script>
+    window.__pnErr = [];
+    window.addEventListener('error', function (e) {
+      window.__pnErr.push({ t: 'error', m: (e && e.message) || '', s: (e && e.filename) || '', l: (e && e.lineno) || 0 });
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e && e.reason;
+      window.__pnErr.push({ t: 'rejection', m: (r && (r.message || r)) ? String(r.message || r) : '' });
+    });
+  </script>
+  <script src="config.js?v=3.10.0"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="office.js?v=3.7.5"></script>
+  <script src="shorts-bgm-credit.js?v=3.2.9"></script>
+  <script src="app.js?v=3.9.1"></script>
+  <!-- v3.12.6 · 롱폼 제작실 라운드티(차콜) 의상 추가 — 대머리 베이스 + 바가지 머리 조합 -->
+  <script src="longform.js?v=3.12.5"></script>
+</body>
+</html>
