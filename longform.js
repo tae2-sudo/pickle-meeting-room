@@ -132,18 +132,19 @@
   }
 
   var BG_PRESETS = [
-    { id: 'cafe', label: '저가 커피 가게', en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board', bg: 'cafe'},
-    { id: 'convenience', label: '편의점', en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light', bg: 'convenience'},
-    { id: 'room', label: '원룸', en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window', bg: 'room'},
-    { id: 'gosiwon', label: '고시원 복도', en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet', bg: 'gosiwon'},
-    { id: 'office', label: '사무실', en: 'Korean office meeting room, desks and chairs, fluorescent lights, closed blinds', bg: 'office'},
-    { id: 'bank', label: '은행 창구', en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine', bg: 'bank'},
-    { id: 'court', label: '법원', en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats', bg: 'court'},
-    { id: 'street', label: '밤거리', en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights', bg: 'street'},
-    { id: 'warehouse', label: '물류창고', en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck', bg: 'warehouse'},
-    { id: 'restaurant', label: '식당', en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall', bg: 'restaurant'},
-    { id: 'subway', label: '지하철', en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth', bg: 'subway'},
-    { id: 'hospital', label: '병원 복도', en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors', bg: 'hospital'},
+    /* file — 태블릿 ~/tablet-render/presets/backgrounds/ 에 올려 둔 공용 배경(2026-12-12). */
+    { id: 'cafe', label: '저가 커피 가게', en: 'small cheap Korean takeout coffee shop interior, espresso machine, paper cups, handwritten menu board', bg: 'cafe', file: 'cafe.jpg'},
+    { id: 'convenience', label: '편의점', en: 'empty Korean convenience store interior at night, checkout counter, drink fridges, snack shelves, fluorescent light', bg: 'convenience', file: 'convenience.jpg'},
+    { id: 'room', label: '원룸', en: 'tiny Korean one-room studio apartment at night, unmade bed, small desk, cluttered boxes, single window', bg: 'room', file: 'room.jpg'},
+    { id: 'gosiwon', label: '고시원 복도', en: 'narrow Korean gosiwon hallway with many doors, dim fluorescent light, worn carpet', bg: 'gosiwon', file: 'gosiwon.jpg'},
+    { id: 'office', label: '사무실', en: 'Korean office meeting room, desks and chairs, fluorescent lights, closed blinds', bg: 'office', file: 'office.jpg'},
+    { id: 'bank', label: '은행 창구', en: 'Korean bank counter interior, glass teller windows, queue rope, atm machine', bg: 'bank', file: 'bank.jpg'},
+    { id: 'court', label: '법원', en: 'Korean courtroom interior, wooden benches, judge bench, empty gallery seats', bg: 'court', file: 'court.jpg'},
+    { id: 'street', label: '밤거리', en: 'narrow Korean back alley at night, brick walls, power lines, wet asphalt, distant sign lights', bg: 'street', file: 'street.jpg'},
+    { id: 'warehouse', label: '물류창고', en: 'cold logistics warehouse interior, tall shelves, stacked boxes, pallet truck', bg: 'warehouse', file: 'warehouse.jpg'},
+    { id: 'restaurant', label: '식당', en: 'small Korean soup restaurant interior, plastic tables, kettle, worn posters on the wall', bg: 'restaurant', file: 'restaurant.jpg'},
+    { id: 'subway', label: '지하철', en: 'Korean subway platform, tiled walls, empty bench, dark tunnel mouth', bg: 'subway', file: 'subway.jpg'},
+    { id: 'hospital', label: '병원 복도', en: 'Korean hospital hallway at night, empty chairs, pale green light, closed doors', bg: 'hospital', file: 'hospital.jpg'},
     { id: 'none', label: '단색 배경', en: '' }
   ];
 
@@ -247,7 +248,20 @@
     { id: 'ice_scoop_alt_bar', label: '4편: 얼음 퍼담기 대체(바)' },
     { id: 'steam_milk_alt_wand', label: '4편: 스팀 대체(실제 스티밍)' },
     { id: 'box_drop_alt_single', label: '4편: 박스 단발 대체' },
-    { id: 'tape_rip_alt_strip', label: '4편: 테이프 길게 대체' }
+    { id: 'tape_rip_alt_strip', label: '4편: 테이프 길게 대체' },
+    /* 실사운드(CC0 실제 녹음) — 2026-12-12 태블릿 engine/sfx/ 에 추가 */
+    { id: 'door_open_close', label: '실사운드: 문 열고 닫기' },
+    { id: 'phone_vibrate', label: '실사운드: 휴대폰 진동(테이블)' },
+    { id: 'keyboard_typing', label: '실사운드: 키보드 타자' },
+    { id: 'paper_flip', label: '실사운드: 서류 장 넘김' },
+    { id: 'glass_clink', label: '실사운드: 유리잔 부딪힘(건배)' },
+    { id: 'footsteps_hallway', label: '실사운드: 복도 발소리' },
+    { id: 'rain_night', label: '실사운드: 밤 비' },
+    { id: 'traffic_city', label: '실사운드: 도심 차소리' },
+    { id: 'subway_train', label: '실사운드: 지하철 진입' },
+    { id: 'cafe_ambience', label: '실사운드: 카페 소음' },
+    { id: 'office_ambience', label: '실사운드: 사무실 소음' },
+    { id: 'hospital_monitor', label: '실사운드: 병원 모니터' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
@@ -305,7 +319,7 @@
         highlightNumbers: S.highlightNumbers !== false, autoTtsNumbers: S.autoTtsNumbers !== false,
         customFrames: S.customFrames,
         scenes: S.scenes.map(function (x) {
-          return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image,
+          return { text: x.text, expression: x.expression, kenburns: x.kenburns, bg: x.bg, prompt: x.prompt, image: x.image, bgsrc: x.bgsrc || '',
             char: x.char || '', side: x.side || '', voice: x.voice || '', sfx: x.sfx || '' };
         })
       };
@@ -529,6 +543,7 @@
           '<div class="lf-toolbar">' +
             '<span class="lf-sum" id="lfSum">장면 없음</span>' +
             '<button type="button" class="lf-btn" data-lf="bgAll">🎨 배경 AI 일괄 생성</button>' +
+            '<button type="button" class="lf-btn" data-lf="bgShared" title="미리 만들어 둔 공용 배경(12종)으로 모든 장면을 채웁니다 — 생성 한도 없이 바로 렌더">🖼 공용 배경 일괄</button>' +
             '<button type="button" class="lf-btn" data-lf="addScene">＋ 장면 추가</button>' +
           '</div>' +
           '<div class="lf-scenes" id="lfScenes"></div>' +
@@ -999,7 +1014,7 @@
     }
     box.innerHTML = S.scenes.map(function (sc, i) {
       var bg = BG_PRESETS.filter(function (b) { return b.id === sc.bg; })[0] || BG_PRESETS[0];
-      var img = sc.image ? '<img src="' + sc.image + '" alt="" />' : esc(bg.label);
+      var img = sc.image ? '<img src="' + sc.image + '" alt="" />' : esc(bg.label) + (sc.bgsrc === 'shared' ? '<i style="font-style:normal;font-size:11px;opacity:.75;margin-left:4px">공용</i>' : '');
       var charTag = sc.char ? '<span class="lf-char-badge">' + esc(presetLabel(sc.char)) +
         (sc.side === 'left' ? ' · 좌' : (sc.side === 'right' ? ' · 우' : '')) + '</span>' : '';
       var curChar = sc.char || '';
@@ -1012,6 +1027,10 @@
             '<select class="lf-select" data-f="bg" data-i="' + i + '" style="max-width:180px">' +
               BG_PRESETS.map(function (b) {
                 return '<option value="' + b.id + '"' + (b.id === sc.bg ? ' selected' : '') + '>' + b.label + '</option>';
+              }).join('') + '</select>' +
+            '<select class="lf-select" data-f="bgsrc" data-i="' + i + '" style="max-width:132px" title="이 장면 배경을 AI로 그릴지, 만들어 둔 공용 배경 파일을 쓸지">' +
+              [['', '배경: AI 생성'], ['shared', '배경: 공용 파일']].map(function (o) {
+                return '<option value="' + o[0] + '"' + ((sc.bgsrc || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
               }).join('') + '</select>' +
             '<button type="button" class="lf-mini" data-lf="genBg" data-i="' + i + '">🎨 AI 생성</button>' +
             '<button type="button" class="lf-mini" data-lf="upBg" data-i="' + i + '">🖼 업로드</button>' +
@@ -1104,8 +1123,18 @@
     return preset && preset.en ? wt(preset.en) : '';
   }
 
+  /* 공용 배경 파일 경로 — 태블릿 렌더 엔진이 expanduser 로 그대로 연다. */
+  var SHARED_BG_DIR = '~/tablet-render/presets/backgrounds/';
+  function sharedBgPath(sc) {
+    var preset = BG_PRESETS.filter(function (b) { return b.id === sc.bg; })[0];
+    return preset && preset.file ? SHARED_BG_DIR + preset.file : '';
+  }
   function sceneImageSpec(sc) {
     if (sc.image) return sc.image;
+    if (sc.bgsrc === 'shared') {
+      var f = sharedBgPath(sc);
+      if (f) return f;
+    }
     var p = bgPrompt(sc);
     return p ? 'ai:' + p : '';
   }
@@ -1324,7 +1353,7 @@
           return;
         }
         if (act === 'addScene') {
-          S.scenes.push({ text: '', expression: 'base', kenburns: 'in', bg: 'cafe', prompt: '', image: '' });
+          S.scenes.push({ text: '', expression: 'base', kenburns: 'in', bg: 'cafe', prompt: '', image: '', bgsrc: '' });
           renderScenes(); save(); return;
         }
         if (act === 'delScene') {
@@ -1335,6 +1364,7 @@
           var p = bgPrompt(sc);
           if (!p) { toast('배경 프리셋을 고르거나 프롬프트를 넣으세요.'); return; }
           sc.image = 'ai:' + p;
+          sc.bgsrc = '';
           renderScenes(); save();
           toast('이 장면은 렌더할 때 AI가 배경을 그립니다.');
           return;
@@ -1344,6 +1374,7 @@
             if (!f) return;
             fileToDataURL(f, 960, 540).then(function (url) {
               S.scenes[i].image = url;
+              S.scenes[i].bgsrc = '';
               renderScenes(); save();
             });
           });
@@ -1356,6 +1387,17 @@
           });
           renderScenes(); save();
           toast('모든 장면 배경을 AI 생성으로 바꿨습니다.');
+          return;
+        }
+        if (act === 'bgShared') {
+          var n = 0;
+          S.scenes.forEach(function (sc) {
+            if (sc.image) return;
+            if (!sharedBgPath(sc)) return;
+            sc.bgsrc = 'shared'; n++;
+          });
+          renderScenes(); save();
+          toast(n + '개 장면을 공용 배경으로 바꿨습니다. (AI 생성 한도 없이 바로 렌더)' + (n ? '' : ' — 이미 그림이 있는 장면은 그대로 둡니다.'));
           return;
         }
         if (act === 'render') { startRender(); return; }
@@ -1443,7 +1485,7 @@
         var ssc = S.scenes[Number(si)];
         if (ssc) {
           ssc[sf] = t.value;
-          if (sf === 'char' || sf === 'side') renderScenes();
+          if (sf === 'char' || sf === 'side' || sf === 'bgsrc') renderScenes();
           save();
         }
       }
