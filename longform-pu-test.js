@@ -804,7 +804,11 @@
       box.innerHTML = '<span style="font-size:12px;color:#5b6779">연결하면 등록된 프리셋이 여기 나옵니다.</span>';
       return;
     }
-    box.innerHTML = PU.presets.map(function (p) {
+    box.innerHTML = '<button type="button" data-pu="" title="새 프리셋으로 저장"' +
+      ' style="flex:none;display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:8px;cursor:pointer;' +
+      'border:1px dashed ' + (PU.target ? '#2b3442' : '#5b8cff') + ';background:transparent;color:' +
+      (PU.target ? '#9aa7ba' : '#9fb8ff') + ';font-size:12px">＋ 새 프리셋</button>' +
+      PU.presets.map(function (p) {
       var on = PU.target === p.name;
       var thumb = p.thumb
         ? '<img src="' + PU.render + p.thumb + (PU.token ? '?token=' + encodeURIComponent(PU.token) : '') + '" alt="" loading="lazy" ' +
@@ -915,13 +919,16 @@
     if (!name) { puMsg('프리셋 ID를 넣으세요.', 'bad'); return; }
     if (!/^[A-Za-z0-9가-힣][A-Za-z0-9_.가-힣-]{0,40}$/.test(name)) { puMsg('프리셋 ID는 영문·숫자·한글·_·- 40자까지입니다.', 'bad'); return; }
     if (!PU.files.length) { puMsg('올릴 파츠 파일을 고르세요.', 'bad'); return; }
+    var merge = !!(PU.target && PU.manifest && name === PU.target);
     var keys = PU.files.map(function (f) { return f.key; });
-    if (keys.indexOf('base') < 0 && !(PU.manifest && PU.manifest.frames && PU.manifest.frames.base)) {
+    if (keys.indexOf('base') < 0 && !(merge && PU.manifest.frames && PU.manifest.frames.base)) {
       puMsg('base 파츠가 필요합니다.', 'bad'); return;
     }
     if (keys.filter(function (k, i) { return k && keys.indexOf(k) !== i; }).length) { puMsg('같은 키가 두 번 있습니다.', 'bad'); return; }
     if (keys.some(function (k) { return !k; })) { puMsg('파츠 키를 고르지 않은 파일이 있습니다.', 'bad'); return; }
-    if (PU.target && !PU.manifest) { puMsg('기존 preset.json 을 못 읽어 덮어쓰기를 막았습니다 — 새 프리셋으로 저장하세요.', 'bad'); return; }
+    if (PU.target && name === PU.target && !PU.manifest) {
+      puMsg('기존 preset.json 을 못 읽어 덮어쓰기를 막았습니다 — 다른 이름을 쓰면 새 프리셋으로 저장합니다.', 'bad'); return;
+    }
 
     var btn = puEl('lfPUGo');
     PU.busy = true;
@@ -929,7 +936,7 @@
     puMsg('파츠를 읽는 중…');
 
     var frames = {};
-    if (PU.manifest && PU.manifest.frames) {
+    if (merge && PU.manifest && PU.manifest.frames) {
       Object.keys(PU.manifest.frames).forEach(function (k) { frames[k] = PU.manifest.frames[k]; });
     }
     var chain = Promise.resolve();
