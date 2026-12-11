@@ -1584,11 +1584,49 @@ def split_subs(script: str, subs_raw: str) -> list[str]:
     return out or _chunk_text(script.strip())
 
 
+def _plain_sub(job: dict) -> bool:
+    """박스 없는 글자 자막인가 — sub_style=plain/text/nobox 또는 sub_box=false (2026-12-11 사용자 지시)."""
+    raw = str(job.get("sub_style") or "").strip().lower()
+    if raw in ("plain", "text", "nobox", "글자"):
+        return True
+    box = job.get("sub_box")
+    return box is not None and str(box).strip().lower() in ("false", "0", "no", "off", "끄기")
+
+
 def make_subtitle_png(text: str, font_path: str, out_png: Path, style: str = "safe",
                       color: tuple[int, int, int] | None = None) -> None:
-    """자막 한 장 — style='safe'(별별해외이슈·ショッと見て·리센뉴스 안전영역) / 'sk'(숏까뜨 v4 하단 띠)."""
+    """자막 한 장 — style='safe'(별별해외이슈·ショッと見て·리센뉴스 안전영역) / 'sk'(숏까뜨 v4 하단 띠)
+    / 'plain'(박스 없이 흰 글자 + 검은 테두리·그림자)."""
     if style == "sk":
         make_subtitle_png_sk(text, font_path, out_png)
+        return
+    if style in ("plain", "text", "nobox", "글자"):
+        text = (text or "").strip()
+        im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        f68 = _sub_font(font_path, SUB_SAFE_PX1)
+        if _text_width(text, f68, SUB_SAFE_PX1) <= SUB_SAFE_MAX_W:
+            px, f, lines = SUB_SAFE_PX1, f68, [text]
+        else:
+            px = SUB_SAFE_PX2
+            f = _sub_font(font_path, px)
+            lines = _wrap_two(text, f, SUB_SAFE_MAX_W, px)
+        while px > 34 and max(_text_width(l, f, px) for l in lines) + 60 > W - 24:
+            px -= 2
+            f = _sub_font(font_path, px)
+            if len(lines) > 1:
+                lines = _wrap_two(text, f, SUB_SAFE_MAX_W, px)
+        gap = 8
+        heights = [int(px * 1.24)] * len(lines)
+        block_h = sum(heights) + gap * (len(lines) - 1)
+        y = (SUB_SAFE_TOP + SUB_SAFE_BOT - block_h) // 2
+        y = max(SUB_BAND_TOP + 10, min(y, H - 12 - block_h))
+        yy = y
+        for line, h in zip(lines, heights):
+            _draw_words(d, W // 2, yy + h // 2, line, f, WHITE + (255,), px, bold=1,
+                        stroke_width=5, stroke_fill=(0, 0, 0, 235))
+            yy += h + gap
+        im.save(out_png)
         return
     text = (text or "").strip()
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -3445,6 +3483,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
 
     sub_font = find_sub_font(channel)
     sub_style = "sk" if is_sk_channel(channel) else "safe"
+    if _plain_sub(job):
+        sub_style = "plain"
     span_items: list[tuple[str, float, float]] = []
     span_colors: list = []
     t = 0.0
@@ -3507,7 +3547,11 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
 
     inputs = ["-i", str(concat_vid), "-i", str(voice_wav)]
     n_in = 2
-    inputs += ["-i", str(top_png), "-i", str(bot_png)]
+    # 밴드 PNG 는 전체 길이만큼 반복 입력한다 — 마지막 꼬리(freeze) 컷에서 제목 띠가
+    #   빈 프레임과 함께 사라지딘 현상을 막는다(2026-12-11).
+    _band_t = f"{total:.3f}"
+    inputs += ["-loop", "1", "-t", _band_t, "-i", str(top_png),
+               "-loop", "1", "-t", _band_t, "-i", str(bot_png)]
     top_idx, bot_idx = n_in, n_in + 1
     n_in += 2
     stat_idx = None
@@ -3822,7 +3866,7 @@ def main() -> None:
         sp = None
         if not ul_on:
             sp = work / f"sub_{idx:02d}.png"
-            make_subtitle_png(txt, sub_font, sp, "safe")
+            make_subtitle_png(txt, sub_font, sp, "plain" if _plain_sub(job) else "safe")
         sub_files.append((sp, t, t + dt))
         spans.append((txt, t, t + dt))
         t += dt

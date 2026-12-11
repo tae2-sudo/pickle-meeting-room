@@ -476,6 +476,12 @@ def _sub_layer(text: str, font_path: str, style: str, band_top: int, sub_center:
         return txt, 0, cy
 
     lines, px, box_w, box_h, y_abs = _safe_layout(text, font_path, band_top, sub_center, px1, px2, max_w)
+    if style in ("plain", "text", "nobox", "글자"):
+        # 박스 없는 원래 자막 — 흰 글자 + 검은 테두리·그림자만 (2026-12-11 사용자 지시)
+        txt = draw_text_layer(text, font_path, px, lines, box_w, per_word_color=False,
+                              color=WHITE, glow_alpha=0, stroke_width=6,
+                              stroke_fill=(0, 0, 0, 235))
+        return txt, 0, y_abs + box_h / 2 - band_top
     pill = _pill_layer(box_w, box_h)
     txt = draw_text_layer(text, font_path, px, lines, box_w, per_word_color=True,
                           glow_alpha=86, stroke_width=3, stroke_fill=(0, 0, 0, 190),
