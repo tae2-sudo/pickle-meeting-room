@@ -231,7 +231,8 @@
   var S = {
     token: '', render: '', admin: '',
     presets: [], target: '', manifest: null, manifestName: '',
-    files: [], busy: false, uid: 0
+    files: [], busy: false, uid: 0,
+    thumbs: {}, thumbPath: {}, thumbQueue: [], thumbActive: 0
   };
 
   function $(id) { return document.getElementById(id); }
@@ -351,11 +352,9 @@
       });
   }
 
-  function lipBadge(p) {
-    var ex = p.expressions || [];
-    var has = RIG.every(function (k) { return ex.indexOf(k) >= 0; });
-    if (!has) return '';
-    return 'ok';
+  function rigCount(p) {
+    var n = (Number(p.frames) || 0) - 1 - ((p.expressions || []).length);
+    return n > 0 ? n : 0;
   }
 
   function renderPresets() {
@@ -367,12 +366,13 @@
     }
     box.innerHTML = S.presets.map(function (p) {
       var ex = (p.expressions || []).slice(0, 8).map(function (k) { return '<span>' + esc(k) + '</span>'; }).join('');
-      var rig = lipBadge(p);
+      var rig = rigCount(p);
+      var badge = rig >= 3 ? '<div class="badge ok">립싱크</div>'
+        : (rig > 0 ? '<div class="badge">립싱크 ' + rig + '/3</div>' : '<div class="badge">립싱크 없음</div>');
       return '' +
         '<div class="pc' + (S.target === p.name ? ' sel' : '') + '" data-p="' + esc(p.name) + '">' +
-        (rig ? '<div class="badge ok">립싱크</div>' : '<div class="badge">립싱크 없음</div>') +
-        '<div class="th" data-th="' + esc(p.name) + '"><span style="font-size:11px;color:var(--dim)">' +
-        esc((p.label || p.name).slice(0, 12)) + '</span></div>' +
+        badge +
+        '<div class="th" data-th="' + esc(p.name) + '"></div>' +
         '<div class="nm">' + esc(p.name) + '</div>' +
         '<div class="lb">' + esc(p.label || '') + '</div>' +
         '<div class="lb">프레임 ' + (p.frames || 0) + '개' +
@@ -381,22 +381,59 @@
         '</div>';
     }).join('');
 
-    // 썸네일 (토큰이 URL에 남지 않도록 헤더로 받아 blob)
-    S.presets.forEach(function (p) {
-      if (!p.thumb) return;
-      var cell = box.querySelector('[data-th="' + cssEsc(p.name) + '"]');
-      if (!cell) return;
-      fetch(S.render + p.thumb, { headers: rHeaders(), cache: 'no-store' })
+    S.presets.forEach(function (p) { S.thumbPath[p.name] = p.thumb || ''; });
+    Array.prototype.forEach.call(box.querySelectorAll('.pc'), function (card) {
+      var name = card.getAttribute('data-p');
+      if (!S.thumbPath[name]) return;
+      if (S.thumbs[name]) { paintThumb(name); return; }
+      if (io) io.observe(card); else queueThumb(name);
+    });
+  }
+
+  var io = ('IntersectionObserver' in window) ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (en) {
+      if (!en.isIntersecting) return;
+      io.unobserve(en.target);
+      var th = en.target.querySelector('[data-th]');
+      if (th) queueThumb(th.getAttribute('data-th'));
+    });
+  }, { rootMargin: '300px 0px' }) : null;
+
+  function queueThumb(name) {
+    if (!name) return;
+    if (S.thumbs[name]) { paintThumb(name); return; }
+    if (S.thumbQueue.indexOf(name) >= 0) return;
+    S.thumbQueue.push(name);
+    pumpThumbs();
+  }
+
+  function pumpThumbs() {
+    while (S.thumbActive < 2 && S.thumbQueue.length) {
+      var name = S.thumbQueue.shift();
+      var path = S.thumbPath[name];
+      if (!path || S.thumbs[name]) continue;
+      S.thumbActive++;
+      fetch(S.render + path, { headers: rHeaders(), cache: 'force-cache' })
         .then(function (r) { return r.ok ? r.blob() : null; })
         .then(function (b) {
           if (!b) return;
-          var img = new Image();
-          img.alt = p.name;
-          img.onload = function () { if (img.parentNode === cell) { cell.innerHTML = ''; cell.appendChild(img); } };
-          img.src = URL.createObjectURL(b);
+          S.thumbs[name] = URL.createObjectURL(b);
+          paintThumb(name);
         })
-        .catch(function () { /* ignore */ });
-    });
+        .catch(function () { /* ignore */ })
+        .then(function () { S.thumbActive--; pumpThumbs(); });
+    }
+  }
+
+  function paintThumb(name) {
+    var cell = document.querySelector('[data-th="' + cssEsc(name) + '"]');
+    if (!cell || !S.thumbs[name]) return;
+    if (cell.firstChild && cell.firstChild.tagName === 'IMG') return;
+    cell.innerHTML = '';
+    var img = new Image();
+    img.alt = name;
+    img.src = S.thumbs[name];
+    cell.appendChild(img);
   }
 
   function cssEsc(s) { return String(s).replace(/"/g, '\\"'); }
