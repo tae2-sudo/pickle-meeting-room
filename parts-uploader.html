@@ -211,7 +211,8 @@
 
   var BRIDGE = 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/tablet-bridge';
   var ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZibWdrYnNwaXN3dWVrdmxocHRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2NzMyNjcsImV4cCI6MjExMTI0OTI2N30.ftVWRn_MyS4pk0gSU9HULUvS-vmjbvgWa2LPENv_1JY';
-  var LS = { token: 'parts.token', render: 'parts.render', admin: 'parts.admin' };
+  var LS = { token: 'parts.token', render: 'parts.render', admin: 'parts.admin',
+    mRender: 'parts.manualRender', mAdmin: 'parts.manualAdmin' };
   var MAX_ONE = 8 * 1024 * 1024;
   var MAX_ALL = 7.6 * 1024 * 1024;
 
@@ -232,7 +233,8 @@
     token: '', render: '', admin: '',
     presets: [], target: '', manifest: null, manifestName: '',
     files: [], busy: false, uid: 0,
-    thumbs: {}, thumbPath: {}, thumbQueue: [], thumbActive: 0
+    thumbs: {}, thumbPath: {}, thumbQueue: [], thumbActive: 0,
+    manualRender: false, manualAdmin: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -260,6 +262,8 @@
       S.token = localStorage.getItem(LS.token) || '';
       S.render = localStorage.getItem(LS.render) || '';
       S.admin = localStorage.getItem(LS.admin) || '';
+      S.manualRender = localStorage.getItem(LS.mRender) === '1';
+      S.manualAdmin = localStorage.getItem(LS.mAdmin) === '1';
     } catch (e) { /* ignore */ }
     var h = (location.hash || '').replace(/^#/, '');
     if (h) {
@@ -277,6 +281,8 @@
       localStorage.setItem(LS.token, S.token);
       localStorage.setItem(LS.render, S.render);
       localStorage.setItem(LS.admin, S.admin);
+      localStorage.setItem(LS.mRender, S.manualRender ? '1' : '0');
+      localStorage.setItem(LS.mAdmin, S.manualAdmin ? '1' : '0');
     } catch (e) { /* ignore */ }
   }
 
@@ -299,7 +305,7 @@
     var jobs = [
       bridge('render_status').then(function (j) {
         if (j && j.url) {
-          S.render = j.url;
+          if (!S.manualRender) S.render = j.url;
           setPill('stRender', j.available ? 'ok' : 'warn',
             '렌더 ' + (j.version || '') + (j.available ? (j.busy ? ' · 렌더 중' : ' · 대기') : ' · 꺼짐'));
         } else {
@@ -308,7 +314,7 @@
       }).catch(function () { setPill('stRender', 'bad', '브리지 응답 없음'); }),
       bridge('status').then(function (j) {
         if (j && j.url) {
-          S.admin = j.url;
+          if (!S.manualAdmin) S.admin = j.url;
           setPill('stAdmin', j.health && j.health.ok ? 'ok' : 'warn', '관리 ' + (j.version || ''));
         } else {
           setPill('stAdmin', 'bad', '관리 서버 주소 없음');
@@ -316,8 +322,8 @@
       }).catch(function () { setPill('stAdmin', 'bad', '브리지 응답 없음'); })
     ];
     return Promise.all(jobs).then(function () {
-      $('renderUrl').value = S.render;
-      $('adminUrl').value = S.admin;
+      if (!S.manualRender) $('renderUrl').value = S.render;
+      if (!S.manualAdmin) $('adminUrl').value = S.admin;
       saveCfg();
     });
   }
@@ -724,7 +730,21 @@
 
   /* ── 이벤트 ───────────────────────────────── */
   $('btnRelookup').addEventListener('click', function () {
+    S.manualRender = false;
+    S.manualAdmin = false;
+    saveCfg();
     lookup().then(function () { if (S.token) loadPresets(); });
+  });
+
+  $('renderUrl').addEventListener('input', function () {
+    S.manualRender = true;
+    S.render = $('renderUrl').value.trim();
+    saveCfg();
+  });
+  $('adminUrl').addEventListener('input', function () {
+    S.manualAdmin = true;
+    S.admin = $('adminUrl').value.trim();
+    saveCfg();
   });
   $('btnConnect').addEventListener('click', function () {
     S.token = $('tok').value.trim();
