@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10131a">
+<title>캐릭터 파츠 업로더 · 8788</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b23; --panel2:#1d232d; --line:#2a323e;
+    --fg:#e8edf5; --dim:#93a0b4; --accent:#7c9cff; --accent2:#4f7cff;
+    --ok:#37d67a; --warn:#f5b544; --bad:#ff6b6b; --chip:#232b36;
+  }
+  @media (prefers-color-scheme: light){
+    :root{ --bg:#f3f5f9; --panel:#ffffff; --panel2:#eef1f6; --line:#d8dee9;
+      --fg:#151a22; --dim:#5c687a; --accent:#3559d6; --accent2:#2b49b8; --chip:#e9edf4; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--fg);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
+    padding:0 14px calc(28px + env(safe-area-inset-bottom));
+    max-width:1080px; margin:0 auto;
+  }
+  h1{font-size:19px; margin:18px 0 4px}
+  h2{font-size:15px; margin:22px 0 10px; color:var(--fg); display:flex; align-items:center; gap:8px}
+  h2 .num{display:inline-flex;width:20px;height:20px;border-radius:6px;background:var(--accent);color:#fff;
+    font-size:12px;align-items:center;justify-content:center;flex:none}
+  p.lead{margin:0 0 6px; color:var(--dim); font-size:13px}
+  a{color:var(--accent)}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px}
+  .row{display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+  .grow{flex:1 1 200px; min-width:0}
+  label.f{display:block; font-size:12px; color:var(--dim); margin:10px 0 4px}
+  input[type=text],input[type=password],input[type=number],select,textarea{
+    width:100%; background:var(--panel2); color:var(--fg); border:1px solid var(--line);
+    border-radius:9px; padding:9px 10px; font:inherit; font-size:14px}
+  input:focus,select:focus{outline:2px solid var(--accent); outline-offset:0}
+  button{font:inherit; border-radius:10px; border:1px solid var(--line); background:var(--panel2);
+    color:var(--fg); padding:9px 13px; cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent2); border-color:var(--accent2); color:#fff; font-weight:600}
+  button.primary:disabled{opacity:.45; cursor:not-allowed}
+  button.ghost{background:transparent}
+  button.sm{padding:5px 9px; font-size:12px; border-radius:8px}
+  .pill{display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:4px 9px;
+    border-radius:999px; background:var(--chip); color:var(--dim); border:1px solid var(--line)}
+  .pill.ok{color:var(--ok); border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+  .pill.warn{color:var(--warn); border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+  .pill.bad{color:var(--bad); border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+  .dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+  .grid{display:grid; gap:10px}
+  @media (min-width:620px){ .grid.p2{grid-template-columns:1fr 1fr} .grid.p3{grid-template-columns:repeat(3,1fr)} }
+  /* 프리셋 목록 */
+  #presets{display:grid; gap:9px; grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .pc{background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:8px;
+    cursor:pointer; position:relative; text-align:left}
+  .pc:hover{border-color:var(--accent)}
+  .pc.sel{border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
+  .pc .th{width:100%; aspect-ratio:3/4; border-radius:9px; background:
+    repeating-conic-gradient(#00000014 0% 25%, #00000000 0% 50%) 50%/14px 14px;
+    display:flex; align-items:center; justify-content:center; overflow:hidden}
+  .pc .th img{max-width:100%; max-height:100%; object-fit:contain}
+  .pc .nm{font-size:12.5px; font-weight:600; margin-top:6px; word-break:break-all}
+  .pc .lb{font-size:11.5px; color:var(--dim); margin-top:2px; line-height:1.35;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+  .pc .ex{margin-top:6px; display:flex; flex-wrap:wrap; gap:3px}
+  .ex span{font-size:10px; padding:1px 5px; border-radius:5px; background:var(--chip); color:var(--dim)}
+  .badge{position:absolute; top:6px; right:6px; font-size:10px; padding:2px 6px; border-radius:6px;
+    background:var(--warn); color:#241a00; font-weight:700}
+  .badge.ok{background:var(--ok); color:#04220f}
+  /* 업로드 */
+  #drop{border:1.6px dashed var(--line); border-radius:14px; padding:22px 14px; text-align:center;
+    color:var(--dim); background:var(--panel2); cursor:pointer}
+  #drop.hot{border-color:var(--accent); color:var(--fg); background:color-mix(in srgb,var(--accent) 10%,var(--panel2))}
+  #drop b{color:var(--fg)}
+  .file{display:grid; grid-template-columns:56px 1fr; gap:10px; padding:10px 0; border-top:1px solid var(--line)}
+  .file:first-child{border-top:0}
+  .file .pv{width:56px; height:66px; border-radius:8px; background:
+    repeating-conic-gradient(#00000014 0% 25%, #00000000 0% 50%) 50%/10px 10px;
+    display:flex; align-items:center; justify-content:center; overflow:hidden}
+  .file .pv img{max-width:100%; max-height:100%; object-fit:contain}
+  .file .meta{min-width:0}
+  .file .fn{font-size:12.5px; color:var(--dim); word-break:break-all}
+  .file .ctl{display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center}
+  .file select{width:auto; min-width:150px; padding:5px 8px; font-size:13px}
+  .file input.custom{width:auto; min-width:130px; padding:5px 8px; font-size:13px}
+  .stat{font-size:11.5px; padding:2px 6px; border-radius:6px; background:var(--chip); color:var(--dim)}
+  .stat.good{color:var(--ok)} .stat.warn{color:var(--warn)} .stat.bad{color:var(--bad)}
+  .sum{font-size:13px; color:var(--dim); margin-top:10px; display:flex; gap:10px; flex-wrap:wrap}
+  .sum b{color:var(--fg)}
+  #msg{margin-top:12px; font-size:13.5px; white-space:pre-wrap; line-height:1.55}
+  #msg.ok{color:var(--ok)} #msg.bad{color:var(--bad)} #msg.warn{color:var(--warn)}
+  details{margin-top:10px}
+  summary{cursor:pointer; color:var(--dim); font-size:12.5px}
+  code{background:var(--chip); padding:1px 5px; border-radius:5px; font-size:12px}
+  .hint{font-size:12px; color:var(--dim); margin-top:6px; line-height:1.5}
+  .empty{padding:16px; text-align:center; color:var(--dim); font-size:13px}
+  footer{margin-top:26px; color:var(--dim); font-size:11.5px; line-height:1.6; border-top:1px solid var(--line); padding-top:12px}
+</style>
+</head>
+<body>
+
+<h1>🧩 캐릭터 파츠 업로더</h1>
+<p class="lead">PNG·WEBP·JPG 파츠를 태블릿 8788 렌더 엔진의 <code>presets/characters/&lt;이름&gt;/</code> 에 바로 저장합니다. 8788 터널 주소는 자동으로 찾습니다.</p>
+
+<div class="row" style="margin-top:10px">
+  <span class="pill" id="stRender"><span class="dot"></span><span>렌더 서버 확인 전</span></span>
+  <span class="pill" id="stAdmin"><span class="dot"></span><span>관리 서버 확인 전</span></span>
+  <button class="sm ghost" id="btnRelookup">주소 다시 찾기</button>
+  <a class="sm" href="https://tae2-sudo.github.io/pickle-meeting-room/?view=longform" style="font-size:12px">롱폼 제작실 ↗</a>
+</div>
+
+<h2><span class="num">1</span> 연결</h2>
+<div class="card">
+  <div class="grid p2">
+    <div>
+      <label class="f" for="tok">태블릿 토큰 (한 번만 넣으면 이 브라우저가 기억합니다)</label>
+      <div class="row">
+        <input type="password" id="tok" class="grow" placeholder="X-Tablet-Token 값" autocomplete="off">
+        <button class="sm" id="btnShowTok" type="button">보기</button>
+        <button class="sm" id="btnForget" type="button">지우기</button>
+      </div>
+    </div>
+    <div>
+      <label class="f" for="renderUrl">8788 렌더 서버 주소 (자동)</label>
+      <input type="text" id="renderUrl" placeholder="https://….trycloudflare.com" autocomplete="off">
+    </div>
+  </div>
+  <div class="grid p2">
+    <div>
+      <label class="f" for="adminUrl">관리(다운로드) 서버 주소 (프리셋 파일 읽기용 · 자동)</label>
+      <input type="text" id="adminUrl" placeholder="https://….trycloudflare.com" autocomplete="off">
+    </div>
+    <div style="display:flex; align-items:flex-end">
+      <button class="primary" id="btnConnect" style="width:100%">연결하고 프리셋 불러오기</button>
+    </div>
+  </div>
+  <div class="hint">토큰은 이 브라우저의 <code>localStorage</code>에만 저장되고 이 페이지(공개 HTML)에는 들어 있지 않습니다.
+    주소는 Supabase 브리지 <code>tablet-bridge</code>에서 현재 터널을 받아 자동으로 채웁니다.</div>
+</div>
+
+<h2><span class="num">2</span> 등록된 프리셋 <span class="pill" id="cnt">0</span></h2>
+<div class="card" style="padding:10px">
+  <div id="presets"><div class="empty">토큰을 넣고 <b>연결</b>을 누르면 프리셋이 나옵니다.</div></div>
+  <div class="hint" id="presetHint"></div>
+</div>
+
+<h2><span class="num">3</span> 파츠 올리기</h2>
+<div class="card">
+  <div class="row" style="gap:10px">
+    <label class="pill" style="cursor:pointer">
+      <input type="radio" name="target" value="" id="tgNew" checked> 새 프리셋
+    </label>
+    <span class="pill" id="tgCur">대상: 새 프리셋</span>
+  </div>
+
+  <div class="grid p2">
+    <div>
+      <label class="f" for="pname">프리셋 ID (영문·숫자·한글·_·- 40자)</label>
+      <input type="text" id="pname" placeholder="예: trucker, narak_allback_tee" autocomplete="off">
+    </div>
+    <div>
+      <label class="f" for="plabel">표시 이름</label>
+      <input type="text" id="plabel" placeholder="예: 지입차 주인공 · 기본" autocomplete="off">
+    </div>
+  </div>
+  <div class="grid p3">
+    <div><label class="f" for="pscale">scale</label><input type="number" id="pscale" step="0.0001" value="0.62"></div>
+    <div><label class="f" for="pside">side</label>
+      <select id="pside"><option value="right">right</option><option value="left">left</option></select></div>
+    <div><label class="f" for="pbottom">bottom_ratio</label><input type="number" id="pbottom" step="0.0001" value="1.02"></div>
+  </div>
+  <div class="hint">기존 프리셋을 고르면 그 프리셋의 label·scale·side·bottom_ratio 값이 그대로 채워지고, <b>기존 프레임은 유지</b>한 채 올린 파츠만 바뀝니다.</div>
+
+  <label class="f" style="margin-top:14px">파츠 파일</label>
+  <div id="drop">
+    <b>여기를 누르거나 파일을 끌어다 놓으세요</b><br>
+    PNG · WEBP · JPG / 여러 개 한 번에 (투명 PNG 권장)
+    <input type="file" id="file" accept="image/png,image/webp,image/jpeg" multiple hidden>
+  </div>
+  <div id="files"></div>
+
+  <div class="sum" id="sum"></div>
+  <div class="row" style="margin-top:12px">
+    <button class="primary grow" id="btnUpload" disabled>업로드</button>
+    <button class="ghost" id="btnClear" type="button">목록 비우기</button>
+  </div>
+  <div id="msg"></div>
+
+  <details>
+    <summary>파츠 키 규칙 / 서버 규격</summary>
+    <div class="hint">
+      · 키는 영문·숫자·<code>_</code>·<code>-</code> 32자까지입니다 (<code>base</code>, <code>cry</code>, <code>mouth_open</code> …).<br>
+      · <b>base</b> 는 필수입니다. <b>mouth_half · mouth_open · eyes_closed</b> 세 개가 있어야 자동 립싱크·눈깜빡이가 돕니다.<br>
+      · 이미지는 <b>원본 픽셀 크기 그대로</b> 저장됩니다. 같은 키에 다시 올리면 덮어씁니다(그 자리에서 바로 반영).<br>
+      · 파일 1개 8MB · 요청 전체 8MB까지. 보통 905×1200 PNG는 0.3~0.8MB입니다.
+    </div>
+  </details>
+</div>
+
+<footer>
+  <div>엑스의 고백 · 롱폼 제작실 파츠 도구 · 8788 렌더 엔진 v1.6.0 <code>POST /presets</code> 규격</div>
+  <div id="dbg"></div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var BRIDGE = 'https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/tablet-bridge';
+  var ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZibWdrYnNwaXN3dWVrdmxocHRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2NzMyNjcsImV4cCI6MjExMTI0OTI2N30.ftVWRn_MyS4pk0gSU9HULUvS-vmjbvgWa2LPENv_1JY';
+  var LS = { token: 'parts.token', render: 'parts.render', admin: 'parts.admin' };
+  var MAX_ONE = 8 * 1024 * 1024;
+  var MAX_ALL = 7.6 * 1024 * 1024;
+
+  var KEYS = [
+    ['base', 'base · 기본'], ['base_smile', 'base_smile · 기본 미소'],
+    ['mouth_half', 'mouth_half · 입 반쯤'], ['mouth_open', 'mouth_open · 입 벌림'],
+    ['eyes_closed', 'eyes_closed · 눈 감음'],
+    ['smile', 'smile · 미소'], ['cry', 'cry · 오열'], ['teary', 'teary · 눈물'],
+    ['sad', 'sad · 슬픔'], ['despair', 'despair · 절망'], ['bitter', 'bitter · 씁쓸'],
+    ['rage', 'rage · 극대노'], ['angry', 'angry · 화남'], ['shock', 'shock · 경악'],
+    ['surprised', 'surprised · 놀람'], ['nervous', 'nervous · 초조'],
+    ['fluster', 'fluster · 당황'], ['exhausted', 'exhausted · 지침'],
+    ['numb', 'numb · 멍함'], ['insomnia', 'insomnia · 불면']
+  ];
+  var RIG = ['mouth_half', 'mouth_open', 'eyes_closed'];
+
+  var S = {
+    token: '', render: '', admin: '',
+    presets: [], target: '', manifest: null, manifestName: '',
+    files: [], busy: false, uid: 0
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function kb(n) { return n < 1024 ? n + 'B' : (n / 1024 < 1024 ? Math.round(n / 1024) + 'KB' : (n / 1048576).toFixed(2) + 'MB'); }
+
+  function setPill(id, state, text) {
+    var el = $(id);
+    el.className = 'pill ' + (state || '');
+    el.lastElementChild.textContent = text;
+  }
+  function msg(text, kind) {
+    var el = $('msg');
+    el.className = kind || '';
+    el.textContent = text || '';
+  }
+
+  /* ── 저장된 설정 ─────────────────────────────── */
+  function loadCfg() {
+    try {
+      S.token = localStorage.getItem(LS.token) || '';
+      S.render = localStorage.getItem(LS.render) || '';
+      S.admin = localStorage.getItem(LS.admin) || '';
+    } catch (e) { /* ignore */ }
+    var h = (location.hash || '').replace(/^#/, '');
+    if (h) {
+      var p = new URLSearchParams(h);
+      var t = p.get('t') || p.get('token');
+      if (t) { S.token = t; saveCfg(); }
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+    $('tok').value = S.token;
+    $('renderUrl').value = S.render;
+    $('adminUrl').value = S.admin;
+  }
+  function saveCfg() {
+    try {
+      localStorage.setItem(LS.token, S.token);
+      localStorage.setItem(LS.render, S.render);
+      localStorage.setItem(LS.admin, S.admin);
+    } catch (e) { /* ignore */ }
+  }
+
+  /* ── 브리지 / 서버 ───────────────────────────── */
+  function sbHeaders() { return { apikey: ANON, Authorization: 'Bearer ' + ANON }; }
+
+  function bridge(action) {
+    return fetch(BRIDGE + '?action=' + action, { headers: sbHeaders(), cache: 'no-store' })
+      .then(function (r) { return r.json(); });
+  }
+
+  function rHeaders() {
+    var h = { 'X-Tablet-Token': S.token };
+    return h;
+  }
+
+  function lookup() {
+    setPill('stRender', 'warn', '렌더 서버 확인 중…');
+    setPill('stAdmin', 'warn', '관리 서버 확인 중…');
+    var jobs = [
+      bridge('render_status').then(function (j) {
+        if (j && j.url) {
+          S.render = j.url;
+          setPill('stRender', j.available ? 'ok' : 'warn',
+            '렌더 ' + (j.version || '') + (j.available ? (j.busy ? ' · 렌더 중' : ' · 대기') : ' · 꺼짐'));
+        } else {
+          setPill('stRender', 'bad', '렌더 서버 주소 없음');
+        }
+      }).catch(function () { setPill('stRender', 'bad', '브리지 응답 없음'); }),
+      bridge('status').then(function (j) {
+        if (j && j.url) {
+          S.admin = j.url;
+          setPill('stAdmin', j.health && j.health.ok ? 'ok' : 'warn', '관리 ' + (j.version || ''));
+        } else {
+          setPill('stAdmin', 'bad', '관리 서버 주소 없음');
+        }
+      }).catch(function () { setPill('stAdmin', 'bad', '브리지 응답 없음'); })
+    ];
+    return Promise.all(jobs).then(function () {
+      $('renderUrl').value = S.render;
+      $('adminUrl').value = S.admin;
+      saveCfg();
+    });
+  }
+
+  function loadPresets() {
+    if (!S.token) {
+      $('presets').innerHTML = '<div class="empty">토큰이 필요합니다.</div>';
+      return Promise.resolve();
+    }
+    if (!S.render) return Promise.resolve();
+    $('presets').innerHTML = '<div class="empty">불러오는 중…</div>';
+    return fetch(S.render + '/presets', { headers: rHeaders(), cache: 'no-store' })
+      .then(function (r) {
+        return r.json().then(function (j) { return { status: r.status, j: j }; });
+      })
+      .then(function (x) {
+        if (x.status === 401) {
+          $('presets').innerHTML = '<div class="empty">토큰이 맞지 않습니다 (401).</div>';
+          setPill('stRender', 'bad', '토큰 거부됨');
+          return;
+        }
+        if (!x.j || !x.j.ok) {
+          $('presets').innerHTML = '<div class="empty">프리셋을 못 읽었습니다: ' + esc((x.j && x.j.error) || x.status) + '</div>';
+          return;
+        }
+        S.presets = x.j.presets || [];
+        renderPresets();
+      })
+      .catch(function () {
+        $('presets').innerHTML = '<div class="empty">태블릿 서버에 못 붙었습니다 — <b>주소 다시 찾기</b>를 눌러 보세요.</div>';
+        setPill('stRender', 'bad', '연결 실패');
+      });
+  }
+
+  function lipBadge(p) {
+    var ex = p.expressions || [];
+    var has = RIG.every(function (k) { return ex.indexOf(k) >= 0; });
+    if (!has) return '';
+    return 'ok';
+  }
+
+  function renderPresets() {
+    var box = $('presets');
+    $('cnt').textContent = S.presets.length + '개';
+    if (!S.presets.length) {
+      box.innerHTML = '<div class="empty">등록된 프리셋이 없습니다.</div>';
+      return;
+    }
+    box.innerHTML = S.presets.map(function (p) {
+      var ex = (p.expressions || []).slice(0, 8).map(function (k) { return '<span>' + esc(k) + '</span>'; }).join('');
+      var rig = lipBadge(p);
+      return '' +
+        '<div class="pc' + (S.target === p.name ? ' sel' : '') + '" data-p="' + esc(p.name) + '">' +
+        (rig ? '<div class="badge ok">립싱크</div>' : '<div class="badge">립싱크 없음</div>') +
+        '<div class="th" data-th="' + esc(p.name) + '"><span style="font-size:11px;color:var(--dim)">' +
+        esc((p.label || p.name).slice(0, 12)) + '</span></div>' +
+        '<div class="nm">' + esc(p.name) + '</div>' +
+        '<div class="lb">' + esc(p.label || '') + '</div>' +
+        '<div class="lb">프레임 ' + (p.frames || 0) + '개' +
+        (p.scale != null ? ' · scale ' + p.scale : '') + (p.bottom_ratio != null ? ' · b ' + p.bottom_ratio : '') + '</div>' +
+        '<div class="ex">' + ex + '</div>' +
+        '</div>';
+    }).join('');
+
+    // 썸네일 (토큰이 URL에 남지 않도록 헤더로 받아 blob)
+    S.presets.forEach(function (p) {
+      if (!p.thumb) return;
+      var cell = box.querySelector('[data-th="' + cssEsc(p.name) + '"]');
+      if (!cell) return;
+      fetch(S.render + p.thumb, { headers: rHeaders(), cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.blob() : null; })
+        .then(function (b) {
+          if (!b) return;
+          var img = new Image();
+          img.alt = p.name;
+          img.onload = function () { if (img.parentNode === cell) { cell.innerHTML = ''; cell.appendChild(img); } };
+          img.src = URL.createObjectURL(b);
+        })
+        .catch(function () { /* ignore */ });
+    });
+  }
+
+  function cssEsc(s) { return String(s).replace(/"/g, '\\"'); }
+
+  function selectPreset(name) {
+    S.target = name || '';
+    S.manifest = null;
+    if (!name) {
+      S.manifestName = '';
+      $('tgNew').checked = true;
+      $('tgCur').textContent = '대상: 새 프리셋';
+      $('pname').disabled = false;
+      $('pname').value = '';
+      $('plabel').value = '';
+      $('pscale').value = 0.62;
+      $('pside').value = 'right';
+      $('pbottom').value = 1.02;
+      renderPresets(); renderFiles();
+      return;
+    }
+    var p = S.presets.filter(function (x) { return x.name === name; })[0] || { name: name };
+    $('tgNew').checked = false;
+    $('tgCur').textContent = '대상: ' + name;
+    $('pname').disabled = true;
+    $('pname').value = p.name;
+    $('plabel').value = p.label || p.name;
+    if (p.scale != null) $('pscale').value = p.scale;
+    if (p.side) $('pside').value = p.side;
+    if (p.bottom_ratio != null) $('pbottom').value = p.bottom_ratio;
+    renderPresets();
+    renderFiles();
+    loadManifest(p);
+  }
+
+  function b64ToText(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function loadManifest(p) {
+    S.manifestName = p.name;
+    $('presetHint').textContent = '기존 프리셋 서랍(preset.json)을 읽는 중…';
+    if (!S.admin) { $('presetHint').textContent = '관리 서버 주소가 없어 기존 프레임을 못 읽습니다. 새 프리셋으로만 저장할 수 있습니다.'; return; }
+    var url = S.admin + '/admin/file?path=' + encodeURIComponent(p.dir + '/preset.json') +
+      '&token=' + encodeURIComponent(S.token);
+    fetch(url, { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.ok || !j.b64) throw new Error('read_failed');
+        S.manifest = JSON.parse(b64ToText(j.b64));
+        var keys = Object.keys(S.manifest.frames || {});
+        $('presetHint').textContent = '기존 프레임 ' + keys.length + '개 유지: ' + keys.join(', ');
+        renderFiles();
+      })
+      .catch(function () {
+        S.manifest = null;
+        $('presetHint').textContent = 'preset.json 을 못 읽었습니다 — 이 프리셋에 덮어쓰기는 막힙니다. 새 프리셋으로 저장하거나 관리 서버 주소를 확인하세요.';
+        renderFiles();
+      });
+  }
+
+  /* ── 파일 ─────────────────────────────────── */
+  function guessKey(name) {
+    var n = String(name || '').toLowerCase().replace(/\.[a-z0-9]+$/, '');
+    var order = KEYS.map(function (k) { return k[0]; }).sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < order.length; i++) {
+      if (n === order[i] || n.indexOf('_' + order[i]) >= 0 || n.indexOf(order[i] + '_') === 0 ||
+          n.indexOf(' ' + order[i]) >= 0) return order[i];
+    }
+    if (/neutral|default|idle|stand/.test(n)) return 'base';
+    return '';
+  }
+
+  function addFiles(list) {
+    var arr = Array.prototype.slice.call(list || []);
+    var pending = arr.filter(function (f) { return /^image\//.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name); });
+    if (!pending.length) { msg('이미지 파일이 아닙니다 (PNG/WEBP/JPG).', 'warn'); return; }
+    var first = !S.files.some(function (x) { return x.key === 'base'; });
+    pending.forEach(function (f) {
+      var key = guessKey(f.name);
+      if (!key && first) { key = 'base'; }
+      var item = { id: ++S.uid, file: f, url: URL.createObjectURL(f), key: key,
+        size: f.size, w: 0, h: 0, alpha: '?', name: f.name };
+      S.files.push(item);
+      probe(item);
+    });
+    renderFiles();
+  }
+
+  function probe(item) {
+    var img = new Image();
+    img.onload = function () {
+      item.w = img.naturalWidth;
+      item.h = img.naturalHeight;
+      try {
+        var c = document.createElement('canvas');
+        var n = 24;
+        c.width = n; c.height = n;
+        var g = c.getContext('2d');
+        g.drawImage(img, 0, 0, n, n);
+        var d = g.getImageData(0, 0, n, n).data;
+        var a0 = 0, aLow = 0, light = 0, tot = 0;
+        for (var i = 0; i < d.length; i += 4) {
+          var a = d[i + 3];
+          tot++;
+          if (a < 8) a0++;
+          else if (a < 250) aLow++;
+          if (a >= 200 && d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) light++;
+        }
+        item.cornersAlpha = (d[3] + d[(n - 1) * 4 + 3] + d[(n * (n - 1)) * 4 + 3] + d[(n * n - 1) * 4 + 3]);
+        item.transparentPx = a0 / tot;
+        item.softPx = aLow / tot;
+        item.lightPx = light / tot;
+        item.alpha = (a0 + aLow > 0) ? 'yes' : 'no';
+        if (/jpe?g$/i.test(item.name)) item.alpha = 'jpeg';
+      } catch (e) {
+        item.alpha = '?';
+      }
+      renderFiles();
+    };
+    img.onerror = function () { item.w = -1; renderFiles(); };
+    img.src = item.url;
+  }
+
+  function fileColor(item) {
+    if (item.alpha === 'yes') {
+      if (item.transparentPx > 0.02) return ['good', '투명 ' + Math.round(item.transparentPx * 100) + '%'];
+      return ['good', '가장자리 투명'];
+    }
+    if (item.alpha === 'jpeg') return ['bad', 'JPEG · 투명 없음'];
+    if (item.alpha === 'no') {
+      if (item.lightPx > 0.9) return ['bad', '불투명 · 흰 배경'];
+      return ['warn', '불투명 · 배경 있음'];
+    }
+    return ['', '확인 중'];
+  }
+
+  function keyOptions(sel) {
+    return KEYS.map(function (k) {
+      return '<option value="' + k[0] + '"' + (sel === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>';
+    }).join('') + '<option value="__custom"' + (isCustom(sel) ? ' selected' : '') + '>기타(직접 입력)</option>';
+  }
+  function isCustom(k) { return !!k && !KEYS.some(function (x) { return x[0] === k; }); }
+
+  function renderFiles() {
+    var box = $('files');
+    if (!S.files.length) {
+      box.innerHTML = '';
+    } else {
+      box.innerHTML = S.files.map(function (f) {
+        var col = fileColor(f);
+        var exist = S.manifest && S.manifest.frames && S.manifest.frames[f.key];
+        var dup = f.key && S.files.filter(function (x) { return x.key === f.key; }).length > 1;
+        return '' +
+          '<div class="file" data-id="' + f.id + '">' +
+          '<div class="pv"><img src="' + f.url + '" alt=""></div>' +
+          '<div class="meta">' +
+          '<div class="fn">' + esc(f.name) + ' · ' + kb(f.size) +
+          (f.w > 0 ? ' · ' + f.w + '×' + f.h : '') + '</div>' +
+          '<div class="ctl">' +
+          '<select data-k="' + f.id + '">' + keyOptions(f.key) + '</select>' +
+          (isCustom(f.key) ? '<input class="custom" data-c="' + f.id + '" value="' + esc(f.key) + '" placeholder="키 직접 입력">' : '') +
+          '<span class="stat ' + col[0] + '">' + col[1] + '</span>' +
+          (exist ? '<span class="stat warn">기존 키 덮어쓰기</span>' : '') +
+          (dup ? '<span class="stat bad">같은 키 중복</span>' : '') +
+          '<button class="sm ghost" data-x="' + f.id + '" type="button">빼기</button>' +
+          '</div></div></div>';
+      }).join('');
+    }
+    updateSum();
+  }
+
+  function updateSum() {
+    var keys = S.files.map(function (f) { return f.key; }).filter(Boolean);
+    var hasBase = keys.indexOf('base') >= 0 || !!(S.manifest && S.manifest.frames && S.manifest.frames.base);
+    var rig = RIG.filter(function (k) { return keys.indexOf(k) >= 0; });
+    var total = S.files.reduce(function (a, f) { return a + f.size; }, 0);
+    var dups = keys.filter(function (k, i) { return keys.indexOf(k) !== i; });
+    var blank = S.files.filter(function (f) { return !f.key; }).length;
+    var out = [];
+    out.push('<span>파일 <b>' + S.files.length + '</b>개 · 원본 합 <b>' + kb(total) + '</b>' +
+      ' (base64로 약 <b>' + kb(Math.round(total * 1.37)) + '</b>)</span>');
+    out.push('<span>base ' + (hasBase ? '<b style="color:var(--ok)">있음</b>' : '<b style="color:var(--bad)">없음</b>') + '</span>');
+    out.push('<span>립싱크 <b>' + rig.length + '/3</b></span>');
+    if (dups.length) out.push('<span style="color:var(--bad)">중복 키: ' + esc(dups.join(', ')) + '</span>');
+    if (blank) out.push('<span style="color:var(--bad)">키 안 고른 파일 ' + blank + '개</span>');
+    if (total * 1.37 > MAX_ALL) out.push('<span style="color:var(--bad)">요청 8MB 초과 — 파일을 나눠 올리세요</span>');
+    $('sum').innerHTML = out.join('');
+    $('btnUpload').disabled = S.busy || !S.files.length || !hasBase || !!dups.length || !!blank ||
+      total * 1.37 > MAX_ALL || (!!S.target && !S.manifest);
+  }
+
+  /* ── 업로드 ───────────────────────────────── */
+  function readAsDataURL(file) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { res(fr.result); };
+      fr.onerror = function () { rej(fr.error); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function upload() {
+    if (S.busy) return;
+    var name = (S.target || $('pname').value.trim());
+    var label = $('plabel').value.trim() || name;
+    if (!name) { msg('프리셋 ID를 넣으세요.', 'bad'); return; }
+    if (!/^[A-Za-z0-9가-힣][A-Za-z0-9_.가-힣-]{0,40}$/.test(name)) {
+      msg('프리셋 ID는 영문·숫자·한글·_·- 40자까지입니다.', 'bad'); return;
+    }
+    if (S.target && !S.manifest) {
+      msg('기존 프리셋의 preset.json 을 못 읽어 덮어쓰기를 막았습니다. 새 프리셋으로 저장하거나 관리 서버 주소를 확인하세요.', 'bad');
+      return;
+    }
+    var keys = S.files.map(function (f) { return f.key; });
+    if (keys.indexOf('base') < 0 && !(S.manifest && S.manifest.frames && S.manifest.frames.base)) {
+      msg('base 파츠가 필요합니다.', 'bad'); return;
+    }
+    if (keys.filter(function (k, i) { return k && keys.indexOf(k) !== i; }).length) {
+      msg('같은 키가 두 번 있습니다. 하나씩만 올리세요.', 'bad'); return;
+    }
+    if (keys.some(function (k) { return !k; })) {
+      msg('파츠 키를 고르지 않은 파일이 있습니다.', 'bad'); return;
+    }
+    S.busy = true;
+    $('btnUpload').disabled = true;
+    $('btnUpload').textContent = '올리는 중…';
+    msg('');
+
+    var frames = {};
+    if (S.manifest && S.manifest.frames) {
+      Object.keys(S.manifest.frames).forEach(function (k) { frames[k] = S.manifest.frames[k]; });
+    }
+    var chain = Promise.resolve();
+    S.files.forEach(function (f) {
+      chain = chain.then(function () {
+        return readAsDataURL(f.file).then(function (url) {
+          frames[f.key] = url;
+        });
+      });
+    });
+    chain.then(function () {
+      var body = {
+        name: name, label: label,
+        scale: Number($('pscale').value) || null,
+        side: $('pside').value,
+        bottom_ratio: Number($('pbottom').value) || null,
+        frames: frames
+      };
+      var payload = JSON.stringify(body);
+      if (payload.length > MAX_ALL) throw new Error('too_large');
+      return fetch(S.render + '/presets', {
+        method: 'POST',
+        headers: { 'X-Tablet-Token': S.token, 'Content-Type': 'application/json' },
+        body: payload
+      }).then(function (r) {
+        return r.json().then(function (j) { return { status: r.status, j: j }; });
+      });
+    }).then(function (x) {
+      S.busy = false;
+      $('btnUpload').textContent = '업로드';
+      if (x.status === 401) { msg('토큰이 맞지 않습니다 (401).', 'bad'); updateSum(); return; }
+      if (!x.j || !x.j.ok) {
+        msg('저장 실패: ' + ((x.j && (x.j.message || x.j.error)) || x.status), 'bad');
+        updateSum(); return;
+      }
+      msg('✅ ' + x.j.name + ' 저장 완료 — 프레임 ' + x.j.frames + '개 · ' + kb(x.j.bytes || 0) +
+        (x.j.expressions && x.j.expressions.length ? ' · 표정 ' + x.j.expressions.join(', ') : ''), 'ok');
+      S.files = [];
+      renderFiles();
+      S.target = x.j.name;
+      return loadPresets().then(function () {
+        var hit = S.presets.filter(function (p) { return p.name === x.j.name; })[0];
+        if (hit) { selectPreset(hit.name); }
+        else { renderPresets(); }
+      });
+    }).catch(function (e) {
+      S.busy = false;
+      $('btnUpload').textContent = '업로드';
+      msg(e && e.message === 'too_large'
+        ? '요청이 8MB를 넘습니다 — 파일을 나눠 올리세요.'
+        : '저장 실패: ' + (e && e.message ? e.message : String(e)), 'bad');
+      updateSum();
+    });
+  }
+
+  /* ── 이벤트 ───────────────────────────────── */
+  $('btnRelookup').addEventListener('click', function () {
+    lookup().then(function () { if (S.token) loadPresets(); });
+  });
+  $('btnConnect').addEventListener('click', function () {
+    S.token = $('tok').value.trim();
+    S.render = $('renderUrl').value.trim();
+    S.admin = $('adminUrl').value.trim();
+    saveCfg();
+    (S.render && S.admin ? Promise.resolve() : lookup()).then(function () {
+      return loadPresets();
+    });
+  });
+  $('btnShowTok').addEventListener('click', function () {
+    var t = $('tok');
+    t.type = t.type === 'password' ? 'text' : 'password';
+  });
+  $('btnForget').addEventListener('click', function () {
+    S.token = '';
+    $('tok').value = '';
+    saveCfg();
+    $('presets').innerHTML = '<div class="empty">토큰을 지웠습니다.</div>';
+  });
+
+  $('presets').addEventListener('click', function (ev) {
+    var card = ev.target.closest('.pc');
+    if (!card) return;
+    var name = card.getAttribute('data-p');
+    if (S.target === name) { selectPreset(''); }
+    else { selectPreset(name); window.scrollTo({ top: $('tgNew').closest('.card').offsetTop - 60, behavior: 'smooth' }); }
+  });
+
+  $('drop').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function (ev) { addFiles(ev.target.files); ev.target.value = ''; });
+  ['dragenter', 'dragover'].forEach(function (t) {
+    $('drop').addEventListener(t, function (e) { e.preventDefault(); $('drop').classList.add('hot'); });
+  });
+  ['dragleave', 'drop'].forEach(function (t) {
+    $('drop').addEventListener(t, function (e) { e.preventDefault(); $('drop').classList.remove('hot'); });
+  });
+  $('drop').addEventListener('drop', function (e) {
+    if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+  });
+
+  $('files').addEventListener('change', function (ev) {
+    var t = ev.target;
+    var id = Number(t.getAttribute('data-k') || t.getAttribute('data-c') || 0);
+    var item = S.files.filter(function (f) { return f.id === id; })[0];
+    if (!item) return;
+    if (t.hasAttribute('data-k')) {
+      item.key = t.value === '__custom' ? (item.key && isCustom(item.key) ? item.key : '') : t.value;
+      renderFiles();
+    } else if (t.hasAttribute('data-c')) {
+      item.key = t.value.trim().replace(/[^A-Za-z0-9_-]/g, '');
+      updateSum();
+    }
+  });
+  $('files').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-x]');
+    if (!btn) return;
+    var id = Number(btn.getAttribute('data-x'));
+    S.files = S.files.filter(function (f) { return f.id !== id; });
+    renderFiles();
+  });
+
+  $('btnUpload').addEventListener('click', upload);
+  $('btnClear').addEventListener('click', function () { S.files = []; renderFiles(); msg(''); });
+  $('tgNew').addEventListener('change', function () {
+    if ($('tgNew').checked) selectPreset('');
+  });
+
+  /* ── 시작 ─────────────────────────────────── */
+  window.addEventListener('error', function (ev) {
+    $('dbg').textContent = '⚠ ' + (ev.message || 'script error') + ' @' + (ev.lineno || '?');
+    $('dbg').style.color = 'var(--bad)';
+  });
+  loadCfg();
+  $('dbg').textContent = 'Luna parts uploader · ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
+  lookup().then(function () {
+    if (S.token) return loadPresets();
+  });
+})();
+</script>
+</body>
+</html>
