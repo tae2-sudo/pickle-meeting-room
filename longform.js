@@ -1,7 +1,9 @@
 /* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
-   · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · TTS 화자 · 해상도 · BGM
+   · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.12 (2026-12-12) 확정 TTS 프리셋 선택 — 메인 xgoback_main(Algenib 1.25x) · 세이브 xgoback_save(Fenrir 1.25x) · off(기존 Cloud 화자)
+     고른 값은 job 설정 JSON의 tts_preset 으로 실려 나가 태블릿 롱폼 엔진이 모델·보이스·연기 지침·배속을 한 번에 적용한다.
 */
 (function () {
   'use strict';
@@ -248,6 +250,42 @@
     { id: 'ko-KR-Chirp3-HD-Kore', label: 'Kore · 여성', short: '화자: Kore 여성' }
   ];
 
+  /* 🔊 확정 TTS 프리셋 (2026-12-12 확정) — 태블릿 롱폼 엔진 ~/tablet-render/engine/tts_presets.json 과 1:1.
+     엔진이 이 이름 하나로 모델(gemini-3.8-flash-tts)·보이스·연기 지침·1.25배속·무음 0.55초 상한을 한 번에 적용한다.
+     off 면 예전처럼 아래 Google Cloud 화자로 1.1배속 낭독한다. */
+  var TTS_PRESETS = [
+    { id: 'xgoback_main', label: 'Algenib 1.25x · 메인 (썰 톤 · 기본)', short: 'TTS 메인 Algenib 1.25x' },
+    { id: 'xgoback_save', label: 'Fenrir 1.25x · 세이브 (백업)', short: 'TTS 세이브 Fenrir 1.25x' },
+    { id: 'off', label: '기존 기본 음성 (Cloud Chirp3-HD 화자 · 1.1배속)', short: 'TTS 기존 화자 1.1배속' }
+  ];
+  var DEFAULT_TTS_PRESET = 'xgoback_main';
+
+  function ttsPresetById(id) {
+    for (var i = 0; i < TTS_PRESETS.length; i++) if (TTS_PRESETS[i].id === id) return TTS_PRESETS[i];
+    return TTS_PRESETS[0];
+  }
+  function ttsPresetHint(id) {
+    return id === 'off'
+      ? '예전 방식 — 아래에서 고른 Google Cloud 화자로 1.1배속 낭독합니다.'
+      : '확정 톤 — 자연 속도로 읽고 → 긴 무음 0.55초 상한 → 1.25배속. 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
+  }
+  function syncTtsPresetUi() {
+    if (!root) return;
+    var sel = el('lfTtsPreset');
+    if (!sel) return;
+    if (!S.ttsPreset) S.ttsPreset = DEFAULT_TTS_PRESET;
+    sel.value = ttsPresetById(S.ttsPreset).id;
+    var hint = el('lfTtsPresetHint');
+    if (hint) hint.textContent = ttsPresetHint(sel.value);
+    var v = el('lfVoice');
+    if (v) {
+      var on = sel.value !== 'off';
+      v.disabled = on;
+      v.style.opacity = on ? '0.45' : '';
+      v.title = on ? '확정 TTS 프리셋이 켜져 있어 이 화자는 쓰이지 않습니다.' : '';
+    }
+  }
+
   /* 기본 BGM 은 어두운 썰 톤만 — 신나는·코믹·트렌디 곡은 목록에서 뺐다. */
   var BGM_OPTIONS = [
     { id: 'the_last_message', label: '어두운 피아노 · The Last Message (기본)' },
@@ -383,7 +421,7 @@
     resolution: '720p', fps: 20, voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
     /* ⚡ 인코딩 프리셋 · 🧩 중단 캐시/자막만 교체 (태블릿 렌더 · 롱폼은 speed 가 TTS 속도라 encode_speed 로 따로 넘긴다) */
     encodeSpeed: 'hw', baseCache: true, reuseBase: false,
-    ttsStyle: DEFAULT_TTS_STYLE, bgm: 'the_last_message',
+    ttsStyle: DEFAULT_TTS_STYLE, ttsPreset: DEFAULT_TTS_PRESET, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
     charMode: 'builtin', charId: 'default', hairId: 'none', customFrames: {},
     highlightNumbers: true, autoTtsNumbers: true,
@@ -423,7 +461,7 @@
       var copy = {
         version: 3,
         title: S.title, topic: S.topic, script: S.script, resolution: S.resolution, fps: S.fps,
-        voice: S.voice, speed: S.speed, ttsStyle: S.ttsStyle,
+        voice: S.voice, speed: S.speed, ttsStyle: S.ttsStyle, ttsPreset: S.ttsPreset || DEFAULT_TTS_PRESET,
         encodeSpeed: S.encodeSpeed || 'hw', baseCache: S.baseCache !== false, reuseBase: !!S.reuseBase,
         bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
         charScale: S.charScale, charMode: S.charMode, charId: S.charId || 'default',
@@ -452,6 +490,7 @@
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
       if (!S.charId) S.charId = 'default';
       if (!S.hairId) S.hairId = 'none';
+      if (!S.ttsPreset) S.ttsPreset = DEFAULT_TTS_PRESET;
       if (!d.fps) S.fps = 20;
       if (!d.resolution) S.resolution = '720p';
     } catch (e) { /* ignore */ }
@@ -626,11 +665,16 @@
               [['0.50', '작게(50%)'], ['0.62', '보통(62%)'], ['0.72', '크게(72%)']].map(function (x) {
                 return '<option value="' + x[0] + '"' + (x[0] === '0.62' ? ' selected' : '') + '>' + x[1] + '</option>';
               }).join('') + '</select></div></div>' +
+          '<div class="lf-field"><label>🔊 확정 TTS 프리셋</label>' +
+            '<select class="lf-select" id="lfTtsPreset">' + TTS_PRESETS.map(function (p) {
+              return '<option value="' + p.id + '">' + p.label + '</option>';
+            }).join('') + '</select>' +
+            '<div class="lf-hint" id="lfTtsPresetHint">' + ttsPresetHint(DEFAULT_TTS_PRESET) + '</div></div>' +
           '<div class="lf-field"><label>TTS 화자 (Google Cloud Chirp3-HD)</label>' +
             '<select class="lf-select" id="lfVoice">' + VOICES.map(function (v) {
               return '<option value="' + v.id + '">' + v.label + '</option>';
             }).join('') + '</select>' +
-            '<div class="lf-hint">기본 Algenib · 슬픔이 묻은 중저음 · 1.1배속(피치 유지). 용량이 막히면 같은 음성의 Gemini TTS로 자동 대체합니다.</div></div>' +
+            '<div class="lf-hint">확정 TTS 프리셋이 off 일 때만 쓰입니다 — 기본 Algenib · 1.1배속. 프리셋을 고르면 그 목소리·연기 지침이 이 화자를 대신합니다.</div></div>' +
           '<div class="lf-field"><label>해상도 · 프레임 · BGM</label>' +
             '<div class="lf-row"><select class="lf-select" id="lfRes"><option value="720p">1280×720 (기본)</option><option value="1080p">1920×1080</option></select>' +
             '<select class="lf-select" id="lfFps"><option value="20">20fps (기본)</option><option value="30">30fps</option></select>' +
@@ -692,6 +736,8 @@
     if (el('lfBaseCache')) el('lfBaseCache').checked = S.baseCache !== false;
     if (el('lfReuseBase')) el('lfReuseBase').checked = !!S.reuseBase;
     el('lfVoice').value = S.voice;
+    if (el('lfTtsPreset')) el('lfTtsPreset').value = S.ttsPreset || DEFAULT_TTS_PRESET;
+    syncTtsPresetUi();
     el('lfBgm').value = S.bgm;
     el('lfSub').checked = !!S.subtitle;
     if (el('lfNum')) el('lfNum').checked = S.highlightNumbers !== false;
@@ -1281,6 +1327,8 @@
       voice: S.voice,
       speed: Number(S.speed || 1.10),
       tts_style: S.ttsStyle || DEFAULT_TTS_STYLE,
+      /* 🔊 확정 TTS 프리셋 — 태블릿 롱폼 엔진이 모델·보이스·연기 지침·배속을 이 이름으로 고른다 */
+      tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       title: S.title || '롱폼',
       channel: 'rescenews',
       subtitle: !!S.subtitle,
@@ -1348,6 +1396,7 @@
       timeline: timeline,
       top_line1: S.title || '롱폼',
       channel: 'rescenews',
+      tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       voice: S.voice,
       bgm: S.bgm,
       origin: 'pickle-meeting-room'
@@ -1370,6 +1419,7 @@
     if (el('lfBaseCache')) S.baseCache = !!el('lfBaseCache').checked;
     if (el('lfReuseBase')) S.reuseBase = !!el('lfReuseBase').checked;
     S.voice = el('lfVoice').value;
+    if (el('lfTtsPreset')) S.ttsPreset = el('lfTtsPreset').value || DEFAULT_TTS_PRESET;
     S.bgm = el('lfBgm').value;
     S.subtitle = el('lfSub').checked;
     if (el('lfNum')) {
@@ -1586,6 +1636,7 @@
       if (t.id === 'lfNum') {
         S.highlightNumbers = t.checked; S.autoTtsNumbers = t.checked; save();
       }
+      if (t.id === 'lfTtsPreset') { S.ttsPreset = t.value || DEFAULT_TTS_PRESET; syncTtsPresetUi(); save(); }
       if (t.id === 'lfVoice') { S.voice = t.value; save(); }
       if (t.id === 'lfBgm') { S.bgm = t.value; save(); }
       if (t.id === 'lfSub') { S.subtitle = t.checked; save(); }
