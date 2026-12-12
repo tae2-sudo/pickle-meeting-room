@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.15 (2026-12-12) UI·소품 15종 3차(PROP_PRESETS 76종) · 실사운드 20종(SFX_OPTIONS 168개)
    · v3.12.14 (2026-12-12) UI·소품 15종 2차(PROP_PRESETS 61종) · 실사운드 20종(SFX_OPTIONS 148개)
    · v3.12.13 (2026-12-12) UI·소품 15종(PROP_PRESETS 46종) · 실사운드 20종(SFX_OPTIONS 20종 추가)
    · v3.12.12 (2026-12-12) 확정 TTS 프리셋 선택 — 메인 xgoback_main(Algenib 1.25x) · 세이브 xgoback_save(Fenrir 1.25x) · off(기존 Cloud 화자)
@@ -228,6 +229,22 @@
     , { file: 'prop_voice_record_ui.png', label: '통화녹음 재생 HUD', use: '녹음·증거 장면', added: '2026-12-12' }
     , { file: 'prop_push_alert_stack.png', label: '긴급 푸시 3연속 스택', use: '속보·알림 폭주 장면', added: '2026-12-12' }
     , { file: 'prop_timeline_stamp.png', label: '다큐 사건 날짜 스탬프', use: '사건 시점 표시', added: '2026-12-12' }
+    /* UI·소품 15종 — 2026-12-12 3차 배치 */
+    , { file: 'prop_toss_account.png', label: '토스 잔고 1,420원 경고', use: '생활고·잔액부족·자동이체 실패', added: '2026-12-12' }
+    , { file: 'prop_delivery_delay.png', label: '배달앱 조리 지연·배차 대기 75분', use: '배달 지연·취소·환불', added: '2026-12-12' }
+    , { file: 'prop_real_estate_app.png', label: '부동산 매물(보증금 500·월세 65·반지하)', use: '월세·반지하·전세 장면', added: '2026-12-12' }
+    , { file: 'prop_kakao_group_chat.png', label: '카톡 단톡방 갈등·퇴장', use: '집단 갈등·회비·손절', added: '2026-12-12' }
+    , { file: 'prop_call_missed_12.png', label: '부재중 전화 12통 기록', use: '연락 두절·독촉·미행', added: '2026-12-12' }
+    , { file: 'prop_electricity_bill.png', label: '전기요금 미납·단전 예고', use: '체납·단전·공과금', added: '2026-12-12' }
+    , { file: 'prop_hospital_bill_receipt.png', label: '병원 진료비 영수증(비급여 고액)', use: '병원비·미납·수술비', added: '2026-12-12' }
+    , { file: 'prop_car_repair_quote.png', label: '자동차 정비 견적서 480만 원', use: '수리비·차량 사고·청구', added: '2026-12-12' }
+    , { file: 'prop_resignation_letter.png', label: '사직서(서명·날짜·결재란)', use: '퇴사·사직·이직', added: '2026-12-12' }
+    , { file: 'prop_iou_contract.png', label: '차용증·지불각서(인감)', use: '빚·차용·변제기일', added: '2026-12-12' }
+    , { file: 'prop_court_summons.png', label: '법원 지급명령 정본·소환장', use: '소송·강제집행·법정', added: '2026-12-12' }
+    , { file: 'prop_cctv_unavailable.png', label: '관리사무소 CCTV 열람 불가 공고', use: 'CCTV·증거 삭제·열람 거부', added: '2026-12-12' }
+    , { file: 'prop_live_chat_window.png', label: '라이브 도배 채팅창(시청자 1.2만)', use: '방송·여론 폭주·도배', added: '2026-12-12' }
+    , { file: 'prop_excel_ledger.png', label: '적자 매출 장부 엑셀 시트', use: '매출·적자·폐업 정산', added: '2026-12-12' }
+    , { file: 'prop_evidence_stamp.png', label: '증거자료 제1호 봉인 카드', use: '증거·봉인·사건 오버레이', added: '2026-12-12' }
   ];
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
@@ -485,7 +502,28 @@
     { id: 'windshield_wipers', label: '실사운드: 자동차 와이퍼' },
     { id: 'paper_shredder', label: '실사운드: 문서 파쇄기' },
     { id: 'vacuum_cleaner', label: '실사운드: 청소기' },
-    { id: 'plastic_bag_rustle', label: '실사운드: 비닐봉지 바스락' }
+    { id: 'plastic_bag_rustle', label: '실사운드: 비닐봉지 바스락' },
+    /* 실사운드 20종 — 2026-12-12 3차 배치(교통·가전·사무·거리·생활 현장음) */
+    { id: 'elevator_button', label: '실사운드: 엘리베이터 버튼' },
+    { id: 'escalator_hum', label: '실사운드: 에스컬레이터 운행음' },
+    { id: 'car_engine_fail', label: '실사운드: 시동 실패(차가 안 걸림)' },
+    { id: 'motorcycle_pass', label: '실사운드: 오토바이 지나감' },
+    { id: 'ice_cubes_glass', label: '실사운드: 얼음 넣은 유리잔' },
+    { id: 'suitcase_roll', label: '실사운드: 캐리어 바퀴 끄는 소리' },
+    { id: 'stapler_click', label: '실사운드: 스테이플러 찍기' },
+    { id: 'tape_rip_box', label: '실사운드: 박스 테이프 뜯기(포장)' },
+    { id: 'thunder_distant', label: '실사운드: 먼 천둥' },
+    { id: 'pigeon_wings', label: '실사운드: 비둘기 날갯짓' },
+    { id: 'cough_throat', label: '실사운드: 기침' },
+    { id: 'metal_clank', label: '실사운드: 금속 부딪히는 소리' },
+    { id: 'buzzer_wrong', label: '실사운드: 오답·경고 버저' },
+    { id: 'store_bell', label: '실사운드: 가게 출입문 종' },
+    { id: 'shutter_close', label: '실사운드: 철제 셔터 내리기' },
+    { id: 'umbrella_open', label: '실사운드: 우산 펴기' },
+    { id: 'rice_cooker_done', label: '실사운드: 밥솥 김이 오르는 소리' },
+    { id: 'office_chair_roll', label: '실사운드: 사무실 의자 바퀴' },
+    { id: 'sneeze', label: '실사운드: 재채기' },
+    { id: 'car_window_down', label: '실사운드: 자동차 창문 내리기' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';

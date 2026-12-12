@@ -97,7 +97,8 @@
 /* v146: 🔊 롱폼 제작실 확정 TTS 프리셋 선택(메인 xgoback_main Algenib 1.25x · 세이브 xgoback_save Fenrir 1.25x · off 기존 Cloud 화자) — 고른 값이 job tts_preset 으로 태블릿 롱폼 엔진에 실린다 (v3.12.12) */
 /* v141: 🧩 롱폼 제작실에 8788 프리셋 업로더 — 파츠 PNG를 태블릿 presets/characters 로 저장, 등록 프리셋 목록·썸네일 표시 (v3.12.7) */
 /* v140: 👕 롱폼 제작실 라운드티(차콜) 의상 프리셋 — 대머리 베이스 4프레임 + 바가지 머리 조합 (v3.12.6) */
-const CACHE = 'pickle-meeting-room-v148';
+/* v149: 🧩 롱폼 제작실 UI·소품 15종 3차(토스잔고1420·배달75분지연·부동산반지하매물·카톡단톡갈등·부재중12통·전기요금단전예고·병원진료비영수증·정비견적480만·사직서·차용증지불각서·법원지급명령정본·CCTV열람불가공고·라이브도배채팅·적자엑셀장부·증거자료봉인카드) · 실사운드 20종(엘리베이터버튼·에스컬레이터·시동실패·오토바이통과·얼음유리잔·캐리어바퀴·스테이플러·테이프·먼천둥·비둘기날갯짓·기침·금속타격·오답버저·가게종·셔터·우산·밥솥·의자바퀴·재채기·차창) 추가 (v3.12.15) */
+const CACHE = 'pickle-meeting-room-v149';
 const ASSETS = [
   './',
   './index.html',
@@ -111,7 +112,7 @@ const ASSETS = [
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.2.9',
   './app.js?v=3.9.1',
-  './longform.js?v=3.12.10',
+  './longform.js?v=3.12.15',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',
