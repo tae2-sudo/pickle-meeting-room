@@ -161,7 +161,7 @@
     { id: 'none', label: '단색 배경', en: '' }
   ];
 
-  /* 공용 소품·UI 31종 — 태블릿 ~/tablet-render/presets/props/ 의 manifest 1.2.0 과 1:1 대응.
+  /* 공용 소품·UI 61종 — 태블릿 ~/tablet-render/presets/props/ 의 manifest 1.3.0 과 1:1 대응.
      file 은 그 폴더의 PNG 이름이다. (렌더 job 의 scene 화이트리스트에 overlay 가 아직 없어
      선택 UI 대신 목록만 둔다 — 엔진이 overlay 를 받게 되면 장면별 소품 선택을 붙인다.) */
   var PROP_PRESETS = [
