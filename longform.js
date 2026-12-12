@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.17 (2026-12-13) UI·소품 15종 5차(PROP_PRESETS 106종·manifest 1.6.0) · 실사운드 20종(SFX_OPTIONS 208개)
    · v3.12.16 (2026-12-13) UI·소품 15종 4차(PROP_PRESETS 91종·manifest 1.5.0) · 실사운드 20종(SFX_OPTIONS 188개)
    · v3.12.15 (2026-12-12) UI·소품 15종 3차(PROP_PRESETS 76종) · 실사운드 20종(SFX_OPTIONS 168개)
    · v3.12.14 (2026-12-12) UI·소품 15종 2차(PROP_PRESETS 61종) · 실사운드 20종(SFX_OPTIONS 148개)
@@ -261,6 +262,21 @@
     , { file: 'prop_doorcam_ui.png', label: '현관 도어캠 녹화 UI', use: '방문자 감지·타임라인', added: '2026-12-13' }
     , { file: 'prop_search_autocomplete.png', label: '포털 검색 자동완성·연관검색어', use: '사기 조회·검색 장면', added: '2026-12-13' }
     , { file: 'prop_quote_caption_card.png', label: '다큐 증언 인용 카드', use: '진술·증언 오버레이', added: '2026-12-13' }
+    , { file: 'prop_mobile_banking_loan.png', label: '모바일 대출 한도·고금리 실행', use: '연 19.9% 법정 최고금리·320만원', added: '2026-12-13' }
+    , { file: 'prop_delivery_review_reply.png', label: '배달앱 리뷰 테러 vs 사장님 답글', use: '평점 1.0·1점 112건 공방', added: '2026-12-13' }
+    , { file: 'prop_naver_band_notice.png', label: '밴드 공지·회비 미납자 저격', use: '6개월 미납 명단·자동 강퇴', added: '2026-12-13' }
+    , { file: 'prop_kakao_gift_cancel.png', label: '메신저 선물 취소·환불 요구 읽씹', use: '선물 취소 불가·3만원 환불 요구', added: '2026-12-13' }
+    , { file: 'prop_coupang_rocket_late.png', label: '택배 분실·오배송 고객센터 채팅', use: '배송완료 허위·재배송 거부', added: '2026-12-13' }
+    , { file: 'prop_spam_block_list.png', label: '스팸·독촉 전화 차단 기록', use: '이번 달 47건·자동 차단 토글', added: '2026-12-13' }
+    , { file: 'prop_gas_bill_arrears.png', label: '도시가스 미납·공급중단 예고', use: '누적 148,640원·12.18 중단', added: '2026-12-13' }
+    , { file: 'prop_divorce_agreement.png', label: '협의이혼·재산분할 합의서', use: '순재산 2.58억 50:50·양육비', added: '2026-12-13' }
+    , { file: 'prop_pawn_shop_receipt.png', label: '전당포 물품 보관증·대출 약정서', use: '금반지 3돈·월 3.5%·만기', added: '2026-12-13' }
+    , { file: 'prop_traffic_fine_notice.png', label: '교통법규 위반 과태료 통지서', use: '신호위반 6만원·사전감경', added: '2026-12-13' }
+    , { file: 'prop_incident_report_form.png', label: '직장 내 고충 사실확인 요청서', use: '괴롭힘 신고·자료 보존 요청', added: '2026-12-13' }
+    , { file: 'prop_store_sale_sign.png', label: '상가 급매·권리금 없음 전단', use: '1층 24평·건물주 직거래', added: '2026-12-13' }
+    , { file: 'prop_youtube_strike_alert.png', label: '유튜브 저작권 경고·수익중지', use: 'Content ID 클레임·경고 1회', added: '2026-12-13' }
+    , { file: 'prop_bank_transaction_log.png', label: '은행 거래내역서 의심 이체', use: '3분내 830만원·지급정지 안내', added: '2026-12-13' }
+    , { file: 'prop_interview_lower_third.png', label: '제보자 인터뷰 하단 자막 바', use: '음성 변조 배지·오버레이', added: '2026-12-13' }
   ];
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
@@ -559,7 +575,27 @@
     { id: 'toilet_door_lock', label: '실사운드: 화장실 칸 잠금쇠' },
     { id: 'whistle_referee', label: '실사운드: 심판 호루라기' },
     { id: 'toaster_pop', label: '실사운드: 토스터 빵 튀어나옴' },
-    { id: 'fan_heater_hum', label: '실사운드: 난방기 팬 소음' }
+    { id: 'fan_heater_hum', label: '실사운드: 난방기 팬 소음' },
+    { id: 'alarm_clock_digital', label: '실사운드: 디지털 알람시계 울림' },
+    { id: 'bell_hotel_desk', label: '실사운드: 호텔 프런트 초인종' },
+    { id: 'bicycle_chain', label: '실사운드: 자전거 체인·페달 돌리기' },
+    { id: 'car_trunk_slam', label: '실사운드: 자동차 트렁크 닫기' },
+    { id: 'coins_clatter', label: '실사운드: 동전 쏟아지는 소리' },
+    { id: 'door_hinge_squeak', label: '실사운드: 삐걱거리는 문 경첩' },
+    { id: 'dog_whine', label: '실사운드: 강아지 낑낑거림' },
+    { id: 'fire_crackle', label: '실사운드: 장작불 타는 소리' },
+    { id: 'key_turn_lock', label: '실사운드: 열쇠로 문 잠금 해제' },
+    { id: 'rain_heavy_roof', label: '실사운드: 지붕에 쏟아지는 폭우' },
+    { id: 'saw_wood', label: '실사운드: 톱으로 나무 켜기' },
+    { id: 'spoon_stir_cup', label: '실사운드: 컵에 숟가락 젓기' },
+    { id: 'train_horn_distant', label: '실사운드: 기차 기적 소리' },
+    { id: 'church_bell', label: '실사운드: 교회 종소리' },
+    { id: 'plastic_bottle_crush', label: '실사운드: 페트병 찌그러뜨리기' },
+    { id: 'market_ambience', label: '실사운드: 시장·골목 사람들 소음' },
+    { id: 'piano_key', label: '실사운드: 피아노 건반 한 음' },
+    { id: 'phone_drop_floor', label: '실사운드: 휴대폰 바닥에 떨어뜨리기' },
+    { id: 'book_slam', label: '실사운드: 책 탁 덮어 내려놓기' },
+    { id: 'wooden_chair_scrape', label: '실사운드: 나무 의자 끄는 소리' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
