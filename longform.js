@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.16 (2026-12-13) UI·소품 15종 4차(PROP_PRESETS 91종·manifest 1.5.0) · 실사운드 20종(SFX_OPTIONS 188개)
    · v3.12.15 (2026-12-12) UI·소품 15종 3차(PROP_PRESETS 76종) · 실사운드 20종(SFX_OPTIONS 168개)
    · v3.12.14 (2026-12-12) UI·소품 15종 2차(PROP_PRESETS 61종) · 실사운드 20종(SFX_OPTIONS 148개)
    · v3.12.13 (2026-12-12) UI·소품 15종(PROP_PRESETS 46종) · 실사운드 20종(SFX_OPTIONS 20종 추가)
@@ -245,6 +246,21 @@
     , { file: 'prop_live_chat_window.png', label: '라이브 도배 채팅창(시청자 1.2만)', use: '방송·여론 폭주·도배', added: '2026-12-12' }
     , { file: 'prop_excel_ledger.png', label: '적자 매출 장부 엑셀 시트', use: '매출·적자·폐업 정산', added: '2026-12-12' }
     , { file: 'prop_evidence_stamp.png', label: '증거자료 제1호 봉인 카드', use: '증거·봉인·사건 오버레이', added: '2026-12-12' }
+    , { file: 'prop_sms_phishing.png', label: '스미싱 문자(택배 주소지·검찰청 출석요구)', use: '보이스피싱·문자 사기', added: '2026-12-13' }
+    , { file: 'prop_alba_chat_fired.png', label: '알바 해고·대타 강요 카톡', use: '무단결근 처리·알바비 미지급', added: '2026-12-13' }
+    , { file: 'prop_dating_app_scam.png', label: '데이팅앱 로맨스 스캠 대화', use: '수익 인증·계좌 이체 요구', added: '2026-12-13' }
+    , { file: 'prop_bank_transfer_limit.png', label: '이체 한도 초과·보안계좌 정지 팝업', use: '계좌 정지·보이스피싱', added: '2026-12-13' }
+    , { file: 'prop_naver_cafe_blacklist.png', label: '동네카페 저격글·댓글 폭주', use: '얼굴 공개·신고 폭주', added: '2026-12-13' }
+    , { file: 'prop_flight_canceled.png', label: '항공권 결항·대체편 안내', use: '결항·환불·여행 차질', added: '2026-12-13' }
+    , { file: 'prop_tax_refund_zero.png', label: '소득세 추가납부(추징) 고지', use: '추징·환급 0원·납부기한', added: '2026-12-13' }
+    , { file: 'prop_labor_complaint.png', label: '노동부 임금체불 진정 접수증', use: '진정서·체불 임금', added: '2026-12-13' }
+    , { file: 'prop_lease_contract.png', label: '주택 임대차 계약서', use: '보증금·불리한 특약', added: '2026-12-13' }
+    , { file: 'prop_credit_card_bill.png', label: '카드 이용대금 명세서(리볼빙)', use: '리볼빙·연체이자', added: '2026-12-13' }
+    , { file: 'prop_notice_closure.png', label: '가게 폐업·임대 안내문', use: '폐업 공지·임대 문의', added: '2026-12-13' }
+    , { file: 'prop_police_notice_poster.png', label: '아파트 도난·주의 안내문', use: '현관 절도·CCTV 공고', added: '2026-12-13' }
+    , { file: 'prop_doorcam_ui.png', label: '현관 도어캠 녹화 UI', use: '방문자 감지·타임라인', added: '2026-12-13' }
+    , { file: 'prop_search_autocomplete.png', label: '포털 검색 자동완성·연관검색어', use: '사기 조회·검색 장면', added: '2026-12-13' }
+    , { file: 'prop_quote_caption_card.png', label: '다큐 증언 인용 카드', use: '진술·증언 오버레이', added: '2026-12-13' }
   ];
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
@@ -523,7 +539,27 @@
     { id: 'rice_cooker_done', label: '실사운드: 밥솥 김이 오르는 소리' },
     { id: 'office_chair_roll', label: '실사운드: 사무실 의자 바퀴' },
     { id: 'sneeze', label: '실사운드: 재채기' },
-    { id: 'car_window_down', label: '실사운드: 자동차 창문 내리기' }
+    { id: 'car_window_down', label: '실사운드: 자동차 창문 내리기' },
+    { id: 'atm_cash_dispense', label: '실사운드: ATM 지폐 배출' },
+    { id: 'blender_kitchen', label: '실사운드: 주방 블렌더' },
+    { id: 'bottle_clink', label: '실사운드: 병 부딪히는 소리(건배)' },
+    { id: 'bus_stop_chime', label: '실사운드: 버스 정류장 안내 차임' },
+    { id: 'cat_meow', label: '실사운드: 고양이 울음' },
+    { id: 'ceiling_fan', label: '실사운드: 천장 선풍기 회전' },
+    { id: 'shopping_cart_wheels', label: '실사운드: 마트 카트 바퀴' },
+    { id: 'drawer_slam', label: '실사운드: 서랍 닫는 소리' },
+    { id: 'door_knock_urgent', label: '실사운드: 급하게 두드리는 노크' },
+    { id: 'faucet_running', label: '실사운드: 수돗물 틀어놓기' },
+    { id: 'gate_buzz', label: '실사운드: 아파트 인터폰 초인종' },
+    { id: 'wine_cork_pop', label: '실사운드: 와인 코르크 따기' },
+    { id: 'lighter_flick', label: '실사운드: 라이터 점화' },
+    { id: 'matches_strike', label: '실사운드: 성냥 긋기' },
+    { id: 'subway_announce_bell', label: '실사운드: 지하철역 안내 차임' },
+    { id: 'tire_air_leak', label: '실사운드: 타이어 공기 빠지는 소리' },
+    { id: 'toilet_door_lock', label: '실사운드: 화장실 칸 잠금쇠' },
+    { id: 'whistle_referee', label: '실사운드: 심판 호루라기' },
+    { id: 'toaster_pop', label: '실사운드: 토스터 빵 튀어나옴' },
+    { id: 'fan_heater_hum', label: '실사운드: 난방기 팬 소음' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
