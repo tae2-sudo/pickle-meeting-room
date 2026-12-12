@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.13 (2026-12-12) UI·소품 15종(PROP_PRESETS 46종) · 실사운드 20종(SFX_OPTIONS 20종 추가)
    · v3.12.12 (2026-12-12) 확정 TTS 프리셋 선택 — 메인 xgoback_main(Algenib 1.25x) · 세이브 xgoback_save(Fenrir 1.25x) · off(기존 Cloud 화자)
      고른 값은 job 설정 JSON의 tts_preset 으로 실려 나가 태블릿 롱폼 엔진이 모델·보이스·연기 지침·배속을 한 번에 적용한다.
 */
@@ -194,7 +195,23 @@
     { file: 'prop_hairdryer_scissors.png', label: '드라이기+미용 가위', use: '미용실·시술', added: '2026-12-12' },
     { file: 'prop_barcode_scanner.png', label: '바코드 스캐너', use: '편의점·마트 계산', added: '2026-12-12' },
     { file: 'prop_stethoscope_chart.png', label: '청진기+진료 차트', use: '병원·진료', added: '2026-12-12' },
-    { file: 'prop_taxi_call_ui.png', label: '택시 요금·호출 카드 UI', use: '택시 호출·요금', added: '2026-12-12' }
+    { file: 'prop_taxi_call_ui.png', label: '택시 요금·호출 카드 UI', use: '택시 호출·요금', added: '2026-12-12' },
+    /* UI·소품 15종 — 2026-12-12 1차 배치 */
+    { file: 'prop_kakaopay_send.png', label: '카카오페이 송금 완료', use: '송금·용돈·생활비 장면', added: '2026-12-12' },
+    { file: 'prop_naver_map_route.png', label: '네이버 지도 길찾기', use: '이사·출퇴근·거리 장면', added: '2026-12-12' },
+    { file: 'prop_delivery_review_1star.png', label: '배달앱 리뷰 별점 1점', use: '불만·환불·분노 장면', added: '2026-12-12' },
+    { file: 'prop_danggeun_chat.png', label: '당근 채팅·선입금 사기 경고', use: '중고거래 사기 장면', added: '2026-12-12' },
+    { file: 'prop_loan_result_sms.png', label: '대출 승인/거절 문자', use: '빚·한도·거절 장면', added: '2026-12-12' },
+    { file: 'prop_emergency_call.png', label: '112·119 통화 화면', use: '신고·사고·위기 장면', added: '2026-12-12' },
+    { file: 'prop_credit_score.png', label: '신용점수 하락', use: '신용 불량·연체 장면', added: '2026-12-12' },
+    { file: 'prop_yt_revenue_zero.png', label: '유튜브 스튜디오 수익 0원', use: '수익 0·폐업 장면', added: '2026-12-12' },
+    { file: 'prop_job_reject_email.png', label: '이력서 불합격 메일', use: '취업 실패·고지서 장면', added: '2026-12-12' },
+    { file: 'prop_tax_arrears_notice.png', label: '건강보험료 체납 고지서', use: '체납·독촉·압류 장면', added: '2026-12-12' },
+    { file: 'prop_court_registry.png', label: '법원 등기사항증명서', use: '근저당·가압류 장면', added: '2026-12-12' },
+    { file: 'prop_medical_docs.png', label: '진단서·처방전', use: '병원·진단·치료 장면', added: '2026-12-12' },
+    { file: 'prop_blackbox_frame.png', label: '블랙박스 정지 화면', use: '사고·목격 장면', added: '2026-12-12' },
+    { file: 'prop_cctv_hud.png', label: 'CCTV 녹화 HUD', use: 'CCTV·감시 장면', added: '2026-12-12' },
+    { file: 'prop_news_breaking.png', label: '뉴스 속보 자막 바', use: '속보·사건 보도 장면', added: '2026-12-12' }
   ];
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
@@ -411,7 +428,28 @@
     { id: 'tv_static', label: '실사운드: TV 지직거림' },
     { id: 'bus_stop', label: '실사운드: 버스 정류장·버스 진입' },
     { id: 'dog_bark', label: '실사운드: 개 짖는 소리' },
-    { id: 'coffee_pour', label: '실사운드: 커피 따르기' }
+    { id: 'coffee_pour', label: '실사운드: 커피 따르기' },
+    /* 실사운드 20종 — 2026-12-12 5차 배치(생활·사건 현장음) */
+    { id: 'doorlock_beep_open', label: '실사운드: 현관 도어락 비프·열림' },
+    { id: 'msg_burst', label: '실사운드: 메시지 연속 알림(3연속)' },
+    { id: 'phone_unlock', label: '실사운드: 휴대폰 잠금 해제음' },
+    { id: 'paper_crumple', label: '실사운드: 종이 구겨 버리기' },
+    { id: 'pen_click', label: '실사운드: 볼펜 클릭·노크' },
+    { id: 'glass_break', label: '실사운드: 유리 깨짐' },
+    { id: 'car_horn', label: '실사운드: 자동차 경적' },
+    { id: 'tire_screech', label: '실사운드: 급제동 타이어' },
+    { id: 'car_alarm', label: '실사운드: 자동차 경보음' },
+    { id: 'fire_alarm', label: '실사운드: 화재경보 벨' },
+    { id: 'ambulance_siren', label: '실사운드: 구급차 사이렌' },
+    { id: 'police_radio', label: '실사운드: 무전기 지직' },
+    { id: 'elevator_door', label: '실사운드: 엘리베이터 문 열림' },
+    { id: 'door_slam', label: '실사운드: 문 쾅 닫기' },
+    { id: 'fluorescent_buzz', label: '실사운드: 형광등 지직' },
+    { id: 'water_drip', label: '실사운드: 물방울 떨어짐' },
+    { id: 'fridge_door', label: '실사운드: 냉장고 문 여닫기' },
+    { id: 'washing_machine', label: '실사운드: 세탁기 작동' },
+    { id: 'can_open', label: '실사운드: 캔 따기(맥주)' },
+    { id: 'heart_flatline', label: '실사운드: 심전도 평탄선' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
