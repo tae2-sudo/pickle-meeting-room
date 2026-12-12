@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.14 (2026-12-12) UI·소품 15종 2차(PROP_PRESETS 61종) · 실사운드 20종(SFX_OPTIONS 148개)
    · v3.12.13 (2026-12-12) UI·소품 15종(PROP_PRESETS 46종) · 실사운드 20종(SFX_OPTIONS 20종 추가)
    · v3.12.12 (2026-12-12) 확정 TTS 프리셋 선택 — 메인 xgoback_main(Algenib 1.25x) · 세이브 xgoback_save(Fenrir 1.25x) · off(기존 Cloud 화자)
      고른 값은 job 설정 JSON의 tts_preset 으로 실려 나가 태블릿 롱폼 엔진이 모델·보이스·연기 지침·배속을 한 번에 적용한다.
@@ -212,6 +213,21 @@
     { file: 'prop_blackbox_frame.png', label: '블랙박스 정지 화면', use: '사고·목격 장면', added: '2026-12-12' },
     { file: 'prop_cctv_hud.png', label: 'CCTV 녹화 HUD', use: 'CCTV·감시 장면', added: '2026-12-12' },
     { file: 'prop_news_breaking.png', label: '뉴스 속보 자막 바', use: '속보·사건 보도 장면', added: '2026-12-12' }
+    , { file: 'prop_coupang_cart.png', label: '쇼핑몰 주문취소·환불 완료', use: '환불·취소·결제 장면', added: '2026-12-12' }
+    , { file: 'prop_kakaotalk_blocked.png', label: '메신저 차단·읽지 않음', use: '연락 두절·차단 장면', added: '2026-12-12' }
+    , { file: 'prop_stock_crash.png', label: '증시 -68.4% 급락 MTS', use: '주식·투자 손실 장면', added: '2026-12-12' }
+    , { file: 'prop_insurance_reject.png', label: '보험금 지급 거절 통보', use: '보험·거절·분쟁 장면', added: '2026-12-12' }
+    , { file: 'prop_taxi_receipt.png', label: '심야 택시 영수증·결제 실패', use: '택시·결제 실패 장면', added: '2026-12-12' }
+    , { file: 'prop_parttime_pay.png', label: '알바 급여명세서·미지급', use: '임금 체불·알바 장면', added: '2026-12-12' }
+    , { file: 'prop_card_limit_over.png', label: '카드 한도초과 승인 거절', use: '한도·결제 거절 장면', added: '2026-12-12' }
+    , { file: 'prop_portal_news_comment.png', label: '포털 뉴스 기사+베스트 댓글', use: '보도·여론 장면', added: '2026-12-12' }
+    , { file: 'prop_community_post.png', label: '커뮤니티 인기글(조회·추천)', use: '여론·입소문 장면', added: '2026-12-12' }
+    , { file: 'prop_police_receipt.png', label: '경찰서 사건사고 사실확인원', use: '신고·수사 장면', added: '2026-12-12' }
+    , { file: 'prop_eviction_notice.png', label: '명도·계약해지 내용증명', use: '퇴거·내용증명 장면', added: '2026-12-12' }
+    , { file: 'prop_bank_freeze.png', label: '예금 지급정지·압류 통지서', use: '압류·계좌 정지 장면', added: '2026-12-12' }
+    , { file: 'prop_voice_record_ui.png', label: '통화녹음 재생 HUD', use: '녹음·증거 장면', added: '2026-12-12' }
+    , { file: 'prop_push_alert_stack.png', label: '긴급 푸시 3연속 스택', use: '속보·알림 폭주 장면', added: '2026-12-12' }
+    , { file: 'prop_timeline_stamp.png', label: '다큐 사건 날짜 스탬프', use: '사건 시점 표시', added: '2026-12-12' }
   ];
 
   /* 장면 대사·스토리 문맥 → 그 장소의 웹툰 배경 프롬프트 (앞에서부터 먼저 맞는 규칙) */
@@ -449,7 +465,27 @@
     { id: 'fridge_door', label: '실사운드: 냉장고 문 여닫기' },
     { id: 'washing_machine', label: '실사운드: 세탁기 작동' },
     { id: 'can_open', label: '실사운드: 캔 따기(맥주)' },
-    { id: 'heart_flatline', label: '실사운드: 심전도 평탄선' }
+    { id: 'heart_flatline', label: '실사운드: 심전도 평탄선' },
+    { id: 'subway_brake', label: '실사운드: 지하철 제동 브레이크' },
+    { id: 'bus_door_air', label: '실사운드: 버스·열차 공압문 열림' },
+    { id: 'crosswalk_signal', label: '실사운드: 횡단보도 신호음' },
+    { id: 'printer_jam_print', label: '실사운드: 프린터 출력·걸림' },
+    { id: 'microwave_ding', label: '실사운드: 전자레인지 완료음' },
+    { id: 'kettle_whistle', label: '실사운드: 주전자 끓는 휘파람' },
+    { id: 'footsteps_gravel', label: '실사운드: 자갈길 발소리' },
+    { id: 'lock_chain', label: '실사운드: 자물쇠·체인 잠금' },
+    { id: 'notification_pop', label: '실사운드: 알림 팝(단발)' },
+    { id: 'vinyl_static', label: '실사운드: LP 바이닐 잡음' },
+    { id: 'wood_creak', label: '실사운드: 나무 바닥 삐걱' },
+    { id: 'baby_cry', label: '실사운드: 아기 울음' },
+    { id: 'toilet_flush', label: '실사운드: 화장실 변기 물내림' },
+    { id: 'bicycle_bell', label: '실사운드: 자전거 벨' },
+    { id: 'vending_drop', label: '실사운드: 자판기 동전·캔' },
+    { id: 'seatbelt_click', label: '실사운드: 안전벨트 체결' },
+    { id: 'windshield_wipers', label: '실사운드: 자동차 와이퍼' },
+    { id: 'paper_shredder', label: '실사운드: 문서 파쇄기' },
+    { id: 'vacuum_cleaner', label: '실사운드: 청소기' },
+    { id: 'plastic_bag_rustle', label: '실사운드: 비닐봉지 바스락' }
   ];
 
   var LS_KEY = 'pickle_longform_v1';
