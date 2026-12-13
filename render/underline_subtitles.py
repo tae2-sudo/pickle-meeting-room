@@ -123,8 +123,8 @@ SHEAR = 0.135           # 이탤릭 shear(오른쪽으로 기움)
 BAND_TOP_F = 0.42       # 띠 상단 — 한글 글자 높이의 위에서 42% 지점(아래 절반만 덮음)
 BAND_BOT_F = 0.17       # 띠 하단 — 한글 하단선 아래로 이만큼(*size)
 BAND_ALPHA = 250
+BAND_OVER_SHADOW = False   # True 면 띠를 그림자 위에 그린다(단어 사이가 끊겨 보이지 않게)
 SUB_PX = 70             # 기본 글자 크기
-NUM_COLOR = (255, 224, 51)   # 숫자 강조 노랑(롱폼 엔진 SUB_NUM_COLOR 와 같은 값)
 SUB_MIN_PX = 40
 SUB_MARGIN = 18         # 띠 안쪽 바닥 여백
 
@@ -268,16 +268,34 @@ def split_speaker_tag(text: str) -> tuple[str | None, str]:
     return None, (text or "").strip()
 
 
+
+SUB_NUM_YELLOW = (255, 212, 0, 255)  # 숫자·금액 강조색(채널 규격 #FFD400)
+
+_NUM_TOKEN = re.compile(
+    r"\d[\d,\.]*\s*"
+    r"(?:만\s*원|만원|퍼센트|호점|개월|kg|%|원|만|억|명|개|곳|g|배|년|월|일|시|분|초|석|차|세|등|점)?")
+
+
+def num_segments(text: str) -> list:
+    """문구를 (조각, 숫자인지) 목록으로 나눈다 — 숫자와 바로 뒤 단위까지 노란색."""
+    out = []
+    pos = 0
+    for m in _NUM_TOKEN.finditer(text or ""):
+        if not m.group(0):
+            continue
+        if m.start() > pos:
+            out.append((text[pos:m.start()], False))
+        out.append((m.group(0), True))
+        pos = m.end()
+    if pos < len(text or ""):
+        out.append((text[pos:], False))
+    return out or [(text, False)]
+
+
 def build_block(text: str, speaker: str | None = None,
                 accent: tuple[int, int, int] | None = None,
-                max_w: int = 900, px: int = SUB_PX, min_px: int = SUB_MIN_PX,
-                segs: list | None = None,
-                num_color: tuple[int, int, int] | None = None) -> Image.Image:
-    """밑줄 자막 1줄 블록: 각진 화자 태그 + 글자 아래 절반을 덮는 각진 띠 + 흰 볼드/검은 외곽선.
-
-    segs — [(글자, 숫자인가), …] 를 주면 숫자 조각만 num_color(기본 노랑)로 그린다.
-    (2026-12-11 EP06 — 밑줄 자막에도 모든 아라비아 숫자·단위 강조)
-    """
+                max_w: int = 900, px: int = SUB_PX, min_px: int = SUB_MIN_PX) -> Image.Image:
+    """밑줄 자막 1줄 블록: 각진 화자 태그 + 글자 아래 절반을 덮는 각진 띠 + 흰 볼드/검은 외곽선."""
     text = (text or "").strip()
     accent = accent or (KNOWN_SPEAKER_COLORS.get((speaker or "").strip()) or DEFAULT_ACCENT)
 
@@ -313,8 +331,9 @@ def build_block(text: str, speaker: str | None = None,
     # 형광펜 띠 — 글자 아래 절반만 가로지르는 얇고 각진 띠(글자 뒤)
     band_top = y_text + h_top + glyph_h * BAND_TOP_F
     band_bot = y_text + h_bot + fs * BAND_BOT_F
-    d.rectangle([x_text - pad_x, band_top, x_text + tw + pad_x, band_bot],
-                fill=tuple(accent) + (BAND_ALPHA,))
+    if not BAND_OVER_SHADOW:
+        d.rectangle([x_text - pad_x, band_top, x_text + tw + pad_x, band_bot],
+                    fill=tuple(accent) + (BAND_ALPHA,))
 
     # 화자 태그 — 자막 위 중앙, 각진 사각형(shear 로 평행사변형)
     if speaker:
@@ -335,21 +354,25 @@ def build_block(text: str, speaker: str | None = None,
             stroke_width=int(fs * 0.12), stroke_fill=(0, 0, 0, 210))
     img = Image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(int(fs * 0.045))), img)
 
-    # 흰 볼드 글자 + 두꺼운 검은 외곽선 (숫자 조각은 노랑)
+    # 띠를 그림자 위에 — 단어 사이 공백까지 한 줄 전체가 이어져 보이게
+    if BAND_OVER_SHADOW:
+        d2 = ImageDraw.Draw(img)
+        d2.rectangle([x_text - pad_x, band_top, x_text + tw + pad_x, band_bot],
+                     fill=tuple(accent) + (BAND_ALPHA,))
+    # 흰 볼드 글자 + 두꺼운 검은 외곽선 (숫자·단위는 노란색)
     d = ImageDraw.Draw(img)
-    ncol = tuple(num_color) if num_color else NUM_COLOR
-    if segs:
-        cx = x_text
-        for seg, is_num in segs:
-            if not seg:
-                continue
-            d.text((cx, y_text), seg, font=fnt,
-                   fill=(tuple(ncol) + (255,)) if is_num else WHITE,
-                   stroke_width=int(fs * 0.12), stroke_fill=(6, 6, 8, 250))
-            cx += fnt.getlength(seg)
-    else:
-        d.text((x_text, y_text), text, font=fnt, fill=WHITE,
+    try:
+        segs = num_segments(text)
+    except Exception:
+        segs = [(text, False)]
+    cx = x_text
+    for seg, is_num in segs:
+        if not seg:
+            continue
+        d.text((cx, y_text), seg, font=fnt,
+               fill=SUB_NUM_YELLOW if is_num else WHITE,
                stroke_width=int(fs * 0.12), stroke_fill=(6, 6, 8, 250))
+        cx += fnt.getlength(seg)
 
     img = _shear(img, SHEAR)
     img = img.resize((max(2, img.width // SS), max(2, img.height // SS)), Image.LANCZOS)
@@ -416,12 +439,33 @@ def items_from_spans_dicts(job: dict, rows) -> list[dict]:
 
 
 # ── 프레임 단위 자막 레이어(mov) ─────────────────────────────────────────
+def _prep_block(im: Image.Image, scale: float, alpha: float, cache: dict) -> Image.Image:
+    """(원본 블록, 배율, 투명도) → 합성용 이미지. 같은 조합은 캐시에서 꺼내 쓴다.
+
+    예전에는 매 프레임마다 같은 resize/putalpha 를 다시 했다. 결과 이미지는
+    같은 입력에 항상 같으므로(결정적) 캐시해도 픽셀 결과가 100% 동일하다.
+    """
+    key = (id(im), scale, alpha)
+    b = cache.get(key)
+    if b is None:
+        b = im
+        if abs(scale - 1.0) > 0.002:
+            b = im.resize((max(2, int(im.width * scale)), max(2, int(im.height * scale))),
+                          Image.BILINEAR)
+        if alpha < 0.999:
+            b = b.copy()
+            b.putalpha(b.getchannel("A").point(lambda v: int(v * alpha)))
+        cache[key] = b
+    return b
+
+
 def build_caption_mov(items: list[dict], total_dur: float, out_path: Path, *,
                       band_top: int, band_bottom: int, fps: int = 30,
                       frame_w: int = 1080, frame_h: int = 1920,
                       sub_y: int | None = None, margin: int = SUB_MARGIN,
                       max_w: int = 900, px: int = SUB_PX,
-                      overrides: dict | None = None) -> tuple[Path, int]:
+                      overrides: dict | None = None,
+                      show_tags: bool = True) -> tuple[Path, int]:
     """자막 레이어 mov 를 만들어 (경로, overlay y=band_top) 을 돌려준다.
 
     mov 크기는 1080 × (band_bottom - band_top). 블록 바닥은 sub_y(없으면 band_bottom - margin).
@@ -434,7 +478,8 @@ def build_caption_mov(items: list[dict], total_dur: float, out_path: Path, *,
     blocks = []
     for it in items:
         spk = it.get("speaker") or None
-        blocks.append(build_block(it.get("text", ""), spk, colors.get((spk or "").strip()),
+        _tag = spk if show_tags else None
+        blocks.append(build_block(it.get("text", ""), _tag, colors.get((spk or "").strip()),
                                   max_w=max_w, px=px))
     max_block_h = max([b.height for b in blocks] + [0])
 
@@ -459,11 +504,16 @@ def build_caption_mov(items: list[dict], total_dur: float, out_path: Path, *,
            "-c:v", "qtrle", "-pix_fmt", "argb", str(out_path)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     blank = Image.new("RGBA", (frame_w, band_h), (0, 0, 0, 0))
+    prep: dict = {}          # (블록, 배율, 투명도) → 미리 만든 이미지
+    prev_key = None          # 직전 프레임의 "보이는 자막 상태" 서명
+    prev_data: bytes | None = None
+    static_frames = 0
     try:
         for i in range(n):
             t = i / fps
-            frame = blank.copy()
-            for it, im in zip(items, blocks):
+            # ① 이 프레임에 보이는 자막과 그 (배율, 투명도) 상태를 먼저 계산한다.
+            state = []
+            for j, (it, im) in enumerate(zip(items, blocks)):
                 st, en = float(it["start"]), float(it["end"])
                 if not (st - 0.001 <= t < en):
                     continue
@@ -475,17 +525,23 @@ def build_caption_mov(items: list[dict], total_dur: float, out_path: Path, *,
                     alpha *= max(0.0, out_t / 0.10)
                 if alpha <= 0:
                     continue
-                b = im
-                if abs(scale - 1.0) > 0.002:
-                    b = im.resize((max(2, int(im.width * scale)), max(2, int(im.height * scale))),
-                                  Image.BILINEAR)
-                if alpha < 0.999:
-                    b = b.copy()
-                    b.putalpha(b.getchannel("A").point(lambda v: int(v * alpha)))
+                state.append((j, scale, alpha))
+            key = tuple(state)
+            # ② 상태가 직전 프레임과 같으면(정지 구간) 다시 그리지 않고 같은 프레임을 쓴다.
+            if key == prev_key and prev_data is not None:
+                proc.stdin.write(prev_data)
+                static_frames += 1
+                continue
+            frame = blank.copy()
+            for j, scale, alpha in state:
+                b = _prep_block(blocks[j], scale, alpha, prep)
                 x = (frame_w - b.width) // 2
                 y = (y_bottom - band_top) - b.height
                 frame.alpha_composite(b, (max(0, x), max(0, min(band_h - b.height, y))))
-            proc.stdin.write(frame.tobytes())
+            data = frame.tobytes()
+            proc.stdin.write(data)
+            prev_key = key
+            prev_data = data
     finally:
         if proc.stdin:
             try:
@@ -495,7 +551,8 @@ def build_caption_mov(items: list[dict], total_dur: float, out_path: Path, *,
         proc.wait()
     if proc.returncode != 0:
         raise RuntimeError("밑줄 자막 mov 인코딩 실패")
-    print(f"[울자막] {out_path.name} · {band_h}px 띠 · {n}프레임 · 자막 {len(items)}개")
+    print(f"[울자막] {out_path.name} · {band_h}px 띠 · {n}프레임 · 자막 {len(items)}개"
+          f" · 정지 {static_frames}프레임 재사용 · 블록 {len(prep)}종")
     return out_path, band_top
 
 
@@ -513,7 +570,8 @@ def caption_layer(job: dict, items: list[dict], total_dur: float, out_path: Path
     return build_caption_mov(items, total_dur, out_path, band_top=band_top,
                              band_bottom=band_bottom, fps=fps,
                              frame_w=frame_w, frame_h=frame_h, sub_y=sub_y,
-                             overrides=(job or {}).get("speaker_colors"))
+                             overrides=(job or {}).get("speaker_colors"),
+                             show_tags=not str((job or {}).get("ul_no_tags") or "").lower() in ("1", "true", "yes", "on"))
 
 
 def overlay_filter(src: str, mov_idx: int | str, y: int, out: str) -> str:

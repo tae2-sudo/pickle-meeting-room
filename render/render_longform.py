@@ -100,7 +100,7 @@ sys.path.insert(0, str(HERE))
 
 try:  # 쇼츠 엔진의 Cloud TTS·BGM 목록을 그대로 쓴다(중복 구현 금지)
     from render_shorts import (  # type: ignore
-        BGM_DIR, BGM_TRACKS, FONT_DIR, probe_duration, synthesize_tts,
+        BGM_DIR, BGM_TRACKS, FONT_DIR, probe_duration, split_by_silence, synthesize_tts,
     )
 except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽지 않게
     print(f"[warn] render_shorts import 실패: {e}", flush=True)
@@ -114,12 +114,32 @@ except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽
     def synthesize_tts(*a, **k) -> None:  # type: ignore
         raise RuntimeError("TTS 엔진을 불러오지 못했습니다")
 
+    def split_by_silence(wav_path, count, total=None, **k):  # type: ignore
+        dur = probe_duration(wav_path)
+        return [(dur * i / max(1, count), dur * (i + 1) / max(1, count)) for i in range(max(1, count))]
+
+try:  # 확정 TTS 프리셋 (2026-12-12 태쁘님 확정) — tts_presets.json + tts_styles/*.txt
+    from tts_presets import resolve as _resolve_tts_preset  # type: ignore
+    from tts_presets import default_name as _tts_preset_default  # type: ignore
+except Exception as _e:  # noqa: BLE001 — 프리셋 모듈이 없어도 기존 동작으로 돈다
+    print(f"[warn] tts_presets import 실패: {_e}", flush=True)
+
+    def _resolve_tts_preset(name):  # type: ignore
+        return None
+
+    def _tts_preset_default() -> str:  # type: ignore
+        return "xgoback_main"
+
 UA = "Mozilla/5.0 (Linux; Android 13; tablet-render)"
 
 # ── 기본값 (2026-12-04 사용자 확정) ───────────────────────────
 #   내레이션: Algenib · 슬픔이 묻어나는 중저음 · 1.1배속(피치 유지)
 DEFAULT_VOICE = "ko-KR-Chirp3-HD-Algenib"
 DEFAULT_SPEED = 1.10
+# 2026-12-12 태쁘님 확정 TTS — job["tts_preset"] 이 없어도 preset=xgoback / 채널 jp 면 이 프리셋을 쓴다.
+#   메인 xgoback_main = gemini-3.8-flash-tts · Algenib · style_C3 · 무음 0.55s 상한 · atempo 1.25
+#   세이브 xgoback_save = 같은 조건 · Fenrir
+DEFAULT_TTS_PRESET = _tts_preset_default()
 DEFAULT_TTS_STYLE = (
     "30대 후반 한국인 남성이 인생의 큰 실패를 겪고 난 뒤, 깊은 중저음 목소리에 "
     "참았던 슬픔과 허탈함, 씁쓸함이 짙게 묻어나는 톤으로 담담하게 독백하듯 말하세요"
@@ -1777,6 +1797,250 @@ def clean_tts_wav(wav_path: Path) -> None:
         tmp.unlink()
 
 
+# ── 확정 TTS (2026-12-12) — 무음 상한 · atempo · 일괄 톤 고정 ────────────────
+def _apply_atempo(wav_path: Path, speed: float) -> bool:
+    """피치를 유지한 채 속도만 바꾼다(atempo). 실패하면 원본을 그대로 둔다."""
+    try:
+        speed = float(speed or 1.0)
+    except (TypeError, ValueError):
+        return False
+    if abs(speed - 1.0) < 0.01:
+        return True
+    tmp = wav_path.with_suffix(".tempo.wav")
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path),
+                        "-filter:a", f"atempo={speed:.3f}",
+                        "-ar", "24000", "-ac", "1", str(tmp)], capture_output=True, text=True)
+    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1000:
+        tmp.replace(wav_path)
+        return True
+    if tmp.exists():
+        tmp.unlink()
+    return False
+
+
+def _silence_gaps(src: Path, threshold_db: int = -42, min_gap: float = 0.22) -> List[Tuple[float, float]]:
+    """무음 구간 목록 — silencedetect 로 찾는다(확정 tighten.py 와 같은 방식)."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(src), "-af",
+                        f"silencedetect=noise={threshold_db}dB:d={min_gap}", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    gaps: List[Tuple[float, float]] = []
+    start = None
+    for line in (r.stderr or "").splitlines():
+        m = re.search(r"silence_start: ([\d.]+)", line)
+        if m:
+            start = float(m.group(1))
+        m = re.search(r"silence_end: ([\d.]+)", line)
+        if m and start is not None:
+            gaps.append((start, float(m.group(1))))
+            start = None
+    return gaps
+
+
+def tighten_silence(wav_path: Path, max_silence: float = 0.55, threshold_db: int = -42) -> bool:
+    """긴 무음만 상한(max_silence)까지 남기고 조인다 — 확정 샘플의 tighten 과 같은 결과.
+
+    앞뒤 무음은 먼저 바짝 자르고, 문장 사이 쉼은 max_silence 보다 긴 것만 max_silence 만큼 남긴다
+    (짧은 숨 고르기는 건드리지 않는다). 실패하면 원본을 그대로 둔다.
+    """
+    try:
+        max_silence = max(0.15, float(max_silence or 0.55))
+    except (TypeError, ValueError):
+        max_silence = 0.55
+    dur0 = wav_seconds(wav_path)
+    edge = wav_path.with_suffix(".edge.wav")
+    # 앞뒤 무음만 바짝 자른다 — 문장 사이 쉼은 아래에서 상한까지만 남긴다.
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_path), "-af",
+                        "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,"
+                        "areverse,"
+                        "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,"
+                        "areverse",
+                        "-ar", "24000", "-ac", "1", str(edge)], capture_output=True, text=True)
+    src = wav_path
+    if r.returncode == 0 and edge.exists() and edge.stat().st_size > 4000:
+        src = edge
+    dur = wav_seconds(src)
+    if dur <= 0.3:
+        if edge.exists():
+            edge.unlink()
+        return False
+    gaps = _silence_gaps(src, threshold_db=threshold_db)
+    if not gaps:
+        if src is edge:
+            edge.replace(wav_path)
+        return True
+    keep: List[Tuple[float, float]] = []
+    cur = 0.0
+    for a, b in gaps:
+        if a > cur:
+            keep.append((cur, min(a, dur)))
+        gap = b - a
+        keep.append((a, min(b, a + max_silence)) if gap > max_silence else (a, min(b, dur)))
+        cur = b
+    if cur < dur:
+        keep.append((cur, dur))
+    parts: List[str] = []
+    labels: List[str] = []
+    for i, (a, b) in enumerate(keep):
+        if b - a <= 0.02:
+            continue
+        parts.append(f"[0:a]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS[a{i}]")
+        labels.append(f"[a{i}]")
+    if not labels:
+        if src is edge and edge.exists():
+            edge.unlink()
+        return False
+    fc = ";".join(parts) + ";" + "".join(labels) + f"concat=n={len(labels)}:v=0:a=1[out]"
+    tmp = wav_path.with_suffix(".tight.wav")
+    r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+                        "-filter_complex", fc, "-map", "[out]", "-ar", "24000", "-ac", "1",
+                        str(tmp)], capture_output=True, text=True)
+    if edge.exists():
+        edge.unlink()
+    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 1000:
+        tmp.replace(wav_path)
+        log(f"[tts] 무음 상한 {max_silence:.2f}s 적용 ({dur0:.2f}s → {wav_seconds(wav_path):.2f}s)")
+        return True
+    if tmp.exists():
+        tmp.unlink()
+    return False
+
+
+def _wav_slice(src: Path, dst: Path, start: float, end: float) -> bool:
+    """WAV 한 토막을 24kHz 모노 PCM 으로 잘라 낸다(일괄 합성 → 컷 분리)."""
+    if end <= start + 0.05:
+        return False
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+                        "-af", f"atrim={start:.3f}:{end:.3f},asetpts=PTS-STARTPTS",
+                        "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)],
+                       capture_output=True, text=True)
+    return r.returncode == 0 and dst.exists() and dst.stat().st_size > 1000
+
+
+def _batch_text(sc: dict, auto_num: bool) -> str:
+    """일괄 합성에 넣을 한 컷의 읽을 말 — 자막(text)은 그대로 두고 음성만 한글 발음으로 바꾼다."""
+    raw = str(sc.get("text") or "")
+    if sc.get("tts_text"):
+        return str(sc.get("tts_text"))
+    return ko_num_to_tts(raw) if auto_num else raw
+
+
+def batch_groups(scenes: List[dict], audio_specs: List, max_chars: float = 1200) -> List[List[int]]:
+    """같은 화자·같은 톤으로 한 번에 읽을 컷 묶음 — 문단 묶음 단위(글자 수 상한).
+
+    넘겨받은 오디오가 있거나, 컷마다 voice/tts_style/speed 를 따로 준 컷은 묶음에서 뺀다
+    (그 컷은 기존처럼 그 컷만 따로 합성한다).
+    """
+    groups: List[List[int]] = []
+    cur: List[int] = []
+    chars = 0.0
+
+    def flush() -> None:
+        nonlocal cur, chars
+        if cur:
+            groups.append(cur)
+        cur, chars = [], 0.0
+
+    for i, sc in enumerate(scenes):
+        if i < len(audio_specs) and audio_specs[i]:
+            flush()
+            continue
+        if not (sc.get("text") or "").strip():
+            flush()
+            continue
+        if sc.get("voice") or sc.get("tts_style") or sc.get("speed") not in (None, ""):
+            flush()
+            continue
+        n = float(len(re.sub(r"\s+", "", str(sc.get("text") or ""))))
+        if cur and chars + n > max_chars:
+            flush()
+        cur.append(i)
+        chars += n
+    flush()
+    return groups
+
+
+def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: Path,
+                     preset: dict, voice: str, style: str, atempo: float, model: str,
+                     channel: str, auto_num: bool, tts_clean: bool) -> Dict[int, Path]:
+    """일괄 톤 고정 — 문단 묶음을 1회 합성하고 무음 경계로 컷을 나눈다.
+
+    실패한 묶음은 조용히 넘겨 컷별 합성(기존 경로)으로 되돌린다.
+    """
+    out: Dict[int, Path] = {}
+    try:
+        max_sil = float(preset.get("tighten_max_s") or 0.55)
+        thr = int(float(preset.get("tighten_db") or -42))
+        max_chars = float(preset.get("batch_max_chars") or 1200)
+    except (TypeError, ValueError):
+        max_sil, thr, max_chars = 0.55, -42, 1200.0
+    groups = batch_groups(scenes, audio_specs, max_chars)
+    if not groups:
+        return out
+    log(f"[tts] 일괄 톤 고정 — 컷 {len(scenes)}개를 묶음 {len(groups)}회로 합성합니다")
+    for gi, idxs in enumerate(groups, 1):
+        lines = []
+        for i in idxs:
+            t = _batch_text(scenes[i], auto_num).strip()
+            if not t:
+                continue
+            if t[-1] not in ".!?。！？…":
+                t += "."
+            lines.append(t)
+        joined = " ".join(lines)
+        if not joined.strip():
+            continue
+        akey = _hash_obj({"v": CACHE_VERSION, "kind": "tts", "batch": len(idxs), "text": joined,
+                          "voice": voice, "speed": round(atempo, 3), "engine": "gemini",
+                          "model": model, "style": style, "channel": channel, "clean": tts_clean,
+                          "tighten": round(max_sil, 3), "thr": thr})
+        chunk: Optional[Path] = None
+        hit = cache_get(croot, "tts", akey)
+        if hit:
+            chunk = hit["dir"] / "tts.wav"
+            log(f"[tts] 묶음 {gi}/{len(groups)} 캐시 재사용 ({hit.get('seconds', 0):.2f}s)")
+        else:
+            tmp = work / f"tts_batch_{gi:02d}.wav"
+            try:
+                log(f"[tts] 묶음 {gi}/{len(groups)} 일괄 호출 — 컷 {len(idxs)}개 · {len(joined)}자 · "
+                    f"voice={voice} model={model or 'default'}")
+                used = synthesize_tts(joined, voice, channel, tmp, trim=False, style=style or None,
+                                      speaking_rate=None, gemini_speed=None, model=model or None)
+                if used == "gemini":
+                    tighten_silence(tmp, max_sil, thr)
+                    _apply_atempo(tmp, atempo)
+                    if tts_clean:
+                        clean_tts_wav(tmp)
+                if not (tmp.exists() and tmp.stat().st_size > 1000):
+                    raise RuntimeError("빈 오디오")
+                cache_put(croot, "tts", akey, {"tts.wav": tmp},
+                          {"seconds": round(wav_seconds(tmp), 3), "voice": voice,
+                           "speed": round(atempo, 3), "model": model, "batch": len(idxs),
+                           "text": joined[:400]})
+                chunk = croot / "tts" / akey / "tts.wav"
+            except Exception as e:  # noqa: BLE001
+                log(f"[warn] 일괄 TTS 실패 묶음 {gi}: {type(e).__name__}: {e} → 컷별 합성으로 되돌립니다")
+                continue
+        if not chunk or not chunk.exists():
+            continue
+        try:
+            segs = split_by_silence(chunk, len(idxs))
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] 묶음 {gi} 무음 분리 실패({type(e).__name__}) → 컷별 합성으로 되돌립니다")
+            continue
+        if not segs or len(segs) != len(idxs) or any((b - a) < 0.15 for a, b in segs):
+            log(f"[warn] 묶음 {gi} 분리 구간이 컷 수와 맞지 않아 컷별 합성으로 되돌립니다")
+            continue
+        ok = 0
+        for i, (a, b) in zip(idxs, segs):
+            dst = work / f"scene_{i:02d}.wav"
+            if _wav_slice(chunk, dst, a, b):
+                out[i] = dst
+                ok += 1
+        log(f"[tts] 묶음 {gi}/{len(groups)} → 컷 {ok}/{len(idxs)}개 분리 "
+            + " · ".join(f"{b - a:.2f}s" for a, b in segs[:8]))
+    return out
+
+
 def _audio_graphs(bgm_vol: float) -> Tuple[List[str], List[str]]:
     """(덕킹 그래프, 단순 amix 그래프) — 둘 다 라벨을 정상 분기한다.
 
@@ -2607,14 +2871,59 @@ def render(job: dict, out_dir: Path) -> int:
     # TTS 엔진 선택 — "gemini" 면 Cloud TTS(Chirp3-HD) 를 건너뛰고 Gemini TTS 로만 합성한다.
     #   Gemini TTS 만 tts_style 감정·억양 지시문을 연기에 반영한다(2026-12-04 v4 드라마 연기 테스트).
     tts_engine = str(job.get("tts_engine") or "").strip().lower()
+    # ── 확정 TTS 프리셋 (2026-12-12 태쁘님 확정) ─────────────────────────────
+    #   job["tts_preset"] = "xgoback_main"(기본) | "xgoback_save" — 모델·보이스·스타일·배속·무음 상한을 한 번에 건다.
+    preset_name = job.get("tts_preset")
+    preset: Optional[dict] = None
+    if isinstance(preset_name, dict):
+        preset = dict(preset_name)
+        preset_name = str(preset.get("name") or "inline")
+    else:
+        preset_name = str(preset_name or "").strip()
+    if not preset_name and (str(job.get("preset") or "").strip().lower() == "xgoback"
+                            or str(job.get("channel") or "").strip().lower() in ("jp", "xgoback")):
+        preset_name = DEFAULT_TTS_PRESET
+    if str(preset_name).strip().lower() in ("off", "none", "legacy", "original", "예전"):
+        preset_name = ""
+        log("[tts] tts_preset=off — 예전 기본 음성(Cloud Algenib·기본 속도)으로 합성합니다")
+    elif not preset_name:
+        # 롱폼 엔진은 엑스의 고백 엔진이다 — 프리셋을 안 주면 확정 TTS(메인)로 간다 (2026-12-12)
+        preset_name = DEFAULT_TTS_PRESET
+    if preset is None and preset_name:
+        preset = _resolve_tts_preset(preset_name)
+        if preset is None:
+            log(f"[tts] 알 수 없는 TTS 프리셋 '{preset_name}' — 확정 메인 프리셋으로 대신 합성합니다")
+            preset = _resolve_tts_preset(DEFAULT_TTS_PRESET)
+    tts_model = ""
+    batch_wavs: Dict[int, Path] = {}
+    if preset:
+        voice = str(preset.get("voice") or voice)
+        tts_engine = str(preset.get("engine") or "gemini").lower()
+        try:
+            tts_speed = float(preset.get("atempo") or tts_speed)
+        except (TypeError, ValueError):
+            pass
+        tts_style = str(preset.get("style") or tts_style)
+        tts_model = str(preset.get("model") or "")
+        log(f"[tts] 프리셋 {preset.get('name', preset_name)} — {preset.get('label', '')} "
+            f"model={tts_model or 'default'} voice={voice} atempo={tts_speed:.2f} "
+            f"tighten<={float(preset.get('tighten_max_s') or 0):.2f}s "
+            f"batch={'on' if preset.get('batch') else 'off'}")
     log(f"[tts] voice={voice} speed={tts_speed:.2f} engine={tts_engine or 'auto'} "
-        f"style={'custom' if job.get('tts_style') else 'default'} auto_num={'on' if auto_num else 'off'}")
+        f"style={'preset' if (preset and preset.get('style')) else ('custom' if job.get('tts_style') else 'default')} "
+        f"auto_num={'on' if auto_num else 'off'}")
     croot = cache_root(job)
     scene_wavs: List[Optional[Path]] = []
     tts_hits = 0
     num_converted = 0
+    # 일괄 톤 고정 — 같은 화자·톤의 컷을 문단 묶음으로 1회 합성한 뒤 무음 경계로 나눈다.
+    _want_batch = job.get("tts_batch")
+    _batch_on = bool(preset.get("batch")) if (_want_batch is None and preset) else bool(_want_batch)
+    if preset and _batch_on and tts_on:
+        batch_wavs = synthesize_batch(scenes, audio_specs, work, croot, preset, voice, tts_style,
+                                      tts_speed, tts_model, channel, auto_num, tts_clean)
     for i, sc in enumerate(scenes):
-        wav: Optional[Path] = None
+        wav: Optional[Path] = batch_wavs.get(i)
         if i < len(audio_specs) and audio_specs[i]:
             src = resolve_image(audio_specs[i], work, 60 + i, W, H) if str(audio_specs[i]).startswith("data:") else None
             if src is None:
@@ -2647,6 +2956,8 @@ def render(job: dict, out_dir: Path) -> int:
             except (TypeError, ValueError):
                 sc_speed = tts_speed
             sc_speed = max(0.75, min(1.6, sc_speed))
+            # 프리셋 모드 — 컷이 자기 목소리를 지정하지 않았으면 확정 사양(모델·스타일·1.25배속·무음 상한)으로 간다.
+            sc_preset_mode = bool(preset) and not sc.get("voice")
             # 'gemini:ko-KR-Chirp3-HD-Algenib' 처럼 앞에 붙이면 Gemini TTS 로만 합성한다.
             #   (8788 서버가 job 의 tts_engine 필드를 걸러내므로 voice 접두어로도 지정할 수 있게 한다)
             sc_engine = str(sc.get("tts_engine") or tts_engine).strip().lower()
@@ -2656,9 +2967,12 @@ def render(job: dict, out_dir: Path) -> int:
             if sc_engine == "gemini" and "-" in sc_voice:
                 # ko-KR-Chirp3-HD-Algenib → Algenib : Cloud TTS 로 가지 않고 Gemini 음성으로 합성
                 sc_voice = sc_voice.rsplit("-", 1)[-1]
+            sc_model = tts_model if sc_preset_mode else ""
             akey = _hash_obj({"v": CACHE_VERSION, "kind": "tts", "text": tts_src, "voice": sc_voice,
                               "speed": round(sc_speed, 3), "engine": sc_engine or "auto",
-                              "style": sc_style, "channel": channel, "clean": tts_clean})
+                              "style": sc_style, "channel": channel, "clean": tts_clean,
+                              "model": sc_model,
+                              "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
             hit = cache_get(croot, "tts", akey)
             if hit:
                 wav = hit["dir"] / "tts.wav"
@@ -2668,12 +2982,26 @@ def render(job: dict, out_dir: Path) -> int:
                 tmp = work / f"tts_{i:02d}.wav"
                 try:
                     log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
-                        f"engine={sc_engine or 'auto'} style={'custom' if sc.get('tts_style') else 'default'}")
+                        f"engine={sc_engine or 'auto'} style={'custom' if sc_style else 'default'}"
+                        + (f" model={sc_model}" if sc_model else ""))
                     # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 변환한 한글 발음(tts_src)을 읽는다
-                    used = synthesize_tts(tts_src, sc_voice, channel, tmp, style=sc_style,
-                                          speaking_rate=sc_speed, gemini_speed=sc_speed)
-                    if used == "gemini" and tts_clean:
-                        clean_tts_wav(tmp)
+                    if sc_preset_mode:
+                        # 확정 사양: 자연 속도로 합성 → 긴 무음 0.55초 상한 → atempo 1.25 → 정리
+                        used = synthesize_tts(tts_src, sc_voice, channel, tmp, trim=False,
+                                              style=sc_style or None, speaking_rate=None,
+                                              gemini_speed=None, model=sc_model or None)
+                        if used == "gemini":
+                            tighten_silence(tmp, float(preset.get("tighten_max_s") or 0.55),
+                                            int(float(preset.get("tighten_db") or -42)))
+                            _apply_atempo(tmp, sc_speed)
+                            if tts_clean:
+                                clean_tts_wav(tmp)
+                    else:
+                        used = synthesize_tts(tts_src, sc_voice, channel, tmp, style=sc_style,
+                                              speaking_rate=sc_speed, gemini_speed=sc_speed,
+                                              model=sc_model or None)
+                        if used == "gemini" and tts_clean:
+                            clean_tts_wav(tmp)
                     if tmp.exists() and tmp.stat().st_size > 1000:
                         secs = wav_seconds(tmp)
                         cache_put(croot, "tts", akey, {"tts.wav": tmp},

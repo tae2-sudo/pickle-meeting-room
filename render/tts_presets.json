@@ -1,0 +1,33 @@
+{
+ "version": "1.0.0",
+ "created": "2026-12-12",
+ "decided_by": "태쁘님(이레이) 확정 — 2026-12-12 09:43 샘플 확정, 지침서·태블릿 엔진 동시 반영",
+ "note": "render_longform.py 가 job['tts_preset'] 으로 읽는다. style_file 은 엔진(~/tablet-render/engine) 기준 상대경로. 두 스타일 파일은 같은 style_C3(가시탈 썰 톤) 원문이다.",
+ "default": "xgoback_main",
+ "presets": {
+  "xgoback_main": {
+   "label": "엑스의 고백 메인",
+   "engine": "gemini",
+   "model": "gemini-3.8-flash-tts",
+   "voice": "Algenib",
+   "style_file": "tts_styles/xgoback_algenib_haera.txt",
+   "atempo": 1.25,
+   "tighten_max_s": 0.55,
+   "tighten_db": -42,
+   "batch": true,
+   "batch_max_chars": 1200
+  },
+  "xgoback_save": {
+   "label": "엑스의 고백 세이브",
+   "engine": "gemini",
+   "model": "gemini-3.8-flash-tts",
+   "voice": "Fenrir",
+   "style_file": "tts_styles/fenrir_haera_save.txt",
+   "atempo": 1.25,
+   "tighten_max_s": 0.55,
+   "tighten_db": -42,
+   "batch": true,
+   "batch_max_chars": 1200
+  }
+ }
+}

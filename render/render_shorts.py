@@ -202,6 +202,116 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 W, H = 1080, 1920
 TOP_H = 320
 FPS = 30
+
+
+# ══ 인코딩 속도 프리셋 (2026-12-07 추가) ════════════════════════════════════
+#   job["speed"] 또는 환경변수 TABLET_SPEED 로 고른다. 모르는 값이면 normal.
+#   normal : 현행 libx264 medium crf22 5.6M — 기본값, 기존 동작과 완전히 동일
+#   hw     : h264_mediacodec(퀄컴 하드웨어) 1080x1920 main g30 8M — 20초 클립 8.3s→2.9s
+#   fast   : libx264 veryfast crf18 — 8.3s→4.4s, 화질은 medium crf22 이상
+#   qc     : 검수용 540x960 ultrafast crf26 — 8.3s→1.3s, 자막·컷 흐름 확인용
+ENCODE_SPEED = "normal"
+_HW_OK = None            # None=아직 확인 전, True/False=확인 결과
+_SPEED_ALIAS = {"": "normal", "default": "normal", "medium": "normal", "orig": "normal",
+                "preview": "qc", "draft": "qc", "quick": "qc",
+                "fast-hw": "hw", "gpu": "hw", "hardware": "hw",
+                "ultra": "fast", "veryfast": "fast"}
+_SPEEDS = ("normal", "hw", "fast", "qc")
+
+
+def speed_from_job(job: dict) -> str:
+    """job/환경변수에서 속도 프리셋 이름을 정한다."""
+    raw = str(job.get("speed") or job.get("encode")
+              or os.environ.get("TABLET_SPEED") or "").strip().lower()
+    raw = _SPEED_ALIAS.get(raw, raw)
+    return raw if raw in _SPEEDS else "normal"
+
+
+def hw_encoder_ok() -> bool:
+    """MediaCodec 인코더가 이 기기에서 실제로 도는지 프로세스당 한 번만 확인한다."""
+    global _HW_OK
+    if _HW_OK is None:
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                 "-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=0.4",
+                 "-pix_fmt", "nv12", "-c:v", "h264_mediacodec", "-profile:v", "main",
+                 "-g", "30", "-b:v", "2M", "-f", "null", "-"],
+                capture_output=True, text=True, timeout=180)
+            _HW_OK = r.returncode == 0
+            if not _HW_OK:
+                print(f"[enc] MediaCodec 불가 → 소프트웨어 인코딩 대체 ({r.stderr.strip()[:120]})")
+        except Exception as e:  # noqa: BLE001
+            _HW_OK = False
+            print(f"[enc] MediaCodec 확인 실패({type(e).__name__}) → 소프트웨어 인코딩 대체")
+    return bool(_HW_OK)
+
+
+def _seg_vargs() -> list[str]:
+    """중간 세그먼트 인코딩(최종 합성 전). 검수 모드에서만 바꾼다."""
+    if ENCODE_SPEED == "qc":
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+
+
+def _enc_vargs() -> list[str]:
+    """최종 출력 영상 인자 — 프리셋별 인코더."""
+    if ENCODE_SPEED == "qc":
+        # 검수용: 540x960 초고속(자막·컷 흐름 확인). 20초 클립 인코딩 약 1.3초
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+                "-pix_fmt", "yuv420p", "-s", "540x960"]
+    if ENCODE_SPEED == "hw" and hw_encoder_ok():
+        # 하드웨어: 퀄컴 MediaCodec. main 프로파일이 high 보다 훨씬 빠르다(7.0s→2.9s)
+        return ["-c:v", "h264_mediacodec", "-profile:v", "main", "-g", "30",
+                "-b:v", "8M", "-maxrate", "8M", "-bufsize", "8M", "-pix_fmt", "nv12"]
+    if ENCODE_SPEED in ("hw", "fast"):
+        # fast 이거나, hw 를 요청했는데 하드웨어가 안 될 때의 안전한 고속 경로
+        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M",
+            "-bufsize", "11M", "-pix_fmt", "yuv420p"]
+
+
+def _enc_vargs_tl() -> list[str]:
+    """타임라인 최종 합성용 — normal 은 기존 값(crf21 6M 12M)을 그대로 지킨다."""
+    if ENCODE_SPEED == "normal":
+        return ["-c:v", "libx264", "-preset", "medium", "-crf", "21",
+                "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p"]
+    return _enc_vargs()
+
+
+def _enc_aargs() -> list[str]:
+    """최종 출력 오디오 인자. 검수 모드는 용량·속도를 위해 96k."""
+    if ENCODE_SPEED == "qc":
+        return ["-c:a", "aac", "-b:a", "96k", "-ar", "48000"]
+    return ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+
+
+# ══ 자막만 빠르게 교체하는 '클린 베이스' 캐시 (2026-12-07 추가) ═════════════
+#   컷편집·TTS 결과(tl_video.mp4 + tl_voice.wav)를 잡 폴더 밖에 저장해 두고,
+#   자막·제목 문구만 바뀐 재요청은 그것을 그대로 써서 컷편집·TTS를 통째로 건너뛴다.
+#   job.base_cache=true → 저장, job.reuse_base=true → 재사용(상단 제목·하단 자막만 재합성)
+BASE_CACHE_ROOT = ROOT.parent / "basecache"
+
+
+def base_cache_key(job: dict) -> str:
+    """자막·제목 '문구'는 빼고 미디어 스펙(소스·컷 구간·크롭·나레이션)만으로 키를 만든다."""
+    import hashlib
+    spec = []
+    for e in (job.get("timeline") or []):
+        spec.append([e.get("src"), e.get("start"), e.get("dur"), e.get("crop"), e.get("punch"),
+                     e.get("w"), e.get("voice"), e.get("say"), e.get("audio"), e.get("bed"),
+                     e.get("vol"), e.get("af"), e.get("freeze")])
+    payload = {"tl": spec, "ch": job.get("channel"), "src": job.get("source_url"),
+               "voices": job.get("voices"), "tempo": job.get("tts_tempo"),
+               "voice": job.get("voice")}
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:14]
+
+
+def base_cache_dir(job: dict) -> Path:
+    return BASE_CACHE_ROOT / base_cache_key(job)
+
+
 # ── 3단 배치 (2026-12-01 초기 업로드 영상 실측 기준 · 1080x1920) ──
 #   상단 제목 0~320 / 중앙 영상 320~1560(최대 높이 1240) / 하단 검은 띠 1560~1920
 #   자막은 언제나 '중앙 영상 아래 하단 검은 띠' 안 중앙(중심 y=1730)에만 찍는다.
@@ -568,11 +678,12 @@ def apply_atempo(wav_path: Path, speed: float) -> bool:
 
 def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True,
                    style: str | None = None, speaking_rate: float | None = None,
-                   gemini_speed: float | None = None) -> str:
+                   gemini_speed: float | None = None, model: str | None = None) -> str:
     """대본 → WAV. 반환값은 실제로 쓴 엔진(`cloud` | `gemini`).
 
     style: Gemini TTS 감정·톤 지시문(없으면 채널 기본).
     speaking_rate: Cloud TTS speakingRate(1.10 = 1.1배속, 피치 유지).
+    model: Gemini TTS 모델 이름(없으면 TTS_MODEL). 롱폼 확정 TTS 는 gemini-3.8-flash-tts 를 넘긴다.
     gemini_speed: Gemini 로 대체 합성했을 때 사후 atempo 배속(피치 유지).
     """
     cloud_voice = resolve_cloud_tts_voice(voice)
@@ -627,7 +738,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     last_err = None
     for idx, key in enumerate(keys, 1):
         TTS_CALLS.append(f"gemini#{idx} {len(script)}자")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{TTS_MODEL}:generateContent?key={key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model or TTS_MODEL}:generateContent?key={key}"
         req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=90) as resp:
@@ -703,8 +814,8 @@ def split_by_silence(wav_path: Path, count: int, total: float | None = None,
                      noise_db: int = -38, min_gap: float = 0.08) -> list[tuple[float, float]]:
     """통으로 합성한 나레이션 WAV 를 count 개 구간으로 나눈다.
 
-    경계는 문장 사이 무음의 가운데를 쓴다(Whisper 없이도 문장 싱크가 맞는다).
-    무음이 모자라면(한 호흡으로 읽힌 경우) 남은 경계는 글자 수 비례 위치로 채운다.
+    경계는 문장 사이 무음의 가운데를 쓴다. 무음이 모자라면(한 호흡으로 읽힌 경우)
+    남은 경계는 글자 수 비례 위치로 채운다.
     """
     dur = total if total and total > 0 else probe_duration(wav_path)
     if count <= 1:
@@ -1289,7 +1400,7 @@ def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: in
             "ffmpeg", "-y", "-stream_loop", "-1", "-ss", f"{ss:.3f}", "-i", str(sources[s_idx]),
             "-t", f"{seg_dt:.3f}", "-an",
             "-vf", vf,
-            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", str(seg_path),
+            *_seg_vargs(), str(seg_path),
         ], check=True)
         segs.append(seg_path)
         print(f"[cut #{i+1}] src={s_idx} ss={ss:.2f}s dt={seg_dt:.2f}s{' (motion)' if fancy else ''}"
@@ -1317,7 +1428,7 @@ def build_multicut_video(sources: list[Path], cut_durs: list[float], media_h: in
                 cum = off + plan[i]["dt"]
             subprocess.run([
                 "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", f"[{prev}]",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+                *_seg_vargs(),
                 "-movflags", "+faststart", str(out_vid),
             ], check=True, capture_output=True)
             print(f"[cuts] xfade transitions applied ({len(segs)-1} cuts)")
@@ -1794,7 +1905,7 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
             "ffmpeg", "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt",
             "-ss", f"{try_ss:.3f}", "-i", str(src_mp4),
             "-t", f"{min(src_dur - try_ss, total_dur + 2.0):.3f}",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+            *_seg_vargs(),
             *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
             str(hl_clip),
         ], capture_output=True, text=True)
@@ -1807,7 +1918,7 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
         subprocess.run([
             "ffmpeg", "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt",
             "-i", str(src_mp4), "-t", f"{min(src_dur, total_dur + 2.0):.3f}",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+            *_seg_vargs(),
             *(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"] if src_has_audio else ["-an"]),
             str(hl_clip),
         ], check=True)
@@ -1921,8 +2032,8 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
         "ffmpeg", "-y", *inputs,
         "-filter_complex", ";".join(fc),
         "-map", f"[{prev}]", "-map", "[aout]",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ]
     subprocess.run(cmd, check=True)
@@ -2049,8 +2160,8 @@ def _render_sk_3tier(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     subprocess.run([
         "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
         "-map", f"[{vout}]", "-map", aout,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ], check=True)
     subprocess.run([
@@ -2129,8 +2240,8 @@ def _render_sk_fancy(job: dict, work: Path, channel: str, hl_clip: Path, total_d
     subprocess.run([
         "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
         "-map", f"[{vout}]", "-map", "[aout]",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ], check=True)
     subprocess.run([
@@ -2553,8 +2664,8 @@ def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, source
     r = subprocess.run([
         "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
         "-map", f"[{prev}]", "-map", aout,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ], capture_output=True, text=True)
     if r.returncode != 0:
@@ -2727,8 +2838,8 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
     r = subprocess.run([
         "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
         "-map", f"[{vout}]", "-map", aout,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ], capture_output=True, text=True)
     if r.returncode != 0:
@@ -2861,8 +2972,8 @@ def _render_main_fancy(job: dict, work: Path, tts_wav: Path, dur: float, sources
     subprocess.run([
         "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
         "-map", f"[{vout}]", "-map", aout,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ], check=True)
     subprocess.run([
@@ -3258,6 +3369,9 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     if preset and TH is not None:
         media_y, media_h, bot_y = TH.TIER_MEDIA_Y, TH.TIER_MEDIA_H, TH.TIER_SUB_TOP
         print(f"[tl:preset] {preset} — 타임라인도 프리셋 룩(상단 320 · 영상 1200 · 하단 400)")
+    elif TH is not None and str(job.get("tier_1200") or "").lower() in ("1", "true", "yes", "on"):
+        media_y, media_h, bot_y = TH.TIER_MEDIA_Y, TH.TIER_MEDIA_H, TH.TIER_SUB_TOP
+        print("[tl:layout] 3단 1200/400 — 상단 320 · 영상 1200 · 하단 400 (tier_1200)")
 
     entries = []
     for i, e in enumerate(timeline):
@@ -3317,6 +3431,27 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             parts.append(t)
         return " ".join(parts)
 
+    # ⚡ 자막 교체 모드(reuse_base) — 캐시된 클린 컷이 있으면 TTS·컷편집을 건너뛴다
+    base_dir = base_cache_dir(job)
+    reuse_ok = False
+    if job.get("reuse_base"):
+        try:
+            meta = json.loads((base_dir / "base_meta.json").read_text(encoding="utf-8"))
+            durs = meta.get("durs") or []
+            if (base_dir / "tl_video.mp4").exists() and len(durs) == len(entries):
+                for e, d in zip(entries, durs):
+                    e["dur"] = round(float(d), 3)
+                shutil.copy2(base_dir / "tl_video.mp4", work / "tl_video_base.mp4")
+                if (base_dir / "tl_voice.wav").exists():
+                    shutil.copy2(base_dir / "tl_voice.wav", work / "tl_voice_base.wav")
+                groups.clear()          # 아래 TTS 루프를 비운다
+                reuse_ok = True
+                print(f"[base] 자막 교체 모드 — 캐시 {base_dir.name} 재사용 (다운로드·컷편집·TTS 생략)")
+            else:
+                print(f"[base] 캐시 길이 불일치({len(durs)} != 컷 {len(entries)}) → 전체 렌더")
+        except Exception as _ex:  # noqa: BLE001
+            print(f"[base] 캐시 재사용 불가({type(_ex).__name__}) → 전체 렌더")
+
     for key, g in groups.items():
         text = voices.get(key) or _join_say(g["items"])
         raw = work / f"tl_tts_{key}.wav"
@@ -3374,7 +3509,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
 
     # ── 컷 영상·오디오 만들기 ──────────────────────────────────
     video_parts, audio_parts = [], []
-    for e in entries:
+    for e in ([] if reuse_ok else entries):
         src = sources[e["src"] % len(sources)]
         vout = work / f"tl_v_{e['i']:02d}.mp4"
         tp = None
@@ -3392,12 +3527,12 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                             "-i", str(src), "-frames:v", "1", str(png)], check=True)
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(png),
                             "-t", f"{seg_len:.3f}", "-vf", vf, "-an",
-                            "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                             "-pix_fmt", "yuv420p", str(vout)], check=True)
         else:
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{e['start'] - pre:.3f}",
                             "-t", f"{seg_len:.3f}", "-i", str(src), "-an", "-vf", vf,
-                            "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                             "-pix_fmt", "yuv420p", str(vout)], check=True)
         video_parts.append(vout)
 
@@ -3453,6 +3588,10 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     # ── 이어 붙이기 ────────────────────────────────────────────
     #   🎬 전환이 있으면 xfade 로 잇는다(컷 경계는 계획된 누적 시간 그대로).
     #   실패하면 안에서 무전환 concat 으로 폴백해 본편이 날아가지 않게 한다.
+    if reuse_ok:      # 캐시에서 온 클린 컷·오디오를 그대로 이어 붙이기 입력으로 쓴다
+        video_parts = [work / "tl_video_base.mp4"]
+        audio_parts = [work / "tl_voice_base.wav"]
+
     concat_vid = work / "tl_video.mp4"
     joined = False
     if tx_plan and len(video_parts) > 1:
@@ -3469,6 +3608,21 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     voice_wav = work / "tl_voice.wav"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
                     "-c", "copy", str(voice_wav)], check=True)
+
+    # ⚡ 클린 베이스 캐시 저장 — 상단 제목·하단 자막을 얹기 '전' 상태(중단 영상 + 오디오 믹스)
+    if job.get("base_cache") and not reuse_ok and (work / "tl_video.mp4").exists():
+        try:
+            base_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(work / "tl_video.mp4", base_dir / "tl_video.mp4")
+            if (work / "tl_voice.wav").exists():
+                shutil.copy2(work / "tl_voice.wav", base_dir / "tl_voice.wav")
+            (base_dir / "base_meta.json").write_text(json.dumps(
+                {"durs": [round(e["dur"], 3) for e in entries], "total": total,
+                 "channel": channel, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+                ensure_ascii=False), encoding="utf-8")
+            print(f"[base] 클린 베이스 캐시 저장 {base_dir.name} ({total:.2f}s)")
+        except Exception as _ex:  # noqa: BLE001
+            print(f"[base] 캐시 저장 실패({type(_ex).__name__}: {_ex})")
 
     # ── 상·하단 띠·자막 (기본 클래식 · 프리셋을 고른 타임라인은 프리셋 룩) ──────
     job_text = job.get("script") or " ".join(voices.get(k, "") for k in voices)
@@ -3493,7 +3647,10 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
             stat_img.save(stat_png)
         print(f"[tl:preset] 밴드 {parts} ({why}) · POINT 카드 {'있음' if stat_png else '없음'}")
     else:
-        make_top_band(top1, top2, channel, top_png)
+        if str(job.get("title_flat") or "").lower() in ("1", "true", "yes", "on"):
+            make_top_band_flat(top1, top2, channel, top_png)
+        else:
+            make_top_band(top1, top2, channel, top_png)
         _bl = job.get("bottom_band")
         if _bl is True or str(_bl).strip().lower() in ("true", "auto", "채널명"):
             _bl = THEME_CHANNEL_LABEL.get(channel, "")
@@ -3524,8 +3681,10 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                 _rows.append({"text": e["sub"], "start": round(_t, 3), "end": round(_t + e["dur"], 3),
                               "speaker": UL.speaker_for_timeline(job, e, e["i"])})
             _t += e["dur"]
+        _ul_top = int(job.get("sub_band_top") or bot_y)
+        _ul_bot = int(job.get("sub_band_bottom") or H)
         ul_mov = UL.caption_layer(job, UL.items_from_spans_dicts(job, _rows), total,
-                                  work / "ul_subs.mov", band_top=bot_y, band_bottom=H)
+                                  work / "ul_subs.mov", band_top=_ul_top, band_bottom=_ul_bot)
     if ul_mov is not None:
         subs_mov, subs_y = ul_mov
         print(f"[tl:ul] 밑줄 자막 {len(span_items)}개 (띠 {bot_y}~{H})")
@@ -3566,7 +3725,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     inputs = ["-i", str(concat_vid), "-i", str(voice_wav)]
     n_in = 2
     # 밴드 PNG 는 전체 길이만큼 반복 입력한다 — 마지막 꼬리(freeze) 컷에서 제목 띠가
-    #   빈 프레임과 함께 사라지딘 현상을 막는다(2026-12-11).
+    #   빈 프레임과 함께 사라지던 현상을 막는다(2026-12-11).
     _band_t = f"{total:.3f}"
     inputs += ["-loop", "1", "-t", _band_t, "-i", str(top_png),
                "-loop", "1", "-t", _band_t, "-i", str(bot_png)]
@@ -3577,6 +3736,26 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         stat_idx = n_in
         inputs += ["-i", str(stat_png)]
         n_in += 1
+    # ── 영상 영역 하단 그라데이션(원본 방송 자막 가림 + 자막 가독성). job.media_grad_bottom=true 일 때만.
+    grad_idx = None
+    grad_h = 0
+    if str(job.get("media_grad_bottom") or "").lower() in ("1", "true", "yes", "on"):
+        try:
+            grad_h = max(40, min(media_h, int(job.get("media_grad_h") or 190)))
+        except (TypeError, ValueError):
+            grad_h = 190
+        _gp = work / "tl_media_grad.png"
+        _g = Image.new("RGBA", (W, grad_h), (0, 0, 0, 0))
+        _gd = ImageDraw.Draw(_g)
+        _full = max(1.0, grad_h * 0.5)
+        for _y in range(grad_h):
+            _a = int(255 * min(1.0, _y / _full) ** 0.9)
+            _gd.line([(0, _y), (W, _y)], fill=(0, 0, 0, _a))
+        _g.save(_gp)
+        grad_idx = n_in
+        inputs += ["-i", str(_gp)]
+        n_in += 1
+        print(f"[tl:grad] 영상 하단 {grad_h}px 그라데이션")
     sub_base = n_in
     if subs_mov is not None:
         inputs += ["-i", str(subs_mov)]
@@ -3590,7 +3769,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         inputs += ["-i", str(mov)]
         n_in += 1
     # 마지막 1.5초 구독·좋아요 아웃트로 — 자막 띠 바로 위에 얹는다
-    outro = build_outro_overlay(total, channel, work, bot_y, "tl_outro")
+    _no_outro = str(job.get("no_outro") or "").lower() in ("1", "true", "yes", "on")
+    outro = None if _no_outro else build_outro_overlay(total, channel, work, bot_y, "tl_outro")
     outro_idx = None
     if outro is not None:
         outro_idx = n_in
@@ -3626,6 +3806,9 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
            f"[v0][{top_idx}:v]overlay=0:0[v1]",
            f"[v1][{bot_idx}:v]overlay=0:{bot_y}[v2]"]
     prev = "v2"
+    if grad_idx is not None:
+        fc.append(f"[v2][{grad_idx}:v]overlay=0:{media_y + media_h - grad_h}[vg]")
+        prev = "vg"
     if stat_idx is not None and stat_img is not None:
         # POINT 카드 — 첫 컷(훅)에서만. 이후 컷의 유리 배지와 자리가 겹치지 않게 한다.
         sx, sy = TH.preset_stat_xy(parts.stat, stat_img, _spec)
@@ -3686,8 +3869,7 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
         print("[debug] filter:", ";".join(fc))
     r = subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc),
                         "-map", f"[{prev}]", "-map", "[aout]",
-                        "-c:v", "libx264", "-preset", "medium", "-crf", "21",
-                        "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p",
+                        *_enc_vargs_tl(),
                         "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-t", f"{total:.3f}", "-movflags", "+faststart", str(out_mp4)],
                        capture_output=True, text=True)
@@ -3744,7 +3926,7 @@ def _prepend_cover(mp4: Path, cover: Path, secs: float = 0.18) -> None:
         "ffmpeg", "-y", "-i", str(mp4), "-loop", "1", "-t", f"{secs:.3f}", "-i", str(cover),
         "-f", "lavfi", "-t", f"{secs:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
         "-filter_complex", fc, "-map", "[v]", "-map", "[a]",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-pix_fmt", "yuv420p",
+        *_enc_vargs(),
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(tmp),
     ], capture_output=True, text=True)
     if r.returncode == 0 and tmp.exists():
@@ -3792,9 +3974,65 @@ def _emit_cover(job: dict, work: Path, channel: str, mp4: Path, thumb: Path,
     return thumb
 
 
+# ── 리센뉴스 새 포맷(2026-12-05) — 기울임 없는 2줄 제목 (1줄 흰색 / 2줄 노랑 #F4CE09, 92px)
+def make_top_band_flat(line1: str, line2: str, channel: str, out_png: Path) -> None:
+    im = Image.new("RGBA", (W, TOP_H), (0, 0, 0, 255))
+    font_path = find_top_font(channel)
+    d = ImageDraw.Draw(im)
+
+    def measure(text: str, f) -> float:
+        words = [w for w in text.split() if w]
+        if not words:
+            return 0.0
+        gap = f.size * 0.26
+        return sum(d.textlength(w, font=f) for w in words) + gap * (len(words) - 1)
+
+    def fit(text: str, px: int = 92, max_w: int = 980):
+        size = px
+        while size > 40:
+            f = ImageFont.truetype(font_path, size)
+            if measure(text, f) <= max_w:
+                return f
+            size -= 2
+        return ImageFont.truetype(font_path, 40)
+
+    def draw_line(text: str, f, col, cy: float) -> None:
+        words = [w for w in text.split() if w]
+        if not words:
+            return
+        gap = f.size * 0.26
+        widths = [d.textlength(w, font=f) for w in words]
+        total = sum(widths) + gap * (len(words) - 1)
+        x = (W - total) / 2
+        for w, wd in zip(words, widths):
+            d.text((x, cy), w, font=f, fill=col, anchor="lm")
+            x += wd + gap
+
+    items = []
+    if (line1 or "").strip():
+        t1 = line1.strip()
+        items.append((t1, fit(t1), (255, 255, 255, 255)))
+    if (line2 or "").strip():
+        t2 = line2.strip()
+        items.append((t2, fit(t2), (244, 206, 9, 255)))
+    if not items:
+        im.save(out_png)
+        return
+    line_h = [int(f.size * 1.16) for _, f, _ in items]
+    total_h = sum(line_h)
+    y = max(16, (TOP_H - total_h) // 2)
+    for (txt, f, col), lh in zip(items, line_h):
+        draw_line(txt, f, col, y + lh / 2)
+        y += lh
+    im.save(out_png)
+
+
 def main() -> None:
     job_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("job.json")
     job = _job_from_script(json.loads(job_path.read_text(encoding="utf-8")))
+    global ENCODE_SPEED
+    ENCODE_SPEED = speed_from_job(job)
+    print(f"[enc] speed={ENCODE_SPEED}" + (" (mediacodec ok)" if ENCODE_SPEED == "hw" and hw_encoder_ok() else ""))
 
     channel = job.get("channel", "kr")
     work = OUT_DIR / "_work"
@@ -3979,8 +4217,8 @@ def main() -> None:
         "ffmpeg", "-y", *inputs,
         "-filter_complex", ";".join(fc),
         "-map", f"[{prev}]", "-map", audio_map,
-        "-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "5.6M", "-bufsize", "11M",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        *_enc_vargs(),
+        *_enc_aargs(),
         "-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(out_mp4),
     ]
     subprocess.run(cmd, check=True)
@@ -3993,3 +4231,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+

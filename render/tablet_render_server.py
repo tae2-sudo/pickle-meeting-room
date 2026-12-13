@@ -11,6 +11,11 @@ GitHub Actions 대신 **태블릿이 직접** FFmpeg 로 쇼츠를 렌더한다.
     GET  /output/{job_id}.mp4   완성 MP4 (Range 지원 · 토큰 또는 작업별 key)
     GET  /thumb/{job_id}.png    썸네일 (Range 지원 · 토큰 또는 작업별 key)
     GET  /jobs                  최근 작업 목록(토큰 필요)
+    ⚡ POST /render 의 speed=normal|hw|fast|qc · base_cache · reuse_base (2026-12-07)
+       base_cache=true 로 한 번 렌더하면 클린 베이스(컷편집+오디오)를 캐시에 남기고,
+       자막·제목만 바꾼 재요청은 reuse_base=true(또는 mode=recut)로 컷편집·TTS를 건너뛴다.
+    ⚡ POST /render-longform 의 encode_speed=normal|hw|fast|qc · base_cache · reuse_base (2026-12-07)
+       롱폼은 speed 가 TTS 말하기 속도라 인코딩 프리셋은 encode_speed 로 따로 받는다.
     POST /admin/cleanup         오래된 작업 폴더 정리(토큰 필요)
     POST /admin/cancel          실행 중 작업 취소(토큰 필요)
     POST /report                새 터널 주소를 우리 서버(tablet-bridge)에 자동 보고(토큰 필요)
@@ -24,6 +29,8 @@ GitHub Actions 대신 **태블릿이 직접** FFmpeg 로 쇼츠를 렌더한다.
     TABLET_JOBS_DIR          작업 폴더
     TABLET_RENDER_TIMEOUT    작업 1건 제한 시간(초, 기본 3600)
     TABLET_RENDER_KEEP       완료 작업 보관 개수(기본 10)
+    TABLET_ORPHAN_MIN_AGE    고아 ffmpeg 로 판정할 최소 나이(초, 기본 3600 · 0 이면 가드 끔)
+    TABLET_ORPHAN_SWEEP_SEC  고아 ffmpeg 점검 주기(초, 기본 300)
     TABLET_DL_LOCAL_URL      로컬 다운로드 서버 (기본 http://127.0.0.1:8787)
     TABLET_BRIDGE_URL        예) https://<ref>.supabase.co/functions/v1/tablet-bridge
     TABLET_RENDER_PUBLIC_URL 새 터널 주소(있으면 시작할 때 자동 보고)
@@ -53,9 +60,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SERVICE = "tablet-render"
-VERSION = "1.3.0"
+VERSION = "1.6.0"
+
+# ⚡ 인코딩 속도 프리셋 (2026-12-07) — /render 페이로드의 speed 로 고른다
+ENCODE_SPEEDS = {
+    "normal": "libx264 medium crf22 5.6M · 1080x1920 (기본·현행)",
+    "hw": "h264_mediacodec main 8M · 1080x1920 (하드웨어 · 20초 클립 8.3s→2.9s)",
+    "fast": "libx264 veryfast crf18 · 1080x1920 (8.3s→4.4s · 화질 medium 이상)",
+    "qc": "libx264 ultrafast crf26 · 540x960 (검수용 · 8.3s→1.3s)",
+}
+# ⚡ 롱폼 인코딩 속도 프리셋 (2026-12-07) — 필드명은 encode_speed
+#   롱폼의 speed 는 TTS 말하기 속도(기본 1.10)라 절대 덮지 않는다.
+LONGFORM_ENCODE_SPEEDS = {
+    "normal": "libx264 veryfast crf20 · 원래 해상도 (기본·현행)",
+    "hw": "h264_mediacodec main g30 8M · 원래 해상도 (하드웨어)",
+    "fast": "libx264 veryfast crf18 · 원래 해상도 (화질 현행 이상)",
+    "qc": "libx264 ultrafast crf26 · 720p→640x360 · 1080p→960x540 (검수용)",
+}
+_LF_SPEED_ALIAS = {"": "normal", "default": "normal", "medium": "normal", "orig": "normal",
+                   "preview": "qc", "draft": "qc", "quick": "qc",
+                   "gpu": "hw", "hardware": "hw", "fast-hw": "hw",
+                   "ultra": "fast", "veryfast": "fast"}
 KIND_SHORTS = "shorts"
 KIND_LONGFORM = "longform"
+# 확정 TTS (2026-12-12 태쁘님 확정) — 롱폼 엔진은 엑스의 고백 엔진이라 기본 프리셋을 박아 둔다.
+#   요청이 tts_preset 을 주면 그걸 쓰고, 없으면 메인(Algenib·style_C3·1.25배속·무음 0.55초 상한).
+DEFAULT_LONGFORM_TTS_PRESET = "xgoback_main"
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_ENGINE = HERE / "engine"
@@ -79,6 +109,144 @@ def human_mb(n: int | float | None) -> str:
     return f"{v / 1048576:.0f}MB"
 
 
+# ─────────────── 프로세스 그룹 · 고아 ffmpeg 가드 (2026-12-07) ───────────────
+#  렌더 잡이 타임아웃·예외·서버 재시작으로 끊겨도 자식 ffmpeg 가 남아 CPU 를
+#  붙잡지 않도록 ① 잡을 새 세션(프로세스 그룹)으로 띄우고 끝나는 모든 경로에서
+#  그룹을 통째로 거두며 ② 그래도 남은 고아 ffmpeg 만 골라 정리한다.
+ORPHAN_MIN_AGE = int(os.environ.get("TABLET_ORPHAN_MIN_AGE") or 3600)   # 0 = 가드 끔
+ORPHAN_SWEEP_SEC = max(30, int(os.environ.get("TABLET_ORPHAN_SWEEP_SEC") or 300))
+FFMPEG_NAMES = ("ffmpeg",)
+
+
+def _signal_group(pgid: int, sig: int) -> bool:
+    if not pgid or pgid <= 1:
+        return False
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except Exception:  # noqa: BLE001 — 이미 사라진 그룹이면 그만
+        return False
+
+
+def _group_pids(pgid: int) -> list[int]:
+    """해당 프로세스 그룹에 남아 있는 살아있는 PID (좀비는 제외)."""
+    out: list[int] = []
+    if not pgid or pgid <= 1:
+        return out
+    try:
+        entries = os.listdir("/proc")
+    except Exception:  # noqa: BLE001
+        return out
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        st = _proc_stat(pid)
+        if st and st[1] == pgid and _proc_state(pid) not in ("Z", "X"):
+            out.append(pid)
+    return out
+
+
+def _group_alive(pgid: int) -> bool:
+    if not pgid or pgid <= 1:
+        return False
+    return bool(_group_pids(pgid))
+
+
+def _pid_alive(pid: int) -> bool:
+    """살아있는가 — 좀비(Z)/이미 사라진 프로세스는 False."""
+    if not pid or pid <= 1:
+        return False
+    if _proc_state(pid) in ("Z", "X"):
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _proc_state(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return ""
+    r = raw.rfind(")")
+    if r < 0:
+        return ""
+    return raw[r + 2:r + 3].strip()
+
+
+def _uptime_sec() -> float:
+    """부팅 후 경과 초. 안드로이드 Termux 는 /proc/uptime 이 막혀(권한) monotonic 으로 대신한다."""
+    try:
+        return float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+    except Exception:  # noqa: BLE001
+        return time.monotonic()
+
+
+def _proc_stat(pid: int) -> tuple[int, int, float] | None:
+    """(ppid, pgid, 살아온 초). /proc 을 막는 커널이면 None."""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return None
+    r = raw.rfind(")")
+    if r < 0:
+        return None
+    try:
+        f = raw[r + 2:].split()
+        ppid = int(f[1])
+        pgid = int(f[2])
+        start_ticks = int(f[19])
+        hz = os.sysconf("SC_CLK_TCK") or 100
+        return ppid, pgid, max(0.0, _uptime_sec() - start_ticks / float(hz))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _proc_cmdline(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except Exception:  # noqa: BLE001
+        return ""
+    return raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+
+
+def _proc_cwd(pid: int) -> str | None:
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _ffmpeg_pids() -> list[int]:
+    """지금 살아있는 ffmpeg 프로세스 PID 목록(자기 자신 제외)."""
+    out: list[int] = []
+    try:
+        entries = os.listdir("/proc")
+    except Exception:  # noqa: BLE001
+        return out
+    me = os.getpid()
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == me:
+            continue
+        cmd = _proc_cmdline(pid)
+        if not cmd:
+            continue
+        exe = os.path.basename(cmd.split(" ", 1)[0])
+        if any(exe.startswith(n) for n in FFMPEG_NAMES):
+            out.append(pid)
+    return out
+
+
 # ─────────────────────────── 작업 저장소 ───────────────────────────
 class Store:
     """작업 큐 + 실행 + 상태 보관. 한 번에 TABLET_RENDER_WORKERS 건만 실제로 돈다."""
@@ -94,11 +262,18 @@ class Store:
         self.lock = threading.Lock()
         self.meta: dict[str, dict] = {}
         self.procs: dict[str, subprocess.Popen] = {}
+        self.pgids: dict[str, int] = {}          # 잡별 프로세스 그룹 ID (고아 가드가 참고)
+        self.orphan_kills = 0
+        self.orphan_checks = 0
+        self.orphan_last: dict = {}
         self.started = time.time()
         jobs.mkdir(parents=True, exist_ok=True)
         self._load_existing()
         for i in range(self.workers):
             t = threading.Thread(target=self._worker, name=f"render-{i}", daemon=True)
+            t.start()
+        if ORPHAN_MIN_AGE > 0:
+            t = threading.Thread(target=self._orphan_loop, name="orphan-guard", daemon=True)
             t.start()
 
     # ── 디스크에 남은 작업 되살리기(서버 재시작 뒤에도 상태 유지) ──
@@ -174,6 +349,10 @@ class Store:
                 self.update(job_id, status="error", error=f"{type(e).__name__}: {e}")
             finally:
                 self.q.task_done()
+                try:
+                    self.sweep_orphans()   # 잡이 끝날 때마다 남은 자식 ffmpeg 점검
+                except Exception:  # noqa: BLE001 — 가드가 워커를 죽이면 안 된다
+                    pass
 
     def _run(self, job_id: str) -> None:
         d = self.jobs / job_id
@@ -196,16 +375,22 @@ class Store:
         kind = (self.meta.get(job_id) or {}).get("kind") or KIND_SHORTS
         engine_name = "render_longform.py" if kind == KIND_LONGFORM else "render_shorts.py"
         cmd = [sys.executable, str(self.engine / engine_name), str(job_json)]
+        proc: subprocess.Popen | None = None
+        pgid = 0
         try:
             with open(log_path, "wb") as lf:
                 lf.write(f"[worker] {now_iso()} start {job_id}\n".encode())
                 lf.flush()
+                # start_new_session=True → 이 잡이 새 세션/프로세스 그룹의 리더가 되고,
+                # 그 아래 ffmpeg·timeout·sh 자식이 모두 같은 그룹에 묶인다.
                 proc = subprocess.Popen(
                     cmd, cwd=str(self.engine), stdout=lf, stderr=subprocess.STDOUT,
                     env=env, start_new_session=True,
                 )
+                pgid = proc.pid          # 세션 리더라서 pgid == pid
                 with self.lock:
                     self.procs[job_id] = proc
+                    self.pgids[job_id] = pgid
                 self.update(job_id, pid=proc.pid)
                 deadline = time.time() + self.timeout
                 while True:
@@ -227,6 +412,10 @@ class Store:
         finally:
             with self.lock:
                 self.procs.pop(job_id, None)
+                self.pgids.pop(job_id, None)
+            # 정상 완료·예외·타임아웃·취소 어느 경로로 끝나도 잡의 그룹을 통째로 거둔다.
+            if proc is not None:
+                self._reap_group(pgid, proc)
 
         out_mp4 = d / "out" / ("longform_final.mp4" if kind == KIND_LONGFORM else "shorts_final.mp4")
         if kind == KIND_LONGFORM and not out_mp4.exists():
@@ -252,20 +441,140 @@ class Store:
                         error=self._guess_error(tail) or f"렌더 실패 (exit {rc})")
 
     def _kill(self, proc: subprocess.Popen) -> None:
+        """잡 하나(프로세스 그룹 전체)를 SIGTERM → SIGKILL 로 확실히 끝낸다."""
+        pgid = proc.pid          # start_new_session=True → 그룹 ID 는 리더 pid
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            pgid = os.getpgid(proc.pid) or pgid
+        except Exception:  # noqa: BLE001 — 이미 회수됐으면 기억한 값으로
+            pass
+        _signal_group(pgid, signal.SIGTERM)
         try:
             proc.wait(timeout=8)
-        except Exception:
+        except Exception:  # noqa: BLE001
+            pass
+        # 리더가 죽어도 그룹에 남은 ffmpeg(자식·손자)까지 확실히 끝낸다.
+        for _ in range(20):
+            if not _group_alive(pgid):
+                break
+            time.sleep(0.1)
+        if _group_alive(pgid):
+            _signal_group(pgid, signal.SIGKILL)
+        try:
+            proc.wait(timeout=3)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _reap_group(self, pgid: int, proc: subprocess.Popen | None = None) -> None:
+        """잡이 끝난 뒤 같은 프로세스 그룹에 남은 자식(ffmpeg 등)을 조용히 정리한다."""
+        if proc is not None and proc.poll() is None:
+            self._kill(proc)
+            return
+        if not _group_alive(pgid):
+            return
+        _signal_group(pgid, signal.SIGTERM)
+        for _ in range(20):          # 최대 2초
+            if not _group_alive(pgid):
+                return
+            time.sleep(0.1)
+        _signal_group(pgid, signal.SIGKILL)
+        self._orphan_log(f"[group] 잡 종료 후 남은 프로세스 그룹 정리 pgid={pgid}")
+
+    # ── 고아 ffmpeg 가드 ──
+    def _orphan_log(self, line: str) -> None:
+        msg = f"{now_iso()} {line}"
+        print(msg, flush=True)
+        try:
+            d = self.jobs.parent / "logs"
+            d.mkdir(parents=True, exist_ok=True)
+            with open(d / "orphan_guard.log", "a", encoding="utf-8") as f:
+                f.write(msg + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _orphan_loop(self) -> None:
+        time.sleep(20)               # 기동 직후 넘어온 고아(서버 재시작)부터 한 번
+        while True:
             try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except Exception:
+                self.sweep_orphans()
+            except Exception as e:  # noqa: BLE001
+                self._orphan_log(f"[orphan] 점검 실패(무시): {type(e).__name__}: {e}")
+            time.sleep(ORPHAN_SWEEP_SEC)
+
+    def sweep_orphans(self) -> dict:
+        """작업 폴더가 사라졌거나 부모가 없는, 오래 남은 ffmpeg 만 골라 정리한다.
+
+        지금 돌고 있는 잡(running/queued)의 프로세스 그룹과 jobs 폴더 밖에서
+        사용자가 직접 돌리는 ffmpeg 는 절대 건드리지 않는다.
+        """
+        if ORPHAN_MIN_AGE <= 0:
+            return {"enabled": False}
+        with self.lock:
+            active_pgid = {v for v in self.pgids.values() if v > 1}
+            active_jobs = {j for j, m in self.meta.items() if m.get("status") in ("running", "queued")}
+        for j in active_jobs:
+            pid = (self.meta.get(j) or {}).get("pid")
+            if isinstance(pid, int) and pid > 1:
+                active_pgid.add(pid)
+        jobs_root = str(self.jobs).rstrip("/")
+        killed: list[int] = []
+        for pid in _ffmpeg_pids():
+            st = _proc_stat(pid)
+            if st is None:
+                continue
+            ppid, pgid, age = st
+            if pgid in active_pgid or pid in active_pgid:
+                continue                     # 지금 돌고 있는 잡
+            if age < ORPHAN_MIN_AGE:
+                continue                     # 아직 정상일 수 있다 — 나이 기준으로만
+            cwd = _proc_cwd(pid)
+            job_id = ""
+            if cwd:
+                plain = cwd[:-len(" (deleted)")] if cwd.endswith(" (deleted)") else cwd
+                if plain == jobs_root or plain.startswith(jobs_root + "/"):
+                    parts = plain[len(jobs_root):].strip("/").split("/")
+                    job_id = parts[0] if parts and parts[0] else ""
+            why = ""
+            if cwd is None:
+                why = "cwd 없음(이미 사라진 작업 폴더)"
+            elif cwd.endswith(" (deleted)"):
+                why = "작업 폴더가 삭제됨"
+            elif job_id:
+                if job_id in active_jobs:
+                    continue
+                m = self.meta.get(job_id) or {}
+                if m.get("status") in ("running", "queued"):
+                    continue
+                why = f"잡 {job_id} 가 없거나 끝남(status={m.get('status')})"
+            elif ppid <= 1:
+                why = "부모가 없는 고아"
+            if not why:
+                continue                     # jobs 밖 사용자 ffmpeg 등 — 손대지 않는다
+            self._terminate_orphan(pid, why, age)
+            killed.append(pid)
+        with self.lock:
+            self.orphan_checks += 1
+        return {"enabled": True, "killed": killed}
+
+    def _terminate_orphan(self, pid: int, why: str, age: float) -> None:
+        cmd = _proc_cmdline(pid)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:  # noqa: BLE001
+            pass
+        for _ in range(50):              # 최대 5초
+            if not _pid_alive(pid):
+                break
+            time.sleep(0.1)
+        if _pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except Exception:  # noqa: BLE001
                 pass
+        with self.lock:
+            self.orphan_kills += 1
+            self.orphan_last = {"pid": pid, "age_s": int(age), "why": why,
+                                "at": now_iso(), "cmd": cmd[:200]}
+        self._orphan_log(f"[orphan] 정리 pid={pid} age={int(age)}s why={why} cmd={cmd[:160]}")
 
     def _guess_error(self, tail: list[str]) -> str:
         for line in reversed(tail):
@@ -487,6 +796,28 @@ class Handler(BaseHTTPRequestHandler):
                     {k: m.get(k) for k in ("job_id", "status", "channel", "title", "created_at", "size", "progress")}
                     for m in items
                 ]})
+            if p == "/presets":
+                if not self._auth():
+                    return self.json(401, {"ok": False, "error": "unauthorized"})
+                return self.json(200, {"ok": True, "root": str(preset_root()),
+                                       "presets": list_presets()}, extra={"Cache-Control": "no-store"})
+            m = re.match(r"^/preset-thumb/([^/]{1,64})\.png$", p)
+            if m:
+                if not self._auth():
+                    return self.json(401, {"ok": False, "error": "unauthorized"})
+                d = _preset_dir(m.group(1))
+                if not d:
+                    return self.json(404, {"ok": False, "error": "preset_not_found"})
+                _, frames = _preset_frames(d.name, d)
+                base = frames.get("base")
+                if not base:
+                    return self.json(404, {"ok": False, "error": "no_base_frame"})
+                bp = Path(base)
+                if not bp.is_absolute():
+                    bp = d / bp
+                if not bp.exists():
+                    return self.json(404, {"ok": False, "error": "thumb_missing"})
+                return self._serve_range(bp, "image/png")
             return self.json(404, {"ok": False, "error": "not_found", "path": p})
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
@@ -563,11 +894,17 @@ class Handler(BaseHTTPRequestHandler):
             "wojak": len(list((eng.parent / "assets" / "wojak").glob("*.png")))
             if (eng.parent / "assets" / "wojak").is_dir() else 0,
         }
-        feats = ["render", "range", "status", "thumb"]
+        feats = ["render", "range", "status", "thumb", "speed-presets", "subs-recut",
+                 "process-group-kill", "orphan-guard"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
-            feats.extend(["longform", "longform_preview", "longform_cache"])
+            feats.extend(["longform", "longform_preview", "longform_cache",
+                          "longform-encode-presets", "longform-base-cache",
+                          "longform-overlay", "longform-multichar", "longform-expressions",
+                          "longform-subtitle-styles", "longform-presets"])
+        presets = list_presets()
+        files["character_presets"] = len(presets)
         # 장면 캐시 현황 — 웹앱이 "캐시 준비됨"을 보여 줄 수 있게 크기·개수를 같이 돌려준다
         cache = {"dir": os.path.expanduser("~/longform_cache"), "scenes": 0, "mb": 0}
         try:
@@ -610,11 +947,17 @@ class Handler(BaseHTTPRequestHandler):
             "engine": {"dir": str(eng), "files": files,
                        "render_shorts_mb": round((eng / "render_shorts.py").stat().st_size / 1048576, 2)
                        if (eng / "render_shorts.py").exists() else 0},
+            "character_presets": [p["name"] for p in presets],
             "tts_keys": keys,
+            "encode_speeds": ENCODE_SPEEDS,
+            "longform_encode_speeds": LONGFORM_ENCODE_SPEEDS,
             "cache": cache,
             "token_set": bool(self.token),
             "disk_free": human_mb(free),
             "uptime_s": int(time.time() - self.store.started),
+            "orphan_guard": {"min_age_s": ORPHAN_MIN_AGE, "sweep_sec": ORPHAN_SWEEP_SEC,
+                             "checks": self.store.orphan_checks, "killed": self.store.orphan_kills,
+                             "last": self.store.orphan_last},
             "time": now_iso(),
         }
 
@@ -635,6 +978,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p == "/render-longform":
                 return self._handle_render(body, kind=KIND_LONGFORM)
+            if p in ("/presets", "/preset"):
+                if not self._auth():
+                    return self.json(401, {"ok": False, "error": "unauthorized"})
+                try:
+                    saved = save_preset(body)
+                except ValueError as e:
+                    return self.json(400, {"ok": False, "error": "bad_preset", "message": str(e)})
+                return self.json(200, {"ok": True, **saved})
             if p == "/render":
                 formed = str(body.get("mode") or "").strip().lower() == "longform"
                 return self._handle_render(body, kind=KIND_LONGFORM if formed else KIND_SHORTS)
@@ -786,6 +1137,227 @@ def _clean_sfx(v) -> dict:
     return {}
 
 
+def _truthy(v) -> bool:
+    """'1','true','yes','on' 만 참 — 페이로드가 문자열로 와도 받는다."""
+    return str(v if v is not None else "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _encode_speed_of(*vals) -> str:
+    """롱폼 인코딩 프리셋 — encode_speed 를 먼저 보고, 없으면 encode. (speed 는 TTS 라 쓰지 않는다)"""
+    raw = ""
+    for v in vals:
+        if isinstance(v, str) and v.strip():
+            raw = v.strip().lower()
+            break
+    raw = _LF_SPEED_ALIAS.get(raw, raw)
+    return raw if raw in ("normal", "hw", "fast", "qc") else "normal"
+
+
+# ── 공용 캐릭터 프리셋 (2026-12-07 v1.6.0) ─────────────────────────
+#   ~/tablet-render/presets/characters/<name>/preset.json + PNG들
+#   preset.json: {"label":"남편 · 정장","scale":0.6,"side":"right",
+#                 "frames":{"base":"base.png","rage":"rage.png",...}}
+PRESET_MANIFEST = "preset.json"
+_IMG_EXT = (".png", ".webp", ".jpg", ".jpeg")
+_RIG = ("mouth_open", "mouth_half", "eyes_closed")
+
+
+def preset_root() -> Path:
+    here = Path(__file__).resolve().parent
+    return here / "presets" / "characters"
+
+
+def _preset_dir(name: str) -> Path | None:
+    n = str(name or "").strip()
+    if not n or "/" in n or "\\" in n or n.startswith(".") or len(n) > 64:
+        return None
+    d = preset_root() / n
+    return d if d.is_dir() else None
+
+
+def _preset_frames(name: str, folder: Path) -> tuple[dict, dict]:
+    data: dict = {}
+    man = folder / PRESET_MANIFEST
+    if man.exists():
+        try:
+            data = json.loads(man.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    frames = data.get("frames") if isinstance(data.get("frames"), dict) else None
+    if not frames:
+        frames = {}
+        for p in sorted(folder.iterdir()):
+            if not p.is_file() or p.suffix.lower() not in _IMG_EXT:
+                continue
+            low = p.stem.lower()
+            key = ""
+            for rig in _RIG:
+                if low == rig or low.endswith("_" + rig):
+                    key = rig
+                    break
+            if not key:
+                if low.endswith("_base_smile") or low.endswith("_base_neutral") or low in ("base", "neutral"):
+                    key = "base"
+                elif low in ("smile", "sad", "surprise"):
+                    key = low
+                else:
+                    parts = low.split("_")
+                    key = parts[-1] if parts[-1] not in ("v4", "v3", "transparent") else parts[-2]
+            if key and key not in frames:
+                frames[key] = p.name
+    return data, {str(k): str(v) for k, v in frames.items() if str(v or "").strip()}
+
+
+def list_presets() -> list:
+    root = preset_root()
+    out: list = []
+    try:
+        if not root.is_dir():
+            return out
+        for d in sorted(root.iterdir()):
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            data, frames = _preset_frames(d.name, d)
+            if not frames:
+                continue
+            exprs = sorted(k for k in frames if k not in ("base",) + _RIG)
+            thumb = None
+            base = frames.get("base")
+            if base:
+                p = Path(base)
+                if not p.is_absolute():
+                    p = d / p
+                if p.exists():
+                    thumb = f"/preset-thumb/{d.name}.png"
+            out.append({
+                "name": d.name,
+                "label": str(data.get("label") or data.get("name") or d.name),
+                "scale": data.get("scale"), "side": data.get("side"),
+                "bottom_ratio": data.get("bottom_ratio"),
+                "frames": len(frames),
+                "expressions": exprs,
+                "thumb": thumb,
+                "dir": str(d),
+            })
+    except Exception:
+        pass
+    return out
+
+
+def save_preset(body: dict) -> dict:
+    """프리셋 저장 — frames 값은 data:image/... base64 또는 태블릿에 이미 있는 경로."""
+    name = str(body.get("name") or "").strip()
+    if not re.match(r"^[A-Za-z0-9가-힣][A-Za-z0-9_.가-힣-]{0,40}$", name):
+        raise ValueError("프리셋 이름은 영문·숫자·한글·_·- 40자까지입니다.")
+    frames_in = body.get("frames")
+    if not isinstance(frames_in, dict) or not frames_in:
+        raise ValueError("frames 가 비었습니다 ({\"base\": \"data:image/png;base64,...\"}).")
+    root = preset_root()
+    d = root / name
+    (d / "parts").mkdir(parents=True, exist_ok=True)
+    saved: dict = {}
+    total = 0
+    for key, val in frames_in.items():
+        k = str(key or "").strip()
+        if not k or not re.match(r"^[A-Za-z0-9_-]{1,32}$", k):
+            continue
+        s = str(val or "").strip()
+        if not s:
+            continue
+        if s.startswith("data:image/"):
+            try:
+                head, b64 = s.split(",", 1)
+                raw = base64.b64decode(b64)
+            except Exception as e:
+                raise ValueError(f"{k} 이미지 디코드 실패: {e}")
+            if len(raw) > 8 * 1024 * 1024:
+                raise ValueError(f"{k} 이미지가 8MB 를 넘습니다.")
+            ext = ".png" if "png" in head else (".webp" if "webp" in head else ".jpg")
+            safe = re.sub(r"[^A-Za-z0-9_-]", "_", k)
+            fn = safe + ext
+            (d / "parts" / fn).write_bytes(raw)
+            saved[k] = f"parts/{fn}"
+            total += len(raw)
+        elif s.startswith(("http://", "https://")):
+            saved[k] = s
+        else:
+            p = Path(s).expanduser()
+            if not p.is_absolute():
+                p = d / p
+            if not p.exists():
+                raise ValueError(f"{k} 파일이 없습니다: {s[:80]}")
+            saved[k] = str(p)
+    if "base" not in saved:
+        raise ValueError("base 프레임은 꼭 필요합니다.")
+    man = {
+        "name": name,
+        "label": str(body.get("label") or name)[:60],
+        "scale": body.get("scale"), "side": body.get("side"),
+        "bottom_ratio": body.get("bottom_ratio"), "x_ratio": body.get("x_ratio"),
+        "frames": saved,
+        "updated_at": now_iso(),
+    }
+    (d / PRESET_MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"name": name, "frames": len(saved), "expressions": sorted(k for k in saved if k not in ("base",) + _RIG),
+            "bytes": total, "dir": str(d)}
+
+
+def _clean_scene_characters(raw) -> list:
+    """장면 투샷 목록 — 문자열/객체 모두 받아 필요한 필드만 남긴다."""
+    if not isinstance(raw, list):
+        return []
+    out: list = []
+    for it in raw[:6]:
+        if isinstance(it, str):
+            out.append({"id": _cap(it, 64)})
+            continue
+        if not isinstance(it, dict):
+            continue
+        o = {
+            "id": _cap(it.get("id") or it.get("char") or "", 64),
+            "preset": _cap(it.get("preset") or "", 64),
+            "side": _cap(it.get("side") or "", 8),
+            "expression": _cap(it.get("expression") or "", 64),
+            "x_ratio": _num_or(it.get("x_ratio"), 0.0, 0.0, 1.0) or None,
+            "bottom_ratio": _num_or(it.get("bottom_ratio"), 0.0, 0.0, 1.6) or None,
+            "scale": _num_or(it.get("scale"), 0.0, 0.2, 2.5) or None,
+        }
+        if not o["id"] and o["preset"]:
+            o["id"] = o["preset"]
+        if o["id"] or o["preset"]:
+            out.append(o)
+    return out
+
+
+def _clean_overlay(raw):
+    """장면 오버레이 한 개 — 위치·크기·장식·시간 설정만 남긴다."""
+    if not isinstance(raw, dict):
+        return None
+    src = str(raw.get("src") or raw.get("image") or raw.get("video") or raw.get("path") or "").strip()
+    if not src or len(src) > 6_000_000:
+        return None
+    end = raw.get("end")
+    return {
+        "src": src,
+        "pos": _cap(raw.get("pos") or raw.get("position") or "top_right", 20),
+        "x_ratio": _num_or(raw.get("x_ratio"), None, 0.0, 1.0),
+        "y_ratio": _num_or(raw.get("y_ratio"), None, 0.0, 1.0),
+        "w_ratio": _num_or(raw.get("w_ratio"), 0.32, 0.02, 1.0),
+        "h_ratio": _num_or(raw.get("h_ratio"), None, 0.02, 1.0),
+        "margin": _num_or(raw.get("margin"), 0.03, 0.0, 0.25),
+        "fit": _cap(raw.get("fit") or "contain", 10),
+        "radius": int(_num_or(raw.get("radius"), 14, 0, 80)),
+        "border": int(_num_or(raw.get("border"), 2, 0, 20)),
+        "border_color": _cap(raw.get("border_color") or "#ffffff", 10),
+        "shadow": raw.get("shadow", True) is not False,
+        "start": _num_or(raw.get("start"), 0.0, 0.0, 60.0),
+        "end": _num_or(end, None, 0.0, 60.0) if end not in (None, "") else None,
+        "fade": _num_or(raw.get("fade"), 0.0, 0.0, 5.0),
+        "opacity": _num_or(raw.get("opacity"), 1.0, 0.0, 1.0),
+        "muted": raw.get("muted", True) is not False,
+    }
+
+
 def build_longform_job(body: dict) -> dict:
     """롱폼 job 정리 — 직접(/render-longform)과 브리지 경유(mode=longform) 둘 다 받는다.
 
@@ -808,7 +1380,8 @@ def build_longform_job(body: dict) -> dict:
         cfg = dict(merged["config"])
     for k in ("resolution", "character", "characters", "voice", "channel", "bgm", "subtitle",
               "font", "title", "speed", "tts_style", "fps", "tts", "speaker_color", "sub_scale",
-              "highlight_numbers", "auto_tts_numbers", "retry_missing_images", "end_tail_s"):
+              "highlight_numbers", "auto_tts_numbers", "retry_missing_images", "end_tail_s",
+              "sub_style", "subtitle_style", "tts_preset", "tts_engine", "tts_batch"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -827,13 +1400,26 @@ def build_longform_job(body: dict) -> dict:
             raise ValueError(f"{i+1}번 장면 이미지가 너무 큽니다.")
         clean.append({
             "text": _cap(sc.get("text") or "", 900),
+            # 나레이션 전용 문구(숫자 한글 수사 교정본 등) — 없으면 text 로 합성한다.
+            "tts_text": _cap(sc.get("tts_text") or "", 900),
             "image": image,
             "seconds": max(1.0, min(60.0, float(sc.get("seconds") or 0) or 4.5)),
-            "expression": _cap(sc.get("expression") or "base", 12) or "base",
+            "expression": _cap(sc.get("expression") or "base", 64) or "base",
             "kenburns": _cap(sc.get("kenburns") or "in", 8) or "in",
             "speaker": _cap(sc.get("speaker") or "", 16),
             # 장면별 캐릭터 · 정보카드 · 좌우반전 지정 (2026-12-04)
-            "char": _cap(sc.get("char") or "", 32),
+            "char": _cap(sc.get("char") or "", 64),
+            # 투샷 — 두 번째 캐릭터와 그 배치(2026-12-07 v1.6.0)
+            "char2": _cap(sc.get("char2") or sc.get("char_2") or "", 64),
+            "side2": _cap(sc.get("side2") or "", 8),
+            "characters": _clean_scene_characters(sc.get("characters")),
+            "expressions": ({str(k)[:64]: _cap(v, 64)
+                            for k, v in sc.get("expressions").items() if str(k).strip()}
+                           if isinstance(sc.get("expressions"), dict) else {}),
+            "overlay": _clean_overlay(sc.get("overlay")),
+            "overlays": [x for x in (_clean_overlay(o) for o in sc.get("overlays") or [])
+                         if x] if isinstance(sc.get("overlays"), list) else [],
+            "sub_style": _cap(sc.get("sub_style") or "", 20),
             "card": sc.get("card") if isinstance(sc.get("card"), dict) else {},
             # 장면별 목소리 분리 — 빌런(본사 담당자) 대사는 장면마다 다른 음성·속도·지시문을 쓴다
             # (2026-12-04 v3: v2 는 13장면 전부 기본 음성이라 빌런이 주인공 목소리였음)
@@ -877,8 +1463,16 @@ def build_longform_job(body: dict) -> dict:
         "highlight_numbers": cfg.get("highlight_numbers", True) is not False,
         "auto_tts_numbers": cfg.get("auto_tts_numbers", True) is not False,
         "end_tail_s": _num_or(cfg.get("end_tail_s"), 2.0, 0.0, 8.0),
+        "sub_style": _cap(cfg.get("sub_style") or cfg.get("subtitle_style") or "", 20),
+        "tts_preset": _cap(str(cfg.get("tts_preset") or DEFAULT_LONGFORM_TTS_PRESET), 40),
+        "tts_engine": _cap(str(cfg.get("tts_engine") or ""), 20),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
+    # 확정 TTS 프리셋 — 빈 tts_engine 은 뺀다(엔진이 auto 로 판단).
+    if not job["tts_engine"]:
+        job.pop("tts_engine", None)
+    if cfg.get("tts_batch") is not None:
+        job["tts_batch"] = cfg.get("tts_batch") is not False and str(cfg.get("tts_batch")).lower() not in ("0", "false", "off", "no")
     # 샘플 4장면 프리뷰 — 본편 전에 20~30초로 결을 확인한다 (본문·설정 JSON 둘 다 인정)
     if merged.get("preview_sample") or merged.get("preview") or cfg.get("preview_sample") or cfg.get("preview"):
         job["preview_sample"] = True
@@ -897,6 +1491,14 @@ def build_longform_job(body: dict) -> dict:
             job["preview_scenes"] = idxs
     if merged.get("retry_missing_images") is True:
         job["retry_missing_images"] = True
+    # ⚡ 인코딩 속도 프리셋 (2026-12-07) — 필드명 encode_speed (speed 는 TTS 말하기 속도)
+    job["encode_speed"] = _encode_speed_of(merged.get("encode_speed"), cfg.get("encode_speed"),
+                                           merged.get("encode"), cfg.get("encode"))
+    # ⚡ 자막만 빠르게 교체 — base_cache=자막 뺀 장면 클립 저장 / reuse_base=재사용(자막만 재합성)
+    #    mode=recut|subs|subonly 로 보내도 reuse_base 가 켜진다(쇼츠와 동일한 규칙).
+    job["base_cache"] = _truthy(merged.get("base_cache")) or _truthy(cfg.get("base_cache"))
+    job["reuse_base"] = (_truthy(merged.get("reuse_base")) or _truthy(cfg.get("reuse_base"))
+                         or str(merged.get("mode") or "").strip().lower() in ("recut", "subs", "subonly"))
     job.pop("tts") if job["tts"] is None else None
     return job
 
@@ -960,7 +1562,19 @@ def build_job(body: dict) -> dict:
         "orig_volume": num(orig, 0, 100, 0.0),
         "bottom_credit": _cap(merged.get("bottom_credit") or "", 100),
         "allow_placeholder": str(merged.get("allow_placeholder") or "false").lower() == "true",
+        # 🅰️ render_shorts 최신 옵션 통과 (2026-12-13) — 박스 없는 글자 자막 · 중앙 밴드 꽉 채움
+        "sub_style": _cap(merged.get("sub_style") or cfg.get("sub_style") or "", 20),
+        "media_fill": str(merged.get("media_fill") if merged.get("media_fill") is not None
+                          else cfg.get("media_fill") or "").strip().lower() in ("1", "true", "yes", "on", "fill", "cover"),
         "fx": "fancy" if str(merged.get("fx") or "fancy").lower() != "normal" else "normal",
+        # ⚡ 인코딩 속도 프리셋 (2026-12-07) — normal | hw | fast | qc
+        "speed": _cap(merged.get("speed") or merged.get("preset_mode")
+                      or merged.get("encode") or "", 20).strip().lower(),
+        # ⚡ 자막만 빠르게 교체 (2026-12-07) — base_cache=저장 / reuse_base=재사용
+        #    mode=recut|subs|subonly 로 보내면 자동으로 reuse_base 가 켜진다
+        "base_cache": str(merged.get("base_cache") or "").strip().lower() in ("1", "true", "yes", "on"),
+        "reuse_base": (str(merged.get("reuse_base") or "").strip().lower() in ("1", "true", "yes", "on")
+                       or str(merged.get("mode") or "").strip().lower() in ("recut", "subs", "subonly")),
         # 🎬 컷 전환·모션은 2026-12-04 폐기 — 받지도 넘기지도 않는다
         "mode": _cap(merged.get("mode") or "", 30),
         "topic": _cap(merged.get("topic") or "", 200),
