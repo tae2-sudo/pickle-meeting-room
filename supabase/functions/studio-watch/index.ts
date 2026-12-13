@@ -202,6 +202,36 @@ function emptyState(): Dict {
   return { v: 1, updatedAt: null, videos: {}, commented: {}, notified: {}, commentsSeen: {}, uploads: {}, lastRun: null };
 }
 
+// GitHub Actions 변수 한도는 48KB(value byte). 넘으면 저장이 422 "Value is too large"로 통째로 거부된다
+// (2026-12-09~13 계속 상태가 저장되지 않아 commentsSeen·notified 가 매 실행 초기화됐다).
+const STATE_MAX_BYTES = 40_000;
+
+function stateBytes(state: Dict): number {
+  return new TextEncoder().encode(JSON.stringify(state)).length;
+}
+
+/** 한도를 넘으면 오래된 기록부터 버려 크기를 줄인다(댓글 알림 → 기준시각 → 조회 기록 순) */
+function shrinkState(state: Dict, maxBytes = STATE_MAX_BYTES): Dict {
+  let bytes = stateBytes(state);
+  if (bytes <= maxBytes) return state;
+  const dropOldest = (obj: Dict): boolean => {
+    const keys = Object.keys(obj || {});
+    if (!keys.length) return false;
+    const timeOf = (k: string) => {
+      const v = obj[k];
+      return Date.parse(v?.lastAt || v?.at || v || 0) || 0;
+    };
+    keys.sort((a, b) => timeOf(a) - timeOf(b));
+    for (const k of keys.slice(0, Math.max(1, Math.ceil(keys.length * 0.3)))) delete obj[k];
+    return true;
+  };
+  for (const field of ["notified", "commentsSeen", "commented", "videos"]) {
+    while (bytes > maxBytes && dropOldest(state[field])) bytes = stateBytes(state);
+    if (bytes <= maxBytes) break;
+  }
+  return state;
+}
+
 async function loadState(): Promise<Dict> {
   if (!GH_TOKEN) return emptyState();
   try {
@@ -218,6 +248,7 @@ async function loadState(): Promise<Dict> {
 
 async function saveState(state: Dict): Promise<Dict> {
   if (!GH_TOKEN) return { ok: false, error: "no_github_token" };
+  shrinkState(state);
   const value = JSON.stringify(state);
   const body = JSON.stringify({ name: STATE_VAR, value });
   const base = `https://api.github.com/repos/${GH_REPO}/actions/variables`;
@@ -391,10 +422,10 @@ async function run(dryRun: boolean, preloaded?: Dict): Promise<Dict> {
         const url = `https://youtube.com/shorts/${it.videoId}`;
 
         const prev = state.videos[it.videoId] || null;
+        // 제목·firstSeen 은 다시 쓰지 않아 state 에 남기지 않는다(변수 48KB 한도 — 제목이 한글이라 큼)
         state.videos[it.videoId] = {
-          ch: ch.key, title, publishedAt,
+          ch: ch.key, publishedAt,
           views, lastViews: views, lastComments: comments, lastAt: new Date(now).toISOString(),
-          firstSeen: prev?.firstSeen || new Date(now).toISOString(),
         };
 
         // ⓐ 계획 댓글 최우선: 공개됐고 아직 이 계획 댓글이 등록되지 않았다
@@ -661,8 +692,9 @@ async function run(dryRun: boolean, preloaded?: Dict): Promise<Dict> {
       if (t && t < cut) delete obj[k];
     }
   };
-  prune(state.videos, 7);
-  prune(state.notified, 7);
+  prune(state.videos, 2);
+  prune(state.notified, 3);
+  prune(state.commentsSeen, 2);
   prune(state.commented, 30);
 
   result.counts = {
