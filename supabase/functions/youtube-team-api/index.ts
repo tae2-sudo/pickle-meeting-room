@@ -51,6 +51,7 @@
 
 import {
   credentialSets as sharedCredentialSets,
+  mainReservedFor,
   poolDiag,
   ytPool as sharedYtPool,
   type YtSet,
@@ -1097,6 +1098,8 @@ Deno.serve(async (req: Request) => {
         secretRescenews: (Deno.env.get("YT_REFRESH_TOKEN_RESCENEWS") || "").length > 0,
         // 풀 구성 상태(값 없이 이름만) — 공용 모듈이 실제 배포된 시크릿 이름을 그대로 본다
         pools: poolDiag(Deno.env.toObject()),
+        // 공용 main(YT_CLIENT_ID)을 전용으로 쓰는 채널 — 기본 "gt" (2026-12-13 P1)
+        mainReservedFor: mainReservedFor(Deno.env.toObject()),
         // 채널별로 실제로 몇 세트까지 도는지(main·pool-B…) — 채널 키만 노출, 토큰 값은 없다
         channelSets: CHANNELS.map((c) => ({
           channel: c.key,

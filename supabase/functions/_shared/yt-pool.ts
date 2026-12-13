@@ -12,7 +12,20 @@
 //    함수 인스턴스 메모리에만 남는다(다른 함수·다른 인스턴스는 각자 1회씩 확인).
 //  · 토큰·시크릿 값은 로그·응답·오류 메시지에 남기지 않는다. label 만 노출.
 //
+//  ── 2026-12-13 · 공용 main 을 한 채널 전용으로 (P1) ──────────────────────
+//  문제: 공용 클라이언트(YT_CLIENT_ID)의 `main` 세트를 5채널이 모두 첫 순서로 쓰고,
+//  소진 기억이 인스턴스 메모리에만 있어 새 인스턴스마다 다시 main 을 쳤다. 그래서 main 10,000유닛이
+//  오전~정오에 먼저 말라붙고, **main 하나에만 묶여 있던 방구석테레비(gt)** 가 그때부터 17:00 KST
+//  리셋까지 조회·댓글 전부 403 이 됐다(12-12 07:38·12:06 gt 댓글 실패).
+//  해결: `YT_MAIN_RESERVED_FOR`(기본 "gt")에 적힌 채널만 공용 main 세트를 쓴다. 나머지 채널은
+//  pool-B~E 만 돌고, gt 는 다른 채널이 건드리지 않는 10,000유닛을 혼자 쓴다.
+//    · 채널 전용 클라이언트가 있는 숏까뜨(YT_CLIENT_ID_SK)의 "main" 은 **공용 프로젝트가 아니므로**
+//      예약 대상에서 빼지 않는다 — 대시보드의 `mine=true`·Analytics 가 그 클라이언트에 묶여 있다.
+//    · 예약 때문에 그 채널의 세트가 0개가 되면(시크릿이 빠진 경우) main 을 그대로 남긴다(안전장치).
+//    · `YT_MAIN_RESERVED_FOR=""` 로 두면 예약 없음(예전처럼 모든 채널이 main 부터).
+//
 //  환경변수 이름(실제 배포된 시크릿과 맞춘다)
+//    공용 main 예약: YT_MAIN_RESERVED_FOR (선택 · 기본 "gt" · 쉼표로 여러 채널 · ""=예약 없음)
 //    주력 클라이언트: 채널 전용(YT_CLIENT_ID_SK …) 이 있으면 그것, 없으면 YT_CLIENT_ID
 //    주력 토큰:      채널의 refreshEnv / refreshEnvLegacy (channels.ts)
 //    풀 클라이언트:  YT_POOL_<B|C|D|E>_CLIENT_ID / _CLIENT_SECRET
@@ -168,6 +181,16 @@ export function channelKeysText(): string {
   return CHANNELS.map((c) => c.key).join(" · ");
 }
 
+/**
+ * 공용 main(YT_CLIENT_ID 프로젝트)을 전용으로 쓰는 채널 목록.
+ * 시크릿 `YT_MAIN_RESERVED_FOR` 가 없으면 "gt" — 방구석테레비 몫을 떼어 둔다.
+ * (쉼표로 여러 채널, 빈 값이면 예약 없음)
+ */
+export function mainReservedFor(env: EnvMap): string[] {
+  const raw = env["YT_MAIN_RESERVED_FOR"] === undefined ? "gt" : String(env["YT_MAIN_RESERVED_FOR"]);
+  return raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
 /** 세트 순서대로 만들기 — 시크릿이 다 있는 것만 */
 export function credentialSets(channel: string | ChannelDef, env: EnvMap): YtSet[] {
   const ch = typeof channel === "string" ? resolveChannel(channel) : channel;
@@ -221,6 +244,15 @@ export function credentialSets(channel: string | ChannelDef, env: EnvMap): YtSet
       clientSecret,
       refreshToken,
     });
+  }
+
+  // 공용 main 은 예약된 채널만 — 다른 채널은 pool-B~E 로만 돈다.
+  // 채널 전용 클라이언트(ownId)를 쓰는 채널의 "main" 은 공용 프로젝트가 아니므로 건드리지 않는다.
+  const reserved = mainReservedFor(env);
+  const mainIsShared = !ownId && !ownSecret;
+  if (mainIsShared && reserved.length && !reserved.includes(ch.key)) {
+    const withoutMain = sets.filter((s) => s.label !== "main");
+    if (withoutMain.length) return withoutMain;   // main 이 유일한 세트면 안전하게 그대로 둔다
   }
   return sets;
 }

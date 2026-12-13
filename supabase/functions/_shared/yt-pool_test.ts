@@ -6,6 +6,8 @@
 import { YtQuotaPool, credentialSets, resolveChannel } from "./yt-pool.ts";
 
 const ENV = {
+  // 이 단위 테스트는 예약 규칙 이전의 "순서"를 본다 — 예약을 끄고 본다(예약 동작은 아래 별도 테스트).
+  YT_MAIN_RESERVED_FOR: "",
   YT_CLIENT_ID: "cid-main",
   YT_CLIENT_SECRET: "sec-main",
   YT_REFRESH_TOKEN_KR: "rt-kr-main",
@@ -155,6 +157,32 @@ Deno.test("공개 데이터 빌려 읽기 — 풀 세트는 같은 풀의 토큰
   const pb = sets.find((s) => s.label === "pool-B")!;
   assert(pool.publicEnvFor(main, "YT_REFRESH_TOKEN_KR") === "YT_REFRESH_TOKEN_KR", "main 은 그대로");
   assert(pool.publicEnvFor(pb, "YT_REFRESH_TOKEN_KR") === "YT_REFRESH_TOKEN_KR_P2", `pool-B: ${pool.publicEnvFor(pb, "YT_REFRESH_TOKEN_KR")}`);
+});
+
+Deno.test("공용 main 은 예약 채널(기본 gt)만 — 나머지는 pool-B 부터", () => {
+  const env = { ...ENV };
+  delete (env as any).YT_MAIN_RESERVED_FOR;   // 실제 배포처럼 값이 없는 상태 = 기본 "gt"
+  const withGt = { ...env, YT_REFRESH_TOKEN_GT: "rt-gt-main" };
+  // 별별해외이슈(kr)는 공용 main 을 건너뛰고 pool-B 부터
+  assert(credentialSets("kr", withGt).map((s) => s.label).join(",") === "pool-B,pool-C", `kr: ${credentialSets("kr", withGt).map((s) => s.label)}`);
+  // 방구석테레비(gt)는 공용 main 을 혼자 쓴다
+  assert(credentialSets("gt", withGt).map((s) => s.label).join(",") === "main", `gt: ${credentialSets("gt", withGt).map((s) => s.label)}`);
+  // 예약을 끄면 예전처럼 main 부터
+  assert(credentialSets("kr", { ...withGt, YT_MAIN_RESERVED_FOR: "" })[0].label === "main", "예약 없음");
+  // 예약을 여러 채널로 넓힐 수도 있다
+  assert(credentialSets("kr", { ...withGt, YT_MAIN_RESERVED_FOR: "gt, kr" })[0].label === "main", "kr 예약");
+  // 안전장치: 풀 시크릿이 하나도 없으면 main 을 그대로 남긴다(세트 0개 방지)
+  const onlyMain = { YT_CLIENT_ID: "cid", YT_CLIENT_SECRET: "sec", YT_REFRESH_TOKEN_KR: "rt" };
+  assert(credentialSets("kr", onlyMain).map((s) => s.label).join(",") === "main", "main 유일 → 유지");
+});
+
+Deno.test("채널 전용 클라이언트(숏까뜨)의 main 은 공용 예약과 무관하게 남는다", () => {
+  const env = {
+    ...ENV, YT_MAIN_RESERVED_FOR: "gt",
+    YT_CLIENT_ID_SK: "cid-sk", YT_CLIENT_SECRET_SK: "sec-sk", YT_REFRESH_TOKEN_SK: "rt-sk",
+  };
+  assert(credentialSets("sk", env)[0].label === "main", `sk: ${credentialSets("sk", env).map((s) => s.label)}`);
+  assert(credentialSets("sk", env)[0].clientId === "cid-sk", "sk 전용 클라이언트 유지");
 });
 
 Deno.test("풀이 없으면 주력만 쓰고, 주력이 없으면 시크릿 없음 오류", async () => {

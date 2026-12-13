@@ -23,6 +23,17 @@ v2부터 **모든 Edge Function 이 이 파일 하나를 import** 한다(함수�
 
 `main → pool-B → pool-C → pool-D → pool-E`
 
+### 2026-12-13 — 공용 `main` 은 방구석테레비(gt) 전용 (P1)
+
+`main`(공용 `YT_CLIENT_ID` 프로젝트)의 10,000유닛을 **gt 혼자** 쓰고, 나머지 4채널은 `pool-B~E`만 돈다.
+
+- 시크릿 `YT_MAIN_RESERVED_FOR` (선택, 기본 `"gt"`, 쉼표로 여러 채널, `""`면 예약 없음)
+- 채널 전용 클라이언트(숏까뜨 `YT_CLIENT_ID_SK`)의 `main` 은 공용 프로젝트가 아니므로 예약과 무관하게 그대로 쓴다
+  — 대시보드의 `mine=true`·Analytics 가 그 클라이언트에 묶여 있다.
+- 예약 때문에 어떤 채널의 세트가 0개가 되면(시크릿 누락) 그 채널은 `main` 을 그대로 유지한다(안전장치).
+- 왜: 5채널이 모두 `main` 을 첫 순서로 쳐서 main 이 오전~정오에 말라붙었고, `main` 하나뿐이던 gt 가
+  그때부터 17:00 KST 리셋까지 조회·댓글 전부 403 이 됐다(2026-12-12 07:38·12:06 gt 계획 댓글 실패).
+
 - `403 quotaExceeded`/`dailyLimitExceeded` 를 받은 세트는 그날 리셋(17:00 KST = 08:00 UTC)까지 건너뛴다.
 - 429·`rateLimitExceeded` 는 5분, 토큰 교환 실패(`invalid_grant` 등)는 30분 건너뛴다.
 - 세 시크릿(클라이언트 ID·보안 비밀번호·채널 리프레시 토큰)이 모두 있는 세트만 후보가 된다.
@@ -57,7 +68,8 @@ Supabase는 저장된 시크릿 값을 digest로만 보여줘 값을 읽어 새 
 curl -s -X POST https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/youtube-team-api \
   -H "Content-Type: application/json" -H "x-invite-token: <회의실 초대 토큰>" \
   -d '{"action":"diag"}'
-# → diag.pools[] (풀별 클라이언트·토큰 이름) · diag.channelSets[] (kr: main·pool-B~E / gt: main)
+# → diag.pools[] (풀별 클라이언트·토큰 이름) · diag.mainReservedFor[] (공용 main 전용 채널, 기본 gt)
+#    · diag.channelSets[] (kr: pool-B~E / gt: main — 숏까뜨는 전용 클라이언트 main 유지)
 
 # 2) 실제 전환 — 응답 채널의 quotaPool 이 어느 세트로 읽었는지
 curl -s "https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/get-youtube-dashboard?refresh=1"

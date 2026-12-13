@@ -18,10 +18,22 @@
 //  · 호출: GET/POST, 인증 헤더 x-watch-key / x-tablet-token / 본문 token
 //      값은 STUDIO_WATCH_KEY 또는 TABLET_DL_TOKEN 과 대조.
 //      YouTube 업로드 쪽 비서는 x-invite-token(회의실 초대 토큰)으로도 action=plan 을 쓸 수 있다.
-//      GitHub Actions cron(*/5) 또는 태블릿 15분 루프가 부른다.
+//      태블릿 15분 루프(주 드라이버)가 부르고, GitHub Actions cron(curl)은 **예비**다
+//      — curl 호출은 파라미터가 없으면 `skipIfRecent=20` 으로 본다(태블릿이 20분 안에 돌았으면 건너뜀).
 //  · 상태(중복 방지·조회수 스냅샷): GitHub 저장소 변수 STUDIO_WATCH_STATE (JSON)
 //  · 계획 댓글: GitHub 저장소 변수 PLANNED_COMMENTS (JSON, `_shared/plans.ts`)
 //  · OAuth 리프레시 토큰·클라이언트는 이 프로젝트의 Edge Function Secrets 에만 있다.
+//
+//  ── 2026-12-13 · 호출 절감(P2) ─────────────────────────────
+//  ① 업로드 재생목록 ID(channels.list)는 24시간에 한 번만 — 5채널 × 96회 → 하루 5유닛 수준
+//  ② 댓글 수가 지난 실행과 같으면 commentThreads.list 를 건너뛴다(회당 −5~15유닛)
+//     · 새 댓글이 달리면 commentCount 가 늘어나므로 놓치지 않는다(삭제·교체만 있는 경우는 넘어간다)
+//  ③ videos.list 는 최근 24시간·계획 댓글 대상만 골라 보낸다(목록 8편 중 보통 2~5편)
+//     · videos.list 는 편수와 무관하게 1유닛이지만 응답·지연이 줄고, 계획 감시 호출도 중복되지 않는다
+//  ④ 태블릿과 GitHub 가 같은 함수를 이중 호출하던 것을 `skipIfRecent` 로 정리(아래 핸들러)
+//
+//  · 감시 상태(STUDIO_WATCH_STATE) 저장: 2026-12-09부터 create_422 가 계속 나 상태가 저장되지 않았다.
+//    create 전에 존재를 확인(GET)하고 있으면 PATCH, 없으면 POST 로 바꾸고 **실패 응답 본문을 남긴다**.
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
 import { CHANNELS_ORDERED } from "../_shared/channels.ts";
@@ -39,7 +51,7 @@ import {
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -187,7 +199,7 @@ function ghHeaders(): Dict {
 }
 
 function emptyState(): Dict {
-  return { v: 1, updatedAt: null, videos: {}, commented: {}, notified: {}, commentsSeen: {}, lastRun: null };
+  return { v: 1, updatedAt: null, videos: {}, commented: {}, notified: {}, commentsSeen: {}, uploads: {}, lastRun: null };
 }
 
 async function loadState(): Promise<Dict> {
@@ -209,11 +221,34 @@ async function saveState(state: Dict): Promise<Dict> {
   const value = JSON.stringify(state);
   const body = JSON.stringify({ name: STATE_VAR, value });
   const base = `https://api.github.com/repos/${GH_REPO}/actions/variables`;
-  let r = await timedFetch(base, { method: "POST", headers: ghHeaders(), body });
-  if (r.status === 201) return { ok: true, created: true, bytes: value.length };
-  if (r.status !== 409) return { ok: false, error: `create_${r.status}` };
-  r = await timedFetch(`${base}/${encodeURIComponent(STATE_VAR)}`, { method: "PATCH", headers: ghHeaders(), body });
-  return { ok: r.status === 204 || r.ok, error: r.ok ? undefined : `update_${r.status}`, bytes: value.length };
+  const one = `${base}/${encodeURIComponent(STATE_VAR)}`;
+  const detailOf = async (r: Response) => (await r.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+  try {
+    // ① 먼저 존재 확인 — create 가 422(검증 실패)로 떨어져도 PATCH 로 저장된다
+    const cur = await timedFetch(one, { headers: ghHeaders() });
+    if (cur.ok) {
+      const r = await timedFetch(one, { method: "PATCH", headers: ghHeaders(), body });
+      const ok = r.ok || r.status === 204;
+      return { ok, error: ok ? undefined : `update_${r.status}`, detail: ok ? undefined : await detailOf(r), bytes: value.length };
+    }
+    const created = await timedFetch(base, { method: "POST", headers: ghHeaders(), body });
+    if (created.status === 201) return { ok: true, created: true, bytes: value.length };
+    const bodyText = await detailOf(created);
+    // ② 경합으로 이미 생겼거나 이미 있는 변수(409/422)면 한 번 더 PATCH
+    if (created.status === 409 || created.status === 422) {
+      const r = await timedFetch(one, { method: "PATCH", headers: ghHeaders(), body });
+      const ok = r.ok || r.status === 204;
+      return {
+        ok,
+        error: ok ? undefined : `update_${r.status}`,
+        detail: ok ? `create_${created.status}→patch` : `${bodyText} / ${await detailOf(r)}`,
+        bytes: value.length,
+      };
+    }
+    return { ok: false, error: `create_${created.status}`, detail: bodyText, bytes: value.length };
+  } catch (e) {
+    return { ok: false, error: String((e as Error)?.message || e).slice(0, 160), bytes: value.length };
+  }
 }
 
 // ───────────────────────── YouTube ─────────────────────────
@@ -290,8 +325,8 @@ async function postToRoom(text: string, meta: Dict): Promise<boolean> {
 }
 
 // ───────────────────────── 본체 ─────────────────────────
-async function run(dryRun: boolean): Promise<Dict> {
-  const state = await loadState();
+async function run(dryRun: boolean, preloaded?: Dict): Promise<Dict> {
+  const state = preloaded || await loadState();
   const plans: PlanStore = await loadPlanStore();
   const now = Date.now();
   const result: Dict = {
@@ -302,12 +337,19 @@ async function run(dryRun: boolean): Promise<Dict> {
   const uncommentedRecently: Dict[] = [];   // ⓐ 댓글 0건 새 공개
   const surgeHits: Dict[] = [];             // ⓑ 떡상
   const unansweredHits: Dict[] = [];        // ⓒ 미응답 댓글
+  const fetched = new Set<string>();         // 이번 실행에서 videos.list 로 상세를 받은 영상
+  let commentsSkipped = 0;                   // 댓글 수 변화 없음으로 commentThreads.list 를 건너뛴 영상
 
   for (const ch of CHANNELS) {
     const row: Dict = { key: ch.key, label: ch.label, ok: false };
     try {
-      const uploads = await channelUploads(ch);
-      if (!uploads) throw new Error("no_uploads_playlist");
+      // 업로드 재생목록 ID 는 하루에 한 번만 확인한다(채널당 channels.list 1유닛 절약).
+      let uploads = String(state.uploads[ch.key]?.playlistId || "");
+      if (!uploads || now - (Date.parse(state.uploads[ch.key]?.at || 0) || 0) > 24 * HOUR) {
+        uploads = await channelUploads(ch);
+        if (!uploads) throw new Error("no_uploads_playlist");
+        state.uploads[ch.key] = { playlistId: uploads, at: new Date(now).toISOString() };
+      }
 
       const pl = await ytGet(ch, "playlistItems", { part: "snippet,contentDetails", playlistId: uploads, maxResults: "8" });
       const items = (pl.items || []).map((it: Dict) => ({
@@ -318,9 +360,21 @@ async function run(dryRun: boolean): Promise<Dict> {
 
       if (!items.length) { result.channels.push({ ...row, ok: true, videos: 0 }); continue; }
 
-      const ids = items.map((x: Dict) => x.videoId).join(",");
-      const vd = await ytGet(ch, "videos", { part: "snippet,statistics,status", id: ids });
+      // 상세(통계)는 필요한 영상만 — 최근 24시간(떡상·새 댓글 판정) · 계획 댓글 대상 · 목록 맨 앞 2편.
+      // 목록의 옛 영상(계획도 없고 24시간도 지난 편)은 통계가 필요 없어 건너뛴다.
+      const need = new Set<string>();
+      items.slice(0, 2).forEach((x: Dict) => need.add(x.videoId));
+      for (const x of items) {
+        if (now - (Date.parse(x.publishedAt) || 0) <= 24 * HOUR) need.add(x.videoId);
+        if (plans.items[x.videoId]) need.add(x.videoId);
+      }
+      const detailIds = [...need].slice(0, 8);
+      for (const id of detailIds) fetched.add(id);
+      const vd = detailIds.length
+        ? await ytGet(ch, "videos", { part: "snippet,statistics,status", id: detailIds.join(",") })
+        : { items: [] };
       const stats = new Map<string, Dict>((vd.items || []).map((v: Dict) => [v.id, v]));
+      row.details = detailIds.length;
 
       let checked = 0;
       for (const it of items) {
@@ -339,7 +393,7 @@ async function run(dryRun: boolean): Promise<Dict> {
         const prev = state.videos[it.videoId] || null;
         state.videos[it.videoId] = {
           ch: ch.key, title, publishedAt,
-          views, lastViews: views, lastAt: new Date(now).toISOString(),
+          views, lastViews: views, lastComments: comments, lastAt: new Date(now).toISOString(),
           firstSeen: prev?.firstSeen || new Date(now).toISOString(),
         };
 
@@ -378,32 +432,38 @@ async function run(dryRun: boolean): Promise<Dict> {
         // ⓓ 새 미응답 댓글: 24시간 이내 영상만
         if (isPublic && ageMs <= 24 * HOUR && comments > 0) {
           const seen = Date.parse(state.commentsSeen[it.videoId] || 0) || 0;
-          const floor = seen || (now - 3 * HOUR);
-          const ct = await ytGet(ch, "commentThreads", { part: "snippet", videoId: it.videoId, maxResults: "20", order: "time", textFormat: "plainText" }).catch(() => null);
-          let newest = seen;
-          const fresh: Dict[] = [];
-          for (const th of ct?.items || []) {
-            const s = th?.snippet?.topLevelComment?.snippet;
-            if (!s) continue;
-            const at = Date.parse(s.publishedAt);
-            if (isFinite(at) && at > newest) newest = at;
-            const authorChannel = s?.authorChannelId?.value || "";
-            const isMine = authorChannel === ch.channelId;
-            const replied = Number(th?.snippet?.totalReplyCount || 0) > 0;
-            const ckey = `cmt:${th?.id || th?.snippet?.topLevelComment?.id}`;
-            if (isMine || replied) continue;
-            if (!(at > floor)) continue;
-            if (state.notified[ckey]) continue;
-            fresh.push({
-              id: th?.id, author: s?.authorDisplayName || "시청자",
-              text: String(s?.textDisplay || "").replace(/\s+/g, " ").slice(0, 140),
-              at: s?.publishedAt, likes: Number(s?.likeCount || 0),
-            });
-          }
-          state.commentsSeen[it.videoId] = new Date(Math.max(newest, floor)).toISOString();
-          if (fresh.length) {
-            for (const f of fresh) state.notified[`cmt:${f.id}`] = new Date(now).toISOString();
-            unansweredHits.push({ ch, videoId: it.videoId, title, url, comments, fresh: fresh.slice(0, 3), totalFresh: fresh.length });
+          // 댓글 수가 지난 실행과 같으면 다시 훑지 않는다 — 새 댓글이 달리면 commentCount 가 는다.
+          const unchanged = !!prev && prev.lastComments !== undefined && Number(prev.lastComments) === comments && seen > 0;
+          if (unchanged) {
+            commentsSkipped++;
+          } else {
+            const floor = seen || (now - 3 * HOUR);
+            const ct = await ytGet(ch, "commentThreads", { part: "snippet", videoId: it.videoId, maxResults: "20", order: "time", textFormat: "plainText" }).catch(() => null);
+            let newest = seen;
+            const fresh: Dict[] = [];
+            for (const th of ct?.items || []) {
+              const s = th?.snippet?.topLevelComment?.snippet;
+              if (!s) continue;
+              const at = Date.parse(s.publishedAt);
+              if (isFinite(at) && at > newest) newest = at;
+              const authorChannel = s?.authorChannelId?.value || "";
+              const isMine = authorChannel === ch.channelId;
+              const replied = Number(th?.snippet?.totalReplyCount || 0) > 0;
+              const ckey = `cmt:${th?.id || th?.snippet?.topLevelComment?.id}`;
+              if (isMine || replied) continue;
+              if (!(at > floor)) continue;
+              if (state.notified[ckey]) continue;
+              fresh.push({
+                id: th?.id, author: s?.authorDisplayName || "시청자",
+                text: String(s?.textDisplay || "").replace(/\s+/g, " ").slice(0, 140),
+                at: s?.publishedAt, likes: Number(s?.likeCount || 0),
+              });
+            }
+            state.commentsSeen[it.videoId] = new Date(Math.max(newest, floor)).toISOString();
+            if (fresh.length) {
+              for (const f of fresh) state.notified[`cmt:${f.id}`] = new Date(now).toISOString();
+              unansweredHits.push({ ch, videoId: it.videoId, title, url, comments, fresh: fresh.slice(0, 3), totalFresh: fresh.length });
+            }
           }
         }
       }
@@ -429,8 +489,12 @@ async function run(dryRun: boolean): Promise<Dict> {
   for (const [chKey, group] of byChannel) {
     const ch = channelByKey(chKey);
     if (!ch) continue;
+    // 이번 실행에서 이미 상세를 받은 영상은 다시 부르지 않는다(videos.list 1유닛 절약)
+    const needIds = group.map((p) => p.video_id).filter((id) => !fetched.has(id));
+    if (!needIds.length) continue;
+    for (const id of needIds) fetched.add(id);
     try {
-      const ids = group.map((p) => p.video_id).join(",");
+      const ids = needIds.join(",");
       const vd = await ytGet(ch, "videos", { part: "snippet,status,statistics", id: ids });
       for (const v of vd.items || []) {
         if (v?.status?.privacyStatus !== "public") continue;
@@ -607,6 +671,7 @@ async function run(dryRun: boolean): Promise<Dict> {
     pin_pending: result.pin_pending.length,
     surge: surgeHits.length,
     unanswered: unansweredHits.reduce((n: number, u: Dict) => n + u.totalFresh, 0),
+    comments_skipped: commentsSkipped,
     messages: messages.length,
   };
   result.at = new Date(now).toISOString();
@@ -758,8 +823,28 @@ Deno.serve(async (req: Request) => {
   }
 
   const dry = body.dry === true || u.searchParams.get("dry") === "1";
+  // 예비 드라이버(GitHub Actions cron)용 — 태블릿이 최근에 돌았으면 YouTube 호출 없이 건너뛴다.
+  // (태블릿 15분 루프가 주 드라이버, GitHub 은 태블릿이 멈췄을 때만 실제로 돈다)
+  const paramRaw = body.skipIfRecentMinutes ?? u.searchParams.get("skipIfRecent");
+  // 워크플로(`.github/workflows/studio-watch.yml`)는 GitHub 연결에 workflow 권한이 없어 고칠 수 없어서,
+  // curl 로 오는 호출(GitHub Actions)은 파라미터가 없으면 20분 창을 함수 쪽 기본값으로 쓴다.
+  // 태블릿(파이썬)·브라우저는 영향 없다 — `skipIfRecent=0` 을 넣으면 예전처럼 항상 실행한다.
+  const ua = (req.headers.get("user-agent") || "").toLowerCase();
+  const defaultSkip = ua.startsWith("curl/") ? 20 : 0;
+  const skipRecentMin = Math.max(0, Math.min(180, Number(paramRaw ?? defaultSkip) || 0));
   try {
-    const out = await run(dry);
+    let preloaded: Dict | undefined;
+    if (!dry && skipRecentMin > 0) {
+      preloaded = await loadState();
+      const lastAt = Date.parse(preloaded.lastRun?.at || 0) || 0;
+      if (lastAt && Date.now() - lastAt < skipRecentMin * 60_000) {
+        return json(req, 200, {
+          ok: true, version: VERSION, skipped: "recent_run",
+          skip_window_min: skipRecentMin, last_run: preloaded.lastRun,
+        });
+      }
+    }
+    const out = await run(dry, preloaded);
     return json(req, 200, { ok: true, version: VERSION, ...out });
   } catch (e) {
     return json(req, 500, { ok: false, error: "internal", detail: String((e as Error)?.message || e).slice(0, 300) });
