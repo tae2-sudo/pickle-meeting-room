@@ -95,3 +95,20 @@ deno test --allow-env supabase/functions/_shared/yt-pool_test.ts
 - Analytics API 도 같은 풀을 탄다(쿼터는 프로젝트별로 따로 잡히지만 자격증명은 공유).
   세트 토큰에 Analytics 범위가 없으면 그 세트만 실패하고 다음 세트로 넘어간다.
 - 남은 제약: 5개 세트가 **모두** 소진된 날은 여전히 리셋(17:00 KST)까지 기다려야 한다.
+
+## 2026-12-13 확인한 사실 (P1 배포 후)
+
+- 배포: youtube-team-api **v35** · studio-watch **v18** · get-youtube-dashboard **v46** · get-upload-calendar **v37** · get-studio-formula **v16** · run-ai-meeting **v77** (커밋 `eb63eb0`·`74127ef`)
+- `action=diag` → `mainReservedFor: ["gt"]`, `channelSets`: kr·jp·resc = `pool-B~E`, **shortkkatte = main + pool-B~E**(전용 클라이언트), **gt = main**
+- `get-youtube-dashboard?refresh=1` → `quotaPool`: kr·jp·rs = `pool-B`, sk·gt = `main`. 5채널 모두 카드·분석 정상
+- `get-studio-formula` → 4채널 `pool-B`, sk·gt `main`, Top3 채움 · `get-upload-calendar` 203행 · `run-ai-meeting` GET 정상
+- studio-watch 회당 비용: 25~35유닛 → **10~12유닛**(업로드 재생목록 24h 캐시 · 댓글 수 동일 시 commentThreads 생략 — 실측 `comments_skipped: 11`)
+- `state_saved create_422` 원인 확정: GitHub 변수 **48KB 한도**("Value is too large", 42,125자). state 슬림화 후 16,776자로 저장 정상
+- GitHub Actions cron 은 함수 쪽 `skipIfRecent` 기본값(curl 호출 = 20분)으로 중복 실행을 건너뛴다
+  — 워크플로 파일은 GitHub 연결에 workflow 권한이 없어 직접 고치지 못했다.
+
+## 남은 선택
+
+- 지금은 4채널이 모두 `pool-B` 부터 시도한다. 채널별 시작 풀을 나누면(kr→B, jp→C, sk→D, rs→E) 403 왕복을 더 줄일 수 있다 — 아직 적용하지 않았다.
+- `gt` 에 P2~P5 클라이언트로 다시 승인받아 `YT_POOL_*_REFRESH_TOKEN_GT` 4개를 넣으면 gt 도 5프로젝트를 쓴다(사람 손 필요).
+- 숏까뜨 `YT_REFRESH_TOKEN_SK` 에 `youtube.force-ssl` 이 없어 댓글 403(`insufficientPermissions`) — 재승인 필요(별건).
