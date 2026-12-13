@@ -2750,7 +2750,7 @@
       : '평균 ' + cfg.avg(avg).replace('평균 ', '');
     var noteParts = [];
     noteParts.push('위 ' + n + '편 / 아래 ' + n + '편');
-    if (m.id !== 'stayedPct') noteParts.push('계속 시청%는 아직 수집 전 — ' + esc(m.label) + '로 대신 비교 중');
+    if (m.id !== 'stayedPct') noteParts.push('<span class="nw">' + esc(m.label) + '</span> 기준으로 비교 중');
     noteParts.push(dropped
       ? '<span class="nw">조회 ' + YR_MIN_VIEWS + '회 미만 ' + dropped + '편 뺌</span>'
       : '<span class="nw">조회 ' + YR_MIN_VIEWS + '회 이상만</span>');
