@@ -2450,7 +2450,11 @@
           var row = res.data[0];
           var payload = (row.metadata && row.metadata.data) || null;
           ytReal.data = payload;
-          ytReal.at = row.created_at ? Date.parse(row.created_at) : 0;
+          /* 수집 시각은 payload.generatedAt(수집기가 찍은 시각)을 우선한다.
+             messages 행은 한 줄을 계속 UPDATE 만 해서 created_at 은 맨 처음 올린
+             12/4 05:48 에 멈춰 있다(2026-12-13 지적). */
+          var genAt = payload && payload.generatedAt ? Date.parse(payload.generatedAt) : 0;
+          ytReal.at = genAt || (row.created_at ? Date.parse(row.created_at) : 0);
           if (!payload) ytReal.error = '분석 데이터 형식이 아닙니다.';
           else ytRealAutoMetric();
         }
