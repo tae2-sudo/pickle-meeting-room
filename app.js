@@ -2414,6 +2414,11 @@
   var YT_ROOM_ID = '66666666-6666-4666-8666-666666666666';
   var ytReal = { data: null, loading: false, error: null, at: 0, started: false,
                  metric: 'stayedPct', channel: 'all', limit: 30, autoMetric: false };
+  /* ① 상·하위 비교의 최소 조회수 — 조회 100회 미만은 비율이 몇 명의 시청으로 정해져
+     '끝까지 봤다/버렸다'를 말할 표본이 안 된다(2026-12-13). */
+  var YR_MIN_VIEWS = 100;
+  /* ④ 채널별 계속 시청% — 5편 미만 채널은 중앙값 대신 '표본 부족'으로 표시 */
+  var YR_MIN_STAYED_N = 5;
   var YT_REAL_METRICS = [
     { id: 'stayedPct', label: '계속 시청%' },
     { id: 'viewsPerDay', label: '조회/일' },
@@ -2496,7 +2501,11 @@
       var av = a[m], bv = b[m];
       if (av == null) av = -1;
       if (bv == null) bv = -1;
-      return Number(bv) - Number(av);
+      var d = Number(bv) - Number(av);
+      /* 동률이면 조회수가 많은 영상을 위로 — 100%·0% 동률이 수십 편씩 겹치는 지표에서
+         조회 3회짜리 영상이 1등으로 올라오지 않게 한다(2026-12-13) */
+      if (d) return d;
+      return Number(b.views || 0) - Number(a.views || 0);
     });
   }
 
@@ -2699,12 +2708,20 @@
     var cfg = yrMetricCfg(m.id);
     var pool = ytRealVideos().filter(function (v) { return v[m.id] != null && v[m.id] !== ''; });
     var zeros = 0;
+    var dropped = 0;
     var list = pool;
+    /* 조회수 100회 미만은 그래프에서만 뺀다(표 '영상별 실측'에는 그대로 남긴다).
+       100%·0% 동률이 많은 계속 시청%에서 조회 3회짜리 영상이 상위 6편을 차지하던 문제(2026-12-13). */
+    var enough = pool.filter(function (v) { return Number(v.views || 0) >= YR_MIN_VIEWS; });
+    if (enough.length >= 4) {
+      list = enough;
+      dropped = pool.length - enough.length;
+    }
     if (m.id === 'viewsPerDay') {
       /* 조회/일 0은 '바닥'이 아니라 '올린 지 얼마 안 됨'인 경우가 많아 그래프에서만 뺀다(표에는 남는다) */
-      list = pool.filter(function (v) { return Number(v[m.id]) > 0; });
-      zeros = pool.length - list.length;
-      if (list.length < 2) list = pool;
+      var noZero = list.filter(function (v) { return Number(v[m.id]) > 0; });
+      zeros = list.length - noZero.length;
+      if (noZero.length >= 2) list = noZero;
     }
     var title = m.id === 'stayedPct'
       ? '① 끝까지 본 영상 vs 스와이프로 버린 영상'
@@ -2731,11 +2748,16 @@
     var lineShown = avg != null && mxAll > 0 && (avg / mxAll) * 100 >= 4;
     var avgTxt = m.id === 'stayedPct' ? '채널 평균 ' + ytRealPct(avg) + '%'
       : '평균 ' + cfg.avg(avg).replace('평균 ', '');
-    var noteTxt = m.id === 'stayedPct'
-      ? '위 ' + n + '편 / 아래 ' + n + '편 · ' + (lineShown ? '노란 점선 = ' : '') + '<span class="nw">' + avgTxt + '</span>'
-      : '계속 시청%는 아직 수집 전 — ' + esc(m.label) + '로 대신 비교 중 · ' +
-        (lineShown ? '점선 = ' : '') + '<span class="nw">' + esc(avgTxt) + '</span>' +
-        (zeros ? ' · <span class="nw">조회/일 0인 ' + zeros + '편은 뺌</span>' : '');
+    var noteParts = [];
+    noteParts.push('위 ' + n + '편 / 아래 ' + n + '편');
+    if (m.id !== 'stayedPct') noteParts.push('계속 시청%는 아직 수집 전 — ' + esc(m.label) + '로 대신 비교 중');
+    noteParts.push(dropped
+      ? '<span class="nw">조회 ' + YR_MIN_VIEWS + '회 미만 ' + dropped + '편 뺌</span>'
+      : '<span class="nw">조회 ' + YR_MIN_VIEWS + '회 이상만</span>');
+    if (zeros) noteParts.push('<span class="nw">조회/일 0인 ' + zeros + '편 뺌</span>');
+    noteParts.push((lineShown ? (m.id === 'stayedPct' ? '노란 점선 = ' : '점선 = ') : '') +
+      '<span class="nw">' + esc(avgTxt) + '</span>');
+    var noteTxt = noteParts.join(' · ');
     return yrChart({
       title: title,
       note: noteTxt,
@@ -2844,11 +2866,23 @@
       return false;
     });
     if (!cols.length) return '';
+    /* 채널별 계속 시청% 표본 수 — 채널 kpi.videos 는 전체 편수라 표본과 다르다.
+       3편짜리 표본의 100.0%가 1등처럼 보이던 문제(2026-12-13). */
+    var stayedN = {};
+    ((ytReal.data && ytReal.data.videos) || []).forEach(function (v) {
+      if (v.stayedPct != null && v.stayedPct !== '') stayedN[v.channel] = (stayedN[v.channel] || 0) + 1;
+    });
+    function stayedLow(n) { return n < YR_MIN_STAYED_N; }
     var mxStyle = ' style="grid-template-columns:minmax(76px,1.4fr) repeat(' + cols.length + ',minmax(0,1fr))"';
     var maxes = {};
     cols.forEach(function (c) {
       var m = 0;
-      chs.forEach(function (ch) { var v = (ch.kpi || {})[c.id]; if (v != null && v > m) m = v; });
+      chs.forEach(function (ch) {
+        /* 표본 부족 채널의 값은 1등 기준에서도 뺀다 — 나머지 채널 막대가 눌리지 않게 */
+        if (c.id === 'medianStayedPct' && stayedLow(stayedN[ch.key] || 0)) return;
+        var v = (ch.kpi || {})[c.id];
+        if (v != null && v > m) m = v;
+      });
       maxes[c.id] = m || 1;
     });
     var head = '<div class="rv-mx-row head"' + mxStyle + '><span>채널</span>' +
@@ -2857,6 +2891,13 @@
       var k = ch.kpi || {};
       var cells = cols.map(function (c) {
         var v = k[c.id];
+        if (c.id === 'medianStayedPct' && stayedLow(stayedN[ch.key] || 0)) {
+          var sn = stayedN[ch.key] || 0;
+          /* 0편이면 표본 부족이 아니라 아직 미수집 — 표본 부족 문구는 1~4편에만 */
+          if (!sn) return '<span class="rv-cell na" title="' + esc(c.full + ' 미수집') + '">—</span>';
+          return '<span class="rv-cell low-n" title="' + esc('계속 시청% 표본 ' + sn + '편 — ' + YR_MIN_STAYED_N + '편 미만이라 중앙값 대신 표본 부족으로 표시') + '">' +
+            '<b>표본 부족</b><em>(' + sn + '편)</em></span>';
+        }
         if (v == null) return '<span class="rv-cell na" title="' + esc(c.full + ' 미수집') + '">—</span>';
         var p = Math.min(100, (v / maxes[c.id]) * 100);
         var tone = p >= 66 ? 'hi' : (p >= 33 ? 'md' : 'lo');
@@ -2867,7 +2908,7 @@
     }).join('');
     return '<figure class="rv-chart" role="img" aria-label="채널별 지표 비교">' +
       '<figcaption><b class="rv-ch-t">④ 채널별 비교 — 네 지표를 한 표에</b>' +
-      '<span class="rv-ch-n">칸 안 막대는 그 지표 1등 대비 비율</span></figcaption>' +
+      '<span class="rv-ch-n">칸 안 막대는 그 지표 1등 대비 비율 · 계속 시청% 표본 ' + YR_MIN_STAYED_N + '편 미만은 <span class="nw">표본 부족</span></span></figcaption>' +
       '<div class="rv-mx">' + head + body + '</div>' +
       '</figure>';
   }
