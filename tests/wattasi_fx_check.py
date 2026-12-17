@@ -48,10 +48,10 @@ def main() -> int:
           st_d and st_d["text"] == (255, 255, 255) and st_d["band"] == (241, 152, 167) and st_d["chip"] is True)
     st_e = RL._role_caption_style("ending", theme, "", None, ov)
     check("엔딩 글자·밑줄 노랑", st_e and st_e["text"] == (248, 231, 98) and st_e["band"] == (248, 231, 98))
-    # 숫자만 노란색 강조 — 부분 토큰
+    # 숫자만 노란색 강조 — 부분 토큰 (2026-12-14 guide_numhl 규칙: 아라비아 + 한글 수사)
     segs = UL.num_segments("이번 달 카드값, 695만 원이래.")
     yellow = "".join(s for s, isn in segs if isn)
-    check("부분 숫자 강조 '695만 원'", yellow.strip() == "695만 원", repr(segs))
+    check("부분 숫자 강조 '695만 원'", "695만 원" in yellow, repr(segs))
     check("나머지 글자는 숫자 아님", "카드값" in "".join(s for s, isn in segs if not isn))
     # 실제 블록 그리기 — 예전 기본값과 새 역할 색 모두 그려져야 한다
     b_old = UL.build_block("이번 달 카드값, 695만 원이래.", "아내", UL.assign_colors(["아내"]).get("아내"), 900, 56)

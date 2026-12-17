@@ -271,13 +271,29 @@ def split_speaker_tag(text: str) -> tuple[str | None, str]:
 
 SUB_NUM_YELLOW = (255, 212, 0, 255)  # 숫자·금액 강조색(채널 규격 #FFD400)
 
+# 2026-12-14 — 아라비아 숫자 + 한글 수 표현(마흔둘·한 달·네 대·삼십 분)을 같은 규칙으로.
+#   render_longform · longform_qc 와 guide_numhl 모듈 하나를 같이 쓴다.
+#   (v1.8.0 병합 시 보리 원본에서 빠져 있어 태블릿 v1.7.0 규칙을 되살렸다 — 2026-12-17)
+try:
+    import guide_numhl as _NUMHL  # type: ignore
+except Exception:  # noqa: BLE001 — 모듈이 없으면 예전 아라비아 전용 규칙으로 돈다
+    _NUMHL = None
+
 _NUM_TOKEN = re.compile(
     r"\d[\d,\.]*\s*"
     r"(?:만\s*원|만원|퍼센트|호점|개월|kg|%|원|만|억|명|개|곳|g|배|년|월|일|시|분|초|석|차|세|등|점)?")
 
 
 def num_segments(text: str) -> list:
-    """문구를 (조각, 숫자인지) 목록으로 나눈다 — 숫자와 바로 뒤 단위까지 노란색."""
+    """문구를 (조각, 숫자인지) 목록으로 나눈다 — 숫자와 바로 뒤 단위까지 노란색.
+
+    2026-12-14 — guide_numhl 이 있으면 한글 수 표현까지 잡는 그 규칙을 그대로 쓴다.
+    """
+    if _NUMHL is not None:
+        try:
+            return _NUMHL.segments(text)
+        except Exception:  # noqa: BLE001
+            pass
     out = []
     pos = 0
     for m in _NUM_TOKEN.finditer(text or ""):

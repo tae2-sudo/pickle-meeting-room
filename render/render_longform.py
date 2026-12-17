@@ -19,11 +19,13 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
        end_tail 2.0 · scene_gap 0.45 · notice 고정)
     · 장면 오디오 끝 무음을 -40dBFS 기준 0.18초만 남기고 자동 트림(--auto-trim)
       → 임시 사본 <OUT_DIR>/_src/trim_XX.wav 사용, TTS 캐시 원본은 그대로
-    · 렌더 전 longform_qc.precheck 자동(FAIL 이면 중단, --skip-qc 로만 우회)
+    · 렌더 전 longform_qc.precheck 자동(FAIL 이면 중단) — --skip-qc 는 차단(2026-12-13)
       렌더 뒤 longform_qc.postcheck 자동 → <OUT_DIR>/qc_post.json
+      2026-12-14 — postcheck FAIL 이면 **exit 2 로 중단**(완성본·540p·썸네일 없음).
     · 최종 MP4 를 -14.5 LUFS / TP -2.0 dBTP 로 정규화(영상 copy, --no-normalize 로 생략)
     · <OUT_DIR>/longform_final_preview540.mp4 (960x540·48kHz 스테레오·저용량 검수본)
-      자동 생성(--no-preview 로 생략)
+      postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
+    · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
 
 v1.9.0 (2026-12-17) — 카메라 워킹 5종 (wattasi_fx.py · 장면 `camera`)
@@ -130,6 +132,16 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+
+# ── 자막 숫자 강조 토큰 (2026-12-14 지침서 ④) ────────────────────────────────
+#   아라비아 숫자 + 한글 수 표현(마흔둘·한 달·네 대·삼십 분)을 같은 규칙으로 잡는다.
+#   longform_qc(검사) · underline_subtitles(밑줄 자막)와 이 모듈 하나를 같이 쓴다.
+#   (v1.8.0 병합 시 보리 원본에서 빠져 있어 태블릿 v1.7.0 규칙을 되살렸다 — 2026-12-17)
+try:
+    import guide_numhl as _NUMHL  # type: ignore
+except Exception as _e2:  # noqa: BLE001
+    _NUMHL = None
+    print(f"[warn] guide_numhl import 실패 — 아라비아 숫자만 강조: {_e2}", flush=True)
 
 try:  # 와따씨식 연출 확장 (2026-12-16 v1.8.0) — 없어도 기존 기능은 그대로 돈다
     import wattasi_fx as WFX  # type: ignore
@@ -517,22 +529,50 @@ def trim_scene_wavs(scene_wavs: List[Optional[Path]], work: Path,
 
 
 # ── QC 게이트 (longform_qc.py) ──────────────────────────────────────────────
+def _log_guide_banner() -> None:
+    """노션 `02` 지침서 스냅샷 버전과 검사 항목을 렌더 로그 맨 앞에 찍는다(2026-12-14)."""
+    try:
+        import longform_qc  # 같은 engine 폴더
+        log(f"[guide] {longform_qc.guide_banner()}")
+        return
+    except Exception as e:  # noqa: BLE001
+        log(f"[guide] 스냅샷 모듈 없음({type(e).__name__}) — NOTION_GUIDE_RULES.md 로 계속")
+    p = HERE / "NOTION_GUIDE_RULES.md"
+    if p.exists():
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
+            m = re.match(r"\s*가이드 버전\s*[:：]\s*(.+)", line)
+            if m:
+                log(f"[guide] 지침서 스냅샷 {m.group(1).strip()} · {p}")
+                return
+    log(f"[guide] 지침서 스냅샷 파일 없음({p})")
+
+
 def qc_precheck(job: dict) -> bool:
-    """렌더 전 대본·자막·이미지 검수. FAIL 이면 False(렌더 중단). 모듈이 없으면 통과."""
+    """렌더 전 대본·자막·이미지 검수. FAIL·검사 불가면 False(렌더 중단).
+
+    2026-12-13 사용자 지시 — 검사기를 건너뛰는 경로를 없앴다.
+    모듈이 없거나 검사가 터지면 조용히 통과시키지 않고 렌더를 멈춘다.
+    job 의 `qc_images:false` 로도 이미지 검사를 끌 수 없다.
+    (v1.8.0 병합 시 보리 원본에서 약화돼 있어 태블릿 v1.7.0 강제 규칙을 되살렸다 — 2026-12-17)
+    """
     try:
         import longform_qc  # 같은 engine 폴더
     except Exception as e:  # noqa: BLE001
-        log(f"[qc] ⚠ longform_qc 불러오기 실패 — precheck 건너뜀 ({type(e).__name__}: {e})")
-        return True
+        log(f"[qc] ❌ longform_qc 불러오기 실패 — 검수 없이 렌더할 수 없습니다 "
+            f"({type(e).__name__}: {e})")
+        return False
     audio_on = not auto_trim_on(job)
     if not audio_on:
         log("[qc] 자동 끝무음 트림이 켜져 있어 precheck 오디오 길이 검사는 생략합니다"
             "(엔진이 말끝 0.18초로 맞춰 렌더)")
+    if job.get("qc_images") is False:
+        log("[qc] ⚠ qc_images=false 무시 — 이미지 검수도 강제 실행합니다")
     try:
-        rep = longform_qc.precheck(job, images=bool(job.get("qc_images", True)), audio=audio_on)
+        rep = longform_qc.precheck(job, images=True, audio=audio_on)
     except Exception as e:  # noqa: BLE001
-        log(f"[qc] ⚠ precheck 실행 오류 — 건너뜀 ({type(e).__name__}: {e})")
-        return True
+        log(f"[qc] ❌ precheck 실행 오류 — 검증할 수 없어 렌더를 중단합니다 "
+            f"({type(e).__name__}: {e})")
+        return False
     try:
         longform_qc.print_precheck(rep)
     except Exception:  # noqa: BLE001
@@ -543,7 +583,11 @@ def qc_precheck(job: dict) -> bool:
 
 
 def qc_postcheck(mp4: Path, job: dict, out_dir: Path) -> Optional[str]:
-    """완성 MP4 역전사 검수(비치명적). 결과는 qc_post.json + 로그."""
+    """완성 MP4 역전사 검사 — 판정(PASS/WARN/FAIL)을 돌려준다. 결과는 qc_post.json + 로그.
+
+    2026-12-14 — 판정이 FAIL 이면 render() 가 exit 2 로 멈춘다(예전의 '비치명적' 아님).
+    검수용 540p 는 엔진(make_preview540)이 postcheck 직후에 따로 만든다(중복 생성 방지).
+    """
     try:
         import longform_qc
     except Exception as e:  # noqa: BLE001
@@ -558,8 +602,16 @@ def qc_postcheck(mp4: Path, job: dict, out_dir: Path) -> Optional[str]:
         qc_job["scenes"] = [{k: v for k, v in (sc or {}).items() if k != "audio"}
                             for sc in (job.get("scenes") or [])]
         log("[qc] 자동 트림 모드 — postcheck 오디오 길이 검사는 SKIP(트림은 엔진이 보장)")
+    # 540p 검수본은 엔진이 postcheck 직후에 만든다 — 구버전 QC 모듈은 인자를 모르니 확인해서 넘긴다.
+    kw_540: Dict[str, object] = {}
     try:
-        rep = longform_qc.postcheck(str(mp4), qc_job)
+        import inspect
+        if "make_540p" in inspect.signature(longform_qc.postcheck).parameters:
+            kw_540 = {"make_540p": False}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rep = longform_qc.postcheck(str(mp4), qc_job, **kw_540)
     except Exception as e:  # noqa: BLE001
         log(f"[qc] ⚠ postcheck 실행 오류 — 렌더 결과는 그대로 둡니다 ({type(e).__name__}: {e})")
         return None
@@ -655,7 +707,10 @@ def normalize_loudness(mp4: Path) -> Optional[dict]:
 
 
 def make_preview540(mp4: Path, out_dir: Path) -> Optional[Path]:
-    """검수용 540p 저용량 MP4(960x540 · 48kHz 스테레오 · aac 96k) 생성."""
+    """검수용 540p 저용량 MP4(960x540 · 48kHz 스테레오 · aac 96k) 생성.
+
+    지침서 문구의 정식 이름 `longform_qc_540p.mp4` 로도 링크를 걸어 둔다(같은 파일).
+    """
     p = out_dir / f"{mp4.stem}_preview540.mp4"
     try:
         r = subprocess.run(
@@ -670,13 +725,30 @@ def make_preview540(mp4: Path, out_dir: Path) -> Optional[Path]:
     if r.returncode == 0 and p.exists() and p.stat().st_size > 10000:
         log(f"[preview] 검수용 540p 저용량 MP4 생성 — {p.name} "
             f"({p.stat().st_size / 1048576:.1f}MB)")
+        alias = out_dir / "longform_qc_540p.mp4"
+        # Termux 파이썬에는 os.link 가 없다(하드링크 불가) → 심볼릭 링크로 같은 파일을 가리킨다
+        try:
+            if alias.exists() or alias.is_symlink():
+                alias.unlink()
+            try:
+                os.link(p, alias)
+            except (AttributeError, OSError):
+                os.symlink(p.name, alias)
+            log(f"[preview] 정식 이름 링크 — {alias.name}")
+        except Exception:  # noqa: BLE001 — 링크는 편의 기능, 실패해도 렌더는 계속
+            pass
         return p
     log(f"[warn] 540p 검수본 생성 실패(rc={r.returncode}): {(r.stderr or '').strip()[-200:]}")
     return None
 
 
 def postprocess_output(mp4: Path, out_dir: Path, job: dict) -> dict:
-    """최종 MP4 후처리 — ① 라우드니스 정규화 ② 540p 검수본 ③ postcheck."""
+    """최종 MP4 후처리 — ① 라우드니스 정규화 ② postcheck ③ 검수용 540p(통과 후에만).
+
+    2026-12-14 지침서 강제 — postcheck 가 FAIL 이면 완성본으로 내보내지 않고(exit 2),
+    검수용 540p 도 만들지 않는다. PASS/WARN 직후에만 960×540·48kHz 스테레오 검수본을 만든다.
+    (v1.8.0 병합 시 보리 원본에서 순서·차단이 풀려 있어 태블릿 v1.7.0 규칙을 되살렸다 — 2026-12-17)
+    """
     rep: Dict[str, object] = {}
     if job.get("normalize", True) is not False:
         rep["loudness"] = normalize_loudness(mp4)
@@ -696,12 +768,24 @@ def postprocess_output(mp4: Path, out_dir: Path, job: dict) -> dict:
             rep["loudness"] = again
     else:
         log("[audio] 정규화 건너뜀(normalize=false)")
+
+    # ② postcheck — 이 판정이 완성본을 내보낼지 정한다(2026-12-14)
+    verdict: Optional[str] = None
+    if auto_trim_on(job) or job.get("qc") is True or job.get("skip_qc") is True:
+        verdict = qc_postcheck(mp4, job, out_dir)
+        rep["qc_post"] = verdict
+    else:
+        log("[qc] ⚠ postcheck 미실행(auto_trim/qc/skip_qc 미지정) — 판정 없음")
+    rep["qc_verdict"] = verdict or "SKIP"
+
+    # ③ 검수용 540p — postcheck PASS/WARN 직후에만
     if job.get("preview540", True) is not False:
-        rep["preview540"] = str(make_preview540(mp4, out_dir) or "")
+        if verdict == "FAIL":
+            log("[preview] postcheck FAIL — 검수용 540p 를 만들지 않습니다(완성본으로 내보내지 않음)")
+        else:
+            rep["preview540"] = str(make_preview540(mp4, out_dir) or "")
     else:
         log("[preview] 540p 검수본 생략(--no-preview)")
-    if job.get("skip_qc") is not True and (auto_trim_on(job) or job.get("qc") is True):
-        rep["qc_post"] = qc_postcheck(mp4, job, out_dir)
     return rep
 
 
@@ -1223,8 +1307,8 @@ def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
     return out or [text]
 
 
-# 자막 안 숫자 강조색 — 밝은 노란색 (2026-12-05 사용자 지시)
-SUB_NUM_COLOR = (255, 224, 51, 255)
+# 자막 안 숫자 강조색 — 지침서 ④ 확정 노랑 #FFD400 (2026-12-14 이전 (255,224,51) → #FFD400 로 교정)
+SUB_NUM_COLOR = (tuple(_NUMHL.SUB_NUM_YELLOW[:3]) + (255,)) if _NUMHL else (255, 212, 0, 255)
 # 자막 스타일 — box(기본·검은 라운드 박스) | band(3편 『엑스의 고백』 버건디 띠)
 SUB_STYLE = "box"
 SUB_BAND_RGB = (130, 62, 74)   # 톤 다운 버건디 RGB(130,62,74)
@@ -1244,7 +1328,15 @@ _SUB_UNIT_WORD_RE = re.compile(
 
 
 def sub_segments(line: str) -> List[Tuple[str, bool]]:
-    """자막 한 줄 → (글자, 숫자인가) 조각 목록. 숫자·금액·수치 단위만 True."""
+    """자막 한 줄 → (글자, 숫자인가) 조각 목록. 숫자·금액·수치 단위·한글 수사만 True.
+
+    2026-12-14 — guide_numhl 이 있으면 그 규칙(한글 수 표현 포함)을 그대로 쓴다.
+    """
+    if _NUMHL is not None:
+        try:
+            return _NUMHL.segments(line)
+        except Exception as e:  # noqa: BLE001
+            log(f"[warn] 숫자 토큰 계산 실패 — 기존 규칙으로: {e}")
     out: List[Tuple[str, bool]] = []
     pos = 0
     for m in _SUB_NUM_RE.finditer(line):
@@ -2669,6 +2761,8 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
 # ──────────────────────────── 본체 ────────────────────────────
 def render(job: dict, out_dir: Path) -> int:
     t_start = time.time()
+    # 지침서 스냅샷 버전·검사 항목을 로그 맨 앞에 남긴다(2026-12-14)
+    _log_guide_banner()
     # ── 프리셋 적용은 해상도·fps 를 읽기 **전**에 (2026-12-11 v1.7.0)
     job = apply_preset(job)
     global ENCODE_SPEED
@@ -2696,15 +2790,17 @@ def render(job: dict, out_dir: Path) -> int:
         return 2
 
     # ── 렌더 전 자동 검수(precheck) — FAIL 이면 무거운 작업 전에 즉시 중단 (2026-12-11)
+    #    2026-12-13 사용자 지시 — --skip-qc / job skip_qc 로 검사를 건너뛸 수 없다.
     if job.get("skip_qc") is True:
-        log("[qc] precheck 생략(--skip-qc)")
-    elif not (auto_trim_on(job) or job.get("qc") is True):
+        log("[qc] ⚠ --skip-qc 차단됨: 강제 검수 실행")
+    if job.get("skip_qc") is True or auto_trim_on(job) or job.get("qc") is True:
+        if not qc_precheck(job):
+            log("[longform] ❌ longform_qc precheck FAIL — 렌더를 중단합니다 "
+                "(검수 우회는 막혀 있습니다. 대본을 고친 뒤 다시 실행하세요)")
+            return 2
+    else:
         log("[qc] 프리셋/auto_trim 이 아니라 precheck 생략 — 기존 렌더 동작 유지"
             "(QC 는 --preset xgoback 또는 job qc:true 일 때)")
-    elif not qc_precheck(job):
-        log("[longform] ❌ longform_qc precheck FAIL — 렌더를 중단합니다 "
-            "(고친 뒤 다시, 또는 --skip-qc 로 우회)")
-        return 2
 
     # ── 샘플 프리뷰 — 본편 전에 4장면만 20~30초로 뽑아 BGM·발음·배치를 확인한다
     preview = bool(job.get("preview_sample") or job.get("preview"))
@@ -3761,8 +3857,12 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[longform] ❌ ffmpeg 실패 rc={rc}")
         return rc or 3
 
-    # ── 자동 후처리 — -14.5 LUFS 정규화 → 검수용 540p → postcheck (2026-12-11)
-    postprocess_output(out_mp4, out_dir, job)
+    # ── 자동 후처리 — -14.5 LUFS 정규화 → postcheck → 검수용 540p (2026-12-14 순서 고정)
+    post_rep = postprocess_output(out_mp4, out_dir, job)
+    if str(post_rep.get("qc_verdict") or "") == "FAIL":
+        log("[longform] ❌ postcheck FAIL — 완성본으로 내보내지 않습니다(exit 2). "
+            "썸네일·검수본·업로드 없음. qc_post.json 의 실패 항목을 고쳐 다시 렌더하세요.")
+        return 2
 
     # 썸네일 — 전체 길이의 40% 지점 장면 조각에서 가져온다
     acc, pick = 0.0, 0
@@ -3811,7 +3911,8 @@ def main() -> int:
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
                     help="장면 오디오 끝 무음을 0.18초만 남기고 자동 트림")
-    ap.add_argument("--skip-qc", action="store_true", help="longform_qc precheck/postcheck 생략")
+    ap.add_argument("--skip-qc", action="store_true",
+                    help="(차단됨) 검수 생략 요청 — 무시되고 precheck/postcheck 를 강제 실행")
     ap.add_argument("--no-preview", action="store_true", help="검수용 540p MP4 생략")
     ap.add_argument("--no-normalize", action="store_true", help="-14.5 LUFS 정규화 생략")
     a = ap.parse_args()
@@ -3826,6 +3927,7 @@ def main() -> int:
     if a.auto_trim:
         job["auto_trim"] = True
     if a.skip_qc:
+        # 2026-12-13 사용자 지시 — 우회 차단. 이 값은 이제 '강제 검수' 요청으로만 쓰인다.
         job["skip_qc"] = True
     if a.no_preview:
         job["preview540"] = False
