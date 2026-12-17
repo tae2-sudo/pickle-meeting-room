@@ -125,10 +125,10 @@ const BASIS: Record<string, Basis> = {
     limit: 10, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
     limitLabel: "1일 10회", resetLabel: GEMINI_RESET,
   },
-  // 5~10호 풀 — 키 6개 × 1일 10회 = 합산 60회
+  // 5~15호 풀 — 키 11개 × 1일 10회 = 합산 110회 (11~15호는 2026-12-18 추가)
   gemini_pool: {
-    limit: 60, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "키당 1일 10회 · 6키 합산 60회", resetLabel: GEMINI_RESET,
+    limit: 110, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
+    limitLabel: "키당 1일 10회 · 11키 합산 110회", resetLabel: GEMINI_RESET,
   },
   cohere: {
     limit: 1000, unit: "회", period: "month", tz: "Asia/Seoul", cost: 1,
@@ -959,37 +959,40 @@ async function probeGemini(
   return row;
 }
 
-// Gemini 무료 6~10호 키 5개를 한 카드로 실측한다 — TTS RPD(키당 1일 10회)를 태우지 않도록
-// 텍스트 모델(1토큰)로 키 유효성·한도만 확인하고, 키별 상태를 detail 에 남긴다(2026-12-05).
+// Gemini 무료 5~15호 키 11개를 한 카드로 실측한다 — TTS RPD(키당 1일 10회)를 태우지 않도록
+// 텍스트 모델(1토큰)로 키 유효성·한도만 확인하고, 키별 상태를 detail 에 남긴다(2026-12-05 · 11~15호 2026-12-18 추가).
+// 키가 늘어도 무료 등급 동시 요청 제한을 피하려고 PROBE_CONCURRENCY 개씩 끊어 부른다.
 async function probeGeminiPool(): Promise<Dict> {
-  const nums = [5, 6, 7, 8, 9, 10];
+  const nums = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
   const row = baseRow(
     "gemini_pool",
-    "Gemini (5~10호 풀)",
+    "Gemini (5~15호 풀)",
     "🔑",
     "TTS",
     32,
-    "AI Studio 무료 등급 · 키 6개 순환 풀 · 키당 TTS 1일 10회(합산 60회)",
+    "AI Studio 무료 등급 · 키 11개 순환 풀 · 키당 TTS 1일 10회(합산 110회)",
     "gemini-2.5-flash-preview-tts (실측은 텍스트 1토큰)",
   );
   const keys = nums.map((n) => ({ n, key: ENV(`GEMINI_FREE_${n}_API_KEY`) }));
-  if (!keys.some((k) => k.key)) return missingSecret(row, "GEMINI_FREE_5~10_API_KEY");
+  if (!keys.some((k) => k.key)) return missingSecret(row, "GEMINI_FREE_5~15_API_KEY");
   const model = "gemini-3.5-flash-lite";
-  const results = await Promise.all(
-    keys.map(async (k) => {
-      if (!k.key) return { key: `${k.n}호`, status: "missing", http_status: 0 };
-      const url = `${GEMINI_BASE}/models/${model}:generateContent?key=${encodeURIComponent(k.key)}`;
-      const r = await call(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: "ok" }] }],
-          generationConfig: { maxOutputTokens: 1 },
-        }),
-      });
-      return { key: `${k.n}호`, status: classify(r), http_status: r.status };
-    }),
-  );
+  const probeOne = async (k: { n: number; key: string }) => {
+    if (!k.key) return { key: `${k.n}호`, status: "missing", http_status: 0 };
+    const url = `${GEMINI_BASE}/models/${model}:generateContent?key=${encodeURIComponent(k.key)}`;
+    const r = await call(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: "ok" }] }],
+        generationConfig: { maxOutputTokens: 1 },
+      }),
+    });
+    return { key: `${k.n}호`, status: classify(r), http_status: r.status };
+  };
+  const results: { key: string; status: string; http_status: number }[] = [];
+  for (let i = 0; i < keys.length; i += PROBE_CONCURRENCY) {
+    results.push(...(await Promise.all(keys.slice(i, i + PROBE_CONCURRENCY).map(probeOne))));
+  }
   const ok = results.filter((r) => r.status === "ok").length;
   const limited = results.filter((r) => r.status === "limited").length;
   const first = results.find((r) => r.status === "ok") || results[0];
@@ -1000,7 +1003,7 @@ async function probeGeminiPool(): Promise<Dict> {
   row.used_text = results
     .map((r) => `${r.key} ${r.status === "ok" ? "✅" : r.status === "limited" ? "⏳" : r.status === "missing" ? "—" : "⚠️"}`)
     .join(" · ");
-  row.limit_text = "키당 1일 10회 · 합산 60회";
+  row.limit_text = "키당 1일 10회 · 합산 110회";
   row.detail = { probe: "generateContent(text, 1토큰) · TTS RPD 미소모", keys: results };
   return row;
 }
@@ -1348,7 +1351,7 @@ const DEFAULTS: Record<string, [string, string, string]> = {
   gemini_backup: ["Gemini (백업)", "✨", "TTS"],
   gemini_free_3: ["Gemini (3호)", "✨", "TTS"],
   gemini_free_4: ["Gemini (4호)", "✨", "LLM"],
-  gemini_pool: ["Gemini (5~10호 풀)", "🔑", "TTS"],
+  gemini_pool: ["Gemini (5~15호 풀)", "🔑", "TTS"],
   cohere: ["Cohere", "🧭", "LLM"],
   upstage: ["Upstage", "🌞", "LLM"],
   raon: ["KRAFTON Raon-1 mini", "🧪", "LLM"],
@@ -1395,7 +1398,7 @@ const LIMIT_DEFAULTS: Record<string, string> = {
   gemini_backup: "무료 등급 한도",
   gemini_free_3: "무료 등급 한도",
   gemini_free_4: "무료 등급 한도",
-  gemini_pool: "키당 1일 10회 · 합산 60회",
+  gemini_pool: "키당 1일 10회 · 합산 110회",
   gcloud_tts: "월 100만 자",
 };
 
