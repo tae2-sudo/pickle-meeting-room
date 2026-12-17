@@ -103,7 +103,8 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 ## 운영 메모
 
 - 태블릿 터널 주소는 재시작 때마다 바뀐다 → `tablet-bridge?action=render_status` 의 `url` 을 쓴다.
-- 배포: `python3 tools/deploy_tablet.py`(다운로드 서버 `/admin/update_file`). 서버 코드 교체 뒤에는 `sh ~/tablet-render/start-render.sh restart`.
+- 배포: 파일을 base64로 `POST {다운로드서버}/admin/update_file` 에 `{path, content_b64}` 로 보낸다(받은 쪽이 `.bak` 자동 백업). 올릴 것 — `render/render_longform.py`·`wattasi_fx.py`·`underline_subtitles.py`·`guide_numhl.py` → `~/tablet-render/engine/`, `render/tablet_render_server.py` → `~/tablet-render/`. 엔진 코드 교체 뒤에는 `sh ~/tablet-render/start-render.sh restart`, 그러면 `/health` 의 `version` 이 바뀌고 새 터널 주소가 bridge(`?action=render_status`)에 자동 보고된다.
+- 태블릿에도 `guide_numhl.py` 가 있어야 숫자 강조(한글 수사 포함)가 산다 — 엔진만 올리고 이 모듈을 빼면 조용히 아라비아 숫자 전용으로 되돌아간다.
 - 롱폼 job 은 `out/longform_final.mp4`, 썸네일은 `out/thumb.png`.
 
 ## 와따씨식 확장 — v1.8.0 (2026-12-16 · 보리)
