@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.7.0 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.0 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -25,6 +25,38 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
     · <OUT_DIR>/longform_final_preview540.mp4 (960x540·48kHz 스테레오·저용량 검수본)
       자동 생성(--no-preview 로 생략)
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.0 (2026-12-17) — 카메라 워킹 5종 (wattasi_fx.py · 장면 `camera`)
+    · `snap` 스냅줌 — `zoom`(기본 1.42) · `snap_dur` 0.18~0.25 · `overshoot` 3.5% · `settle_dur` 0.10
+      (≈2프레임) → 펀치라인 직전에 쓰면 대사 없이 웃음이 남는다.
+    · `shake` 실제 프레임 진동 — `shake_amp`(px,720p) · `shake_freq` · `shake_decay` · `shake_at` ·
+      `shake_axis` · `shake_rot`. 다른 모드(punch 등)에 얹어도 된다: `{"mode":"punch","shake_amp":12}`.
+      배경·캐릭터·카드가 한 장으로 합쳐진 프레임을 움직이고 자막은 안 흔들린다.
+    · `whip_left` / `whip_right`(=`whip`+`direction`) 휘프 패닝 — `zoom`(기본 1.42) 만큼 이동폭을
+      만들어 짧은 시간(`whip_dur` 0.2)에 크게 이동 + 그 속도에 비례한 수평 모션블러(`shutter`·`max_blur`).
+      `at` 으로 컷 중간에서, `whip_out:true` 면 밖으로 빠지는 휘프.
+    · `insert` 디테일 인서트 — `zoom`(기본 1.72) 로 0.12초 안에 확대하고 그 뒤 0.6% 미세 크립만.
+      규격 0.6~1.2초는 job `min_scene_s`(기본 2.0)를 낮추면 쓸 수 있고, 벗어나면 경고를 찍는다.
+    · `split` 좌우 2분할 — 장면 `split:{left,right,gap,gap_color,direction,labels}` 또는 `{src,crop:"halves"}`.
+      두 이미지를 반씩 붙인 기준판을 만들고 그 뒤 카메라는 평소대로 돈다.
+    · 운용 규칙 점검 `camera_audit` — 같은 모드 3컷 연속·인서트 길이 이탈을 렌더 시작 때 로그로 알린다.
+    · 하위 호환: 기존 모드(push/punch/in/out/left/right/hold)·스탬프·파츠·UI 목업·자막 색의
+      출력과 장면 캐시 키는 그대로다(wattasi_fx CACHE_SIG 1.0.0 유지).
+
+v1.8.0 (2026-12-16) — 와따씨식 '움직임·표정·리듬' 확장 (wattasi_fx.py)
+    · 자막 역할 색 분기 — `"sub_theme":"wattasi"` 면 장면 `sub_role`(narration|dialogue|ending)
+      또는 화자 유무로 자동 분기. 자막은 기존 밑줄 자막(underline) 그대로:
+        내레이션 = 하늘색 #A1DEF9 · 대화 = 흰색 + 화자 칩(아내 분홍/나 노랑 등)
+        엔딩 카피 = 노랑 #F8E762. `"caption_roles"`·`"speaker_colors"` 로 덮어쓴다.
+    · 큰 숫자 스탬프 팝인 — 장면 `stamps:[{text,at,dur,x_ratio,y_ratio,size,color,...}]`
+    · 고정좌표 표정 파츠 — 장면 `parts:[{variants:[{src,from,to}],x_ratio,y_ratio,w_ratio}]`
+    · UI 목업 — 장면 `ui_mocks:[{type:"phone"|"receipt"|"kakao"|"chart", ...}]`
+    · 카메라 — 장면 `camera:{mode:"push"|"punch"|"in"|"out"|"left"|"right"|"hold"
+      |"snap"|"shake"|"whip_left"|"whip_right"|"insert", from,to,zoom,focus_x,focus_y,…}`
+      · kenburns "push"/"punch"/"hold" 문자열도 인식
+      (모든 장면 전환은 하드컷. 1~2초 장면을 섞으면 스타카토 리듬)
+    · 오버레이 등장 모션 — overlay `anim:"pop"|"slide_up"|"slide_left"|...` + `anim_dur`
+    · 프리셋 `xgoback_wattasi` = xgoback 고정 규격 + sub_theme wattasi
 
 job.json 주요 필드
     resolution  "720p"(기본) | "1080p"       fps 20(기본) | 30
@@ -64,6 +96,7 @@ job.json 주요 필드
     auto_tts_numbers   true(기본) — tts_text 가 없으면 대사 속 숫자를 한글 발음으로 바꿔 읽는다
     preview_sample / preview_scenes:[0,3,7,10] — 고른 4장면만 먼저 렌더(본편 전 확인용)
     end_tail_s  2.0(기본) — 마지막 장면 뒤 여운. 마지막 화면을 유지하며 BGM 만 흐르고 0.8초 페이드아웃
+    min_scene_s 2.0(기본) — 장면 최소 길이(초). v1.9.0 부터 job 으로 낮출 수 있다(인서트 0.6~1.2초 컷용)
     cache_dir   "~/longform_cache" — 장면별 TTS·무음 영상 조각 캐시(LRU 300장면/2GB)
 출력: <OUT_DIR>/longform_final.mp4, <OUT_DIR>/thumb.png
 
@@ -97,6 +130,15 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+
+try:  # 와따씨식 연출 확장 (2026-12-16 v1.8.0) — 없어도 기존 기능은 그대로 돈다
+    import wattasi_fx as WFX  # type: ignore
+    if not hasattr(WFX, "prepare_stamp"):
+        WFX = None  # type: ignore
+        print("[warn] wattasi_fx 구버전 — 확장 기능을 끕니다", flush=True)
+except Exception as _wfx_e:  # noqa: BLE001
+    WFX = None  # type: ignore
+    print(f"[warn] wattasi_fx import 실패: {_wfx_e}", flush=True)
 
 try:  # 쇼츠 엔진의 Cloud TTS·BGM 목록을 그대로 쓴다(중복 구현 금지)
     from render_shorts import (  # type: ignore
@@ -281,7 +323,7 @@ XGOBACK_PRESET: Dict[str, object] = {
     "end_tail_s": 2.0, "scene_gap": 0.45,
     "notice": "실제 사례와 통계를 바탕으로 재구성한 창작물",
 }
-PRESETS: Dict[str, dict] = {"xgoback": XGOBACK_PRESET}
+PRESETS: Dict[str, dict] = {"xgoback": XGOBACK_PRESET, "xgoback_wattasi": dict(XGOBACK_PRESET, sub_theme="wattasi")}
 # 끝 무음 자동 트림 — 말끝 0.18초만 남긴다(longform_qc 강제 규칙 3과 같은 값)
 AUTO_TRIM_KEEP_S = 0.18
 AUTO_TRIM_DB = -40.0
@@ -361,7 +403,7 @@ def apply_preset(job: dict) -> dict:
                 job[k] = dict(v) if isinstance(v, dict) else v
         job["font"] = str(p.get("sub_font") or job.get("font") or "Pretendard-Bold.otf")
         job["preset"] = name
-        log("[preset] xgoback — 2편 고정 규격 강제 적용 "
+        log(f"[preset] {name} — 2편 고정 규격 강제 적용 " + ("+ 와따씨 확장 " if p.get("sub_theme") else "") +
             "(1280x720@20 · underline · sub_scale 1.19 · speaker #8A3E4A · "
             "BGM 0.1/덕킹없음 · end_tail 2.0 · scene_gap 0.45)")
     elif name and name not in ("none", "off", "default"):
@@ -378,7 +420,7 @@ def apply_preset(job: dict) -> dict:
 
 def auto_trim_on(job: dict) -> bool:
     """끝무음 자동 트림 여부 — xgoback 프리셋이거나 --auto-trim/job auto_trim."""
-    return bool(job.get("auto_trim")) or str(job.get("preset") or "").lower() == "xgoback"
+    return bool(job.get("auto_trim")) or str(job.get("preset") or "").lower() in ("xgoback", "xgoback_wattasi")
 
 
 def trim_trailing_silence(src: Path, dst: Path, keep_s: float = AUTO_TRIM_KEEP_S,
@@ -983,20 +1025,45 @@ def fit_cover(img: Image.Image, w: int, h: int) -> Image.Image:
 
 
 def kenburns(src: Image.Image, t: float, dur: float, mode: str, w: int, h: int,
-             prepared: Optional[Image.Image] = None) -> Image.Image:
-    """cover-fit 후 1.0~1.08 배율로 천천히 줌/팬. 매 프레임 크롭→리사이즈.
+             prepared: Optional[Image.Image] = None, cam: Optional[dict] = None) -> Image.Image:
+    """cover-fit 후 천천히 줌/팬. 매 프레임 크롭→리사이즈.
 
     prepared — cover-fit 을 끝낸 기준판. 장면당 한 번만 만들어 넘긴다
     (예전엔 프레임마다 fit_cover 로 배경 전체를 다시 리사이즈해 큰 병목이었다).
+    cam — 2026-12-16 v1.8.0 와따씨식 카메라: {mode, from, to, zoom, focus_x, focus_y}.
+          없고 mode 도 기존 값이면 예전 계산 경로를 한 글자도 바꾸지 않는다(기존 렌더 동일).
     """
     iw, ih = src.size
-    p = 0.0 if dur <= 0 else min(1.0, max(0.0, t / dur))
-    ease = p * p * (3 - 2 * p)  # smoothstep — 시작/끝이 부드럽다
     if prepared is not None:
         base = prepared
     else:
         base = fit_cover(src, w, h) if max(w / iw, h / ih) > 0.999 else src
     bw, bh = base.size
+    _m = str(mode or "in").strip().lower()
+    _wattasi_modes = ("push", "push_in", "pushin", "푸시", "푸시인", "punch", "punch_in", "punchin",
+                      "펀치", "펀치인", "hold", "none", "static", "정지",
+                      # v1.9.0 카메라 워킹 — cam dict 없이 kenburns 문자열만 줘도 WFX 경로를 탄다
+                      "snap", "snapzoom", "스냅", "스냅줌", "shake", "쉐이크", "셰이크", "진동",
+                      "whip", "휘프", "whip_left", "whipleft", "whip_right", "whipright",
+                      "insert", "인서트", "디테일")
+    if WFX is not None and (isinstance(cam, dict) or _m in _wattasi_modes):
+        cam_d = cam if isinstance(cam, dict) else {}
+        z, fx, fy = WFX.camera_zoom_focus(t, dur, mode, cam_d if isinstance(cam, dict) else {"mode": mode})
+        _cm = str(cam_d.get("mode") or mode or "in").strip().lower()
+        if _cm in ("left", "right", "pan"):
+            p = 0.0 if dur <= 0 else WFX.clamp(t / dur)
+            e = WFX.smoothstep(p)
+            fx = e if _cm == "right" else (1.0 - e)
+        cw, ch = bw / z, bh / z
+        cx = WFX.clamp(fx * bw - cw / 2, 0.0, max(0.0, bw - cw))
+        cy = WFX.clamp(fy * bh - ch / 2, 0.0, max(0.0, bh - ch))
+        frame = base.crop((cx, cy, cx + cw, cy + ch))
+        if frame.size != (w, h):
+            frame = frame.resize((w, h), Image.Resampling.BILINEAR)
+        return frame
+
+    p = 0.0 if dur <= 0 else min(1.0, max(0.0, t / dur))
+    ease = p * p * (3 - 2 * p)  # smoothstep — 시작/끝이 부드럽다
 
     zmax = 1.085
     if mode == "out":
@@ -1270,12 +1337,54 @@ def _ul_set_font(UL, font_path: Path) -> None:
         _UL_FONT_SET = key
 
 
+def _role_caption_style(role, theme, speaker, speaker_color, overrides):
+    """역할별 밑줄 자막 색 (2026-12-16 v1.8.0) — None 이면 예전 그대로(흰 글자 + 화자/기본 띠).
+
+    narration → 글자·밑줄 하늘색 #A1DEF9 / dialogue → 흰 글자 + 화자 색 밑줄·칩 /
+    ending → 노랑 #F8E762. 색 값은 job["caption_roles"] 로 덮어쓴다.
+    """
+    if not role or not theme or WFX is None:
+        return None
+    conf = theme.get(role) or {}
+    text_rgb = WFX.hex_rgb(conf.get("text") or "#FFFFFF")
+    chip = bool(conf.get("chip", role == "dialogue"))
+    band_raw = conf.get("band")
+    accent = None
+    if role == "dialogue" and band_raw in (None, "", "speaker"):
+        if speaker:
+            UL = _underline_mod()
+            if UL is not None:
+                try:
+                    accent = UL.assign_colors([speaker], overrides).get(speaker)
+                except Exception:  # noqa: BLE001
+                    accent = None
+        if accent is None and speaker_color:
+            accent = tuple(speaker_color)
+        if accent is None:
+            accent = text_rgb
+        band_rgb = accent
+    else:
+        band_rgb = WFX.hex_rgb(band_raw) if band_raw not in (None, "", "speaker") else text_rgb
+        accent = band_rgb
+    num_raw = conf.get("num")
+    if num_raw:
+        num_rgb = WFX.hex_rgb(num_raw)
+    elif role == "ending":
+        num_rgb = text_rgb
+    else:
+        num_rgb = (255, 212, 0)     # 기본 숫자 강조 #FFD400
+    return {"text": text_rgb, "band": band_rgb, "num": num_rgb, "accent": accent,
+            "chip": chip, "band_alpha": conf.get("band_alpha")}
+
+
 def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
-                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0):
+                             speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
+                             role=None, theme=None, spk_overrides=None):
     """밑줄 자막 — underline_subtitles.build_block(각진 파스텔 형광펜 띠 + 화자 태그).
 
     롱폼은 16:9 라 글자 크기만 화면 높이에 맞추고, 두 줄이 되면 줄마다 블록을 쌓는다.
     화자 태그는 첫 줄 위에만 붙는다. 모듈이 없으면 반투명 박스로 안전하게 대체한다.
+    role(2026-12-16) 이 있으면 글자·밑줄 색만 역할별로 분기한다(모양은 그대로 밑줄 자막).
     """
     UL = _underline_mod()
     if UL is None:
@@ -1283,20 +1392,29 @@ def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
     _ul_set_font(UL, font_path)
     px = max(24, int(h * 0.062 * (sub_scale or 1.0)))
     max_w = int(w * 0.78)
+    rstyle = _role_caption_style(role, theme, speaker, speaker_color, spk_overrides)
     try:
         fnt = UL.font(px)
         lines = split_lines(text, fnt, max_w, 2)
         if not lines:
             return None
         accent = None
-        if speaker_color:
+        if rstyle:
+            accent = rstyle["accent"]
+        elif speaker_color:
             accent = tuple(speaker_color)
         elif speaker:
             accent = UL.assign_colors([speaker]).get(speaker)
         blocks = []
         for i, line in enumerate(lines):
-            blk = UL.build_block(line, speaker if i == 0 else None, accent,
-                                 max_w, px, max(18, int(px * 0.62)))
+            if rstyle:
+                blk = UL.build_block(line, speaker if (i == 0 and rstyle["chip"]) else None, accent,
+                                     max_w, px, max(18, int(px * 0.62)),
+                                     text_color=rstyle["text"], num_color=rstyle["num"],
+                                     band_color=rstyle["band"], band_alpha=rstyle.get("band_alpha"))
+            else:
+                blk = UL.build_block(line, speaker if i == 0 else None, accent,
+                                     max_w, px, max(18, int(px * 0.62)))
             blocks.append(blk)
         gap = max(2, int(px * 0.10))
         bw = max(b.width for b in blocks)
@@ -1316,7 +1434,8 @@ def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
 
 def subtitle_layer(text: str, font_path: Path, w: int, h: int,
                    speaker: str = "", speaker_color=None, sub_scale: float = 1.0,
-                   hl_numbers: bool = False, style: Optional[str] = None):
+                   hl_numbers: bool = False, style: Optional[str] = None,
+                   role=None, theme=None, spk_overrides=None):
     """자막 한 덩어리를 작은 RGBA 판으로 그린다 → (layer, x0, y0).
 
     덩어리(자막 문구)는 장면 안에서 몇 초씩 그대로이므로, 프레임마다 글자를 다시 그리지 않고
@@ -1326,7 +1445,8 @@ def subtitle_layer(text: str, font_path: Path, w: int, h: int,
         return None
     style_key = norm_sub_style(style if style is not None else SUB_STYLE)
     if style_key == "underline":
-        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale)
+        return underline_subtitle_layer(text, font_path, w, h, speaker, speaker_color, sub_scale,
+                                        role=role, theme=theme, spk_overrides=spk_overrides)
     fs = max(10, int(h * 0.046 * (sub_scale or 1.0)))
     band = style_key == "band"
     label_rgb = tuple(speaker_color) if speaker_color else (58, 96, 170)
@@ -1686,7 +1806,9 @@ def prepare_overlay(spec: dict, work: Path, idx: int, W: int, H: int, fps: int):
     fade = max(0.0, float(spec.get("fade") if spec.get("fade") is not None else 0.0))
     opacity = max(0.0, min(1.0, float(spec.get("opacity") if spec.get("opacity") is not None else 1.0)))
     base = {"x": x, "y": y, "w": w, "h": h, "pad": pad, "cw": cw, "ch": ch,
-            "start": start, "end": end, "fade": fade, "opacity": opacity, "kind": "video" if is_video else "image"}
+            "start": start, "end": end, "fade": fade, "opacity": opacity, "kind": "video" if is_video else "image",
+            "anim": str(spec.get("anim") or "").strip().lower(),
+            "anim_dur": float(spec.get("anim_dur") or 0.28)}
 
     if not is_video:
         try:
@@ -2463,7 +2585,7 @@ def _char_signature(cs: dict, cid: str, hide: bool) -> dict:
 
 def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
                    w: int, h: int, fps: int, font_path: Path, speaker_color,
-                   sub_scale: float, hl_numbers: bool) -> Optional[Path]:
+                   sub_scale: float, hl_numbers: bool, theme=None, spk_overrides=None) -> Optional[Path]:
     """자막이 없는 장면 클립들에 **지금 대사로 자막만** 입혀 하나의 영상으로 만든다.
 
     자막 문구는 장면 안에서 몇 초씩 그대로이므로 덩어리(문구)가 바뀕 때만 판을 새로 그리고,
@@ -2513,7 +2635,8 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
                     if lay is None:
                         lay = subtitle_layer(chunks[idx], font_path, w, h, speaker,
                                              speaker_color, sub_scale, hl_numbers,
-                                             meta.get("style"))
+                                             meta.get("style"), role=meta.get("role"),
+                                             theme=theme, spk_overrides=spk_overrides)
                         layers[idx] = lay or (None, 0, 0)
                     if lay and lay[0] is not None:
                         frame = composite_region(frame, lay[0], (lay[1], lay[2]))
@@ -2639,6 +2762,15 @@ def render(job: dict, out_dir: Path) -> int:
     sub_scale = float(job.get("sub_scale") or 1.0)
     # 자막 속 숫자·금액·단위는 기본으로 노란색(#FFE033) — 롱폼 기본값(2026-12-05)
     hl_numbers = job.get("highlight_numbers", True) is not False
+    # ── 와따씨식 자막 역할 색 (2026-12-16 v1.8.0) — sub_theme wattasi 또는 caption_roles
+    caption_theme = WFX.build_caption_theme(job) if WFX is not None else None
+    _wattasi_theme_on = bool(caption_theme)
+    spk_overrides = WFX.speaker_overrides(job, _wattasi_theme_on) if WFX is not None else None
+    if caption_theme:
+        log("[style] 와따씨 자막 역할 색 ON — " + ", ".join(sorted(caption_theme))
+            + (" · 화자색 " + ", ".join((spk_overrides or {}).keys()) if spk_overrides else ""))
+    _stamp_font = (FONT_DIR / "Pretendard-Black.otf") if (FONT_DIR / "Pretendard-Black.otf").exists() else font_path
+    _bold_font = (FONT_DIR / "Pretendard-Bold.otf") if (FONT_DIR / "Pretendard-Bold.otf").exists() else font_path
     log(f"[style] {W}x{H}@{fps} highlight_numbers={'on' if hl_numbers else 'off'} "
         f"encode_speed={ENCODE_SPEED}"
         + (" (mediacodec ok)" if ENCODE_SPEED == "hw" and hw_encoder_ok() else ""))
@@ -2880,7 +3012,7 @@ def render(job: dict, out_dir: Path) -> int:
         preset_name = str(preset.get("name") or "inline")
     else:
         preset_name = str(preset_name or "").strip()
-    if not preset_name and (str(job.get("preset") or "").strip().lower() == "xgoback"
+    if not preset_name and (str(job.get("preset") or "").strip().lower() in ("xgoback", "xgoback_wattasi")
                             or str(job.get("channel") or "").strip().lower() in ("jp", "xgoback")):
         preset_name = DEFAULT_TTS_PRESET
     if str(preset_name).strip().lower() in ("off", "none", "legacy", "original", "예전"):
@@ -3038,14 +3170,27 @@ def render(job: dict, out_dir: Path) -> int:
 
     durations: List[float] = []
     frame_counts: List[int] = []
+    # 장면 최소 길이 — v1.9.0 부터 job `min_scene_s` 로 낮출 수 있다(인서트 0.6~1.2초 컷용 · 기본 2.0 그대로)
+    try:
+        _min_scene = max(0.4, min(10.0, float(job.get("min_scene_s"))))
+    except (TypeError, ValueError):
+        _min_scene = 2.0
+    if _min_scene != 2.0:
+        log(f"[longform] min_scene_s={_min_scene:g} — 장면 하한 적용(기본 2.0)")
     for i, sc in enumerate(scenes):
         a = aud_lens[i] if i < len(aud_lens) else 0.0
         base = float(sc.get("seconds") or 0) or 4.5
         d = (a + SCENE_TAIL) if a > 0.2 else base
-        d = max(2.0, round(d, 2))
+        d = max(_min_scene, round(d, 2))
         durations.append(d)
         frame_counts.append(max(1, int(round(d * fps))))
     total = sum(durations)
+    if WFX is not None and hasattr(WFX, "camera_audit"):
+        try:
+            for _w in WFX.camera_audit(scenes, durations):
+                log(f"[camera-audit] {_w}")
+        except Exception as e:  # noqa: BLE001 — 점검은 렌더를 막지 않는다
+            log(f"[warn] camera_audit 실패: {e}")
     log(f"[audio] duration={total:.2f}s scenes={len(scenes)} narration={'yes' if has_narr else 'no'}"
         + (f" +엔딩 여운 {end_tail:.1f}s" if end_tail > 0 else ""))
 
@@ -3122,8 +3267,57 @@ def render(job: dict, out_dir: Path) -> int:
     frames_done = 0
     img_fail = {"n": 0}
 
+    def _scene_img(spec_str: str, idx: int) -> Optional[Image.Image]:
+        p = resolve_image(spec_str, work, idx, W, H)
+        if p:
+            try:
+                return Image.open(p).convert("RGB")
+            except Exception as e:  # noqa: BLE001
+                log(f"[warn] 배경 열기 실패 scene {idx+1}: {e}")
+        return None
+
+    def _split_of(sc: dict) -> Optional[dict]:
+        """장면 `split` 정규화 — {left,right,…} / [좌,우] / {src,crop:"halves"}."""
+        sp = sc.get("split")
+        if isinstance(sp, (list, tuple)) and len(sp) == 2:
+            return {"left": sp[0], "right": sp[1]}
+        return sp if isinstance(sp, dict) and sp else None
+
     def scene_src(sc: dict, i: int) -> Image.Image:
         spec_str = str(sc.get("image") or "")
+        # ── v1.9.0 split: 두 이미지를 반씩 붙인 기준판(대비 연출) ──
+        sp = _split_of(sc)
+        if sp and WFX is not None and hasattr(WFX, "build_split"):
+            base = _scene_img(spec_str, i) if spec_str else None
+            limg = _scene_img(str(sp.get("left")), i) if sp.get("left") not in (None, "") else None
+            rimg = _scene_img(str(sp.get("right")), i) if sp.get("right") not in (None, "") else None
+            if limg is None and rimg is None and base is not None:
+                # 한 장만 주면 그 이미지의 좌/우(또는 상/하) 절반을 쓴다
+                w0, h0 = base.size
+                vert = str(sp.get("direction") or "h").strip().lower() in ("v", "vertical", "세로", "상하")
+                if vert:
+                    limg, rimg = base.crop((0, 0, w0, h0 // 2)), base.crop((0, h0 // 2, w0, h0))
+                else:
+                    limg, rimg = base.crop((0, 0, w0 // 2, h0)), base.crop((w0 // 2, 0, w0, h0))
+            limg = limg or base or rimg
+            rimg = rimg or base or limg
+            if limg is not None and rimg is not None:
+                _lb = sp.get("labels") if isinstance(sp.get("labels"), dict) else {}
+                comp = WFX.build_split(
+                    limg, rimg, W, H,
+                    gap=sp.get("gap") if sp.get("gap") is not None else 6,
+                    gap_color=sp.get("gap_color") or sp.get("divider") or "#FFFFFF",
+                    direction=sp.get("direction") or "h",
+                    label_left=sp.get("label_left") or _lb.get("left"),
+                    label_right=sp.get("label_right") or _lb.get("right"),
+                    font_path=font_path,
+                    label_color=sp.get("label_color") or "#FFFFFF",
+                    label_scale=sp.get("label_scale") if sp.get("label_scale") is not None else 0.038,
+                )
+                log(f"[split] scene {i+1} 2분할 {sp.get('direction') or 'h'} gap={sp.get('gap') or 6}"
+                    + (f" labels={_lb.get('left') or sp.get('label_left')}/{_lb.get('right') or sp.get('label_right')}"
+                       if (_lb or sp.get('label_left') or sp.get('label_right')) else ""))
+                return comp
         p = resolve_image(spec_str, work, i, W, H)
         if p:
             try:
@@ -3151,9 +3345,33 @@ def render(job: dict, out_dir: Path) -> int:
         _txt = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
         chunks = ([_txt] if _txt else []) if sc_style == "underline" else sub_chunks(_txt)
         speaker = str(sc.get("speaker") or "")
+        # 자막 역할 — sub_role/caption_role 우선, 와따씨 테마면 화자 유무로 자동 분기
+        _raw_role = sc.get("sub_role") or sc.get("caption_role") or sc.get("role")
+        sc_role = WFX.norm_role(_raw_role) if WFX is not None else None
+        _theme_use = caption_theme
+        if not sc_role and caption_theme is not None:
+            sc_role = "dialogue" if speaker else "narration"
+        if sc_role and _theme_use is None and WFX is not None:
+            _theme_use = WFX.default_caption_theme()
+        if sc_role and sc_style != "underline":
+            sc_role = None
         placements = _scene_placements(sc)
         ov_specs = overlay_specs(sc)
         card = sc.get("card") or {}
+        # 와따씨 확장 스펙 (2026-12-16 v1.8.0) — 캐시 키에 포함할 해시용
+        _stamp_specs = WFX.stamp_specs(sc) if WFX is not None else []
+        _part_specs = WFX.part_specs(sc) if WFX is not None else []
+        _ui_specs = WFX.ui_specs(sc) if WFX is not None else []
+        _split_spec = _split_of(sc)
+        # 카메라 스펙 — v1.9.0 부터 `"camera":"snap"` 문자열·`"kenburns":"shake"` 도 받는다
+        if WFX is not None and hasattr(WFX, "cam_spec"):
+            _cam_spec = WFX.cam_spec(sc)
+        else:
+            _cam_spec = sc.get("camera") if isinstance(sc.get("camera"), dict) else None
+        # 파츠 카메라 추종 (2026-12-16) — push/punch 로 배경을 확대해도 표정 파츠가 얼굴에 붙어 따라가게.
+        #   기본 OFF(기존 동작 동일). 켜면 parts 좌표는 카메라 전 기준판(장면 이미지) 기준이다.
+        _parts_follow_cam = bool(sc.get("parts_follow_camera")) and _cam_spec is not None and WFX is not None \
+            and hasattr(WFX, "part_frames_at_cam")
         # 마지막 장면은 엔딩 여운만큼 프레임을 더 그린다(마지막 화면을 그대로 유지).
         tailf = int(round(end_tail * fps)) if (i == len(scenes) - 1 and end_tail > 0) else 0
         # 캐시 키 — 대사·이미지·캐릭터·표정·카메라·자막·카드·오버레이·해상도가 모두 같아야 같은 조각이다.
@@ -3168,6 +3386,24 @@ def render(job: dict, out_dir: Path) -> int:
             "ov": _spec_hash(json.dumps(ov_specs, ensure_ascii=False, sort_keys=True)) if ov_specs else "",
             "style": sc_style, "kb": kb, "card": card, "speaker": speaker,
         }
+        if _cam_spec:
+            vkey_payload["cam"] = _cam_spec
+        if _split_spec:
+            vkey_payload["split"] = _hash_obj(_split_spec)
+        if _parts_follow_cam:
+            vkey_payload["partscam"] = True
+        if sc_role:
+            vkey_payload["role"] = sc_role
+            vkey_payload["ctheme"] = _hash_obj({"t": _theme_use, "o": spk_overrides or {}})
+        if _stamp_specs:
+            vkey_payload["stamps"] = _hash_obj(_stamp_specs)
+        if _part_specs:
+            vkey_payload["parts"] = _hash_obj(_part_specs)
+        if _ui_specs:
+            vkey_payload["ui"] = _hash_obj(_ui_specs)
+        if sc_role or _cam_spec or _stamp_specs or _part_specs or _ui_specs or _wattasi_theme_on or _split_spec:
+            vkey_payload["wfx"] = (getattr(WFX, "CACHE_SIG", getattr(WFX, "VERSION", ""))
+                                   if WFX is not None else "")
         if base_mode:
             vkey_payload["subburn"] = False
         else:
@@ -3214,7 +3450,24 @@ def render(job: dict, out_dir: Path) -> int:
         prev_mouth, hold = "closed", 0
         # 켄번즈 기준판 — 장면당 한 번만 cover-fit 한다(예전엔 프레임마다 전체 리사이즈)
         bg_prepared = fit_cover_prepared(bg_src, W, H)
-        # 자막은 문구(덩어리)가 바뀕 때만 새로 그린다 — 프레임마다 글자를 다시 그리지 않는다
+        # kenburns(cam) 가 자르는 기준판 크기 — parts_follow_camera 의 파츠 변환과 같은 기준.
+        if bg_prepared is not None:
+            _bg_base_size = bg_prepared.size
+        else:
+            _iw, _ih = bg_src.size
+            _sc = max(W / _iw, H / _ih)
+            _bg_base_size = ((int(_iw * _sc + 0.5), int(_ih * _sc + 0.5)) if _sc > 0.999 else bg_src.size)
+        # ── 와따씨 확장 준비 (2026-12-16 v1.8.0) — 스탬프·표정 파츠·UI 목업
+        stamps = WFX.prepare_stamps(_stamp_specs, W, H, font_path, _stamp_font) if WFX is not None else []
+        parts_prep = WFX.prepare_parts(_part_specs, work, resolve_image, i, W, H) if WFX is not None else []
+        ui_prep = WFX.prepare_uis(_ui_specs, {"work": work, "resolve": resolve_image, "W": W, "H": H,
+                                              "fps": fps, "font_bold": _bold_font, "font_black": _stamp_font,
+                                              "idx": i, "bg_src": bg_src}) if WFX is not None else []
+        ui_full_bg = next((u.get("full_bg") for u in ui_prep if u.get("full_bg") is not None), None)
+        if stamps or parts_prep or ui_prep:
+            log(f"[wattasi] scene {i+1} stamps={len(stamps)} parts={len(parts_prep)} "
+                f"ui={[u.get('type') for u in ui_prep]}" + (f" cam={_cam_spec.get('mode')}" if _cam_spec else ""))
+        # 자막은 문구(덩어리)가 바뀔 때만 새로 그린다 — 프레임마다 글자를 다시 그리지 않는다
         sub_layers: Dict[int, tuple] = {}
         # 오버레이 준비 — 장면 시작 전에 한 번(이미지는 완성판, 영상은 디코더)
         ovs = []
@@ -3242,7 +3495,10 @@ def render(job: dict, out_dir: Path) -> int:
                     t = (nframes - 1) / fps
                 else:
                     t = f / fps
-                    frame = kenburns(bg_src, t, dur, kb, W, H, prepared=bg_prepared)
+                    if ui_full_bg is not None:
+                        frame = ui_full_bg.copy()
+                    else:
+                        frame = kenburns(bg_src, t, dur, kb, W, H, prepared=bg_prepared, cam=_cam_spec)
                 rms = rms_data[f] if f < len(rms_data) else 0.0
                 prev_mouth, hold = mouth_state(rms, prev_mouth, hold)
                 blink = any(a <= t <= b for a, b in blinks)
@@ -3267,13 +3523,47 @@ def render(job: dict, out_dir: Path) -> int:
                 # 몸통 고정 — 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
                 for p in placements:
                     frame = paste_char(frame, _sprite_for(p), (p["x"], p["bottom"]), 0.0, 0.0)
+                # 고정좌표 표정 파츠 레이어 (2026-12-16 v1.8.0) — 같은 좌표에서 변형끼리 교체
+                if _parts_follow_cam and parts_prep:
+                    _cz, _cfx, _cfy = WFX.camera_zoom_focus(t, dur, kb, _cam_spec)
+                    _ccx, _ccy, _ccw, _cch = WFX.camera_base_window(_bg_base_size[0], _bg_base_size[1],
+                                                                   _cz, _cfx, _cfy)
+                    _ckw, _ckh = W / _ccw, H / _cch
+                    for _pt in parts_prep:
+                        for _pim, _px, _py in WFX.part_frames_at_cam(_pt, t, _ckw, _ckh, _ccx, _ccy):
+                            if _pim is not None:
+                                frame.paste(_pim, (_px, _py), _pim)
+                else:
+                    for _pt in parts_prep:
+                        for _pim, _px, _py in WFX.part_frames_at(_pt, t):
+                            if _pim is not None:
+                                frame.paste(_pim, (_px, _py), _pim)
                 # 장면 위 오버레이 — 배경·캐릭터 위, 카드·자막 아래
                 for ov in ovs:
                     img_ov = ov["frame"](f, t)
                     if img_ov is not None:
-                        frame.paste(img_ov, (ov["x"], ov["y"]), img_ov)
+                        if WFX is not None:
+                            img_ov, _ox, _oy = WFX.overlay_anim(ov, img_ov, t, W, H)
+                        else:
+                            _ox, _oy = ov["x"], ov["y"]
+                        frame.paste(img_ov, (_ox, _oy), img_ov)
+                # UI 목업 (폰·영수증·카톡·도표) — 배경·캐릭터 위, 스탬프·카드·자막 아래
+                for _ui in ui_prep:
+                    _ur = _ui["frame"](t, dur)
+                    if _ur is not None:
+                        frame.paste(_ur[0], (_ur[1], _ur[2]), _ur[0])
                 if card:
                     frame = draw_card(frame, card, font_path, W, H, t)
+                # 큰 숫자 스탬프 팝인 (2026-12-16 v1.8.0)
+                for _st in stamps:
+                    _sr = WFX.stamp_frame(_st, t, dur)
+                    if _sr is not None:
+                        frame.paste(_sr[0], (_sr[1], _sr[2]), _sr[0])
+
+                # 카메라 워킹 후처리 (v1.9.0) — 휘프 수평 모션블러·쉐이크 프레임 이동.
+                #   배경·캐릭터·카드가 합쳐진 프레임을 움직이고, 자막은 이 뒤에 얹어 안 흔들리게 한다.
+                if _cam_spec is not None and WFX is not None and hasattr(WFX, "camera_post"):
+                    frame = WFX.camera_post(frame, t, dur, _cam_spec, W, H, fps)
 
                 # base_mode 면 자막은 굽지 않는다 — 마지막 자막 패스(자막만 교체)에서 입힌다.
                 if job.get("subtitle", True) and chunks and not base_mode:
@@ -3288,7 +3578,8 @@ def render(job: dict, out_dir: Path) -> int:
                     lay = sub_layers.get(idx)
                     if lay is None:      # 문구가 바뀔 때만 글자를 그린다
                         lay = subtitle_layer(chunks[idx], font_path, W, H,
-                                             speaker, speaker_color, sub_scale, hl_numbers, sc_style)
+                                             speaker, speaker_color, sub_scale, hl_numbers, sc_style,
+                                             role=sc_role, theme=_theme_use, spk_overrides=spk_overrides)
                         sub_layers[idx] = lay or (None, 0, 0)
                     if lay and lay[0] is not None:
                         frame = composite_region(frame, lay[0], (lay[1], lay[2]))
@@ -3347,14 +3638,26 @@ def render(job: dict, out_dir: Path) -> int:
         metas: List[dict] = []
         for i, sc in enumerate(scenes):
             tailf_i = int(round(end_tail * fps)) if (i == len(scenes) - 1 and end_tail > 0) else 0
+            _sty_i = norm_sub_style(sc.get("sub_style") or SUB_STYLE)
+            _txt_i = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
+            _ch_i = ([_txt_i] if _txt_i else []) if _sty_i == "underline" else sub_chunks(str(sc.get("text") or ""))
+            _spk_i = str(sc.get("speaker") or "")
+            _role_i = WFX.norm_role(sc.get("sub_role") or sc.get("caption_role") or sc.get("role")) if WFX is not None else None
+            if not _role_i and caption_theme is not None:
+                _role_i = "dialogue" if _spk_i else "narration"
+            if _sty_i != "underline":
+                _role_i = None
             metas.append({"frames": frame_counts[i], "tail": tailf_i, "dur": durations[i],
-                          "chunks": sub_chunks(str(sc.get("text") or "")),
-                          "speaker": str(sc.get("speaker") or ""),
-                          "style": norm_sub_style(sc.get("sub_style") or SUB_STYLE),
+                          "chunks": _ch_i,
+                          "speaker": _spk_i,
+                          "style": _sty_i,
+                          "role": _role_i,
                           "sub": bool(job.get("subtitle", True))})
         if any(m["chunks"] for m in metas):
+            _burn_theme = caption_theme or (WFX.default_caption_theme() if WFX is not None else None)
             burned = burn_subtitles(video_parts, metas, work / "subs_burned.mp4", W, H, fps,
-                                    font_path, speaker_color, sub_scale, hl_numbers)
+                                    font_path, speaker_color, sub_scale, hl_numbers,
+                                    theme=_burn_theme, spk_overrides=spk_overrides)
             if burned and burned.exists():
                 video_parts = [burned]
             else:
@@ -3503,9 +3806,9 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.7.0")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.0")
     ap.add_argument("job", help="job.json 경로")
-    ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback)")
+    ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
                     help="장면 오디오 끝 무음을 0.18초만 남기고 자동 트림")
     ap.add_argument("--skip-qc", action="store_true", help="longform_qc precheck/postcheck 생략")

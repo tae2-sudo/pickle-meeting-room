@@ -60,7 +60,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SERVICE = "tablet-render"
-VERSION = "1.6.0"
+# 2026-12-17 v1.9.0 — 롱폼 와따씨 확장(v1.8.0)·카메라 워킹(v1.9.0) 필드 통과 + build_job cfg NameError 수정
+VERSION = "1.9.0"
 
 # ⚡ 인코딩 속도 프리셋 (2026-12-07) — /render 페이로드의 speed 로 고른다
 ENCODE_SPEEDS = {
@@ -1358,6 +1359,42 @@ def _clean_overlay(raw):
     }
 
 
+def _json_small(v, limit: int = 20000) -> bool:
+    """넘어온 dict/list 가 너무 크지 않은지 — job 이 터무니없이 커지는 것만 막는다."""
+    try:
+        return len(json.dumps(v, ensure_ascii=False)) <= limit
+    except (TypeError, ValueError):
+        return False
+
+
+def _clean_wfx_scene(sc: dict) -> dict:
+    """장면의 와따씨 확장·카메라 워킹 필드 통과 (v1.8.0 stamps/parts/ui_mocks/sub_role,
+    v1.9.0 camera 워킹·split). 모르는 필드는 여전히 버리고, 크기만 제한한다."""
+    out: dict = {}
+    cam = sc.get("camera")
+    if isinstance(cam, dict) and cam and _json_small(cam, 4000):
+        out["camera"] = cam
+    elif isinstance(cam, str) and cam.strip():
+        out["camera"] = _cap(cam, 20)
+    role = sc.get("sub_role") or sc.get("caption_role") or sc.get("role")
+    if role not in (None, ""):
+        out["sub_role"] = _cap(role, 20)
+    for key, cap_n, limit in (("stamps", 6, 8000), ("parts", 8, 12000), ("ui_mocks", 6, 16000)):
+        v = sc.get(key)
+        if isinstance(v, dict):
+            v = [v]
+        if isinstance(v, list) and v and all(isinstance(x, dict) for x in v) and _json_small(v, limit):
+            out[key] = v[:cap_n]
+    sp = sc.get("split")
+    if isinstance(sp, dict) and sp and _json_small(sp, 8000):
+        out["split"] = sp
+    elif isinstance(sp, list) and len(sp) == 2 and _json_small(sp, 8000):
+        out["split"] = sp
+    if sc.get("parts_follow_camera") is True:
+        out["parts_follow_camera"] = True
+    return out
+
+
 def build_longform_job(body: dict) -> dict:
     """롱폼 job 정리 — 직접(/render-longform)과 브리지 경유(mode=longform) 둘 다 받는다.
 
@@ -1381,7 +1418,9 @@ def build_longform_job(body: dict) -> dict:
     for k in ("resolution", "character", "characters", "voice", "channel", "bgm", "subtitle",
               "font", "title", "speed", "tts_style", "fps", "tts", "speaker_color", "sub_scale",
               "highlight_numbers", "auto_tts_numbers", "retry_missing_images", "end_tail_s",
-              "sub_style", "subtitle_style", "tts_preset", "tts_engine", "tts_batch"):
+              "sub_style", "subtitle_style", "tts_preset", "tts_engine", "tts_batch",
+              # v1.8.0~v1.9.0 와따씨 확장·카메라 워킹 (2026-12-17) — 설정 JSON 그대로 통과
+              "preset", "sub_theme", "speaker_colors", "caption_roles", "min_scene_s"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -1429,6 +1468,9 @@ def build_longform_job(body: dict) -> dict:
             "flip": sc.get("flip") if isinstance(sc.get("flip"), bool) else None,
             # 장면 현장 효과음 — "crowd" 또는 {name, volume, start, duration}
             "sfx": _clean_sfx(sc.get("sfx")),
+            # ── 와따씨 확장 · 카메라 워킹 통과 (2026-12-17 v1.9.0) — 이 화이트리스트에 없으면
+            #    엔진이 옵션을 못 받아 효과가 통째로 사라진다.
+            **_clean_wfx_scene(sc),
         })
     if not clean:
         raise ValueError("장면(scenes)이 비어 있습니다.")
@@ -1464,10 +1506,26 @@ def build_longform_job(body: dict) -> dict:
         "auto_tts_numbers": cfg.get("auto_tts_numbers", True) is not False,
         "end_tail_s": _num_or(cfg.get("end_tail_s"), 2.0, 0.0, 8.0),
         "sub_style": _cap(cfg.get("sub_style") or cfg.get("subtitle_style") or "", 20),
+        # ── 와따씨 확장·카메라 워킹 (v1.8.0~v1.9.0, 2026-12-17) ──
+        "preset": _cap(cfg.get("preset") or "", 24),
+        "sub_theme": _cap(cfg.get("sub_theme") or "", 24),
         "tts_preset": _cap(str(cfg.get("tts_preset") or DEFAULT_LONGFORM_TTS_PRESET), 40),
         "tts_engine": _cap(str(cfg.get("tts_engine") or ""), 20),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
+    # 자막 역할 색·인서트 규격 — 빈 값은 뺀다(엔진 기본값 유지)
+    if not job["preset"] or job["preset"].lower() not in ("xgoback", "xgoback_wattasi"):
+        job.pop("preset", None)
+    if not job["sub_theme"]:
+        job.pop("sub_theme", None)
+    sc_map = cfg.get("speaker_colors")
+    if isinstance(sc_map, dict) and sc_map and _json_small(sc_map, 4000):
+        job["speaker_colors"] = {str(k)[:24]: _cap(v, 10) for k, v in list(sc_map.items())[:40]}
+    cr = cfg.get("caption_roles")
+    if isinstance(cr, dict) and cr and _json_small(cr, 6000):
+        job["caption_roles"] = cr
+    if cfg.get("min_scene_s") not in (None, ""):
+        job["min_scene_s"] = _num_or(cfg.get("min_scene_s"), 2.0, 0.4, 10.0)
     # 확정 TTS 프리셋 — 빈 tts_engine 은 뺀다(엔진이 auto 로 판단).
     if not job["tts_engine"]:
         job.pop("tts_engine", None)
@@ -1509,6 +1567,9 @@ def build_job(body: dict) -> dict:
     raw_job = body.get("job")
     if isinstance(raw_job, dict):
         merged = {**raw_job, **{k: v for k, v in body.items() if k != "job"}}
+    # 2026-12-17 수정 — 아래 sub_style·media_fill 이 cfg 를 읽는데 정의가 없어
+    # sub_style 을 안 보낸 쇼츠 요청이 NameError 로 죽었다(기본값 읽기용으로 둔다).
+    cfg = merged.get("config") if isinstance(merged.get("config"), dict) else {}
 
     channel = _cap(merged.get("channel") or "kr", 20).lower() or "kr"
     if channel not in ALLOWED_CHANNELS:

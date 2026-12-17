@@ -294,10 +294,23 @@ def num_segments(text: str) -> list:
 
 def build_block(text: str, speaker: str | None = None,
                 accent: tuple[int, int, int] | None = None,
-                max_w: int = 900, px: int = SUB_PX, min_px: int = SUB_MIN_PX) -> Image.Image:
-    """밑줄 자막 1줄 블록: 각진 화자 태그 + 글자 아래 절반을 덮는 각진 띠 + 흰 볼드/검은 외곽선."""
+                max_w: int = 900, px: int = SUB_PX, min_px: int = SUB_MIN_PX,
+                text_color: tuple[int, int, int] | None = None,
+                num_color: tuple[int, int, int] | None = None,
+                band_color: tuple[int, int, int] | None = None,
+                band_alpha: int | None = None) -> Image.Image:
+    """밑줄 자막 1줄 블록: 각진 화자 태그 + 글자 아래 절반을 덮는 각진 띠 + 흰 볼드/검은 외곽선.
+
+    2026-12-16 v1.8.0 확장 — 와따씨식 역할 색 분기용 선택 인자(기본값은 예전과 100% 동일):
+      text_color 글자색(None=흰색) · num_color 숫자 강조색(None=#FFD400)
+      band_color 밑줄 띠 색(None=accent) · band_alpha 띠 불투명도(None=BAND_ALPHA)
+    """
     text = (text or "").strip()
     accent = accent or (KNOWN_SPEAKER_COLORS.get((speaker or "").strip()) or DEFAULT_ACCENT)
+    t_rgb = tuple(text_color) if text_color is not None else WHITE
+    n_rgb = tuple(num_color) if num_color is not None else SUB_NUM_YELLOW[:3]
+    b_rgb = tuple(band_color) if band_color is not None else tuple(accent)
+    b_alpha = int(band_alpha) if band_alpha is not None else BAND_ALPHA
 
     size = px
     while size > min_px and font(size).getlength(text) > max_w:
@@ -333,7 +346,7 @@ def build_block(text: str, speaker: str | None = None,
     band_bot = y_text + h_bot + fs * BAND_BOT_F
     if not BAND_OVER_SHADOW:
         d.rectangle([x_text - pad_x, band_top, x_text + tw + pad_x, band_bot],
-                    fill=tuple(accent) + (BAND_ALPHA,))
+                    fill=b_rgb + (b_alpha,))
 
     # 화자 태그 — 자막 위 중앙, 각진 사각형(shear 로 평행사변형)
     if speaker:
@@ -358,7 +371,7 @@ def build_block(text: str, speaker: str | None = None,
     if BAND_OVER_SHADOW:
         d2 = ImageDraw.Draw(img)
         d2.rectangle([x_text - pad_x, band_top, x_text + tw + pad_x, band_bot],
-                     fill=tuple(accent) + (BAND_ALPHA,))
+                     fill=b_rgb + (b_alpha,))
     # 흰 볼드 글자 + 두꺼운 검은 외곽선 (숫자·단위는 노란색)
     d = ImageDraw.Draw(img)
     try:
@@ -370,7 +383,7 @@ def build_block(text: str, speaker: str | None = None,
         if not seg:
             continue
         d.text((cx, y_text), seg, font=fnt,
-               fill=SUB_NUM_YELLOW if is_num else WHITE,
+               fill=(n_rgb + (255,)) if is_num else (t_rgb + (255,)),
                stroke_width=int(fs * 0.12), stroke_fill=(6, 6, 8, 250))
         cx += fnt.getlength(seg)
 

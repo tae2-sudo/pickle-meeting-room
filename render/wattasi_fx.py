@@ -1,0 +1,1575 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""와따씨식 연출 확장 모듈 — 롱폼 렌더 엔진 v1.9.0 (2026-12-17 · 담당: 보리).
+
+`render_longform.py` 가 불러 쓰는 순수 PIL 보조 모듈. 태블릿 Termux 호환을 위해
+numpy 없이 Pillow + 표준 라이브러리만 쓴다.
+
+들어 있는 것
+  1) 자막 역할 색 기본값 — 내레이션 하늘색 #A1DEF9 / 대화 흰색 + 화자 칩 / 엔딩 노랑 #F8E762
+     (자막 자체는 기존 밑줄 자막 underline_subtitles.build_block 을 그대로 쓰고 색만 바꾼다)
+  2) 큰 숫자 스탬프 팝인 — `stamps`: 빨강 #E4342E + 흰 외곽선, ease-out-back 팝
+  3) 고정좌표 표정 파츠 레이어 — `parts`: variants[{src, from, to}] 를 같은 좌표에서 교체
+  4) UI 목업 — `ui_mocks`: phone(폰 프레임+블러 배경·광고 패러디) · receipt(영수증) ·
+     kakao(카톡방) · chart(bars/flow/timeline 도표)
+  5) 카메라 푸시인/펀치인 크롭 계산 — camera_zoom_focus()
+  6) 오버레이 등장 애니메이션 — overlay_anim() (pop/slide_up/slide_left/…)
+  7) 카메라 워킹 v1.9.0 — snap(스냅줌)·shake(실제 프레임 진동)·whip(휘프 패닝+모션블러)·
+     insert(디테일 인서트 프리셋)·split(좌우 2분할) · 운용 규칙 점검 camera_audit()
+
+자세한 job.json 스펙은 같은 폴더의 README_WATTASI.md 참고.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+VERSION = "1.1.0"      # 모듈 버전(v1.9.0 카메라 워킹 추가)
+# 캐시 서명 — 엔진 장면 캐시 키에 들어간다. 기존 모드(push/punch/in/out/left/right/hold)의
+# 출력이 한 픽셀도 바뀌지 않은 업그레이드라 일부러 1.0.0 을 유지한다 → 기존 와따씨 장면 캐시 재사용.
+# (새 모드는 camera 스펙 자체가 달라 새 키가 되고, split 은 엔진이 따로 해시한다)
+CACHE_SIG = "1.0.0"
+
+# ── 자막 역할 색 기본값 (와따씨 분석 노트 2026-12-16 실측) ──────────────────
+WATTASI_CAPTION_THEME: Dict[str, dict] = {
+    "narration": {"text": "#A1DEF9", "band": "#A1DEF9", "band_alpha": 205, "chip": False},
+    "dialogue": {"text": "#FFFFFF", "band": "speaker", "chip": True},
+    "ending": {"text": "#F8E762", "band": "#F8E762", "band_alpha": 205, "chip": False},
+}
+WATTASI_SPEAKER_COLORS: Dict[str, str] = {
+    "아내": "#F198A7",     # 참고 프레임 실측 분홍 (241,152,167)
+    "나": "#FEE348",       # 참고 프레임 실측 노랑 (254,227,72)
+    "남편": "#FEE348",
+    "이나락": "#FEE348",
+    "나락": "#FEE348",
+}
+
+_ROLE_ALIAS = {
+    "narration": "narration", "narr": "narration", "narrator": "narration", "내레이션": "narration",
+    "나레이션": "narration", "해설": "narration", "nar": "narration",
+    "dialogue": "dialogue", "dialog": "dialogue", "conversation": "dialogue", "대화": "dialogue",
+    "대사": "dialogue",
+    "ending": "ending", "end": "ending", "outro": "ending", "엔딩": "ending",
+    "엔딩카피": "ending", "copy": "ending",
+}
+
+
+def norm_role(raw) -> Optional[str]:
+    """'내레이션'·'대화'·'엔딩' 등을 narration/dialogue/ending 으로 정리."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    key = s.lower().replace(" ", "").replace("-", "").replace("_", "")
+    if not key:
+        return None
+    return _ROLE_ALIAS.get(key) or _ROLE_ALIAS.get(s.lower())
+
+
+def _named_color(v: str) -> str:
+    key = str(v).strip().lower()
+    table = {"speaker": "speaker", "화자": "speaker",
+             "sky": "#A1DEF9", "하늘": "#A1DEF9", "하늘색": "#A1DEF9",
+             "white": "#FFFFFF", "흰색": "#FFFFFF",
+             "yellow": "#F8E762", "노랑": "#F8E762", "노란색": "#F8E762",
+             "red": "#E4342E", "빨강": "#E4342E"}
+    return table.get(key, v)
+
+
+def _merge_role_conf(base: dict, extra: dict) -> dict:
+    out = {k: dict(v) for k, v in base.items()}
+    for k, v in (extra or {}).items():
+        role = norm_role(k) or str(k)
+        if isinstance(v, dict):
+            cur = out.setdefault(role, {})
+            for kk, vv in v.items():
+                if kk in ("text", "band", "num") and isinstance(vv, str) and not vv.startswith("#"):
+                    vv = _named_color(vv)
+                cur[kk] = vv
+        elif isinstance(v, str):
+            out[role] = {"text": _named_color(v), "band": _named_color(v)}
+    return out
+
+
+def build_caption_theme(job: dict) -> Optional[dict]:
+    """job 에서 자막 역할 테마를 만든다. 역할 색을 안 쓰는 잡이면 None.
+
+    켜는 법: `"sub_theme": "wattasi"` 또는 `"caption_roles": {...}`.
+    """
+    job = job or {}
+    raw_theme = str(job.get("sub_theme") or job.get("caption_theme") or "").strip().lower()
+    on = raw_theme in ("wattasi", "와따씨", "와타씨", "watasi")
+    custom = job.get("caption_roles") if isinstance(job.get("caption_roles"), dict) else None
+    if not on and not custom:
+        return None
+    theme = {k: dict(v) for k, v in WATTASI_CAPTION_THEME.items()}
+    if custom:
+        theme = _merge_role_conf(theme, custom)
+    return theme
+
+
+def default_caption_theme() -> dict:
+    return {k: dict(v) for k, v in WATTASI_CAPTION_THEME.items()}
+
+
+def speaker_overrides(job: dict, theme_on: bool) -> Optional[dict]:
+    """화자 색 덮어쓰기 — 와따씨 테마면 아내/나 기본색 위에 job.speaker_colors 를 덮는다."""
+    job = job or {}
+    out: Dict[str, str] = {}
+    if theme_on:
+        out.update(WATTASI_SPEAKER_COLORS)
+    jc = job.get("speaker_colors")
+    if isinstance(jc, dict):
+        for k, v in jc.items():
+            if str(k or "").strip():
+                out[str(k).strip()] = v
+    return out or None
+
+
+# ── 색·이징 유틸 ────────────────────────────────────────────────────────────
+def hex_rgb(v, default=(255, 255, 255)) -> Tuple[int, int, int]:
+    s = str(v or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) == 6:
+        try:
+            return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+        except ValueError:
+            pass
+    return default
+
+
+def clamp(x: float, a: float = 0.0, b: float = 1.0) -> float:
+    return a if x < a else (b if x > b else x)
+
+
+def smoothstep(p: float) -> float:
+    p = clamp(p)
+    return p * p * (3 - 2 * p)
+
+
+def ease_out_cubic(p: float) -> float:
+    p = clamp(p)
+    return 1.0 - (1.0 - p) ** 3
+
+
+def ease_out_back(p: float, c1: float = 1.70158) -> float:
+    p = clamp(p)
+    c3 = c1 + 1.0
+    return 1.0 + c3 * (p - 1.0) ** 3 + c1 * (p - 1.0) ** 2
+
+
+_FONT_CACHE: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
+
+
+def load_font(path, size: int):
+    key = (str(path), int(size))
+    f = _FONT_CACHE.get(key)
+    if f is None:
+        try:
+            f = ImageFont.truetype(str(path), int(size))
+        except Exception:  # noqa: BLE001 — 폰트가 없으면 PIL 기본 폰트
+            f = ImageFont.load_default()
+        _FONT_CACHE[key] = f
+    return f
+
+
+def _textlen(d: ImageDraw.ImageDraw, text: str, font) -> float:
+    try:
+        return float(d.textlength(text, font=font))
+    except Exception:  # noqa: BLE001
+        return float(font.getlength(text))
+
+
+def _wrap_text(text: str, font, max_w: float, max_lines: int = 4) -> List[str]:
+    """글자 단위 줄바꿈(한글은 공백이 없어도 넘치면 자른다)."""
+    lines: List[str] = []
+    cur = ""
+    for ch in str(text):
+        if ch == "\n":
+            lines.append(cur)
+            cur = ""
+            continue
+        if cur and font.getlength(cur + ch) > max_w:
+            lines.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    if cur:
+        lines.append(cur)
+    return lines[:max(1, max_lines)] or [""]
+
+
+# ── 카메라 모드 이름 정리 (v1.9.0) ────────────────────────────────
+_CAM_ALIAS: Dict[str, str] = {
+    "snap": "snap", "snapzoom": "snap", "snapin": "snap", "스냅": "snap", "스냅줌": "snap",
+    "스냅인": "snap",
+    "shake": "shake", "shakecam": "shake", "쉐이크": "shake", "셰이크": "shake",
+    "흔들": "shake", "진동": "shake", "카메라쉐이크": "shake",
+    "whip": "whip", "whippan": "whip", "휘프": "whip", "휘프팬": "whip", "패닝": "whip",
+    "whipleft": "whip_left", "whip_leftward": "whip_left", "whip좌": "whip_left",
+    "whipright": "whip_right", "whip_rightward": "whip_right", "whip우": "whip_right",
+    "insert": "insert", "detail": "insert", "인서트": "insert", "디테일": "insert",
+    "디테일인서트": "insert", "detailinsert": "insert",
+    "split": "split", "2분할": "split", "이분할": "split", "좌우분할": "split",
+}
+WHIP_MODES = ("whip", "whip_left", "whip_right")
+
+
+def cam_mode(mode) -> str:
+    """카메라 모드 문자열 정리 — 대소문자·공백·밑줄·한글 별칭을 한 가지로. 모르는 값은 그대로."""
+    s = str(mode or "").strip().lower()
+    key = s.replace(" ", "").replace("-", "").replace("_", "")
+    return _CAM_ALIAS.get(key, s)
+
+
+def cam_kind(mode) -> str:
+    """snap | shake | whip | insert | split | legacy(푸시·펀치·팬·정지 등 예전 모드)."""
+    m = cam_mode(mode)
+    if m in ("snap", "shake", "insert", "split"):
+        return m
+    if m in WHIP_MODES:
+        return "whip"
+    return "legacy"
+
+
+def cam_spec(sc: dict) -> Optional[dict]:
+    """장면 → 정규화된 camera dict. `"camera": "snap"` 문자열도 받는다. 없으면 None."""
+    raw = (sc or {}).get("camera")
+    if isinstance(raw, dict) and raw:
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        return {"mode": raw.strip()}
+    kb = str((sc or {}).get("kenburns") or "")
+    if kb and cam_kind(kb) != "legacy":
+        return {"mode": kb}
+    return None
+
+
+# ── 카메라: 완만한 푸시인 · 펀치인 크롭 ─────────────────────────────────────
+def camera_zoom_focus(t: float, dur: float, mode: str, cam: Optional[dict]) -> Tuple[float, float, float]:
+    """(zoom, focus_x, focus_y) — cam dict 가 있으면 그 값을, 없으면 예전 켄번즈 규칙.
+
+    v1.9.0 추가: snap(스냅줌) · insert(디테일 인서트) · whip_left/right(휘프 패닝).
+    기존 모드(push/punch/in/out/left/right/hold) 계산은 한 줄도 바꾸지 않았다.
+    """
+    cam = cam if isinstance(cam, dict) else {}
+    p = 0.0 if dur <= 0 else clamp(t / dur)
+    ease = smoothstep(p)
+    m = cam_mode(cam.get("mode") or mode or "in")
+    fx = float(cam.get("focus_x") if cam.get("focus_x") is not None else 0.5)
+    fy = float(cam.get("focus_y") if cam.get("focus_y") is not None else 0.5)
+    z0 = float(cam.get("from") if cam.get("from") is not None else 1.0)
+    if m in ("in", "push", "push_in", "pushin", "푸시", "푸시인"):
+        z1 = float(cam.get("to") if cam.get("to") is not None else 1.14)
+        z = z0 + (z1 - z0) * ease
+    elif m in ("out", "push_out", "pull"):
+        z1 = float(cam.get("to") if cam.get("to") is not None else 1.14)
+        z = z1 - (z1 - z0) * ease
+    elif m in ("punch", "punch_in", "punchin", "펀치", "펀치인"):
+        z = float(cam.get("zoom") if cam.get("zoom") is not None else (cam.get("to") or 1.30))
+        settle = float(cam.get("settle") or 0.0)
+        if settle:
+            s = clamp(t / max(0.05, float(cam.get("settle_dur") or 0.22)))
+            z *= 1.0 + settle * (1.0 - ease_out_cubic(s))
+    elif m in ("hold", "none", "static", "정지"):
+        z = float(cam.get("zoom") if cam.get("zoom") is not None else 1.0)
+    elif m in ("left", "right", "pan"):
+        z = float(cam.get("zoom") if cam.get("zoom") is not None else 1.05)
+    elif m == "snap":
+        # 스냅줌 — 0.18~0.25초 급격한 줌인 → 1~2프레임 오버슈트 → 안착. 펀치라인·충격 대사용.
+        z1 = float(cam.get("zoom") if cam.get("zoom") is not None else (cam.get("to") or 1.42))
+        sd = clamp(float(cam.get("snap_dur") or 0.2), 0.10, 0.5)
+        settle = max(0.04, float(cam.get("settle_dur") or 0.10))
+        over = clamp(float(cam.get("overshoot") if cam.get("overshoot") is not None else 0.035), 0.0, 0.2)
+        peak = z1 * (1.0 + over)
+        if t <= sd:
+            z = z0 + (peak - z0) * ease_out_cubic(t / sd)
+        elif t <= sd + settle:
+            z = peak + (z1 - peak) * ease_out_cubic((t - sd) / settle)
+        else:
+            z = z1
+    elif m == "insert":
+        # 디테일 인서트 — 0.12초 안에 확대를 끝내고, 그 뒤엔 0.6% 미세 크립만(정지가 아니라 '멈춘 듯한' 움직임).
+        z1 = float(cam.get("zoom") if cam.get("zoom") is not None else 1.72)
+        ramp = clamp(float(cam.get("ramp") if cam.get("ramp") is not None else 0.12), 0.04, 0.4)
+        drift = float(cam.get("drift") if cam.get("drift") is not None else 0.006)
+        if t < ramp:
+            z = z0 + (z1 - z0) * ease_out_cubic(t / ramp)
+        else:
+            z = z1 * (1.0 + drift * clamp((t - ramp) / max(0.1, dur - ramp)))
+    elif m in WHIP_MODES:
+        # 휘프 패닝 — 배경 카메라가 짧은 시간에 크게 이동(줌만큼 이동폭이 생긴다) + 엔진이 수평 모션블러를 입힘.
+        z = max(1.18, float(cam.get("zoom") if cam.get("zoom") is not None else 1.42))
+        d = str(cam.get("direction") or "").strip().lower()
+        if d in ("left", "l", "leftward", "왼쪽", "좌"):
+            left = True
+        elif d in ("right", "r", "rightward", "오른쪽", "우"):
+            left = False
+        else:
+            left = m == "whip_left"
+        at = max(0.0, float(cam.get("at") or 0.0))
+        wd = clamp(float(cam.get("whip_dur") or 0.2), 0.06, 0.6)
+        off = float(cam.get("from_offset") if cam.get("from_offset") is not None else 0.34)
+        off = clamp(off, 0.04, 0.6)
+        # 방향: whip_right = 화면이 오른쪽으로 지나간다 → 왼쪽에서 시작해 최종 구도로 들어온다.
+        # 줌이 낮아 이동 여유(fx 범위)가 모자라면 이동폭이 나올 때까지 줌을 올린다(최대 2.0배).
+        dirsign = 1.0 if left else -1.0
+        _need = min(off, 0.16)
+        lo, hi, tgt, room = 0.0, 1.0, clamp(fx), 0.0
+        for _ in range(10):
+            lo, hi = 1.0 / (2.0 * z), 1.0 - 1.0 / (2.0 * z)
+            tgt = clamp(fx, lo, hi)
+            room = (hi - tgt) if left else (tgt - lo)
+            if room >= _need - 1e-6 or z >= 2.0:
+                break
+            z = min(2.0, z * 1.12)
+        off_eff = min(off, max(0.0, room))
+        fx = tgt
+        if t < at:
+            pass                                  # 시작 전에는 최종 구도 유지
+        elif cam.get("whip_out") is True:         # 나가는 휘프 — 최종 구도에서 밖으로 빠진다
+            q = clamp((t - at) / wd)
+            fx = clamp(tgt + dirsign * off_eff * (q * q), lo, hi)
+        else:                                     # 들어오는 휘프 — 밖에서 최종 구도로 안착
+            q = clamp((t - at) / wd)
+            fx = clamp(tgt + dirsign * off_eff * (1.0 - ease_out_cubic(q)), lo, hi)
+    else:
+        z = float(cam.get("zoom") if cam.get("zoom") is not None else 1.0)
+    z = max(1.0, min(4.0, z))
+    fx = clamp(fx)
+    fy = clamp(fy)
+    return z, fx, fy
+
+
+def _fnum(v, default: float) -> float:
+    try:
+        f = float(v)
+        return f
+    except (TypeError, ValueError):
+        return default
+
+
+# ── 카메라 워킹 v1.9.0 — 실제 프레임 진동(shake) · 휘프 모션블러 ─────────
+def shake_amp_px(cam: Optional[dict], H: int) -> float:
+    """쉐이크 진폭(px). `shake_amp` 가 없고 mode 가 shake 면 10px(720p 기준) — 화면 높이에 비례."""
+    if not isinstance(cam, dict):
+        return 0.0
+    raw = cam.get("shake_amp")
+    if raw is None:
+        raw = 10.0 if cam_mode(cam.get("mode")) == "shake" else 0.0
+    return max(0.0, min(80.0, _fnum(raw, 0.0))) * (H / 720.0)
+
+
+def shake_state(t: float, cam: Optional[dict], H: int) -> Tuple[float, float, float]:
+    """(dx, dy, rot) — 감쇠 진동. 정지 PNG 가 아니라 매 프레임 좌표를 미는 실제 진동이다.
+
+    shake_amp   진폭(px, 720p 기준 — 기본 10~14 권장)
+    shake_freq  초당 진동(Hz, 기본 17)
+    shake_decay 감쇠 시상수(초, 기본 0.28 — 0 이하면 감쇠 없음)
+    shake_dur   진동 창 길이(초, 기본 0.55 — 지나면 완전히 멈춤)
+    shake_at    진동 시작 시각(초, 기본 cam.at 또는 0 — 컷 시작과 동시에 충격)
+    shake_axis  "xy"(기본) | "x" | "y"
+    shake_rot   회전 진동 진폭(도, 기본 0 — 0.6~1.2 추천)
+    """
+    amp = shake_amp_px(cam, H)
+    if amp < 0.3 or not isinstance(cam, dict):
+        return 0.0, 0.0, 0.0
+    at = max(0.0, _fnum(cam.get("shake_at") if cam.get("shake_at") is not None else cam.get("at"), 0.0))
+    if t < at:
+        return 0.0, 0.0, 0.0
+    dt = t - at
+    win = _fnum(cam.get("shake_dur") if cam.get("shake_dur") is not None else 0.55, 0.55)
+    if win > 0 and dt > win:
+        return 0.0, 0.0, 0.0
+    dec = _fnum(cam.get("shake_decay") if cam.get("shake_decay") is not None else 0.28, 0.28)
+    freq = max(1.0, _fnum(cam.get("shake_freq") or 17.0, 17.0))
+    env = 1.0 if dec <= 0 else math.exp(-dt / max(0.05, dec))
+    ph = _fnum(cam.get("shake_phase") or 0.0, 0.0)
+    axis = str(cam.get("shake_axis") or "xy").strip().lower()
+    w = 2.0 * math.pi * freq
+    dx = amp * env * math.sin(w * dt + ph)
+    dy = amp * 0.62 * env * math.sin(w * 1.37 * dt + ph + 1.7)
+    if axis == "x":
+        dy = 0.0
+    elif axis == "y":
+        dx = 0.0
+    rot = _fnum(cam.get("shake_rot") or 0.0, 0.0) * env * math.sin(w * 0.83 * dt + ph + 0.6)
+    return dx, dy, rot
+
+
+def shake_pad(cam: Optional[dict], H: int) -> float:
+    """쉐이크용 고정 여유 비율 — 진폭에서 한 번만 계산해 쓴다(프레임마다 확대가 변해 '숨쉬는' 현상 방지)."""
+    amp = shake_amp_px(cam, H)
+    if amp < 0.3:
+        return 0.0
+    return (amp * 1.15) / max(1.0, H)
+
+
+def zoom_shift(frame: Image.Image, dx: float = 0.0, dy: float = 0.0, rot: float = 0.0,
+               pad: Optional[float] = None) -> Image.Image:
+    """프레임을 조금 확대해 여유를 두고 그만큼 밀어낸다 — 가장자리 검은 여백 없이 화면 전체가 흔들린다."""
+    W, H = frame.size
+    if abs(dx) < 0.3 and abs(dy) < 0.3 and abs(rot) < 0.03:
+        return frame
+    if pad is None:
+        pad = max(abs(dx) / W, abs(dy) / H) * 1.08
+    if abs(rot) >= 0.03:   # 회전 모서리가 빈 곳을 만지지 않도록 여유를 더 준다
+        pad += (0.5 * max(W, H) * abs(math.radians(rot))) / max(1.0, min(W, H))
+    pad = max(pad, 0.004)
+    bw, bh = max(W + 2, int(round(W * (1.0 + 2.0 * pad)))), max(H + 2, int(round(H * (1.0 + 2.0 * pad))))
+    big = frame.resize((bw, bh), Image.Resampling.BILINEAR)
+    if abs(rot) >= 0.03:
+        big = big.rotate(rot, resample=Image.Resampling.BILINEAR, center=(bw / 2.0, bh / 2.0))
+    x0 = int(round((bw - W) / 2.0 - dx))
+    y0 = int(round((bh - H) / 2.0 - dy))
+    x0 = max(0, min(bw - W, x0))
+    y0 = max(0, min(bh - H, y0))
+    return big.crop((x0, y0, x0 + W, y0 + H))
+
+
+def _shift_replicate(img: Image.Image, dx: float, dy: float = 0.0) -> Image.Image:
+    """프레임을 밀고 생긴 빈 곳을 ‘거울 반사’로 채운다 — 모션블러 표본에서 이음새가 덜 보인다."""
+    W, H = img.size
+    dxi, dyi = int(round(dx)), int(round(dy))
+    if dxi == 0 and dyi == 0:
+        return img
+    out = Image.new(img.mode, (W, H))
+    out.paste(img, (dxi, dyi))
+    if dxi > 0:
+        strip = img.crop((0, 0, dxi, H)).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        out.paste(strip, (0, dyi))
+    elif dxi < 0:
+        strip = img.crop((W + dxi, 0, W, H)).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        out.paste(strip, (W + dxi, dyi))
+    if dyi > 0:
+        strip = img.crop((0, 0, W, dyi)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        out.paste(strip, (dxi, 0))
+    elif dyi < 0:
+        strip = img.crop((0, H + dyi, W, H)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        out.paste(strip, (dxi, H + dyi))
+    return out
+
+
+def motion_blur_h(img: Image.Image, px: float, samples: Optional[int] = None) -> Image.Image:
+    """수평 모션블러 — px 길이만큼 좌우로 민 표본을 평균(순수 PIL). 표본 사이 계단은 마지막에 1px 가우시안으로 문다."""
+    if px < 0.8:
+        return img
+    n = samples or max(6, min(16, int(px / 2.5) + 5))
+    acc: Optional[Image.Image] = None
+    for k in range(n):
+        s = px * (k / (n - 1) - 0.5)
+        sh = _shift_replicate(img, s, 0.0)
+        acc = sh if acc is None else Image.blend(acc, sh, 1.0 / (k + 1))
+    if acc is None:
+        return img
+    return acc.filter(ImageFilter.GaussianBlur(0.7))
+
+
+def whip_blur_px(t: float, cam: Optional[dict], W: int, H: int, fps: int = 20) -> float:
+    """그 프레임의 휘프 속도(px/초) → 모션블러 길이(px). 카메라 팬 이동폭은 W×(z-1)×Δfx."""
+    if not isinstance(cam, dict):
+        return 0.0
+    m = cam_mode(cam.get("mode"))
+    if m not in WHIP_MODES:
+        return 0.0
+    at = max(0.0, _fnum(cam.get("at"), 0.0))
+    wd = clamp(_fnum(cam.get("whip_dur") or 0.2, 0.2), 0.06, 0.6)
+    dt = 1.0 / max(1, fps)
+    if t < at - 1e-6 or t > at + wd + dt:
+        return 0.0
+    z, fx1, _ = camera_zoom_focus(t, 10.0, m, cam)
+    _, fx2, _ = camera_zoom_focus(t + dt, 10.0, m, cam)
+    speed = abs(fx2 - fx1) * W * z * max(1, fps)          # 화면 px/초
+    shutter = max(0.0, _fnum(cam.get("shutter") or 0.014, 0.014))
+    cap = max(0.0, _fnum(cam.get("max_blur") or 30.0, 30.0)) * (W / 1280.0)
+    return clamp(speed * shutter, 0.0, cap)
+
+
+def camera_post(frame: Image.Image, t: float, dur: float, cam: Optional[dict],
+                W: int, H: int, fps: int = 20) -> Image.Image:
+    """카메라 워킹 후처리 — 휘프 수평 모션블러 → 쉐이크 프레임 이동.
+
+    배경·캐릭터·카드까지 한 장으로 합쳐진 프레임에 적용하고, 자막은 이 뒤에 얹는다(자막은 안 흔들린다).
+    """
+    if not isinstance(cam, dict) or not cam:
+        return frame
+    px = whip_blur_px(t, cam, W, H, fps)
+    if px >= 0.8:
+        frame = motion_blur_h(frame, px)
+    dx, dy, rot = shake_state(t, cam, H)
+    if abs(dx) >= 0.3 or abs(dy) >= 0.3 or abs(rot) >= 0.03:
+        frame = zoom_shift(frame, dx, dy, rot, pad=shake_pad(cam, H) or None)
+    return frame
+
+
+# ── split: 좌우(또는 상하) 2분할 ───────────────────────────────
+def build_split(left: Image.Image, right: Image.Image, W: int, H: int, gap: int = 6,
+                gap_color: str = "#FFFFFF", direction: str = "h",
+                label_left: Optional[str] = None, label_right: Optional[str] = None,
+                font_path=None, label_color: str = "#FFFFFF",
+                chip_color=(12, 16, 24), chip_alpha: int = 185,
+                label_scale: float = 0.038) -> Image.Image:
+    """두 이미지를 한 화면에 반씩 — 대비 연출(본사 광고 vs 통장 잔고).
+
+    gap(px)은 흰 구분선, direction "h"(좌우·기본) / "v"(상하), labels 는 각 패널 좌상단 칩.
+    """
+    W, H = max(16, int(W)), max(16, int(H))
+    vert = str(direction or "h").strip().lower() in ("v", "vertical", "세로", "상하", "top_bottom")
+    gap = int(max(0, min(W // 6 if not vert else H // 6, _fnum(gap, 6))))
+    canvas = Image.new("RGB", (W, H), hex_rgb(gap_color, (255, 255, 255)))
+    boxes: List[Tuple[int, int, int, int]] = []
+    if vert:
+        ph = (H - gap) // 2
+        ph2 = H - gap - ph
+        p1 = ImageOps.fit(left.convert("RGB"), (W, ph), method=Image.Resampling.BILINEAR)
+        p2 = ImageOps.fit(right.convert("RGB"), (W, ph2), method=Image.Resampling.BILINEAR)
+        canvas.paste(p1, (0, 0))
+        canvas.paste(p2, (0, ph + gap))
+        boxes = [(0, 0, W, ph), (0, ph + gap, W, ph2)]
+    else:
+        pw = (W - gap) // 2
+        pw2 = W - gap - pw
+        p1 = ImageOps.fit(left.convert("RGB"), (pw, H), method=Image.Resampling.BILINEAR)
+        p2 = ImageOps.fit(right.convert("RGB"), (pw2, H), method=Image.Resampling.BILINEAR)
+        canvas.paste(p1, (0, 0))
+        canvas.paste(p2, (pw + gap, 0))
+        boxes = [(0, 0, pw, H), (pw + gap, 0, pw2, H)]
+    labels = (label_left, label_right)
+    if any(labels):
+        size = max(10, int(H * clamp(_fnum(label_scale, 0.038), 0.015, 0.12)))
+        font = load_font(font_path, size) if font_path else ImageFont.load_default()
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ov)
+        for txt, (x0, y0, pw, ph) in zip(labels, boxes):
+            if not txt:
+                continue
+            pad = max(4, int(H * 0.012))
+            tw = _textlen(d, str(txt), font)
+            bx, by = x0 + int(H * 0.03), y0 + int(H * 0.035)
+            bh = size + int(pad * 1.5)
+            d.rounded_rectangle([bx, by, bx + tw + pad * 2, by + bh], radius=max(4, int(H * 0.012)),
+                                fill=(chip_color[0], chip_color[1], chip_color[2], chip_alpha))
+            d.text((bx + pad, by + pad * 0.55), str(txt), font=font, fill=hex_rgb(label_color, (255, 255, 255)))
+        canvas = Image.alpha_composite(canvas.convert("RGBA"), ov).convert("RGB")
+    return canvas
+
+
+def camera_audit(scenes: List[dict], durations: Optional[List[float]] = None,
+                 insert_min: float = 0.6, insert_max: float = 1.2) -> List[str]:
+    """운용 규칙 점검(경고만, 렌더는 계속) — 같은 카메라 모드 3컷 연속 금지 · 인서트 길이 규격."""
+    warns: List[str] = []
+    prev, run = None, 0
+    for i, sc in enumerate(scenes or []):
+        if not isinstance(sc, dict):
+            continue
+        cam = cam_spec(sc) or {}
+        m = cam_mode(cam.get("mode") or sc.get("kenburns") or "in")
+        k = cam_kind(m)
+        if k in ("snap", "shake", "whip", "insert"):
+            run = run + 1 if m == prev else 1
+            prev = m
+            if run == 3:
+                warns.append(f"{i + 1}번 컷: '{m}' 3컷 연속 — 같은 카메라 모드 반복 금지(6~8컷마다 인서트 1개)")
+        else:
+            prev, run = None, 0
+        if k == "insert" and durations and i < len(durations):
+            d = float(durations[i])
+            if d < insert_min - 0.05 or d > insert_max + 0.1:
+                warns.append(f"{i + 1}번 인서트 {d:.2f}초 — 규격 {insert_min:g}~{insert_max:g}초"
+                             f"(job \"min_scene_s\" 로 장면 하한을 낮춰야 짧아진다)")
+    return warns
+
+
+def overlay_anim(ov: dict, img: Image.Image, t: float, W: int, H: int):
+    """오버레이 등장 애니메이션 — (img, x, y) 반환. anim 없으면 그대로."""
+    anim = str(ov.get("anim") or "").strip().lower()
+    if not anim or img is None:
+        return img, ov.get("x", 0), ov.get("y", 0)
+    start = float(ov.get("start") or 0.0)
+    ad = max(0.05, float(ov.get("anim_dur") or 0.28))
+    p = clamp((t - start) / ad)
+    x, y = int(ov.get("x", 0)), int(ov.get("y", 0))
+    if p >= 1.0:
+        return img, x, y
+    if anim in ("pop", "bounce", "zoom"):
+        sc = 0.42 + 0.58 * ease_out_back(p)
+        nw, nh = max(2, int(img.width * sc)), max(2, int(img.height * sc))
+        img2 = img.resize((nw, nh), Image.Resampling.BILINEAR)
+        return img2, x + (img.width - nw) // 2, y + (img.height - nh) // 2
+    e = ease_out_cubic(p)
+    if anim in ("slide_up", "slide"):
+        y += int((1 - e) * H * 0.10)
+    elif anim == "slide_down":
+        y -= int((1 - e) * H * 0.10)
+    elif anim == "slide_left":
+        x += int((1 - e) * W * 0.10)
+    elif anim == "slide_right":
+        x -= int((1 - e) * W * 0.10)
+    return img, x, y
+
+
+# ── 큰 숫자 스탬프 팝인 ─────────────────────────────────────────────────────
+_STAMP_IMG_CACHE: Dict[tuple, Image.Image] = {}
+
+
+def stamp_specs(sc: dict) -> List[dict]:
+    out: List[dict] = []
+    for key in ("stamp", "stamps", "stamp_pop", "stamps_pop"):
+        raw = sc.get(key)
+        if isinstance(raw, dict):
+            out.append(raw)
+        elif isinstance(raw, list):
+            out.extend(x for x in raw if isinstance(x, dict))
+    return out
+
+
+def prepare_stamp(spec: dict, W: int, H: int, font_path=None, font_black_path=None) -> Optional[dict]:
+    """스탬프 글자 판을 한 번만 그려 둔다 (2배 슈퍼샘플링 → 축소, 회전 포함)."""
+    text = str(spec.get("text") or "").strip()
+    if not text:
+        return None
+    size = max(10.0, float(spec.get("size") if spec.get("size") is not None else 0.145) * H)
+    fill = hex_rgb(spec.get("color") or spec.get("fill") or "#E4342E")
+    outline = hex_rgb(spec.get("outline") or spec.get("outline_color") or "#FFFFFF")
+    outline_w = max(2, int(round(size * float(spec.get("outline_w") or 0.13))))
+    fp = font_black_path or font_path
+    if not fp:
+        return None
+    key = (text, fill, outline, outline_w, int(size), str(fp))
+    img = _STAMP_IMG_CACHE.get(key)
+    if img is None:
+        SS = 2
+        f = load_font(fp, int(size * SS))
+        tmp = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tmp)
+        bb = td.textbbox((0, 0), text, font=f, stroke_width=outline_w * SS)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        pad = int(size * SS * 0.28)
+        im = Image.new("RGBA", (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+        ox, oy = pad - bb[0], pad - bb[1]
+        # 부드러운 그림자
+        sh = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sh).text((ox + int(size * SS * 0.03), oy + int(size * SS * 0.055)), text, font=f,
+                                fill=(0, 0, 0, 150), stroke_width=outline_w * SS, stroke_fill=(0, 0, 0, 150))
+        im = Image.alpha_composite(im, sh.filter(ImageFilter.GaussianBlur(max(1, int(size * SS * 0.035)))))
+        ImageDraw.Draw(im).text((ox, oy), text, font=f, fill=fill + (255,),
+                                stroke_width=outline_w * SS, stroke_fill=outline + (255,))
+        im = im.resize((max(2, im.width // SS), max(2, im.height // SS)), Image.Resampling.LANCZOS)
+        rot = float(spec.get("rotation") if spec.get("rotation") is not None else -4.0)
+        if abs(rot) > 0.01:
+            im = im.rotate(rot, resample=Image.Resampling.BICUBIC, expand=True)
+        img = im
+        if len(_STAMP_IMG_CACHE) > 200:
+            _STAMP_IMG_CACHE.clear()
+        _STAMP_IMG_CACHE[key] = img
+    at_raw = spec.get("at") if spec.get("at") is not None else (
+        spec.get("start") if spec.get("start") is not None else spec.get("t"))
+    at = float(at_raw) if at_raw is not None else 0.15
+    end_raw = spec.get("end")
+    dur_raw = spec.get("dur")
+    if end_raw in (None, "") and dur_raw not in (None, ""):
+        end_raw = at + float(dur_raw)
+    return {
+        "img": img, "at": at,
+        "end": float(end_raw) if end_raw not in (None, "") else None,
+        "x_ratio": float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.5),
+        "y_ratio": float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.34),
+        "pop": spec.get("pop", True) is not False,
+        "pop_dur": float(spec.get("pop_dur") or 0.28),
+        "fade_out": float(spec.get("fade_out") if spec.get("fade_out") is not None else 0.16),
+        "opacity": float(spec.get("opacity") if spec.get("opacity") is not None else 1.0),
+        "W": W, "H": H, "_cache": {},
+    }
+
+
+def prepare_stamps(specs: List[dict], W: int, H: int, font_path=None, font_black_path=None) -> List[dict]:
+    out = []
+    for s in specs or []:
+        st = prepare_stamp(s, W, H, font_path, font_black_path)
+        if st:
+            out.append(st)
+    return out
+
+
+def stamp_frame(st: dict, t: float, scene_dur: float):
+    at = st["at"]
+    if t < at:
+        return None
+    end = st["end"] if st["end"] is not None else scene_dur
+    if t >= end:
+        return None
+    if st["pop"]:
+        p = clamp((t - at) / max(0.05, st["pop_dur"]))
+        scale = 0.35 + 0.65 * ease_out_back(p)
+    else:
+        scale = 1.0
+    alpha = clamp((t - at) / 0.07) * st["opacity"]
+    fo = st["fade_out"]
+    if fo > 0 and (end - t) < fo:
+        alpha *= clamp((end - t) / fo)
+    if alpha <= 0.004:
+        return None
+    img = st["img"]
+    key = (round(scale, 3), round(alpha, 2))
+    cache = st["_cache"]
+    out = cache.get(key)
+    if out is None:
+        if abs(scale - 1.0) <= 0.002:
+            out = img
+        else:
+            w = max(2, int(img.width * scale))
+            h = max(2, int(img.height * scale))
+            out = img.resize((w, h), Image.Resampling.BILINEAR)
+        if alpha < 0.999:
+            out = out.copy()
+            out.putalpha(out.getchannel("A").point(lambda v: int(v * alpha)))
+        if len(cache) > 160:
+            cache.clear()
+        cache[key] = out
+    x = int(st["W"] * st["x_ratio"] - out.width / 2)
+    y = int(st["H"] * st["y_ratio"] - out.height / 2)
+    return out, x, y
+
+
+# ── 고정좌표 표정 파츠 레이어 ───────────────────────────────────────────────
+def part_specs(sc: dict) -> List[dict]:
+    out: List[dict] = []
+    for key in ("parts", "face_parts", "expression_parts"):
+        raw = sc.get(key)
+        if isinstance(raw, dict):
+            out.append(raw)
+        elif isinstance(raw, list):
+            out.extend(x for x in raw if isinstance(x, dict))
+    return out
+
+
+def prepare_part(spec: dict, work: Path, resolve, idx: int, W: int, H: int) -> Optional[dict]:
+    """파츠 하나 준비 — variants[{src, from, to}] 들을 같은 좌표 기준으로 미리 리사이즈."""
+    vraw = spec.get("variants") or spec.get("frames")
+    if not isinstance(vraw, list) or not vraw:
+        vraw = [{"src": spec.get("src") or spec.get("image")}]
+    xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.0)
+    yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.0)
+    wr, hr = spec.get("w_ratio"), spec.get("h_ratio")
+    anchor = str(spec.get("anchor") or "top_left").strip().lower()
+    rot = float(spec.get("rotation") or 0.0)
+    out_vars = []
+    for k, v in enumerate(vraw):
+        if isinstance(v, str):
+            v = {"src": v}
+        if not isinstance(v, dict):
+            continue
+        src = str(v.get("src") or v.get("image") or "").strip()
+        if not src:
+            continue
+        path = resolve(src, work, 500 + idx * 10 + k, W, H)
+        if not path:
+            continue
+        try:
+            im = Image.open(path).convert("RGBA")
+        except Exception:  # noqa: BLE001
+            continue
+        if wr not in (None, "") and hr not in (None, ""):
+            tw, th = max(2, int(W * float(wr))), max(2, int(H * float(hr)))
+        elif wr not in (None, ""):
+            tw = max(2, int(W * float(wr)))
+            th = max(2, int(im.height * tw / max(1, im.width)))
+        elif hr not in (None, ""):
+            th = max(2, int(H * float(hr)))
+            tw = max(2, int(im.width * th / max(1, im.height)))
+        else:
+            tw, th = im.width, im.height
+        im = im.resize((tw, th), Image.Resampling.LANCZOS)
+        cx, cy = W * xr, H * yr
+        if anchor == "center":
+            px, py = int(round(cx - im.width / 2)), int(round(cy - im.height / 2))
+        elif anchor == "bottom_center":
+            px, py = int(round(cx - im.width / 2)), int(round(cy - im.height))
+        else:
+            px, py = int(round(cx)), int(round(cy))
+        if abs(rot) > 0.01:
+            ccx, ccy = px + im.width / 2, py + im.height / 2
+            im = im.rotate(rot, resample=Image.Resampling.BICUBIC, expand=True)
+            px, py = int(round(ccx - im.width / 2)), int(round(ccy - im.height / 2))
+        out_vars.append({
+            "img": im, "x": px, "y": py,
+            "from": float(v.get("from") if v.get("from") is not None else 0.0),
+            "to": float(v["to"]) if v.get("to") not in (None, "") else None,
+        })
+    if not out_vars:
+        return None
+    out_vars.sort(key=lambda d: d["from"])
+    return {
+        "variants": out_vars,
+        "start": float(spec.get("start") or 0.0),
+        "end": float(spec["end"]) if spec.get("end") not in (None, "") else None,
+        "fade": float(spec.get("fade") if spec.get("fade") is not None else 0.0),
+        "blend": float(spec.get("blend") or 0.0),
+        "opacity": float(spec.get("opacity") if spec.get("opacity") is not None else 1.0),
+        "pop": float(spec.get("pop") or 0.0),
+        "pop_dur": float(spec.get("pop_dur") or 0.22),
+        "tag": str(spec.get("id") or spec.get("name") or "part"),
+    }
+
+
+def prepare_parts(specs: List[dict], work: Path, resolve, scene_idx: int, W: int, H: int) -> List[dict]:
+    out = []
+    for k, s in enumerate(specs or []):
+        p = prepare_part(s, work, resolve, scene_idx * 20 + k, W, H)
+        if p:
+            out.append(p)
+    return out
+
+
+def camera_base_window(base_w: float, base_h: float, zoom: float, focus_x: float, focus_y: float):
+    """kenburns(cam) 가 자르는 기준판 창 (cx, cy, cw, ch) — 파츠 카메라 추종과 같은 좌표계."""
+    z = max(1.0, float(zoom))
+    cw, ch = base_w / z, base_h / z
+    cx = clamp(float(focus_x) * base_w - cw / 2, 0.0, max(0.0, base_w - cw))
+    cy = clamp(float(focus_y) * base_h - ch / 2, 0.0, max(0.0, base_h - ch))
+    return cx, cy, cw, ch
+
+
+def part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy: float):
+    """카메라 추종 파츠 (parts_follow_camera, 2026-12-16) — 기준판 좌표의 파츠를
+    kenburns(cam) 창 변환(out = (base - c) * k)으로 잘라 확대해 돌려준다."""
+    out = []
+    for img, x, y in part_frames_at(part, t):
+        nw = max(2, int(round(img.width * kw)))
+        nh = max(2, int(round(img.height * kh)))
+        im2 = img if (nw == img.width and nh == img.height) else img.resize((nw, nh), Image.Resampling.BILINEAR)
+        out.append((im2, int(round((x - cx) * kw)), int(round((y - cy) * kh))))
+    return out
+
+
+def part_frames_at(part: dict, t: float):
+    """그 시각에 그려야 할 (img, x, y) 목록. 보통 1개, blend 구간이면 2개."""
+    if t < part["start"]:
+        return []
+    if part["end"] is not None and t >= part["end"]:
+        return []
+    vs = part["variants"]
+    idx = None
+    for i, v in enumerate(vs):
+        if t >= v["from"] and (v["to"] is None or t < v["to"]):
+            idx = i
+    if idx is None:
+        return []
+    v = vs[idx]
+    out = []
+    alpha_out = 1.0
+    blend = part["blend"]
+    if blend > 0 and idx > 0:
+        prev = vs[idx - 1]
+        dt = t - v["from"]
+        if 0 <= dt < blend and prev["to"] is not None and abs(prev["to"] - v["from"]) < 0.002:
+            k = clamp(dt / blend)
+            pim = prev["img"].copy()
+            pim.putalpha(pim.getchannel("A").point(lambda a: int(a * (1 - k))))
+            out.append((pim, prev["x"], prev["y"]))
+            alpha_out = k
+    a = part["opacity"] * alpha_out
+    if part["fade"] > 0:
+        a *= clamp((t - part["start"]) / part["fade"])
+        if part["end"] is not None:
+            a *= clamp((part["end"] - t) / part["fade"])
+    if a <= 0.004:
+        return out
+    img, x, y = v["img"], v["x"], v["y"]
+    if part["pop"] > 0:
+        p = clamp((t - max(part["start"], v["from"])) / max(0.05, part["pop_dur"]))
+        sc = 1.0 - part["pop"] * (1.0 - ease_out_back(p))
+        if p < 1.0 and abs(sc - 1.0) > 0.002:
+            nw, nh = max(2, int(img.width * sc)), max(2, int(img.height * sc))
+            img2 = img.resize((nw, nh), Image.Resampling.BILINEAR)
+            x = x + (img.width - nw) // 2
+            y = y + (img.height - nh) // 2
+            img = img2
+    if a < 0.999:
+        img = img.copy()
+        img.putalpha(img.getchannel("A").point(lambda v2: int(v2 * a)))
+    out.append((img, x, y))
+    return out
+
+
+# ── UI 목업 ────────────────────────────────────────────────────────────────
+def ui_specs(sc: dict) -> List[dict]:
+    out: List[dict] = []
+    for key in ("ui_mocks", "ui_mock", "ui"):
+        raw = sc.get(key)
+        if isinstance(raw, dict):
+            if raw.get("type") or raw.get("kind"):
+                out.append(raw)
+        elif isinstance(raw, list):
+            out.extend(x for x in raw if isinstance(x, dict) and (x.get("type") or x.get("kind")))
+    return out
+
+
+def _ui_type(spec: dict) -> str:
+    return str(spec.get("type") or spec.get("kind") or "").strip().lower()
+
+
+def _ui_finish(img: Image.Image, W: int, H: int, spec: dict, x_default: float = 0.5,
+               y_default: float = 0.5, slide: float = 0.05, pop: bool = False):
+    """공통 등장 — 페이드 + 살짝 슬라이드 업(+선택 팝)."""
+    start = float(spec.get("start") or 0.0)
+    end = float(spec["end"]) if spec.get("end") not in (None, "") else None
+    xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else x_default)
+    yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else y_default)
+    px = int(W * xr - img.width / 2)
+    py = int(H * yr - img.height / 2)
+
+    def frame(t: float, dur: float):
+        if t < start:
+            return None
+        if end is not None and t > end:
+            return None
+        p = clamp((t - start) / 0.32)
+        alpha = clamp((t - start) / 0.10)
+        if end is not None:
+            alpha *= clamp((end - t) / 0.15)
+        if alpha <= 0.004:
+            return None
+        im, xx, yy = img, px, py
+        if pop:
+            sc = 0.90 + 0.10 * ease_out_back(p)
+            if abs(sc - 1.0) > 0.002:
+                nw, nh = max(2, int(im.width * sc)), max(2, int(im.height * sc))
+                im2 = im.resize((nw, nh), Image.Resampling.BILINEAR)
+                xx = xx + (im.width - nw) // 2
+                yy = yy + (im.height - nh) // 2
+                im = im2
+        else:
+            yy += int((1.0 - ease_out_cubic(p)) * H * slide)
+        if alpha < 0.999:
+            im = im.copy()
+            im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
+        return im, xx, yy
+
+    return {"type": _ui_type(spec), "kind": "ui", "full_bg": None, "frame": frame,
+            "proc": None, "w": img.width, "h": img.height, "x": px, "y": py}
+
+
+def _blurred_backdrop(bg_src: Optional[Image.Image], W: int, H: int, blur: float, dim: float):
+    if bg_src is None:
+        return None
+    sc = max(W / max(1, bg_src.width), H / max(1, bg_src.height))
+    b = bg_src.resize((max(1, int(bg_src.width * sc + 0.5)), max(1, int(bg_src.height * sc + 0.5))),
+                      Image.Resampling.BILINEAR)
+    bx, by = (b.width - W) // 2, (b.height - H) // 2
+    b = b.crop((bx, by, bx + W, by + H))
+    if blur > 0:
+        b = b.filter(ImageFilter.GaussianBlur(max(1, int(blur * H / 720))))
+    if dim > 0:
+        b = Image.blend(b.convert("RGB"), Image.new("RGB", (W, H), (0, 0, 0)), clamp(dim, 0, 0.92))
+    return b.convert("RGB")
+
+
+def _prep_phone(spec: dict, ctx: dict):
+    """폰 프레임 목업 — 블러 배경 위 9:16 폰, 화면 안에 이미지(가로 16:9)와 광고 태그·건너뛰기."""
+    W, H = ctx["W"], ctx["H"]
+    src = str(spec.get("src") or spec.get("image") or "").strip()
+    content = None
+    if src:
+        path = ctx["resolve"](src, ctx["work"], 700 + int(ctx.get("idx") or 0), W, H)
+        if path:
+            try:
+                content = Image.open(path).convert("RGB")
+            except Exception:  # noqa: BLE001
+                content = None
+    full_bg = _blurred_backdrop(
+        ctx.get("bg_src"), W, H,
+        float(spec.get("backdrop_blur") if spec.get("backdrop_blur") is not None else 20),
+        float(spec.get("backdrop_dim") if spec.get("backdrop_dim") is not None else 0.38))
+    pw = max(60, int(W * float(spec.get("w_ratio") or 0.30)))
+    ph = int(min(H * 0.97, pw * 2.02))
+    pad = max(16, pw // 14)
+    radius = int(pw * 0.115)
+    canvas = Image.new("RGBA", (pw + pad * 2, ph + pad * 2), (0, 0, 0, 0))
+    sh = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([pad, pad + pad // 4, pad + pw, pad + ph + pad // 4],
+                                         radius=radius, fill=(0, 0, 0, 130))
+    canvas = Image.alpha_composite(canvas, sh.filter(ImageFilter.GaussianBlur(max(4, pad // 2))))
+    pd = ImageDraw.Draw(canvas)
+    pd.rounded_rectangle([pad, pad, pad + pw, pad + ph], radius=radius, fill=(12, 12, 16, 255),
+                         outline=(70, 72, 80, 255), width=max(2, int(pw * 0.008)))
+    nw, nh = int(pw * 0.26), max(4, int(pw * 0.035))
+    pd.rounded_rectangle([pad + (pw - nw) // 2, pad + int(ph * 0.012),
+                          pad + (pw + nw) // 2, pad + int(ph * 0.012) + nh],
+                         radius=nh // 2, fill=(35, 35, 42, 255))
+    if content is not None:
+        inner_x = pad + int(pw * 0.045)
+        inner_w = pw - int(pw * 0.09)
+        cy = pad + int(ph * float(spec.get("content_y_ratio") or 0.45))
+        fit = str(spec.get("fit") or "cover").strip().lower()
+        if fit == "cover":
+            cw = inner_w
+            ch = min(int(ph * 0.55), max(2, int(cw * content.height / max(1, content.width))))
+            c = ImageOps.fit(content, (cw, ch), method=Image.Resampling.LANCZOS, centering=(0.5, 0.42))
+        else:
+            cw = inner_w
+            ch = max(2, int(cw * content.height / max(1, content.width)))
+            c = content.resize((cw, ch), Image.Resampling.LANCZOS)
+        tx, ty = inner_x, cy - c.height // 2
+        canvas.paste(c, (tx, ty))
+        pd = ImageDraw.Draw(canvas)
+        fb = ctx.get("font_bold")
+        fk = ctx.get("font_black") or fb
+        tag = str(spec.get("tag") if spec.get("tag") is not None else "광고")
+        skip = str(spec.get("skip") if spec.get("skip") is not None else "광고 건너뛰기")
+        if tag and fb:
+            tsz = max(10, int(pw * 0.060))
+            ft = load_font(fk, tsz)
+            tw = int(_textlen(pd, tag, ft))
+            bh = tsz + int(tsz * 0.5)
+            x0 = tx + int(cw * 0.02)
+            y0 = ty + c.height - bh - int(cw * 0.02)
+            pd.rounded_rectangle([x0, y0, x0 + tw + int(tsz * 0.8), y0 + bh], radius=int(tsz * 0.25),
+                                 fill=hex_rgb(spec.get("tag_bg") or "#FFD400") + (255,))
+            pd.text((x0 + int(tsz * 0.4), y0 + bh // 2), tag, font=ft, fill=(20, 20, 20, 255), anchor="lm")
+        if skip and fb:
+            ssz = max(10, int(pw * 0.058))
+            fs = load_font(fb, ssz)
+            sw = int(_textlen(pd, skip, fs))
+            bw, bh = sw + int(ssz * 1.3), ssz + int(ssz * 0.6)
+            x0 = tx + cw - bw - int(cw * 0.02)
+            y0 = ty + c.height - bh - int(cw * 0.02)
+            pd.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], radius=int(ssz * 0.2), fill=(10, 10, 12, 215))
+            pd.text((x0 + int(ssz * 0.55), y0 + bh // 2), skip, font=fs, fill=(255, 255, 255, 255), anchor="lm")
+    ui = _ui_finish(canvas, W, H, spec, x_default=0.5, y_default=0.5, pop=True)
+    ui["full_bg"] = full_bg
+    return ui
+
+
+def _prep_receipt(spec: dict, ctx: dict):
+    """영수증/고지서 — 흰 종이에 항목·합계, 살짝 기울여 슬라이드 업."""
+    W, H = ctx["W"], ctx["H"]
+    w = max(80, int(W * float(spec.get("w_ratio") or 0.30)))
+    padx = int(w * 0.075)
+    fk = ctx.get("font_black") or ctx.get("font_bold")
+    fb = ctx.get("font_bold") or fk
+    title = str(spec.get("title") or "영수증")
+    sub = str(spec.get("sub") or "")
+    foot = str(spec.get("foot") or "")
+    rows_raw = spec.get("rows") or []
+    total_raw = spec.get("total")
+    fs_title = max(12, int(w * 0.062))
+    fs_sub = max(10, int(w * 0.040))
+    fs_row = max(11, int(w * 0.048))
+    fs_total = max(12, int(w * 0.064))
+    rows = []
+    for r in rows_raw:
+        if isinstance(r, (list, tuple)) and len(r) >= 2:
+            rows.append({"label": str(r[0]), "value": str(r[1])})
+        elif isinstance(r, dict):
+            rows.append(r)
+    pad_top = int(w * 0.085)
+    lh = int(fs_row * 2.05)
+    lh_t = int(fs_total * 1.9)
+    body_h = int(fs_title * 1.5) + (int(fs_sub * 1.6) if sub else 0) + int(w * 0.05)
+    body_h += len(rows) * lh
+    if total_raw:
+        body_h += int(w * 0.045) + lh_t
+    if foot:
+        body_h += int(fs_sub * 1.9)
+    h = pad_top * 2 + body_h
+    P = max(14, w // 18)
+    paper = Image.new("RGBA", (w + P * 2, h + P * 2), (0, 0, 0, 0))
+    sh = Image.new("RGBA", paper.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([P, P + P // 4, P + w, P + h + P // 4],
+                                         radius=int(w * 0.035), fill=(0, 0, 0, 120))
+    paper = Image.alpha_composite(paper, sh.filter(ImageFilter.GaussianBlur(max(4, P // 2))))
+    pd = ImageDraw.Draw(paper)
+    pd.rounded_rectangle([P, P, P + w, P + h], radius=int(w * 0.035), fill=(250, 249, 244, 255),
+                         outline=(220, 218, 208, 255), width=2)
+    # 상단 띠
+    pd.rounded_rectangle([P, P, P + w, P + int(w * 0.050)], radius=int(w * 0.035), fill=(32, 36, 48, 255))
+    pd.rectangle([P, P + int(w * 0.030), P + w, P + int(w * 0.050)], fill=(32, 36, 48, 255))
+    y = P + pad_top
+    pd.text((P + padx, y), title, font=load_font(fk, fs_title), fill=(20, 20, 24, 255))
+    y += int(fs_title * 1.5)
+    if sub:
+        pd.text((P + padx, y), sub, font=load_font(fb, fs_sub), fill=(120, 120, 128, 255))
+        y += int(fs_sub * 1.6)
+    pd.line([P + padx, y + int(w * 0.02), P + w - padx, y + int(w * 0.02)], fill=(210, 208, 200, 255), width=2)
+    y += int(w * 0.05)
+    for r in rows:
+        lab, val = str(r.get("label") or ""), str(r.get("value") or "")
+        is_bold = bool(r.get("bold"))
+        f_row = load_font(fk if is_bold else fb, fs_row)
+        col_val = (228, 52, 46, 255) if r.get("red") else hex_rgb(r.get("color") or "#1A1A1E") + (255,)
+        pd.text((P + padx, y), lab, font=f_row, fill=(60, 60, 66, 255))
+        pd.text((P + w - padx, y), val, font=f_row, fill=col_val, anchor="ra")
+        y += lh
+    if total_raw:
+        if isinstance(total_raw, (list, tuple)) and len(total_raw) >= 2:
+            tl, tv = str(total_raw[0]), str(total_raw[1])
+        elif isinstance(total_raw, dict):
+            tl, tv = str(total_raw.get("label") or ""), str(total_raw.get("value") or "")
+        else:
+            tl, tv = "", str(total_raw)
+        pd.line([P + padx, y + int(w * 0.02), P + w - padx, y + int(w * 0.02)], fill=(32, 36, 48, 255), width=3)
+        y += int(w * 0.045)
+        ft = load_font(fk, fs_total)
+        pd.text((P + padx, y), tl, font=ft, fill=(20, 20, 24, 255))
+        pd.text((P + w - padx, y), tv, font=ft, fill=hex_rgb(spec.get("total_color") or "#E4342E") + (255,), anchor="ra")
+        y += lh_t
+    if foot:
+        pd.text((P + w // 2, y), foot, font=load_font(fb, fs_sub), fill=(120, 120, 128, 255), anchor="ma")
+    rot = float(spec.get("rotation") if spec.get("rotation") is not None else -2.0)
+    if abs(rot) > 0.01:
+        paper = paper.rotate(rot, resample=Image.Resampling.BICUBIC, expand=True)
+    return _ui_finish(paper, W, H, spec, x_default=0.68, y_default=0.44, slide=0.06)
+
+
+def _bubble_avatar_color(name: str):
+    palette = [(244, 165, 155), (200, 182, 242), (155, 224, 204), (154, 208, 245),
+               (245, 223, 144), (242, 182, 208), (246, 195, 154)]
+    idx = sum(ord(ch) for ch in str(name)) % len(palette)
+    return palette[idx]
+
+
+def _prep_kakao(spec: dict, ctx: dict):
+    """카톡방 목업 — 메시지가 시간 순서대로 하나씩 팝인한다."""
+    W, H = ctx["W"], ctx["H"]
+    w = max(90, int(W * float(spec.get("w_ratio") or 0.34)))
+    padx = int(w * 0.055)
+    fb = ctx.get("font_bold") or ctx.get("font_black")
+    fk = ctx.get("font_black") or fb
+    title = str(spec.get("title") or "카카오톡")
+    msgs_raw = spec.get("messages") or spec.get("chats") or []
+    fs_title = max(12, int(w * 0.062))
+    fs_name = max(9, int(w * 0.036))
+    fs_msg = max(11, int(w * 0.046))
+    header_h = int(fs_title * 2.6)
+    avatar = int(fs_msg * 1.6)
+    lh = int(fs_msg * 1.42)
+    bpad_x, bpad_y = int(fs_msg * 0.62), int(fs_msg * 0.42)
+    max_bubble_w = int(w * 0.66)
+    f_name = load_font(fb, fs_name)
+    f_msg = load_font(fb, fs_msg)
+    f_title = load_font(fk, fs_title)
+    gap = int(fs_msg * 0.85)
+    name_h = int(fs_name * 1.45)
+    # 메시지별 버블 준비 — 헤더 아래부터 쌓는다(첫 버블이 헤더를 덮지 않게)
+    items = []
+    y = header_h + int(fs_msg * 0.9)
+    for i, m in enumerate(msgs_raw):
+        if not isinstance(m, dict):
+            m = {"text": str(m)}
+        who = str(m.get("who") or m.get("side") or "them").strip().lower()
+        is_me = who in ("me", "나", "self", "right")
+        mname = str(m.get("name") or ("나" if is_me else "상대"))
+        text = str(m.get("text") or "")
+        lines = _wrap_text(text, f_msg, max_bubble_w - bpad_x * 2, 5)
+        tw = max((f_msg.getlength(ln) for ln in lines), default=0)
+        bw = max(int(fs_msg * 2.2), int(tw) + bpad_x * 2)
+        bh = lh * len(lines) + bpad_y * 2
+        bub = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(bub)
+        fill = (254, 227, 72, 255) if is_me else (255, 255, 255, 255)
+        bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=int(fs_msg * 0.55), fill=fill)
+        for li, ln in enumerate(lines):
+            bd.text((bpad_x, bpad_y + li * lh), ln, font=f_msg, fill=(25, 25, 28, 255))
+        row_h = bh + (name_h if not is_me else 0)
+        at = float(m.get("at") if m.get("at") is not None else (
+            float(spec.get("start") or 0.0) + 0.15 + i * float(spec.get("stagger") or 0.55)))
+        if is_me:
+            bx = w - padx - bw
+            by = y
+        else:
+            bx = padx + avatar + int(fs_msg * 0.45)
+            by = y + name_h
+        items.append({"is_me": is_me, "name": mname, "bub": bub, "bx": bx, "by": by,
+                      "at": at, "row_h": row_h, "row_y": y})
+        y += row_h + gap
+    total_h = y + int(fs_msg * 0.4)
+    start = float(spec.get("start") or 0.0)
+    end = float(spec["end"]) if spec.get("end") not in (None, "") else None
+    stagger = float(spec.get("stagger") or 0.55)
+    xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.68)
+    yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.42)
+
+    def frame(t: float, dur: float):
+        if t < start:
+            return None
+        if end is not None and t > end:
+            return None
+        vis_n = sum(1 for it in items if t >= it["at"])
+        if vis_n <= 0:
+            return None
+        last = items[vis_n - 1]
+        # 마지막으로 보인 항목까지의 높이로 패널이 자란다
+        cur_h = header_h + last["row_y"] + last["row_h"] + int(fs_msg * 0.8)
+        cur_h = max(header_h + int(fs_msg * 2), min(total_h, cur_h))
+        P = max(10, w // 20)
+        panel = Image.new("RGBA", (w, cur_h + P * 2), (0, 0, 0, 0))
+        sh = Image.new("RGBA", panel.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle([0, P // 3, w, cur_h + P // 3], radius=int(w * 0.045), fill=(0, 0, 0, 110))
+        panel = Image.alpha_composite(panel, sh.filter(ImageFilter.GaussianBlur(max(3, P // 2))))
+        pd = ImageDraw.Draw(panel)
+        pd.rounded_rectangle([0, 0, w - 1, P + cur_h], radius=int(w * 0.045), fill=(178, 199, 217, 255))
+        # 헤더
+        pd.rounded_rectangle([0, 0, w - 1, P + header_h], radius=int(w * 0.045), fill=(160, 180, 198, 255))
+        pd.rectangle([0, P + header_h - int(w * 0.03), w - 1, P + header_h], fill=(160, 180, 198, 255))
+        pd.text((w // 2, P + header_h // 2), title, font=f_title, fill=(28, 28, 34, 255), anchor="mm")
+        # 뒤로가기 화살표
+        ax, ay = padx, P + header_h // 2
+        pd.line([(ax + int(fs_title * 0.35), ay - int(fs_title * 0.32)),
+                 (ax, ay), (ax + int(fs_title * 0.35), ay + int(fs_title * 0.32))],
+                fill=(40, 40, 48, 255), width=max(2, int(fs_title * 0.13)))
+        alpha_in = clamp((t - start) / 0.10)
+        if end is not None:
+            alpha_in *= clamp((end - t) / 0.15)
+        for i, it in enumerate(items[:vis_n]):
+            dt = t - it["at"]
+            p = clamp(dt / 0.24)
+            off = int((1.0 - ease_out_cubic(p)) * fs_msg * 0.9)
+            a = clamp(dt / 0.10) * alpha_in
+            if a <= 0.004:
+                continue
+            if not it["is_me"]:
+                # 아바타 + 이름
+                an = it["name"]
+                col = _bubble_avatar_color(an)
+                ax0, ay0 = padx, P + it["row_y"] + name_h
+                pd.ellipse([ax0, ay0, ax0 + avatar, ay0 + avatar], fill=col + (255,))
+                pd.text((ax0 + avatar // 2, ay0 + avatar // 2), an[:1], font=f_name,
+                        fill=(60, 60, 70, 255), anchor="mm")
+                pd.text((it["bx"], P + it["row_y"]), an, font=f_name, fill=(50, 60, 72, 255))
+            bub = it["bub"]
+            if a < 0.999:
+                bub = bub.copy()
+                bub.putalpha(bub.getchannel("A").point(lambda v: int(v * a)))
+            panel.alpha_composite(bub, (int(it["bx"]), int(P + it["by"] + off)))
+        # 등장: 슬라이드 업 + 페이드
+        pp = clamp((t - start) / 0.30)
+        yy = int(H * yr - panel.height / 2 + (1.0 - ease_out_cubic(pp)) * H * 0.05)
+        xx = int(W * xr - panel.width / 2)
+        if alpha_in < 0.999:
+            panel.putalpha(panel.getchannel("A").point(lambda v: int(v * alpha_in)))
+        return panel, xx, yy
+
+    return {"type": "kakao", "kind": "ui", "full_bg": None, "frame": frame, "proc": None,
+            "w": w, "h": total_h, "x": int(W * xr - w / 2), "y": int(H * yr - total_h / 2)}
+
+
+def _prep_chart(spec: dict, ctx: dict):
+    """도표 목업 — bars(막대) · flow(흐름 박스) · timeline(타임라인)."""
+    W, H = ctx["W"], ctx["H"]
+    kind = str(spec.get("kind") or "bars").strip().lower()
+    fk = ctx.get("font_black") or ctx.get("font_bold")
+    fb = ctx.get("font_bold") or fk
+    title = str(spec.get("title") or "")
+    sub = str(spec.get("sub") or "")
+    items = [it for it in (spec.get("items") or []) if isinstance(it, (dict, list, tuple, str))]
+    start = float(spec.get("start") or 0.0)
+    end = float(spec["end"]) if spec.get("end") not in (None, "") else None
+    stagger = float(spec.get("stagger") or 0.14)
+    xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.5)
+    yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.46)
+    accent = hex_rgb(spec.get("accent") or "#5B8DEF")
+    neg_rgb = hex_rgb(spec.get("neg") or "#E4342E")
+    if kind == "flow":
+        return _chart_flow(spec, ctx, items, title, sub, start, end, stagger, xr, yr, fk, fb)
+    if kind == "timeline":
+        return _chart_timeline(spec, ctx, items, title, sub, start, end, stagger, xr, yr, fk, fb, accent)
+    # ── bars
+    w = max(120, int(W * float(spec.get("w_ratio") or 0.48)))
+    padx = int(w * 0.055)
+    fs_title = max(12, int(w * 0.040))
+    fs_item = max(10, int(w * 0.028))
+    fs_val = max(11, int(w * 0.030))
+    f_title = load_font(fk, fs_title)
+    f_item = load_font(fb, fs_item)
+    f_val = load_font(fk, fs_val)
+    rows = []
+    for it in items:
+        if isinstance(it, dict):
+            rows.append({"label": str(it.get("label") or ""), "value": float(it.get("value") or 0),
+                         "display": str(it.get("display") or it.get("value") or ""),
+                         "color": it.get("color")})
+        elif isinstance(it, (list, tuple)) and len(it) >= 2:
+            v = it[1]
+            try:
+                fv = float(str(v).replace(",", "").replace("%", ""))
+            except ValueError:
+                fv = 0.0
+            rows.append({"label": str(it[0]), "value": fv, "display": str(v), "color": None})
+    vmax = max([abs(r["value"]) for r in rows] + [1.0])
+    title_h = int(fs_title * 2.0) if title else 0
+    sub_h = int(fs_title * 0.9) if sub else 0
+    row_h = int(fs_item * 3.0)
+    h = padx * 2 + title_h + sub_h + len(rows) * row_h
+    P = int(w * 0.03)
+    panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(panel)
+    pd.rounded_rectangle([0, 0, w - 1, h - 1], radius=int(w * 0.025),
+                         fill=hex_rgb(spec.get("bg") or "#101B2E") + (235,),
+                         outline=hex_rgb(spec.get("border") or "#2E4A7A") + (255,), width=max(2, int(w * 0.004)))
+    y = padx
+    if title:
+        pd.text((padx, y), title, font=f_title, fill=(255, 255, 255, 245))
+        y += title_h
+    if sub:
+        pd.text((padx, y), sub, font=f_item, fill=(160, 180, 210, 230))
+        y += sub_h
+    bar_x = padx + int(w * 0.27)
+    bar_max = w - bar_x - padx - int(w * 0.15)
+    bar_h = int(fs_item * 1.25)
+    base_key = {"rows": rows, "w": w, "padx": padx, "y0": y, "row_h": row_h, "bar_x": bar_x,
+                "bar_max": bar_max, "bar_h": bar_h, "vmax": vmax, "panel": panel, "start": start,
+                "stagger": stagger, "accent": accent, "neg_rgb": neg_rgb, "title": title,
+                "fs_item": fs_item, "fs_val": fs_val, "font_item": fb, "font_val": fk}
+
+    def frame(t: float, dur: float):
+        if t < start:
+            return None
+        if end is not None and t > end:
+            return None
+        pp = clamp((t - start) / 0.30)
+        alpha_in = clamp((t - start) / 0.10)
+        if end is not None:
+            alpha_in *= clamp((end - t) / 0.15)
+        if alpha_in <= 0.004:
+            return None
+        img = base_key["panel"].copy()
+        pd2 = ImageDraw.Draw(img)
+        for i, r in enumerate(rows):
+            p = clamp((t - start - 0.10 - i * stagger) / 0.45)
+            e = ease_out_cubic(p)
+            ry = y + i * row_h
+            pd2.text((padx, ry + int(bar_h * 0.55)), r["label"], font=f_item, fill=(225, 232, 245, 235), anchor="la")
+            frac = abs(r["value"]) / vmax
+            bw = max(2, int(bar_max * frac * e))
+            col = hex_rgb(r["color"]) if r.get("color") else (neg_rgb if r["value"] < 0 else accent)
+            pd2.rounded_rectangle([bar_x, ry, bar_x + bw, ry + bar_h], radius=max(2, bar_h // 4), fill=col + (245,))
+            if e > 0.15:
+                a2 = clamp((e - 0.15) / 0.3)
+                txt = r["display"]
+                coltxt = (255, 255, 255, int(240 * a2)) if r["value"] >= 0 else (255, 120, 110, int(240 * a2))
+                pd2.text((bar_x + bw + int(w * 0.012), ry + bar_h // 2), txt, font=f_val, fill=coltxt, anchor="lm")
+        img = img.resize(img.size, Image.Resampling.LANCZOS)
+        if alpha_in < 0.999:
+            img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha_in)))
+        xx = int(W * xr - w / 2)
+        yy = int(H * yr - h / 2 + (1.0 - ease_out_cubic(pp)) * H * 0.04)
+        return img, xx, yy
+
+    return {"type": "chart", "kind": "ui", "full_bg": None, "frame": frame, "proc": None,
+            "w": w, "h": h, "x": int(W * xr - w / 2), "y": int(H * yr - h / 2)}
+
+
+def _chart_flow(spec, ctx, items, title, sub, start, end, stagger, xr, yr, fk, fb):
+    """흐름도 — 색 박스 → 화살표 → 색 박스 (참고 프레임 ref04 '내 카드 → 쿠팡 정산')."""
+    W, H = ctx["W"], ctx["H"]
+    w = max(160, int(W * float(spec.get("w_ratio") or 0.62)))
+    padx = int(w * 0.03)
+    fs_box = max(12, int(w * 0.036))
+    f_box = load_font(fk, fs_box)
+    boxes = []
+    for it in items:
+        if isinstance(it, dict):
+            boxes.append({"label": str(it.get("label") or ""), "color": it.get("color") or "#2B6BE8",
+                          "text_color": it.get("text_color") or "#FFFFFF",
+                          "note": str(it.get("note") or "")})
+        else:
+            boxes.append({"label": str(it), "color": "#2B6BE8", "text_color": "#FFFFFF", "note": ""})
+    n = max(1, len(boxes))
+    gap = int(w * 0.055)
+    bw = int((w - padx * 2 - gap * (n - 1)) / n)
+    bh = int(fs_box * 2.6)
+    note_h = int(fs_box * 1.9) if any(b["note"] for b in boxes) else 0
+    title_h = int(fs_box * 2.0) if title else 0
+    h = title_h + bh + note_h + padx * 2
+
+    def frame(t: float, dur: float):
+        if t < start:
+            return None
+        if end is not None and t > end:
+            return None
+        alpha_in = clamp((t - start) / 0.10)
+        if end is not None:
+            alpha_in *= clamp((end - t) / 0.15)
+        if alpha_in <= 0.004:
+            return None
+        P = int(bw * 0.12)
+        img = Image.new("RGBA", (w + P * 2, h + P * 2), (0, 0, 0, 0))
+        pd = ImageDraw.Draw(img)
+        y0 = P + padx
+        if title:
+            pd.text((P + padx, y0), title, font=f_box, fill=(255, 255, 255, 235))
+        y_box = y0 + title_h
+        for i, b in enumerate(boxes):
+            p = clamp((t - start - 0.08 - i * stagger) / 0.26)
+            e = ease_out_back(p)
+            x0 = P + padx + i * (bw + gap)
+            if p <= 0:
+                continue
+            a = clamp(p / 0.4)
+            # 박스
+            bx_draw = x0
+            by_draw = y_box
+            box_layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+            bd = ImageDraw.Draw(box_layer)
+            col = hex_rgb(b["color"])
+            bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=int(bh * 0.22), fill=col + (245,),
+                                 outline=(255, 255, 255, 70), width=max(1, bh // 40))
+            if b["note"]:
+                bd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=int(bh * 0.22), outline=col + (255,), width=max(2, bh // 26))
+                # 아래쪽 작은 라운드 강조
+                bd.rounded_rectangle([int(bw * 0.06), int(bh * 0.80), bw - 1 - int(bw * 0.06), bh - 1],
+                                     radius=int(bh * 0.2), outline=col + (255,), width=max(2, bh // 26))
+            tcol = hex_rgb(b["text_color"])
+            pd0 = ImageDraw.Draw(box_layer)
+            pd0.text((bw // 2, bh // 2), b["label"], font=f_box, fill=tcol + (255,), anchor="mm")
+            if e != 1.0:
+                sc = clamp(e, 0.2, 1.25)
+                nw2, nh2 = max(2, int(bw * sc)), max(2, int(bh * sc))
+                box_layer = box_layer.resize((nw2, nh2), Image.Resampling.BILINEAR)
+                bx_draw = x0 + (bw - nw2) // 2
+                by_draw = y_box + (bh - nh2) // 2
+            if a < 0.999:
+                box_layer.putalpha(box_layer.getchannel("A").point(lambda v: int(v * a)))
+            img.alpha_composite(box_layer, (bx_draw, by_draw))
+            # 화살표
+            if i < len(boxes) - 1:
+                p2 = clamp((t - start - 0.08 - i * stagger - 0.16) / 0.20)
+                if p2 > 0:
+                    acol = (220, 230, 245, int(230 * clamp(p2 / 0.5)))
+                    ax0 = x0 + bw + int(gap * 0.15)
+                    ax1 = x0 + bw + int(gap * 0.85)
+                    ay = y_box + bh // 2
+                    pd2 = ImageDraw.Draw(img)
+                    pd2.line([(ax0, ay), (ax1, ay)], fill=acol, width=max(2, bh // 22))
+                    aw = max(4, bh // 9)
+                    pd2.polygon([(ax1, ay), (ax1 - aw, ay - aw // 2), (ax1 - aw, ay + aw // 2)], fill=acol)
+            if b["note"]:
+                pn = clamp((t - start - 0.08 - i * stagger - 0.12) / 0.22)
+                if pn > 0:
+                    f_note = load_font(fb, max(10, int(fs_box * 0.70)))
+                    pd2 = ImageDraw.Draw(img)
+                    nt = b["note"]
+                    nw_t = int(_textlen(pd2, nt, f_note))
+                    n_pad_x, n_pad_y = int(fs_box * 0.42), int(fs_box * 0.18)
+                    nx0 = x0 + (bw - nw_t) // 2 - n_pad_x
+                    nx1 = x0 + (bw + nw_t) // 2 + n_pad_x
+                    ny0 = y_box + bh + int(note_h * 0.16)
+                    ny1 = ny0 + fs_box + n_pad_y * 2
+                    na = int(240 * clamp(pn / 0.5))
+                    pd2.rounded_rectangle([nx0, ny0, nx1, ny1], radius=max(4, int(fs_box * 0.28)),
+                                          fill=(12, 20, 36, na), outline=hex_rgb(b["color"]) + (na,),
+                                          width=max(2, int(fs_box * 0.08)))
+                    pd2.text((x0 + bw // 2, (ny0 + ny1) // 2), nt, font=f_note,
+                             fill=(255, 255, 255, na), anchor="mm")
+        if alpha_in < 0.999:
+            img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha_in)))
+        pp = clamp((t - start) / 0.30)
+        xx = int(W * xr - img.width / 2)
+        yy = int(H * yr - img.height / 2 + (1.0 - ease_out_cubic(pp)) * H * 0.04)
+        return img, xx, yy
+
+    return {"type": "chart", "kind": "ui", "full_bg": None, "frame": frame, "proc": None,
+            "w": w, "h": h, "x": int(W * xr - w / 2), "y": int(H * yr - h / 2)}
+
+
+def _chart_timeline(spec, ctx, items, title, sub, start, end, stagger, xr, yr, fk, fb, accent):
+    W, H = ctx["W"], ctx["H"]
+    w = max(160, int(W * float(spec.get("w_ratio") or 0.60)))
+    padx = int(w * 0.06)
+    fs_title = max(12, int(w * 0.036))
+    fs_item = max(10, int(w * 0.026))
+    f_title = load_font(fk, fs_title)
+    f_item = load_font(fk, fs_item)
+    items2 = []
+    for it in items:
+        if isinstance(it, dict):
+            items2.append({"label": str(it.get("label") or ""), "sub": str(it.get("sub") or it.get("value") or ""),
+                           "color": it.get("color") or "#FEE348"})
+        elif isinstance(it, (list, tuple)) and len(it) >= 2:
+            items2.append({"label": str(it[0]), "sub": str(it[1]), "color": "#FEE348"})
+        else:
+            items2.append({"label": str(it), "sub": "", "color": "#FEE348"})
+    n = max(1, len(items2))
+    title_h = int(fs_title * 2.0) if title else 0
+    h = padx * 2 + title_h + int(fs_item * 5.0)
+    P = int(w * 0.025)
+    panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(panel)
+    pd.rounded_rectangle([0, 0, w - 1, h - 1], radius=int(w * 0.025),
+                         fill=hex_rgb(spec.get("bg") or "#101B2E") + (235,),
+                         outline=hex_rgb(spec.get("border") or "#2E4A7A") + (255,), width=max(2, int(w * 0.004)))
+    y = padx
+    if title:
+        pd.text((padx, y), title, font=f_title, fill=(255, 255, 255, 245))
+        y += title_h
+    line_y = y + int(fs_item * 1.4)
+    x0, x1 = padx + int(w * 0.05), w - padx - int(w * 0.05)
+
+    def frame(t: float, dur: float):
+        if t < start:
+            return None
+        if end is not None and t > end:
+            return None
+        alpha_in = clamp((t - start) / 0.10)
+        if end is not None:
+            alpha_in *= clamp((end - t) / 0.15)
+        if alpha_in <= 0.004:
+            return None
+        pp = clamp((t - start) / 0.30)
+        img = panel.copy()
+        pd2 = ImageDraw.Draw(img)
+        # 선이 왼쪽부터 자란다
+        prog = ease_out_cubic(clamp((t - start - 0.05) / 0.45))
+        pd2.line([(x0, line_y), (x0 + int((x1 - x0) * prog), line_y)], fill=accent + (230,), width=max(2, int(h * 0.012)))
+        for i, it in enumerate(items2):
+            cx = x0 + int((x1 - x0) * (i / max(1, n - 1))) if n > 1 else (x0 + x1) // 2
+            p = clamp((t - start - 0.12 - i * stagger) / 0.24)
+            if p <= 0:
+                continue
+            e = ease_out_back(p)
+            r = max(4, int(h * 0.038 * clamp(e, 0.3, 1.2)))
+            col = hex_rgb(it["color"])
+            pd2.ellipse([cx - r, line_y - r, cx + r, line_y + r], fill=col + (255,),
+                        outline=(16, 27, 46, 255), width=max(2, r // 4))
+            a = clamp(p / 0.5)
+            pd2.text((cx, line_y - r - int(fs_item * 0.4)), it["label"], font=f_item,
+                     fill=(230, 238, 250, int(240 * a)), anchor="md")
+            if it["sub"]:
+                pd2.text((cx, line_y + r + int(fs_item * 0.35)), it["sub"], font=f_item,
+                         fill=(254, 227, 72, int(240 * a)), anchor="ma")
+        if alpha_in < 0.999:
+            img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha_in)))
+        xx = int(W * xr - w / 2)
+        yy = int(H * yr - h / 2 + (1.0 - ease_out_cubic(pp)) * H * 0.04)
+        return img, xx, yy
+
+    return {"type": "chart", "kind": "ui", "full_bg": None, "frame": frame, "proc": None,
+            "w": w, "h": h, "x": int(W * xr - w / 2), "y": int(H * yr - h / 2)}
+
+
+def prepare_ui(spec: dict, ctx: dict) -> Optional[dict]:
+    typ = _ui_type(spec)
+    if typ in ("phone", "폰", "mobile"):
+        return _prep_phone(spec, ctx)
+    if typ in ("receipt", "영수증", "bill", "청구서", "고지서"):
+        return _prep_receipt(spec, ctx)
+    if typ in ("kakao", "kakaotalk", "카톡", "chat"):
+        return _prep_kakao(spec, ctx)
+    if typ in ("chart", "infographic", "graph", "도표", "인포그래픽"):
+        return _prep_chart(spec, ctx)
+    return None
+
+
+def prepare_uis(specs: List[dict], ctx: dict) -> List[dict]:
+    out = []
+    for k, s in enumerate(specs or []):
+        c = dict(ctx)
+        c["idx"] = int(ctx.get("idx") or 0) * 10 + k
+        u = prepare_ui(s, c)
+        if u:
+            out.append(u)
+    return out

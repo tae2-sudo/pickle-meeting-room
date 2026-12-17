@@ -106,6 +106,28 @@ plain unlabeled packaging, absolutely no text, no letters, no hangul, no waterma
 - 배포: `python3 tools/deploy_tablet.py`(다운로드 서버 `/admin/update_file`). 서버 코드 교체 뒤에는 `sh ~/tablet-render/start-render.sh restart`.
 - 롱폼 job 은 `out/longform_final.mp4`, 썸네일은 `out/thumb.png`.
 
+## 와따씨식 확장 — v1.8.0 (2026-12-16 · 보리)
+
+와따씨 분석(2026-12-16 수지)의 2번 파트. 자막은 기존 `underline` 그대로 두고 글자·밑줄 색만 분기한다.
+
+- 프리셋 `xgoback_wattasi` (= `xgoback` + `sub_theme: "wattasi"`)
+- 자막 역할: `sub_role`: `narration`(하늘색 `#A1DEF9`) · `dialogue`(흰 글자 + 화자 칩·밑줄, 아내 `#F198A7`·나 `#FEE348`) · `ending`(노랑 `#F8E762`). `speaker` 있으면 자동 대화, 없으면 내레이션. 숫자만 `#FFD400`.
+- 장면 `stamps`(큰 숫자 스탬프 팝인 · 빨강 `#E4342E`+흰 외곽선) · `parts`(고정좌표 표정 파츠 `variants[{src,from,to}]`) · `ui_mocks`(phone·receipt·kakao·chart bars/flow/timeline) · `camera`(push/punch/out/left/right/hold + focus_x/y) · overlay `anim`(pop/slide_up…).
+- 전환은 원래대로 전부 하드컷. 새 옵션이 없는 기존 잡은 결과 비트 동일.
+- 전체 스펙·Rumi 1컷 샘플 v1 대응 JSON: `render/README_WATTASI.md` · 점검 `tests/wattasi_fx_check.py`.
+
+## 카메라 워킹 — v1.9.0 (2026-12-17 · 보리)
+
+'계속 줌인'을 깨는 다이나믹 카메라 5종. 장면 `camera` 에 모드를 적는다(기존 push/punch/in/out/left/right/hold 는 그대로).
+
+- `snap` 스냅줌 — `zoom`(기본 1.42) · `snap_dur` 0.2초 · `overshoot` 3.5% · `settle_dur` 0.1초(1~2프레임 안착). 펀치라인 직전.
+- `shake` 실제 프레임 진동 — `shake_amp`(px, 720p 기준 8~14) · `shake_freq` · `shake_decay` · `shake_at` · `shake_axis` · `shake_rot`. 다른 모드에 얹기(`{"mode":"punch","shake_amp":12}`) 가능. 배경·캐릭터·카드가 합쳐진 프레임이 흔들리고 **자막은 안 흔들린다**.
+- `whip_left` / `whip_right`(= `whip` + `direction`) — 줌만큼 이동폭을 확보해 0.2초에 400px 안팎 이동 + 그 속도에 비례한 수평 모션블러. `at`(컷 중간) · `whip_out`(밖으로 빠지기).
+- `insert` 디테일 인서트 — 0.12초 확대(기본 `zoom` 1.72) 후 0.6% 미세 크립. 규격 0.6~1.2초는 job `min_scene_s`(기본 2.0)를 낮춰야 쓸 수 있다.
+- `split` 좌우 2분할 — 장면 `split: {left, right, gap, gap_color, direction, labels}` 또는 `{src, crop:"halves"}`.
+- 운용 규칙 점검: 렌더 로그 `[camera-audit]` — 같은 모드 3컷 연속·인서트 길이 이탈 경고.
+- 점검 `tests/camera_walk_check.py`(42건) · 전체 스펙 `render/README_WATTASI.md` §4-B.
+
 ## 자동 검수 — `longform_qc.py` (2026-12-07 · 담당: 보리)
 
 렌더 엔진을 건드리지 않는 독립 모듈. PC `scripts/longform_qc.py` = 태블릿 `~/tablet-render/engine/longform_qc.py` (같은 파일).
