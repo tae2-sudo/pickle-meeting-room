@@ -1234,7 +1234,7 @@ def _trailing_silence(path: str, dur: float) -> float | None:
 
 # ── 무음 컷(연출용 무음 비트) 판정 — 2026-12-18 ─────────────────────────────
 SILENT_FLAG_KEYS = ("silent", "is_silent", "silent_cut", "no_tts", "no_voice", "mute")
-SCENE_TEXT_KEYS = ("text", "tts_text", "tts", "narration", "subtitle_text")
+SCENE_TEXT_KEYS = ("text", "subtitle", "tts_text", "say", "narration", "tts")
 
 
 def _wav_silent(path: Path, threshold_db: float = -40.0) -> bool:

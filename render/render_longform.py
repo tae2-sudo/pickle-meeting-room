@@ -352,7 +352,7 @@ AUTO_TRIM_DB = -40.0
 # 무음 컷(대사가 없는 연출용 무음 비트) 표시 키 — 오토트림 예외(2026-12-18)
 SILENT_FLAG_KEYS = ("silent", "is_silent", "silent_cut", "no_tts", "no_voice", "mute")
 # 대사·자막·음성 원문으로 보는 키
-SCENE_TEXT_KEYS = ("text", "tts_text", "tts", "narration", "subtitle_text")
+SCENE_TEXT_KEYS = ("text", "subtitle", "tts_text", "say", "narration", "tts")
 # 자동 후처리 기본값
 LOUDNORM_I = -14.5
 LOUDNORM_TP = -2.0
