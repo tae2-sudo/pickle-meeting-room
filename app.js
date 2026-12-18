@@ -297,10 +297,10 @@
 
   /* ── AI 팀장 실사용 순위 (2026-12-03 확정) ──────────────────
      📊 AI-API-사용량 카드에 순위 배지·역할을 붙이고, 카드 순서도 이 순위를 따른다.
-     Gemini 는 1~15호 키 15개를 한 팀장(풀)으로 묶고, Cloudflare·Requesty / OpenRouter·Z.AI 는 같은 순위다. */
+     Gemini 는 1~10호 키 10개를 한 팀장(풀)으로 묶고, Cloudflare·Requesty / OpenRouter·Z.AI 는 같은 순위다. */
   var AI_RANK = [
     { rank: 1, keys: ['upstage'], name: 'Upstage (Solar)', role: '한국어 대본 · 매운 제목 · 어투 메인' },
-    { rank: 2, keys: ['gemini_pool'], name: 'Gemini (1~15호 풀)', role: '트렌드 · 팩트 리서치 · 오디오 청취 검수 · TTS' },
+    { rank: 2, keys: ['gemini_pool'], name: 'Gemini (1~10호 풀)', role: '트렌드 · 팩트 리서치 · 오디오 청취 검수 · TTS' },
     { rank: 3, keys: ['cohere'], name: 'Cohere', role: '팩트 · 수치 · 유튜브 정책(노란딱지) 교차 검수' },
     { rank: 4, keys: ['exaone'], name: 'EXAONE', role: '한국어 대본 · 발음 보조 감수' },
     { rank: 5, keys: ['cloudflare', 'requesty'], name: 'Cloudflare / Requesty', role: '아이디어 보완 · JSON 구조 검증' },

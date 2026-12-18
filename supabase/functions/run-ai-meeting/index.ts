@@ -15,7 +15,7 @@
 //      GOOGLE_DRIVE_CLIENT_ID/SECRET/REFRESH_TOKEN (🧠 영상 직접 분석 · 드라이브 목록/업로드)
 //  · analyze_drive_video: 드라이브 영상을 Gemini Files API 로 넘겨 화면·소리를 직접 보고 대본을 쓴다.
 //    Files API 는 키(프로젝트) 단위라 업로드에 성공한 키로 끝까지 가고, 기본 키가 402(크레딧 소진)면
-//    GEMINI_BACKUP_API_KEY → GEMINI_FREE_3~15_API_KEY 순서로 자동 폴백한다.
+//    GEMINI_BACKUP_API_KEY → GEMINI_FREE_3~10_API_KEY 순서로 자동 폴백한다.
 //  · 보안: 허용한 Origin(https://tae2-sudo.github.io · 로컬 개발)에만 CORS 를 열고,
 //    Secrets 에 APP_ACCESS_KEY 가 있으면 x-app-key 헤더가 맞아야 응답한다(아래 '보안' 절).
 // ──────────────────────────────────────────────────────────────
@@ -610,18 +610,13 @@ function leaderKeys(leader: Leader): string[] {
     push(Deno.env.get("GEMINI_BACKUP_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_3_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_4_API_KEY"));
-    // 2026-12-05 정식 10개 풀 — 5~10번도 이어 쓴다 · 2026-12-18 무료 TTS 11~15호 추가(15개 풀)
+    // 2026-12-05 정식 10개 풀 — 5~10번도 이어 쓴다 (11~15호 mazi_tts_01~05는 2026-12-18 Policy Violation 경고로 제거)
     push(Deno.env.get("GEMINI_FREE_5_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_6_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_7_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_8_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_9_API_KEY"));
     push(Deno.env.get("GEMINI_FREE_10_API_KEY"));
-    push(Deno.env.get("GEMINI_FREE_11_API_KEY"));
-    push(Deno.env.get("GEMINI_FREE_12_API_KEY"));
-    push(Deno.env.get("GEMINI_FREE_13_API_KEY"));
-    push(Deno.env.get("GEMINI_FREE_14_API_KEY"));
-    push(Deno.env.get("GEMINI_FREE_15_API_KEY"));
   }
   return out;
 }
@@ -3680,8 +3675,7 @@ const ADV_REWRITE_TIMEOUT_MS = 18_000;     // 재작성 1회
 const ADV_MAX_TRIES = 3;                   // 도파민 재작성 포함 전체 시도 횟수
 const ADV_GEMINI_SECRETS = ["GEMINI_API_KEY", "GEMINI_BACKUP_API_KEY", "GEMINI_FREE_3_API_KEY", "GEMINI_FREE_4_API_KEY",
   "GEMINI_FREE_5_API_KEY", "GEMINI_FREE_6_API_KEY", "GEMINI_FREE_7_API_KEY", "GEMINI_FREE_8_API_KEY",
-  "GEMINI_FREE_9_API_KEY", "GEMINI_FREE_10_API_KEY", "GEMINI_FREE_11_API_KEY", "GEMINI_FREE_12_API_KEY",
-  "GEMINI_FREE_13_API_KEY", "GEMINI_FREE_14_API_KEY", "GEMINI_FREE_15_API_KEY"];
+  "GEMINI_FREE_9_API_KEY", "GEMINI_FREE_10_API_KEY"];
 
 function advIdOf(v: unknown): string {
   const s = String(v == null ? "" : v).trim();

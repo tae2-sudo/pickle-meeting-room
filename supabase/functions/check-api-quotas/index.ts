@@ -90,7 +90,7 @@ const THROTTLE_HOURS: Record<string, number> = {
 
 // 풀 구성 서명 — 값이 바뀌면 옛 실측을 물려주지 않고 다시 잰다(키 추가·통합 시 즉시 반영)
 const POOL_SIGNATURE: Record<string, string> = {
-  gemini_pool: "gemini-1-15",
+  gemini_pool: "gemini-1-10",
 };
 
 // ────────────────────────────── 기준 한도(예상 %) ──────────────────────────────
@@ -110,10 +110,10 @@ type Basis = {
 
 const GEMINI_RESET = "매일 17:00(KST) 리셋";
 const BASIS: Record<string, Basis> = {
-  // 1~15호 풀 — 키 15개 × 1일 10회 = 합산 150회 (2026-12-18 1~4호를 풀 하나로 통합)
+  // 1~10호 풀 — 키 10개 × 1일 10회 = 합산 100회 (2026-12-18 1~4호 통합 · mazi_tts 11~15호는 Policy Violation 경고로 제거)
   gemini_pool: {
-    limit: 150, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "키당 1일 10회 · 15키 합산 150회", resetLabel: GEMINI_RESET,
+    limit: 100, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
+    limitLabel: "키당 1일 10회 · 10키 합산 100회", resetLabel: GEMINI_RESET,
   },
   cohere: {
     limit: 1000, unit: "회", period: "month", tz: "Asia/Seoul", cost: 1,
@@ -851,25 +851,26 @@ async function probeGroq(): Promise<Dict> {
   return row;
 }
 
-// Gemini 무료 키 1~15호 15개를 한 카드로 실측한다 — TTS RPD(키당 1일 10회)를 태우지 않도록
-// 텍스트 모델(1토큰)로 키 유효성·한도만 확인하고, 키별 상태를 detail 에 남긴다(2026-12-05 · 1~15호 통합 2026-12-18).
-// 1호·2호는 GEMINI_API_KEY·GEMINI_BACKUP_API_KEY, 3호부터는 GEMINI_FREE_3~15_API_KEY 를 쓴다.
+// Gemini 무료 키 1~10호 10개를 한 카드로 실측한다 — TTS RPD(키당 1일 10회)를 태우지 않도록
+// 텍스트 모델(1토큰)로 키 유효성·한도만 확인하고, 키별 상태를 detail 에 남긴다(2026-12-05 · 1~10호 2026-12-18).
+// 1호·2호는 GEMINI_API_KEY·GEMINI_BACKUP_API_KEY, 3호부터는 GEMINI_FREE_3~10_API_KEY 를 쓴다.
+// (11~15호 mazi_tts_01~05는 2026-12-18 Google Cloud Policy Violation 경고로 제거)
 // 키가 늘어도 무료 등급 동시 요청 제한을 피하려고 PROBE_CONCURRENCY 개씩 끊어 부른다.
 async function probeGeminiPool(): Promise<Dict> {
-  const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const row = baseRow(
     "gemini_pool",
-    "Gemini (1~15호 풀)",
+    "Gemini (1~10호 풀)",
     "🔑",
     "TTS",
     32,
-    "AI Studio 무료 등급 · 키 15개 순환 풀 · 키당 TTS 1일 10회(합산 150회)",
+    "AI Studio 무료 등급 · 키 10개 순환 풀 · 키당 TTS 1일 10회(합산 100회)",
     "gemini-2.5-flash-preview-tts (실측은 텍스트 1토큰)",
   );
   const secretOf = (n: number) =>
     n === 1 ? "GEMINI_API_KEY" : n === 2 ? "GEMINI_BACKUP_API_KEY" : `GEMINI_FREE_${n}_API_KEY`;
   const keys = nums.map((n) => ({ n, key: ENV(secretOf(n)) }));
-  if (!keys.some((k) => k.key)) return missingSecret(row, "GEMINI_API_KEY · GEMINI_FREE_3~15_API_KEY");
+  if (!keys.some((k) => k.key)) return missingSecret(row, "GEMINI_API_KEY · GEMINI_FREE_3~10_API_KEY");
   const model = "gemini-3.5-flash-lite";
   const probeOne = async (k: { n: number; key: string }) => {
     if (!k.key) return { key: `${k.n}호`, status: "missing", http_status: 0 };
@@ -898,7 +899,7 @@ async function probeGeminiPool(): Promise<Dict> {
   row.used_text = results
     .map((r) => `${r.key} ${r.status === "ok" ? "✅" : r.status === "limited" ? "⏳" : r.status === "missing" ? "—" : "⚠️"}`)
     .join(" · ");
-  row.limit_text = "키당 1일 10회 · 합산 150회";
+  row.limit_text = "키당 1일 10회 · 합산 100회";
   row.detail = { probe: "generateContent(text, 1토큰) · TTS RPD 미소모", pool_signature: POOL_SIGNATURE.gemini_pool, keys: results };
   return row;
 }
@@ -1235,7 +1236,7 @@ const JOBS: Job[] = [
 const DEFAULTS: Record<string, [string, string, string]> = {
   openrouter: ["OpenRouter", "🌐", "라우터"],
   groq: ["Groq", "⚡", "LLM"],
-  gemini_pool: ["Gemini (1~15호 풀)", "🔑", "TTS"],
+  gemini_pool: ["Gemini (1~10호 풀)", "🔑", "TTS"],
   cohere: ["Cohere", "🧭", "LLM"],
   upstage: ["Upstage", "🌞", "LLM"],
   raon: ["KRAFTON Raon-1 mini", "🧪", "LLM"],
@@ -1248,7 +1249,7 @@ const DEFAULTS: Record<string, [string, string, string]> = {
 };
 
 // 카드 순서 = AI 팀장 실사용 순위 (2026-12-03 확정)
-//  1 Upstage · 2 Gemini(1~15호 풀) · 3 Cohere · 4 EXAONE · 5 Cloudflare/Requesty
+//  1 Upstage · 2 Gemini(1~10호 풀) · 3 Cohere · 4 EXAONE · 5 Cloudflare/Requesty
 //  · 6 Groq(창작 메인 제외 · Whisper·빠른 보조) · 7 OpenRouter/Z.AI(예비)
 const ORDER: Record<string, number> = {
   upstage: 10,
@@ -1274,7 +1275,7 @@ const LIMIT_DEFAULTS: Record<string, string> = {
   exaone: "1일 100회",
   requesty: "1일 200회",
   cloudflare: "1일 10,000 Neuron",
-  gemini_pool: "키당 1일 10회 · 합산 150회",
+  gemini_pool: "키당 1일 10회 · 합산 100회",
   gcloud_tts: "월 100만 자",
 };
 
@@ -1354,7 +1355,7 @@ async function writeRun(run: Dict): Promise<void> {
 }
 
 // 코드에서 빠진 제공자가 남긴 옛 행을 api_quotas 에서 지운다.
-// (예: Gemini 1~4호 개별 카드 → 'Gemini (1~15호 풀)' 한 장으로 통합, 2026-12-18)
+// (예: Gemini 1~4호 개별 카드 → 'Gemini (1~10호 풀)' 한 장으로 통합, 2026-12-18)
 // upsert 는 새 행만 쓰고 옛 행을 지우지 않아 화면에 유령 카드가 남는다.
 // anon 은 DELETE 정책이 없어 204 로 0행을 지우므로 service_role 로 부르고,
 // 실제로 지워진 행(return=representation)을 확인해야 성공으로 본다.
