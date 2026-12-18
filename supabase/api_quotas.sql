@@ -95,14 +95,16 @@ select 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6',
 where not exists (select 1 from public.messages where id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6');
 
 -- ── 화면 순서용 기본 정렬값 (실측 전에도 카드가 보이도록) ──
+-- 2026-12-18: Gemini 1~4호 개별 카드(gemini·gemini_backup·gemini_free_3·gemini_free_4)를
+--            'Gemini (1~15호 풀)' 한 장으로 통합했다. 옛 행이 남아 있으면 여기서 지운다.
+delete from public.api_quotas
+ where provider in ('gemini', 'gemini_backup', 'gemini_free_3', 'gemini_free_4');
+
 insert into public.api_quotas (provider, label, emoji, category, status, sort_order, guide)
 values
   ('openrouter',    'OpenRouter',         '🌐', '라우터', 'unknown', 10, '무료 모델(:free) 1일 50회 · 유료 모델은 크레딧 필요'),
   ('groq',          'Groq',               '⚡', 'LLM',    'unknown', 20, '무료 등급 · 분당 요청/토큰 한도(헤더로 확인)'),
-  ('gemini',        'Gemini (기본)',      '✨', 'LLM',    'unknown', 30, 'AI Studio 무료 등급 · TTS 무료 한도'),
-  ('gemini_backup', 'Gemini (백업)',      '✨', 'TTS',    'unknown', 40, 'AI Studio 무료 등급 · TTS 무료 한도'),
-  ('gemini_free_3', 'Gemini (3호)',       '✨', 'TTS',    'unknown', 50, 'AI Studio 무료 등급 · TTS 무료 한도'),
-  ('gemini_free_4', 'Gemini (4호)',       '✨', 'LLM',    'unknown', 55, 'AI Studio 무료 등급 · 텍스트 무료 한도'),
+  ('gemini_pool',   'Gemini (1~15호 풀)', '🔑', 'TTS',    'unknown', 31, 'AI Studio 무료 등급 · 키 15개 순환 풀 · 키당 TTS 1일 10회(합산 150회)'),
   ('cohere',        'Cohere',             '🧭', 'LLM',    'unknown', 60, 'Trial 무료 · 월 1,000회'),
   ('upstage',       'Upstage',            '🌞', 'LLM',    'unknown', 70, '무료 크레딧 $10 (약 1.2만 회, ~2027-02-20)'),
   ('zai',           'Z.AI (GLM)',         '🧩', 'LLM',    'unknown', 80, '무료 등급 · 동시 호출 제한(flash 1~2건)'),

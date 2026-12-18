@@ -85,10 +85,6 @@ const KST_OFFSET = 9 * 3600 * 1000;
 
 // 무료 일일 한도가 작은 제공자는 이 간격 안에서 다시 부르지 않는다(시간)
 const THROTTLE_HOURS: Record<string, number> = {
-  gemini: 6,
-  gemini_backup: 6,
-  gemini_free_3: 6,
-  gemini_free_4: 6,
   gemini_pool: 6,
 };
 
@@ -109,26 +105,10 @@ type Basis = {
 
 const GEMINI_RESET = "매일 17:00(KST) 리셋";
 const BASIS: Record<string, Basis> = {
-  gemini: {
-    limit: 10, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "1일 10회", resetLabel: GEMINI_RESET,
-  },
-  gemini_backup: {
-    limit: 10, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "1일 10회", resetLabel: GEMINI_RESET,
-  },
-  gemini_free_3: {
-    limit: 10, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "1일 10회", resetLabel: GEMINI_RESET,
-  },
-  gemini_free_4: {
-    limit: 10, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "1일 10회", resetLabel: GEMINI_RESET,
-  },
-  // 5~15호 풀 — 키 11개 × 1일 10회 = 합산 110회 (11~15호는 2026-12-18 추가)
+  // 1~15호 풀 — 키 15개 × 1일 10회 = 합산 150회 (2026-12-18 1~4호를 풀 하나로 통합)
   gemini_pool: {
-    limit: 110, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
-    limitLabel: "키당 1일 10회 · 11키 합산 110회", resetLabel: GEMINI_RESET,
+    limit: 150, unit: "회", period: "day", tz: "America/Los_Angeles", cost: 1,
+    limitLabel: "키당 1일 10회 · 15키 합산 150회", resetLabel: GEMINI_RESET,
   },
   cohere: {
     limit: 1000, unit: "회", period: "month", tz: "Asia/Seoul", cost: 1,
@@ -497,10 +477,6 @@ const ENV = (name: string) => (Deno.env.get(name) || "").trim();
 const KEYCFG = {
   openrouter: ENV("OPENROUTER_API_KEY"),
   groq: ENV("GROQ_API_KEY"),
-  gemini: ENV("GEMINI_API_KEY"),
-  gemini_backup: ENV("GEMINI_BACKUP_API_KEY"),
-  gemini_free_3: ENV("GEMINI_FREE_3_API_KEY"),
-  gemini_free_4: ENV("GEMINI_FREE_4_API_KEY"),
   cohere: ENV("COHERE_API_KEY"),
   upstage: ENV("UPSTAGE_API_KEY"),
   raon: ENV("RAON_API_KEY"),
@@ -543,7 +519,6 @@ const NOTION_PATTERNS: Record<string, RegExp> = {
   requesty: /\brequesty\b/i,
   cloudflare: /\bcloudflare\b/i,
   pixabay: /\bpixabay\b/i,
-  gemini: /\bgemini\b/i,
   gemini_pool: /\bgemini\b/i,
 };
 
@@ -871,110 +846,25 @@ async function probeGroq(): Promise<Dict> {
   return row;
 }
 
-async function probeGemini(
-  provider: string,
-  label: string,
-  sortOrder: number,
-  model: string,
-  kind: "tts" | "text",
-): Promise<Dict> {
-  const key = (KEYCFG as Dict)[provider] as string;
-  const row = baseRow(
-    provider,
-    label,
-    "✨",
-    kind === "tts" ? "TTS" : "LLM",
-    sortOrder,
-    "AI Studio 무료 등급 · 키별 무료 한도(TTS/텍스트)",
-    model,
-  );
-  const envName = provider.toUpperCase() + "_API_KEY";
-  if (!key) return missingSecret(row, envName);
-  const url = `${GEMINI_BASE}/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-  const payload =
-    kind === "tts"
-      ? {
-          contents: [{ parts: [{ text: "한" }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
-          },
-        }
-      : {
-          contents: [{ parts: [{ text: "ok" }] }],
-          generationConfig: { maxOutputTokens: 1 },
-        };
-  let r = await call(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (r.status >= 500) {
-    // 일시적 과부하(503 등)는 한 번만 다시 시도
-    await new Promise((res) => setTimeout(res, 3000));
-    r = await call(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  }
-  row.latency_ms = r.ms;
-  row.http_status = r.status;
-  row.status = classify(r);
-  row.available = row.status === "ok";
-  const detail: Dict = { model, probe: kind === "tts" ? "generateContent(TTS, 1자)" : "generateContent(text, 1토큰)" };
-  if (r.status === 200) {
-    try {
-      const d = r.json || {};
-      const usage = d.usageMetadata || {};
-      detail.usage_metadata = usage;
-      const part = (((d.candidates || [{}])[0] || {}).content || {}).parts || [{}];
-      detail.audio_bytes = String((part[0] || {}).inlineData?.data || "").length;
-      row.used_text = `이번 실측 ${usage.totalTokenCount ?? "?"} 토큰`;
-    } catch {
-      detail.body = bodySnippet(r);
-    }
-    row.remaining_text = "사용 가능 (HTTP 200)";
-    row.limit_text = "무료 등급 한도";
-    row.detail = detail;
-  } else {
-    const d = (r.json && r.json.error) || {};
-    let delay: number | null = null;
-    for (const item of d.details || []) {
-      if (item && (item.retryDelay || item.retry_delay)) delay = parseDuration(item.retryDelay || item.retry_delay);
-    }
-    row.detail = { ...detail, error_status: d.status, error_message: scrub(String(d.message || "")).slice(0, 240) };
-    row.notes = scrub(String(d.message || bodySnippet(r))).slice(0, 240);
-    if (r.status >= 500) {
-      row.notes = `모델 일시 과부하 (HTTP ${r.status}) · 잠시 후 재시도`;
-      row.remaining_text = `일시 오류 (HTTP ${r.status})`;
-    }
-    if (row.status === "limited") {
-      row.reset_at = resetFromSeconds(delay);
-      row.remaining_text = "한도 초과 (HTTP 429)";
-      row.limit_text = "무료 등급 한도";
-      row.notes = "무료 한도 소진 · 응답 429";
-    }
-  }
-  return row;
-}
-
-// Gemini 무료 5~15호 키 11개를 한 카드로 실측한다 — TTS RPD(키당 1일 10회)를 태우지 않도록
-// 텍스트 모델(1토큰)로 키 유효성·한도만 확인하고, 키별 상태를 detail 에 남긴다(2026-12-05 · 11~15호 2026-12-18 추가).
+// Gemini 무료 키 1~15호 15개를 한 카드로 실측한다 — TTS RPD(키당 1일 10회)를 태우지 않도록
+// 텍스트 모델(1토큰)로 키 유효성·한도만 확인하고, 키별 상태를 detail 에 남긴다(2026-12-05 · 1~15호 통합 2026-12-18).
+// 1호·2호는 GEMINI_API_KEY·GEMINI_BACKUP_API_KEY, 3호부터는 GEMINI_FREE_3~15_API_KEY 를 쓴다.
 // 키가 늘어도 무료 등급 동시 요청 제한을 피하려고 PROBE_CONCURRENCY 개씩 끊어 부른다.
 async function probeGeminiPool(): Promise<Dict> {
-  const nums = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
   const row = baseRow(
     "gemini_pool",
-    "Gemini (5~15호 풀)",
+    "Gemini (1~15호 풀)",
     "🔑",
     "TTS",
     32,
-    "AI Studio 무료 등급 · 키 11개 순환 풀 · 키당 TTS 1일 10회(합산 110회)",
+    "AI Studio 무료 등급 · 키 15개 순환 풀 · 키당 TTS 1일 10회(합산 150회)",
     "gemini-2.5-flash-preview-tts (실측은 텍스트 1토큰)",
   );
-  const keys = nums.map((n) => ({ n, key: ENV(`GEMINI_FREE_${n}_API_KEY`) }));
-  if (!keys.some((k) => k.key)) return missingSecret(row, "GEMINI_FREE_5~15_API_KEY");
+  const secretOf = (n: number) =>
+    n === 1 ? "GEMINI_API_KEY" : n === 2 ? "GEMINI_BACKUP_API_KEY" : `GEMINI_FREE_${n}_API_KEY`;
+  const keys = nums.map((n) => ({ n, key: ENV(secretOf(n)) }));
+  if (!keys.some((k) => k.key)) return missingSecret(row, "GEMINI_API_KEY · GEMINI_FREE_3~15_API_KEY");
   const model = "gemini-3.5-flash-lite";
   const probeOne = async (k: { n: number; key: string }) => {
     if (!k.key) return { key: `${k.n}호`, status: "missing", http_status: 0 };
@@ -1003,7 +893,7 @@ async function probeGeminiPool(): Promise<Dict> {
   row.used_text = results
     .map((r) => `${r.key} ${r.status === "ok" ? "✅" : r.status === "limited" ? "⏳" : r.status === "missing" ? "—" : "⚠️"}`)
     .join(" · ");
-  row.limit_text = "키당 1일 10회 · 합산 110회";
+  row.limit_text = "키당 1일 10회 · 합산 150회";
   row.detail = { probe: "generateContent(text, 1토큰) · TTS RPD 미소모", keys: results };
   return row;
 }
@@ -1207,13 +1097,6 @@ type Job = { provider: string; run: () => Promise<Dict> };
 const JOBS: Job[] = [
   { provider: "openrouter", run: probeOpenRouter },
   { provider: "groq", run: probeGroq },
-  { provider: "gemini", run: () => probeGemini("gemini", "Gemini (기본)", 30, "gemini-3.5-flash-lite", "text") },
-  { provider: "gemini_backup", run: () => probeGemini("gemini_backup", "Gemini (백업)", 40, "gemini-2.5-flash-preview-tts", "tts") },
-  { provider: "gemini_free_3", run: () => probeGemini("gemini_free_3", "Gemini (3호)", 50, "gemini-2.5-flash-preview-tts", "tts") },
-  {
-    provider: "gemini_free_4",
-    run: () => probeGemini("gemini_free_4", "Gemini (4호)", 55, "gemini-3.5-flash-lite", "text"),
-  },
   { provider: "gemini_pool", run: probeGeminiPool },
   {
     provider: "cohere",
@@ -1347,11 +1230,7 @@ const JOBS: Job[] = [
 const DEFAULTS: Record<string, [string, string, string]> = {
   openrouter: ["OpenRouter", "🌐", "라우터"],
   groq: ["Groq", "⚡", "LLM"],
-  gemini: ["Gemini (기본)", "✨", "LLM"],
-  gemini_backup: ["Gemini (백업)", "✨", "TTS"],
-  gemini_free_3: ["Gemini (3호)", "✨", "TTS"],
-  gemini_free_4: ["Gemini (4호)", "✨", "LLM"],
-  gemini_pool: ["Gemini (5~15호 풀)", "🔑", "TTS"],
+  gemini_pool: ["Gemini (1~15호 풀)", "🔑", "TTS"],
   cohere: ["Cohere", "🧭", "LLM"],
   upstage: ["Upstage", "🌞", "LLM"],
   raon: ["KRAFTON Raon-1 mini", "🧪", "LLM"],
@@ -1364,14 +1243,10 @@ const DEFAULTS: Record<string, [string, string, string]> = {
 };
 
 // 카드 순서 = AI 팀장 실사용 순위 (2026-12-03 확정)
-//  1 Upstage · 2 Gemini(4키) · 3 Cohere · 4 EXAONE · 5 Cloudflare/Requesty
+//  1 Upstage · 2 Gemini(1~15호 풀) · 3 Cohere · 4 EXAONE · 5 Cloudflare/Requesty
 //  · 6 Groq(창작 메인 제외 · Whisper·빠른 보조) · 7 OpenRouter/Z.AI(예비)
 const ORDER: Record<string, number> = {
   upstage: 10,
-  gemini: 20,
-  gemini_backup: 23,
-  gemini_free_3: 26,
-  gemini_free_4: 29,
   gemini_pool: 31,
   cohere: 40,
   exaone: 50,
@@ -1394,11 +1269,7 @@ const LIMIT_DEFAULTS: Record<string, string> = {
   exaone: "1일 100회",
   requesty: "1일 200회",
   cloudflare: "1일 10,000 Neuron",
-  gemini: "무료 등급 한도",
-  gemini_backup: "무료 등급 한도",
-  gemini_free_3: "무료 등급 한도",
-  gemini_free_4: "무료 등급 한도",
-  gemini_pool: "키당 1일 10회 · 합산 110회",
+  gemini_pool: "키당 1일 10회 · 합산 150회",
   gcloud_tts: "월 100만 자",
 };
 
@@ -1475,6 +1346,36 @@ async function writeRun(run: Dict): Promise<void> {
     headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
     body: JSON.stringify(run),
   });
+}
+
+// 코드에서 빠진 제공자가 남긴 옛 행을 api_quotas 에서 지운다.
+// (예: Gemini 1~4호 개별 카드 → 'Gemini (1~15호 풀)' 한 장으로 통합, 2026-12-18)
+// upsert 는 새 행만 쓰고 옛 행을 지우지 않아 화면에 유령 카드가 남는다.
+// 지우지 못해도(권한·일시 오류) 실측 자체는 성공으로 두고, 결과에 남겨 보고한다.
+async function pruneStaleRows(active: string[], previous: Dict[]): Promise<Dict> {
+  const keep = new Set(active);
+  const stale = previous
+    .map((p) => String((p && p.provider) || ""))
+    .filter((p) => p && !keep.has(p) && /^[a-z0-9_]+$/i.test(p));
+  if (!stale.length) return { removed: [], failed: null };
+  try {
+    await sbWrite(`${SB_URL}/rest/v1/api_quotas?provider=in.(${stale.join(",")})`, {
+      method: "DELETE",
+      headers: { Prefer: "return=minimal" },
+    });
+  } catch (exc) {
+    return { removed: [], failed: scrub(String((exc && (exc as Dict).message) || exc)).slice(0, 160) };
+  }
+  // 지워졌는지 확인(삭제 권한이 없으면 2xx 처럼 보여도 행이 남을 수 있다)
+  try {
+    const left = await readCurrent();
+    const still = left.map((r) => String(r.provider || "")).filter((p) => stale.includes(p));
+    return still.length
+      ? { removed: stale.filter((p) => !still.includes(p)), failed: `남음: ${still.join(",")}` }
+      : { removed: stale, failed: null };
+  } catch {
+    return { removed: stale, failed: null };
+  }
 }
 
 // ────────────────────────────── run ──────────────────────────────
@@ -1644,6 +1545,9 @@ async function runProbes(): Promise<Dict> {
   };
 
   await writeRows(rows);
+  const pruned = await pruneStaleRows(JOBS.map((j) => j.provider), prevRows);
+  if (pruned.removed.length) run.notes += ` · 옛 카드 정리 ${pruned.removed.join(",")}`;
+  if (pruned.failed) run.notes += ` · 옛 카드 삭제 실패(${pruned.failed})`;
   await writeRun(run);
 
   return {
@@ -1658,6 +1562,7 @@ async function runProbes(): Promise<Dict> {
     unknown_count: counts.unknown,
     measured: jobs.length,
     skipped,
+    pruned_rows: pruned,
     db_role: preferredWriteKey === SB_ANON ? "anon" : "service_role",
     notion: notion
       ? {
