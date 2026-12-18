@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.0 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.1 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,16 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.1 (2026-12-18) — 무음 컷 오토트림 예외 + 입 패치 카메라 추종 보정
+    · 무음 컷(대사 없는 연출용 무음 비트)은 끝무음 트림(−40dBFS·말끝 0.18초)에서 제외한다.
+      전 구간 무음 wav·`silent:true`/`no_tts`/`mute`/`audio:false`·대사·tts_text 빈 컷은
+      `scenes[].seconds`(또는 wav 원래 길이)를 그대로 쓴다(0.18~0.65초로 붕괴하 않는다).
+    · 입 패치(parts_follow_camera) 좌표 보정 — 배경과 파츠가 **같은 카메라 창**(wattasi_fx.camera_view)을
+      쓰게 해 팬(left/right/pan) 컷에서 패치만 제자리에 남던 이탈을 고쳤다.
+    · 파츠 좌표는 프레임 기준(x_ratio)이라 기준판 좌표로 옮겨 변환하고, 화면 밖으로 나간 패치는
+      건너뛰거나 프레임 안쪽만 남긴다(이음새 조각 방지).
+    · 장면 `camera` 의 `zoom_from`/`zoom_to` 별칭 인정(예전엔 조용히 기본값으로 렌더).
 
 v1.9.0 (2026-12-17) — 카메라 워킹 5종 (wattasi_fx.py · 장면 `camera`)
     · `snap` 스냅줌 — `zoom`(기본 1.42) · `snap_dur` 0.18~0.25 · `overshoot` 3.5% · `settle_dur` 0.10
@@ -339,6 +349,10 @@ PRESETS: Dict[str, dict] = {"xgoback": XGOBACK_PRESET, "xgoback_wattasi": dict(X
 # 끝 무음 자동 트림 — 말끝 0.18초만 남긴다(longform_qc 강제 규칙 3과 같은 값)
 AUTO_TRIM_KEEP_S = 0.18
 AUTO_TRIM_DB = -40.0
+# 무음 컷(대사가 없는 연출용 무음 비트) 표시 키 — 오토트림 예외(2026-12-18)
+SILENT_FLAG_KEYS = ("silent", "is_silent", "silent_cut", "no_tts", "no_voice", "mute")
+# 대사·자막·음성 원문으로 보는 키
+SCENE_TEXT_KEYS = ("text", "tts_text", "tts", "narration", "subtitle_text")
 # 자동 후처리 기본값
 LOUDNORM_I = -14.5
 LOUDNORM_TP = -2.0
@@ -435,11 +449,59 @@ def auto_trim_on(job: dict) -> bool:
     return bool(job.get("auto_trim")) or str(job.get("preset") or "").lower() in ("xgoback", "xgoback_wattasi")
 
 
+def scene_is_silent(sc: dict, wav: Optional[Path] = None) -> bool:
+    """대사가 없는 **연출용 무음 컷**인가 — 오토트림 예외 대상(2026-12-18).
+
+    ① 명시 플래그: `silent`/`is_silent`/`silent_cut`/`no_tts`/`no_voice`/`mute` = true, `audio: false`
+    ② 대사·자막·tts_text 가 모두 비어 있고 `seconds` 로 길이만 지정된 컷
+       (wav 가 있으면 실측 무음일 때만 — 발화가 들어 있는 wav 는 무음 컷이 아니다)
+    긴 무음 비트를 오토트림이 0.18초로 붕괴시키지 않게 하는 것이 목적이다.
+    """
+    sc = sc if isinstance(sc, dict) else {}
+    for k in SILENT_FLAG_KEYS:
+        if sc.get(k) is True:
+            return True
+    if sc.get("audio") is False:
+        return True
+    if any(str(sc.get(k) or "").strip() for k in SCENE_TEXT_KEYS):
+        return False
+    if sc.get("seconds") in (None, ""):
+        return False
+    if wav is not None and Path(wav).exists():
+        return wav_is_silent(Path(wav))
+    return True
+
+
+def wav_is_silent(path: Path, threshold_db: float = AUTO_TRIM_DB) -> bool:
+    """wav 전체가 무음인가(임계 이하) — 16bit PCM 만 판단하고, 못 읽으면 False(무음 아님)."""
+    try:
+        with wave.open(str(path), "rb") as wf:
+            ch, sw, rate = wf.getnchannels(), wf.getsampwidth(), wf.getframerate()
+            data = wf.readframes(wf.getnframes())
+    except Exception:  # noqa: BLE001
+        return False
+    if sw != 2 or not data:
+        return False
+    a = array.array("h")
+    a.frombytes(data)
+    if sys.byteorder != "little":
+        a.byteswap()
+    thr = int(32768 * (10 ** (threshold_db / 20.0)))
+    for v in a:
+        if v > thr or v < -thr:
+            return False
+    return True
+
+
 def trim_trailing_silence(src: Path, dst: Path, keep_s: float = AUTO_TRIM_KEEP_S,
-                          threshold_db: float = AUTO_TRIM_DB) -> Tuple[float, float]:
+                          threshold_db: float = AUTO_TRIM_DB,
+                          keep_whole_if_silent: bool = True) -> Tuple[float, float]:
     """WAV 끝의 무음(-40dBFS 미만)을 `keep_s` 만 남기고 잘라 **임시 사본**을 만든다.
 
     TTS 캐시 원본은 절대 덮어쓰지 않는다. 반환: (원래 길이, 잘린 뒤 길이).
+    `keep_whole_if_silent` — 파일 **전체가 무음**이면 자르지 않고 그대로 둔다(2026-12-18).
+      예전에는 임계를 넘는 샘플이 하나도 없으면 `last=0` → 0.18초로 통째로 잘려,
+      연출용 무음 컷이 0.18~0.65초로 붕괴했다.
     """
     try:
         with wave.open(str(src), "rb") as wf:
@@ -473,6 +535,14 @@ def trim_trailing_silence(src: Path, dst: Path, keep_s: float = AUTO_TRIM_KEEP_S
                 break
         if last:
             break
+    if last == 0 and keep_whole_if_silent:
+        # 전 구간 무음 — 무음 컷일 수 있으므로 원본 길이를 그대로 살린다.
+        try:
+            shutil.copyfile(src, dst)
+        except Exception:  # noqa: BLE001
+            pass
+        log(f"[trim] {src.name} 전 구간 무음({orig:.2f}s) — 무음 컷으로 보고 트림하지 않습니다")
+        return orig, orig
     cut = min(frames, last + int(round(rate * keep_s)))
     if cut >= frames or cut <= 0:                          # 자를 게 없으면 그대로
         try:
@@ -502,12 +572,19 @@ def trim_scene_wavs(scene_wavs: List[Optional[Path]], work: Path,
 
     트림이 실제로 일어난 장면만 `scenes[i]["seconds"]` 를 실측값으로 갱신한다
     (자를 게 없던 장면은 원래 값을 그대로 둔다 — job.audio 검사와 어긋나지 않게).
+    무음 컷(`scene_is_silent`)은 **트림하지 않는다** — 0.18초로 붕괴하면 연출 의도가 사라진다(2026-12-18).
     """
     out: List[Optional[Path]] = []
     cut_n = removed = 0.0
+    kept_silent: List[int] = []
     for i, w in enumerate(scene_wavs):
+        sc = scenes[i] if i < len(scenes) and isinstance(scenes[i], dict) else {}
         if not w or not Path(w).exists():
             out.append(w)
+            continue
+        if scene_is_silent(sc, Path(w)):
+            out.append(w)
+            kept_silent.append(i + 1)
             continue
         dst = work / f"trim_{i:02d}.wav"
         orig, new = trim_trailing_silence(Path(w), dst)
@@ -520,6 +597,10 @@ def trim_scene_wavs(scene_wavs: List[Optional[Path]], work: Path,
             log(f"[trim] scene {i + 1} {orig:.2f}s → {new:.2f}s (끝무음 {orig - new:.2f}s 제거)")
         else:
             out.append(w)
+    if kept_silent:
+        log(f"[trim] 무음 컷 {len(kept_silent)}장면은 트림 예외 — 길이 그대로 유지 "
+            f"(scene {', '.join(str(x) for x in kept_silent[:12])}"
+            f"{'…' if len(kept_silent) > 12 else ''})")
     if cut_n:
         log(f"[trim] 끝무음 트림 {cut_n}/{len(scene_wavs)}장면 · 총 {removed:.2f}s 제거 "
             f"(말끝 {AUTO_TRIM_KEEP_S:.2f}초 유지, -40dBFS 기준)")
@@ -1131,16 +1212,21 @@ def kenburns(src: Image.Image, t: float, dur: float, mode: str, w: int, h: int,
                       "whip", "휘프", "whip_left", "whipleft", "whip_right", "whipright",
                       "insert", "인서트", "디테일")
     if WFX is not None and (isinstance(cam, dict) or _m in _wattasi_modes):
-        cam_d = cam if isinstance(cam, dict) else {}
-        z, fx, fy = WFX.camera_zoom_focus(t, dur, mode, cam_d if isinstance(cam, dict) else {"mode": mode})
-        _cm = str(cam_d.get("mode") or mode or "in").strip().lower()
-        if _cm in ("left", "right", "pan"):
-            p = 0.0 if dur <= 0 else WFX.clamp(t / dur)
-            e = WFX.smoothstep(p)
-            fx = e if _cm == "right" else (1.0 - e)
-        cw, ch = bw / z, bh / z
-        cx = WFX.clamp(fx * bw - cw / 2, 0.0, max(0.0, bw - cw))
-        cy = WFX.clamp(fy * bh - ch / 2, 0.0, max(0.0, bh - ch))
+        cam_d = cam if isinstance(cam, dict) else {"mode": mode}
+        if hasattr(WFX, "camera_view"):
+            # 2026-12-18 — 배경과 파츠가 같은 카메라 창을 쓰도록 엔진·파츠 경로 공통 함수로 뺐다.
+            _v = WFX.camera_view(t, dur, mode, cam_d, bw, bh, w, h)
+            cw, ch, cx, cy = _v["cw"], _v["ch"], _v["cx"], _v["cy"]
+        else:
+            z, fx, fy = WFX.camera_zoom_focus(t, dur, mode, cam_d if isinstance(cam, dict) else {"mode": mode})
+            _cm = str(cam_d.get("mode") or mode or "in").strip().lower()
+            if _cm in ("left", "right", "pan"):
+                p = 0.0 if dur <= 0 else WFX.clamp(t / dur)
+                e = WFX.smoothstep(p)
+                fx = e if _cm == "right" else (1.0 - e)
+            cw, ch = bw / z, bh / z
+            cx = WFX.clamp(fx * bw - cw / 2, 0.0, max(0.0, bw - cw))
+            cy = WFX.clamp(fy * bh - ch / 2, 0.0, max(0.0, bh - ch))
         frame = base.crop((cx, cy, cx + cw, cy + ch))
         if frame.size != (w, h):
             frame = frame.resize((w, h), Image.Resampling.BILINEAR)
@@ -1182,6 +1268,16 @@ def fit_cover_prepared(src: Image.Image, w: int, h: int) -> Optional[Image.Image
     if max(w / iw, h / ih) > 0.999:
         return fit_cover(src, w, h)
     return None
+
+
+def _part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy: float,
+                        sx: float = 1.0, sy: float = 1.0,
+                        W: Optional[int] = None, H: Optional[int] = None):
+    """파츠 카메라 추종 호출 — 새 wattasi_fx(sx·sy·W·H)와 옛 모듈을 모두 받는다(2026-12-18)."""
+    try:
+        return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy, sx=sx, sy=sy, W=W, H=H)
+    except TypeError:
+        return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy)
 
 
 def rms_curve(wav_path: Path, fps: int) -> List[float]:
@@ -3487,7 +3583,10 @@ def render(job: dict, out_dir: Path) -> int:
         if _split_spec:
             vkey_payload["split"] = _hash_obj(_split_spec)
         if _parts_follow_cam:
-            vkey_payload["partscam"] = True
+            vkey_payload["partscam"] = 2      # 2026-12-18 좌표계·팬 추종 보정 — 예전 캐시 클립 재사용 금지
+        if isinstance(_cam_spec, dict) and (_cam_spec.get("from") is None and _cam_spec.get("to") is None) \
+                and (_cam_spec.get("zoom_from") is not None or _cam_spec.get("zoom_to") is not None):
+            vkey_payload["camalias"] = 1      # zoom_from/zoom_to 별칭으로 렌더된 클립 구분(2026-12-18)
         if sc_role:
             vkey_payload["role"] = sc_role
             vkey_payload["ctheme"] = _hash_obj({"t": _theme_use, "o": spk_overrides or {}})
@@ -3621,12 +3720,24 @@ def render(job: dict, out_dir: Path) -> int:
                     frame = paste_char(frame, _sprite_for(p), (p["x"], p["bottom"]), 0.0, 0.0)
                 # 고정좌표 표정 파츠 레이어 (2026-12-16 v1.8.0) — 같은 좌표에서 변형끼리 교체
                 if _parts_follow_cam and parts_prep:
-                    _cz, _cfx, _cfy = WFX.camera_zoom_focus(t, dur, kb, _cam_spec)
-                    _ccx, _ccy, _ccw, _cch = WFX.camera_base_window(_bg_base_size[0], _bg_base_size[1],
-                                                                   _cz, _cfx, _cfy)
-                    _ckw, _ckh = W / _ccw, H / _cch
+                    # 2026-12-18 — 배경(kenburns)과 **같은 카메라 창**을 쓰고(WFX.camera_view),
+                    #   파츠 좌표(x_ratio=프레임 기준)를 기준판 좌표로 옮겨(sx·sy) 변환한다.
+                    #   팬(left/right/pan) 컷에서 패치만 제자리에 남던 이탈을 고쳤다.
+                    _sx = _bg_base_size[0] / float(W)
+                    _sy = _bg_base_size[1] / float(H)
+                    if hasattr(WFX, "camera_view"):
+                        _v = WFX.camera_view(t, dur, kb, _cam_spec, _bg_base_size[0], _bg_base_size[1], W, H)
+                        _ckw, _ckh = _v["kw"], _v["kh"]
+                        _ccx, _ccy = _v["cx"], _v["cy"]
+                    else:
+                        _cz, _cfx, _cfy = WFX.camera_zoom_focus(t, dur, kb, _cam_spec)
+                        _ccx, _ccy, _ccw, _cch = WFX.camera_base_window(_bg_base_size[0], _bg_base_size[1],
+                                                                       _cz, _cfx, _cfy)
+                        _ckw, _ckh = W / _ccw, H / _cch
+                        _sx = _sy = 1.0
                     for _pt in parts_prep:
-                        for _pim, _px, _py in WFX.part_frames_at_cam(_pt, t, _ckw, _ckh, _ccx, _ccy):
+                        for _pim, _px, _py in _part_frames_at_cam(_pt, t, _ckw, _ckh, _ccx, _ccy,
+                                                                 _sx, _sy, W, H):
                             if _pim is not None:
                                 frame.paste(_pim, (_px, _py), _pim)
                 else:
@@ -3906,7 +4017,7 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.0")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.1")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",

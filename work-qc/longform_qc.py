@@ -72,8 +72,39 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.2.0"
 QC_DIR = Path(__file__).resolve().parent
+
+# ── 2.2.0 (2026-12-18) ────────────────────────────────────────────────────
+#   ① 무음 컷(대사 없는 연출용 무음 비트)을 `empty` 오류로 막지 않는다.
+#      엔진 오토트림도 무음 컷은 건너뛴다(render_longform v1.9.1) — QC 가 반대로 막으면
+#      정상 대본이 렌더 중단되는 모순이 생긴다. 일반 발화 컷의 빈 텍스트 검사는 그대로.
+#      오디오 검사(끝무음 과다·컷 길이 패딩)도 무음 컷은 제외.
+#   ② 입 패치(part) 카메라 정합 검사 `check_patch_camera` 신설 — 카메라 변환이 걸린 프레임
+#      기준으로 패치 박스가 화면 밖으로 잘리는지·PNG 실제 크기와 w_ratio/h_ratio 가
+#      맞는지·서로 다른 패치의 불투명 영역이 겹치는지(이중 페더 이음매)를 검사한다.
+#   ③ `_audio_paths` 가 장면 인덱스를 같이 돌려준다(오디오 없는 장면이 있으면 scenes[i] 가
+#      어긋나 엉뚱한 컷의 seconds 와 비교되던 버그 수정).
+
+# ── 노션 `02` 지침서 스냅샷 (2026-12-14 엔진 강제 적용) ───────────────────────
+#   ~/tablet-render/engine/NOTION_GUIDE_RULES.md 에 절대 6규칙 + 4편~ 공용 원칙 +
+#   v3.0.0 + ⑥ + ⑦ v5 규정집을 박아 두고, precheck/gate 로그에 버전과 검사 항목을 찍는다.
+GUIDE_RULES_FILE = QC_DIR / "NOTION_GUIDE_RULES.md"
+GUIDE_VERSION_FALLBACK = "2026-12-14 (절대 6규칙 · 4편~ 공용 원칙 · v3.0.0 · ⑥ · ⑦ v5)"
+GUIDE_CHECK_ITEMS = (
+    "①순백피부", "②오열확정파츠", "③마네킹투샷금지", "④숫자노랑",
+    "⑤오버레이시인성", "⑥TTS속도·발음", "v3파츠저장", "v5통째컷·군중",
+    "자막2줄이내", "구도다양성",
+)
+
+# 자막 숫자 강조 토큰 — 아라비아 + 한글 수 표현(마흔둘·한 달·네 대·삼십 분)
+#   엔진(render_longform·underline_subtitles)과 같은 모듈을 쓴다. 없으면 아라비아 전용으로 후퇴.
+try:
+    import guide_numhl as _NUMHL  # noqa: E402
+    NUMHL_YELLOW_HEX = _NUMHL.SUB_NUM_YELLOW_HEX
+except Exception:  # noqa: BLE001
+    _NUMHL = None
+    NUMHL_YELLOW_HEX = "#FFD400"
 
 # ════════════════════════════════════════════════════════════════════════
 # 1. 숫자 → 한글 수사 (TTS용 · shorts_qc.py 1.0.0 엔진 이식)
@@ -166,6 +197,8 @@ UNIT_TABLE = [
     ("유로", "money", "sino"),
     ("위안", "money", "sino"),
     ("개월", "time", "sino"),
+    ("주일", "time", "sino"),
+    ("달", "time", "native99"),
     ("시간", "time", "native99"),
     ("분", "time", "sino"),
     ("초", "time", "sino"),
@@ -587,6 +620,10 @@ _DEC_HANGUL_RE = re.compile(
 # 달 이름은 수사가 아니라 관용어다 — 시월(10월)·정월(1월)
 _MONTH_WORDS = {"정월": 1, "시월": 10, "동짓달": 11, "섣달": 12}
 _MONTH_RE = re.compile("|".join(_MONTH_WORDS))
+# 날짜 관용어 — '하루'↔'1일', '이틀'↔'2일' 처럼 아라비아 표기와 엇갈리지 않게 값으로 본다
+_DAY_WORDS = {"하루": 1, "이틀": 2, "사흘": 3, "나흘": 4, "닷새": 5, "엿새": 6,
+              "이레": 7, "여드레": 8, "아흐레": 9, "열흘": 10, "보름": 15}
+_DAY_RE = re.compile("|".join(sorted(_DAY_WORDS, key=len, reverse=True)))
 
 
 def _dec_hangul_value(head: str, tail: str) -> float | None:
@@ -624,6 +661,11 @@ def extract_numbers(text: str) -> list[dict]:
     for m in _MONTH_RE.finditer(text):
         unit, end = _match_unit(text, m.end())
         found.append({"value": float(_MONTH_WORDS[m.group(0)]), "unit": unit or "월",
+                      "bucket": "time", "raw": text[m.start():end], "start": m.start()})
+    # 날짜 관용어(하루·이틀·보름) — '1일'과 같은 값으로 본다
+    for m in _DAY_RE.finditer(text):
+        unit, end = _match_unit(text, m.end())
+        found.append({"value": float(_DAY_WORDS[m.group(0)]), "unit": unit or "일",
                       "bucket": "time", "raw": text[m.start():end], "start": m.start()})
 
     covered = [(f["start"], f["start"] + len(f["raw"])) for f in found]
@@ -664,6 +706,60 @@ def _fmt_num(v: float) -> str:
     if v == int(v):
         return f"{int(v):,}"
     return f"{v:,.2f}"
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 5-2. 수사 정규화 — 한글 수사 ↔ 아라비아 숫자 (2026-12-14)
+#   postcheck 가 '삼천사백이십 원'과 '3,420원', '한 달'과 '1달', '삼십 분'과 '30분'을
+#   같은 것으로 보게 만든다. 표기 차이로 인한 오탐을 없애고, 실제 누락·오독만 남긴다.
+# ════════════════════════════════════════════════════════════════════════
+# ASR 이 섞어 쓰는 '3천4백20원' 같은 표기를 '3,420원'으로 합친다
+_MIX_SMALL_RE = re.compile(r"(?<![A-Za-z0-9])(\d[\d,]*(?:[천백십]\d*)+)(?![A-Za-z0-9])")
+
+
+def collapse_mixed_numbers(text: str) -> str:
+    """'3천4백20' → '3,420' · '3천만' → '3,000만' (숫자+한자 단위가 붙은 표기)."""
+    def repl(m: re.Match) -> str:
+        grp = m.group(1)
+        try:
+            return _fmt_num(float(_group_value(grp)))
+        except (InvalidOperation, ValueError):
+            return grp
+    return _MIX_SMALL_RE.sub(repl, text or "")
+
+
+def to_digit_text(text: str) -> str:
+    """문장 안의 모든 수 표현을 '아라비아 숫자+단위' 정규형으로 바꾼다.
+
+    '한 달' → '1달' · '삼십 분' → '30분' · '이억 사천만 원' → '240,000,000원'
+    """
+    t = collapse_mixed_numbers(text or "")
+    if not t:
+        return t
+    try:
+        nums = extract_numbers(t)
+    except Exception:  # noqa: BLE001
+        return t
+    if not nums:
+        return t
+    out: list[str] = []
+    pos = 0
+    for n in nums:
+        s = int(n.get("start") or 0)
+        raw = str(n.get("raw") or "")
+        e = s + len(raw)
+        if s < pos or not raw:
+            continue
+        out.append(t[pos:s])
+        out.append(_fmt_num(float(n["value"])) + str(n.get("unit") or ""))
+        pos = e
+    out.append(t[pos:])
+    return "".join(out)
+
+
+def numerals_equivalent(a: str, b: str) -> bool:
+    """두 표기가 같은 수 표현인가 — 정규화 후에 견준다(검사기·테스트 공통)."""
+    return to_digit_text(str(a or "")).replace(" ", "") == to_digit_text(str(b or "")).replace(" ", "")
 
 
 def num_key(v: float, bucket: str) -> tuple:
@@ -757,9 +853,14 @@ def load_job(path: str) -> dict:
 #    (sub_chunks 32자 → 80% 폭 줄바꿈 → 자막 박스는 2줄까지가 정상)
 # ════════════════════════════════════════════════════════════════════════
 SUB_MAX_CHARS = 32          # render_longform.sub_chunks(max_chars=32)
-SUB_MAX_LINES = 2           # 박스가 2줄까지 안정적
-SUB_FONT_RATIO = 0.046      # fs = H * 0.046 * sub_scale
+SUB_MAX_LINES = 2           # 박스가 2줄까지 안정적 / 지침서 ⑥: 2줄 초과 절대 금지
+SUB_FONT_RATIO = 0.046      # fs = H * 0.046 * sub_scale (box·band)
 SUB_SAFE_W_RATIO = 0.80     # max_w = W * 0.80
+# underline 자막(8788 『엑스의 고백』 정본)은 글자 크기·안전폭이 다르다 —
+#   render_longform.underline_subtitle_layer: px = H * 0.062 * sub_scale · max_w = W * 0.78
+SUB_FONT_RATIO_UL = 0.062
+SUB_SAFE_W_RATIO_UL = 0.78
+SUB_UL_FONT = "Pretendard-Black.otf"
 
 _FONT_DIRS = [
     QC_DIR / "fonts",
@@ -873,12 +974,23 @@ def sub_chunks(text: str, max_chars: int = SUB_MAX_CHARS) -> list[str]:
 
 
 def layout_scene(text: str, W: int, H: int, sub_scale: float, font_name: str,
-                 speaker: str = "") -> dict:
-    """장면 자막이 실제 화면에서 몇 줄·어느 폭으로 그려지는지 계산한다."""
-    fs = max(10, int(H * SUB_FONT_RATIO * (sub_scale or 1.0)))
-    max_w = int(W * SUB_SAFE_W_RATIO)
-    font = load_font(font_name, fs)
-    chunks = sub_chunks(text)
+                 speaker: str = "", style: str = "box") -> dict:
+    """장면 자막이 실제 화면에서 몇 줄·어느 폭으로 그려지는지 계산한다.
+
+    style="underline" 이면 8788 밑줄 자막과 **같은 글자 크기·안전폭**으로 잰다.
+    (밑줄 자막은 한 컷 = 한 덩어리로 그리고, 폭이 넘치면 글자를 줄여 한 줄에 넣는다)
+    """
+    ul = norm_style(style) == "underline"
+    if ul:
+        fs = max(24, int(H * SUB_FONT_RATIO_UL * (sub_scale or 1.0)))
+        max_w = int(W * SUB_SAFE_W_RATIO_UL)
+        font = load_font(SUB_UL_FONT, fs) or load_font(font_name, fs)
+        chunks = [re.sub(r"\s+", " ", text or "").strip()] or []
+    else:
+        fs = max(10, int(H * SUB_FONT_RATIO * (sub_scale or 1.0)))
+        max_w = int(W * SUB_SAFE_W_RATIO)
+        font = load_font(font_name, fs)
+        chunks = sub_chunks(text)
     rows = []
     for ch in chunks:
         lines = split_lines(ch, font, max_w, SUB_MAX_LINES)
@@ -898,13 +1010,18 @@ def layout_scene(text: str, W: int, H: int, sub_scale: float, font_name: str,
         })
     label_w = int(len(speaker) * fs * 0.62 + fs * 0.8) if speaker else 0
     box_w = max((r["width_px"] for r in rows), default=0) + int(fs * 1.7) + label_w
+    # 밑줄 자막은 폭이 넘치면 글자 크기를 줄여 한 줄에 욱여넣는다 → 축소율로 경고
+    widest_all = max((r["width_px"] for r in rows), default=0)
+    shrink = round(min(1.0, max_w / widest_all), 3) if widest_all > max_w else 1.0
     return {
+        "style": "underline" if ul else norm_style(style),
         "font_px": fs,
         "max_w": max_w,
         "chunks": rows,
         "max_lines": max((r["n_lines"] for r in rows), default=0),
         "max_width_ratio": max((r["width_ratio"] for r in rows), default=0.0),
         "box_width_ratio": round(box_w / W, 3),
+        "shrink_est": shrink,
         "font_found": font is not None,
     }
 
@@ -913,10 +1030,16 @@ def layout_scene(text: str, W: int, H: int, sub_scale: float, font_name: str,
 # 6. 렌더 전 검수 (precheck)
 # ════════════════════════════════════════════════════════════════════════
 def compare_numbers(sub_text: str, narr_text: str) -> list[dict]:
-    """화면 자막 숫자 ↔ 나레이션(음성) 숫자 대조 — 자릿수 착오(1,500만 vs 천오백) 검출."""
+    """화면 자막 숫자 ↔ 나레이션(음성) 숫자 대조 — 자릿수 착오(1,500만 vs 천오백) 검출.
+
+    2026-12-14 — 두 표기를 먼저 정규화한다(한글 수사 ↔ 아라비아).
+    '삼천사백이십 원' ↔ '3,420원', '한 달' ↔ '1달', '삼십 분' ↔ '30분'은 같은 값이다.
+    """
     issues = []
     if not sub_text.strip() or not narr_text.strip():
         return issues
+    sub_text = to_digit_text(sub_text)
+    narr_text = to_digit_text(narr_text)
     narr = extract_numbers(narr_text)
     used = set()
     for n in extract_numbers(sub_text):
@@ -989,6 +1112,10 @@ RULE_AUDIO_TAIL_TARGET = 0.18          # 말끝 뒤에 남겨야 하는 무음
 RULE_AUDIO_TAIL_MAX = 0.32             # 이보다 길면 패딩본으로 본다
 RULE_SCENE_TAIL = 0.45                 # render_longform.SCENE_TAIL
 RULE_TOTAL_TOL = 0.60                  # 총 길이 검산 허용 오차(초)
+# 분량 — 2026-12-13 사용자 확정: 3~7분, 길어도 10분까지
+RULE_DURATION_MIN = 180               # 3분 미만이면 WARN(빌더 게이트는 FAIL)
+RULE_DURATION_MAX = 420               # 7분 — 넘으면 WARN
+RULE_DURATION_HARD_MAX = 600          # 10분 — 넘으면 FAIL
 RULE_CACHE_GRACE = 1.0                 # 파일시스템 mtime 오차 여유(초)
 RULE_GRAY_PHRASES = ("grayscale", "grey scale", "gray scale", "black and white",
                      "black-and-white", "monochrome", "muted accent color",
@@ -997,6 +1124,40 @@ RULE_GRAY_PHRASES = ("grayscale", "grey scale", "gray scale", "black and white",
 RULE_TEXT_KEYS = ("text", "tts_text", "say", "narration", "speaker", "voice",
                   "tts_style", "prompt", "image_prompt", "style", "expression",
                   "notice", "title")
+
+# 자막 스타일 이름 정리 — render_longform.norm_sub_style 과 같은 규칙
+_STYLE_ALIAS = {"": "box", "box": "box", "band": "band", "underline": "underline",
+                "밑줄": "underline", "밑줄자막": "underline", "밑줄_자막": "underline",
+                "underlinesubtitle": "underline", "underline자막": "underline"}
+
+
+def norm_style(name) -> str:
+    key = re.sub(r"[\s_-]+", "", str(name or "").strip().lower())
+    return _STYLE_ALIAS.get(key, key or "box")
+
+
+def guide_snapshot() -> dict:
+    """노션 `02` 지침서 스냅샷 — 버전·검사 항목을 로그와 리포트에 남긴다."""
+    version, md5 = GUIDE_VERSION_FALLBACK, ""
+    p = GUIDE_RULES_FILE
+    exists = p.exists()
+    if exists:
+        try:
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"가이드 버전\s*[:：]\s*(.+)", txt)
+            if m:
+                version = m.group(1).strip()
+            md5 = hashlib.md5(txt.encode("utf-8")).hexdigest()[:12]
+        except Exception:  # noqa: BLE001
+            pass
+    return {"version": version, "file": str(p), "exists": exists, "md5": md5,
+            "items": list(GUIDE_CHECK_ITEMS)}
+
+
+def guide_banner() -> str:
+    g = guide_snapshot()
+    return (f"지침서 스냅샷 {g['version']} · {g['file'] if g['exists'] else '(파일 없음 — 내장 기본값)'}"
+            f" · 검사 {len(g['items'])}항목: {', '.join(g['items'])}")
 
 
 def _xp(path) -> Path | None:
@@ -1071,16 +1232,67 @@ def _trailing_silence(path: str, dur: float) -> float | None:
     return 0.0
 
 
-def _audio_paths(job: dict) -> list[tuple[str, Path]]:
-    """장면별 오디오 파일 (장면id, 경로). job['audio'] 리스트 또는 scenes[].audio."""
+# ── 무음 컷(연출용 무음 비트) 판정 — 2026-12-18 ─────────────────────────────
+SILENT_FLAG_KEYS = ("silent", "is_silent", "silent_cut", "no_tts", "no_voice", "mute")
+SCENE_TEXT_KEYS = ("text", "tts_text", "tts", "narration", "subtitle_text")
+
+
+def _wav_silent(path: Path, threshold_db: float = -40.0) -> bool:
+    """wav 전체가 무음인가 — 16bit PCM 만 판단(못 읽으면 False)."""
+    try:
+        import array as _arr
+        import wave as _wave
+        with _wave.open(str(path), "rb") as wf:
+            sw = wf.getsampwidth()
+            data = wf.readframes(wf.getnframes())
+    except Exception:  # noqa: BLE001
+        return False
+    if sw != 2 or not data:
+        return False
+    a = _arr.array("h")
+    a.frombytes(data)
+    if sys.byteorder != "little":
+        a.byteswap()
+    thr = int(32768 * (10 ** (threshold_db / 20.0)))
+    return not any(v > thr or v < -thr for v in a)
+
+
+def scene_is_silent(sc: dict, wav: Path | str | None = None) -> bool:
+    """대사가 없는 **연출용 무음 컷**인가 — `empty` 오류·오디오 트림 검사 예외 대상.
+
+    ① 명시 플래그 `silent`/`is_silent`/`silent_cut`/`no_tts`/`no_voice`/`mute` = true, `audio: false`
+    ② 대사·자막·tts_text 가 모두 비고 `seconds` 로 길이만 지정된 컷
+       (wav 가 있으면 실측 무음일 때만 — 발화가 들어 있으면 무음 컷이 아니다)
+    """
+    sc = sc if isinstance(sc, dict) else {}
+    for k in SILENT_FLAG_KEYS:
+        if sc.get(k) is True:
+            return True
+    if sc.get("audio") is False:
+        return True
+    if any(str(sc.get(k) or "").strip() for k in SCENE_TEXT_KEYS):
+        return False
+    if sc.get("seconds") in (None, ""):
+        return False
+    p = _xp(wav) if wav not in (None, "") else None
+    if p is not None and p.exists():
+        return _wav_silent(p)
+    return True
+
+
+def _audio_paths(job: dict) -> list[tuple[int, str, Path]]:
+    """장면별 오디오 파일 (장면 인덱스, 장면id, 경로). job['audio'] 리스트 또는 scenes[].audio.
+
+    2026-12-18 — 인덱스를 같이 돌려준다(오디오 없는 장면이 빠지면 scenes[i] 가 어긋나는 버그).
+    """
     scenes = job.get(job.get("_scenes_key") or "scenes") or []
     lst = job.get("audio") or []
-    out: list[tuple[str, Path]] = []
+    out: list[tuple[int, str, Path]] = []
     for i, sc in enumerate(scenes):
         raw = lst[i] if i < len(lst) and lst[i] else (sc.get("audio") if isinstance(sc, dict) else None)
         p = _xp(raw)
         if p is not None:
-            out.append((str((sc or {}).get("id") or f"scene {i + 1}"), p))
+            out.append((i, str((sc or {}).get("id") or f"scene {i + 1}"), p))
     return out
 
 
@@ -1091,12 +1303,17 @@ def check_sub_style(job: dict) -> dict:
     if style is None or str(style).strip() == "":
         errors.append({"type": "sub_style_missing", "field": "sub_style",
                        "message": "job 최상위에 sub_style 이 없음 — 'underline' 필수"})
-    elif str(style).strip() != RULE_SUB_STYLE:
+    elif norm_style(style) != RULE_SUB_STYLE:
         errors.append({"type": "sub_style_wrong", "field": "sub_style",
                        "message": f"sub_style '{style}' — '{RULE_SUB_STYLE}'(한 줄 밑줄 자막)만 허용"})
-    if job.get("highlight_numbers") is not True:
-        warns.append({"type": "highlight_numbers", "field": "highlight_numbers",
-                      "message": "highlight_numbers 가 true 가 아님 — 자막 숫자 노란색 규칙 확인"})
+    # highlight_numbers 는 check_number_highlight 가 지침서 ④ 위반으로 본다(중복 경고 방지)
+    nc = str(job.get("number_color") or "").strip().upper()
+    if nc and nc != RULE_NUMBER_COLOR:
+        errors.append({"type": "number_color", "field": "number_color",
+                       "message": f"number_color '{job.get('number_color')}' — "
+                                  f"{RULE_NUMBER_COLOR}(#FFD400)이어야 함(지침서 ④)"})
+    elif not nc:
+        info.append(f"number_color 미지정 — 엔진 기본 {RULE_NUMBER_COLOR}(#FFD400)")
     sc = str(job.get("speaker_color") or "").upper()
     if sc != RULE_SPEAKER_COLOR:
         warns.append({"type": "speaker_color", "field": "speaker_color",
@@ -1159,7 +1376,15 @@ def check_audio_trim(job: dict, mp4: str | None = None) -> dict:
     missing = 0
     padded: list[str] = []
     long_tail: list[tuple[str, float]] = []
-    for i, (sid, p) in enumerate(pairs):
+    silent_ids: list[str] = []
+    for i, sid, p in pairs:
+        sc_i = scenes[i] if i < len(scenes) and isinstance(scenes[i], dict) else {}
+        if scene_is_silent(sc_i, p):
+            # 무음 컷은 끝무음 과다·컷 길이 패딩 판정에서 빠진다(길이가 의도다 — 2026-12-18)
+            silent_ids.append(sid)
+            if p.exists():
+                total += probe_duration(str(p))
+            continue
         if not p.exists():
             missing += 1
             if missing <= 3:
@@ -1177,13 +1402,16 @@ def check_audio_trim(job: dict, mp4: str | None = None) -> dict:
             info.append("ffmpeg 없음 — 끝 무음 측정 생략")
         elif tail > RULE_AUDIO_TAIL_MAX:
             long_tail.append((sid, tail))
-        scr = scenes[i].get("seconds") if i < len(scenes) else None
+        scr = sc_i.get("seconds")
         try:
             cut = float(scr) if scr not in (None, "") else 0.0
         except (TypeError, ValueError):
             cut = 0.0
         if cut > 0 and abs(dur - cut) <= 0.03:
             padded.append(sid)
+    if silent_ids:
+        info.append(f"무음 컷 {len(silent_ids)}개 — 트림·패딩 검사 제외"
+                    f"({', '.join(silent_ids[:8])}{'…' if len(silent_ids) > 8 else ''})")
     if missing > 3:
         warns.append({"type": "audio_missing", "field": "job",
                       "message": f"오디오 파일 {missing}개가 로컬에 없음"})
@@ -1211,6 +1439,434 @@ def check_audio_trim(job: dict, mp4: str | None = None) -> dict:
                                       f"+여운 {end_tail:.2f} = {expected:.2f}초, 실제 {real:.2f}초"
                                       f"(차 {real - expected:+.2f})"})
     info.append(f"오디오 {len(pairs)}개 · 합 {total:.2f}초 · 검산 총 길이 {expected:.2f}초")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 5-3. 입 패치(part) 카메라 정합 검사 (2026-12-18)
+#   카메라 변환(중/팬/펀치/아웃·스냅·인서트)이 걸린 프레임 기준으로
+#   ① 패치 박스가 화면 밖으로 잘리는가 ② PNG 실제 크기와 w_ratio/h_ratio 선언이 맞는가
+#   ③ 서로 다른 패치의 불투명 영역이 겹치는가(이중 페더 이음매) 를 본다.
+# ══════════════════════════════════════════════════════════════════════
+CAMERA_KNOWN_KEYS = {
+    "mode", "from", "to", "zoom", "zoom_from", "zoom_to", "focus_x", "focus_y",
+    "settle", "settle_dur", "snap_dur", "overshoot", "ramp", "drift", "direction",
+    "at", "whip_dur", "from_offset", "whip_out", "shake_amp", "shake_freq",
+    "shake_decay", "shake_at", "shake_axis", "shake_rot", "shutter", "max_blur",
+    "ease", "note",
+}
+_PNG_BOX_CACHE: dict[str, tuple | None] = {}
+
+
+def _local_media(raw) -> Path | None:
+    """job 의 로컬 경로('~/…' · '/data/…' · 'file:///…')를 Path 로. 원격·인라인은 None."""
+    s = str(raw or "").strip()
+    if not s or s.startswith(("data:", "http://", "https://")):
+        return None
+    if s.startswith("file://"):
+        s = s[7:]
+    try:
+        return Path(s).expanduser()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _png_probe(path: Path) -> tuple | None:
+    """(폭, 높이, 불투명 bbox) — 알파가 있으면 실제로 그려지는 영역까지. 실패는 None."""
+    key = str(path)
+    if key in _PNG_BOX_CACHE:
+        return _PNG_BOX_CACHE[key]
+    out = None
+    try:
+        from PIL import Image
+        im = Image.open(path)
+        w, h = im.size
+        if "A" not in im.getbands():
+            out = (w, h, (0, 0, w, h))
+        else:
+            a = im.convert("RGBA").getchannel("A")
+            bbox = a.point(lambda v: 255 if v > 24 else 0).getbbox()
+            out = (w, h, bbox or (0, 0, w, h))
+        im.close()
+    except Exception:  # noqa: BLE001
+        out = None
+    _PNG_BOX_CACHE[key] = out
+    return out
+
+
+def _cam_view(t: float, dur: float, mode: str, cam: dict, base_w: float, base_h: float,
+              W: int, H: int) -> dict:
+    """엔진과 같은 카메라 창 — wattasi_fx 가 있으면 그것을 쓰고, 없으면 단순 대체."""
+    try:
+        import wattasi_fx as _wf  # 엔진 폴더의 같은 모듈
+        if hasattr(_wf, "camera_view"):
+            return _wf.camera_view(t, dur, mode, cam, base_w, base_h, W, H)
+    except Exception:  # noqa: BLE001
+        pass
+    z = cam.get("zoom") if cam.get("zoom") is not None else (cam.get("to") or cam.get("zoom_to"))
+    try:
+        z = max(1.0, float(z if z is not None else 1.0))
+    except (TypeError, ValueError):
+        z = 1.0
+    try:
+        fx = float(cam.get("focus_x") if cam.get("focus_x") is not None else 0.5)
+        fy = float(cam.get("focus_y") if cam.get("focus_y") is not None else 0.5)
+    except (TypeError, ValueError):
+        fx = fy = 0.5
+    cw, ch = base_w / z, base_h / z
+    cx = min(max(fx * base_w - cw / 2, 0.0), max(0.0, base_w - cw))
+    cy = min(max(fy * base_h - ch / 2, 0.0), max(0.0, base_h - ch))
+    return {"z": z, "cx": cx, "cy": cy, "cw": cw, "ch": ch,
+            "kw": W / cw if cw > 0 else 1.0, "kh": H / ch if ch > 0 else 1.0}
+
+
+def _part_specs(sc: dict) -> list[dict]:
+    """장면의 표정 파츠(입 패치) 목록 — 엔진(wattasi_fx.part_specs)과 같은 키."""
+    out: list[dict] = []
+    for key in ("parts", "face_parts", "expression_parts"):
+        raw = sc.get(key)
+        if isinstance(raw, dict):
+            out.append(raw)
+        elif isinstance(raw, list):
+            out.extend(x for x in raw if isinstance(x, dict))
+    return out
+
+
+def _base_size(sc: dict, W: int, H: int) -> tuple[float, float]:
+    """장면 배경의 기준판(cover-fit) 크기 — 엔진 kenburns 와 같은 규칙. 모르면 프레임 크기."""
+    p = _local_media(sc.get("image"))
+    if p is not None and p.exists():
+        try:
+            from PIL import Image
+            with Image.open(p) as im:
+                iw, ih = im.size
+            scl = max(W / iw, H / ih)
+            if scl > 0.999:
+                return float(max(1, int(iw * scl + 0.5))), float(max(1, int(ih * scl + 0.5)))
+            return float(iw), float(ih)
+        except Exception:  # noqa: BLE001
+            pass
+    return float(W), float(H)
+
+
+def _variant_list(spec: dict) -> list[dict]:
+    """파츠 하나의 변형(variants/frames) 목록 — 문자열 하나도 dict 로 감싼다."""
+    vraw = spec.get("variants") or spec.get("frames")
+    if not isinstance(vraw, list) or not vraw:
+        vraw = [{"src": spec.get("src") or spec.get("image")}]
+    return [v if isinstance(v, dict) else {"src": v} for v in vraw]
+
+
+def _patch_alpha_stats(path: Path) -> tuple | None:
+    """(폭, 높이, 불투명 bbox, 불투명 픽셀 수) — 알파 없는 그림은 전체를 불투명으로 본다."""
+    key = str(path)
+    if key in _PNG_BOX_CACHE:
+        return _PNG_BOX_CACHE[key]
+    out = None
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+            if "A" not in im.getbands():
+                out = (w, h, (0, 0, w, h), w * h)
+            else:
+                a = im.convert("RGBA").getchannel("A")
+                mask = a.point(lambda v: 255 if v > 24 else 0)
+                bbox = mask.getbbox()
+                n_opaque = sum(1 for v in mask.getdata() if v)
+                out = (w, h, bbox or (0, 0, w, h), n_opaque)
+    except Exception:  # noqa: BLE001
+        out = None
+    _PNG_BOX_CACHE[key] = out
+    return out
+
+
+def _patch_seam_metrics(patch_path: Path, base: "object", px0: float, py0: float,
+                        w_px: float, h_px: float, sx: float, sy: float,
+                        max_shift: int = 4) -> tuple | None:
+    """패치 **페더 경계**(알파 1~80)가 배경과 얼마나 어긋나는지 — (dx, dy, 평균차, 큰차%).
+
+    패치는 같은 판본의 배경을 그대로 오려 만든 것이라 경계에서는 배경과 거의 같아야 한다.
+    - 선언 위치 기준으로 최대 ±max_shift px 밀어 보며 가장 잘 맞는 위치를 찾는다.
+      가장 잘 맞는 위치가 2px 넘게 벗어나 있으면 **박스가 어긋나 패치를 잘못 붙이는 것**이다.
+    - 그 최적 위치에서도 차이가 크면(다른 판본·순백 보정 불일치) 이음매가 보인다.
+    실측(EP11 42장): 정상 패치는 dx=dy=0 · 평균차 0~8 · 큰차 0~5%.
+    """
+    try:
+        import numpy as np
+        from PIL import Image
+        patch = Image.open(patch_path).convert("RGBA")
+        pw, ph = patch.size
+        bx0 = int(round(px0 * sx))
+        by0 = int(round(py0 * sy))
+        bx1 = bx0 + max(1, int(round(w_px * sx)))
+        by1 = by0 + max(1, int(round(h_px * sy)))
+        bw, bh = base.size
+        mx = int(max(0, min(max_shift, bx0, bw - bx1)))
+        my = int(max(0, min(max_shift, by0, bh - by1)))
+        reg = base.crop((bx0 - mx, by0 - my, bx1 + mx, by1 + my))
+        reg = reg.resize((pw + 2 * mx, ph + 2 * my), Image.Resampling.BILINEAR)
+        pa = np.asarray(patch, dtype=np.int16)
+        rb = np.asarray(reg.convert("RGB"), dtype=np.int16)
+        ring = (pa[:, :, 3] > 0) & (pa[:, :, 3] <= 80)
+        if not ring.any():
+            return None
+        best = (1e9, 0, 0, 0.0)
+        for dy in range(-my, my + 1):
+            for dx in range(-mx, mx + 1):
+                sub = rb[my + dy: my + dy + ph, mx + dx: mx + dx + pw]
+                if sub.shape[:2] != (ph, pw):
+                    continue
+                d = np.abs(sub - pa[:, :, :3]).max(axis=2)
+                mean_d = float(d[ring].mean())
+                if mean_d < best[0]:
+                    best = (mean_d, dx, dy, float((d[ring] > 40).mean() * 100.0))
+        return best[1], best[2], best[0], best[3]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def check_patch_camera(job: dict) -> dict:
+    """입 패치(parts) 카메라 정합 — 패치가 얼굴을 따라가는지·이음매가 생기는지 본다.
+
+    ① `patch_follow` — 카메라가 움직이는 컷(줌·팬·펀치·아웃·스냅·인서트·휘프)에 패치를 붙였는데
+       `parts_follow_camera` 가 꺼져 있으면 패치만 제자리에 남아 얼굴에서 떨어진다 → 오류.
+    ② `patch_seam` — 패치 페더 경계가 배경과 어긋남(박스 오프셋·다른 판본에서 만든 패치) → 오류.
+       ±4px 밀어 보며 가장 잘 맞는 위치를 찾아 2px 초과면 오류, 최적 위치에서도 차이가 크면 오류.
+    ③ `patch_size` — PNG 실제 크기와 w_ratio/h_ratio 선언이 다름(늘어나 붙는다) → 오류.
+    ④ `patch_overlap` — 서로 다른 패치의 불투명 영역이 겹침(이중 페더 이음매) → 오류.
+    ⑤ `patch_clip` — 카메라 확대·이동으로 패치가 화면 밖으로 나감. 화면 밖은 원래 안 보이므로
+       오류가 아니라 정보로만 남긴다(입 전체가 화면 밖이면 경고).
+    """
+    errors, warns, info = [], [], []
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    res = str(job.get("resolution") or "1080p")
+    W, H = (1920, 1080) if res.startswith("1080") else (1280, 720)
+    n_scenes = n_parts = n_frames = n_seam = 0
+    missing = 0
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        specs = _part_specs(sc)
+        if not specs:
+            continue
+        n_scenes += 1
+        cam_raw = sc.get("camera")
+        if isinstance(cam_raw, dict):
+            unknown = [k for k in cam_raw if k not in CAMERA_KNOWN_KEYS]
+            if unknown:
+                warns.append({"type": "camera_key", "field": sid,
+                              "message": f"{i + 1}번 장면 카메라 키 {unknown} 는 엔진이 읽지 않음"
+                                         f"(무시되어 기본값으로 렌더된다)"})
+            cam = cam_raw
+            mode = str(cam.get("mode") or sc.get("kenburns") or "in")
+        elif isinstance(cam_raw, str) and cam_raw.strip():
+            cam, mode = {"mode": cam_raw.strip()}, cam_raw.strip()
+        else:
+            cam, mode = {}, str(sc.get("kenburns") or "in")
+        follow = bool(sc.get("parts_follow_camera"))
+        try:
+            dur = float(sc.get("seconds") or 4.5)
+        except (TypeError, ValueError):
+            dur = 4.5
+        bw, bh = _base_size(sc, W, H)
+        sx, sy = bw / float(W), bh / float(H)
+        bg = None
+        if cam or follow:
+            try:
+                from PIL import Image
+                img_p = _local_media(sc.get("image"))
+                if img_p is not None and img_p.exists():
+                    bg = Image.open(img_p).convert("RGB")
+                    if bg.size != (int(bw), int(bh)):
+                        bg = bg.resize((int(bw), int(bh)), Image.Resampling.BILINEAR)
+            except Exception:  # noqa: BLE001
+                bg = None
+        # 카메라가 움직이는데 패치가 따라가지 않으면 그 자체가 이탈이다(①)
+        zs = []
+        if isinstance(cam, dict):
+            for k in ("zoom", "to", "zoom_to", "from", "zoom_from"):
+                if cam.get(k) not in (None, ""):
+                    try:
+                        zs.append(float(cam[k]))
+                    except (TypeError, ValueError):
+                        pass
+        if not zs:
+            try:
+                v_mid = _cam_view(dur * 0.5, dur, mode, cam, bw, bh, W, H)
+                zs.append(float(v_mid["z"]))
+            except Exception:  # noqa: BLE001
+                pass
+        moves = bool(zs) and max(zs) > 1.02
+        if moves and not follow:
+            errors.append({"type": "patch_follow", "field": sid,
+                           "message": f"{i + 1}번 장면 카메라 {mode} zoom {max(zs):g} 인데 "
+                                      f"'parts_follow_camera' 가 꺼져 있음 — 패치가 얼굴을 안 따라간다"})
+        boxes_at: dict[str, list[tuple[float, float, float, float]]] = {}
+        for k, spec in enumerate(specs):
+            n_parts += 1
+            tag = str(spec.get("id") or spec.get("name") or f"part{k + 1}")
+            variants = _variant_list(spec)
+            # ② 이음매 — 알파가 있는 변형(보통 _open)으로 페더 경계를 본다
+            seam_src = next((v.get("src") or v.get("image") for v in variants
+                             if "_open" in str(v.get("src") or v.get("image") or "")), None)
+            seam_src = seam_src or (variants[0].get("src") or variants[0].get("image"))
+            p = _local_media(seam_src)
+            if p is None or not p.exists():
+                missing += 1
+                if missing <= 4:
+                    warns.append({"type": "patch_missing", "field": sid,
+                                  "message": f"{i + 1}번 장면 '{tag}' 패치 파일을 찾을 수 없음: {seam_src}"
+                                             f" — 카메라 정합 검사 불가"})
+                continue
+            stats = _patch_alpha_stats(p)
+            if not stats:
+                warns.append({"type": "patch_probe", "field": sid,
+                              "message": f"{i + 1}번 장면 '{tag}' 패치를 열 수 없음: {p.name}"})
+                continue
+            pw, ph, obox, n_opaque = stats
+            try:
+                xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.0)
+                yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.0)
+            except (TypeError, ValueError):
+                xr = yr = 0.0
+            wr_raw, hr_raw = spec.get("w_ratio"), spec.get("h_ratio")
+            # ③ 선언 비율 ↔ PNG 실제 크기
+            try:
+                if wr_raw not in (None, ""):
+                    want_w = float(wr_raw) * W
+                    if abs(pw - want_w) > max(2.0, 0.015 * pw):
+                        errors.append({"type": "patch_size", "field": sid,
+                                       "message": f"{i + 1}번 장면 '{tag}' 패치 폭 {pw}px vs 선언 "
+                                                  f"w_ratio {float(wr_raw):.4f}(={want_w:.0f}px) — 패치가 늘어나 붙는다"})
+                if hr_raw not in (None, ""):
+                    want_h = float(hr_raw) * H
+                    if abs(ph - want_h) > max(2.0, 0.015 * ph):
+                        errors.append({"type": "patch_size", "field": sid,
+                                       "message": f"{i + 1}번 장면 '{tag}' 패치 높이 {ph}px vs 선언 "
+                                                  f"h_ratio {float(hr_raw):.4f}(={want_h:.0f}px)"})
+            except (TypeError, ValueError):
+                pass
+            w_px = float(wr_raw) * W if wr_raw not in (None, "") else float(pw)
+            h_px = float(hr_raw) * H if hr_raw not in (None, "") else (float(ph) * w_px / max(1.0, float(pw)))
+            anchor = str(spec.get("anchor") or "top_left").strip().lower()
+            if anchor == "center":
+                px0, py0 = xr * W - w_px / 2, yr * H - h_px / 2
+            elif anchor == "bottom_center":
+                px0, py0 = xr * W - w_px / 2, yr * H - h_px
+            else:
+                px0, py0 = xr * W, yr * H
+            if n_opaque > 0 and bg is not None:
+                seam = _patch_seam_metrics(p, bg, px0, py0, w_px, h_px, sx, sy)
+                if seam is not None:
+                    n_seam += 1
+                    dx, dy, mean_d, bad_pct = seam
+                    if abs(dx) > 2 or abs(dy) > 2:
+                        errors.append({"type": "patch_seam", "field": sid,
+                                       "message": f"{i + 1}번 장면 '{tag}' 패치가 선언 위치에서 "
+                                                  f"{dx:+d},{dy:+d}px 어긋남 — 이 위치에 붙으면 입이 밀려 "
+                                                  f"이음새가 보인다(박스 좌표 확인)",
+                                       "dx": dx, "dy": dy})
+                    elif mean_d > 20.0 or bad_pct > 15.0:
+                        errors.append({"type": "patch_seam", "field": sid,
+                                       "message": f"{i + 1}번 장면 '{tag}' 패치 페더 경계가 배경과 어긋남 "
+                                                  f"(평균차 {mean_d:.1f} · 큰차 {bad_pct:.1f}%) — "
+                                                  f"다른 판본에서 만든 패치(이음새 보임)",
+                                       "mean_diff": round(mean_d, 1), "bad_pct": round(bad_pct, 1)})
+            if spec.get("rotation") not in (None, "", 0, 0.0):
+                info.append(f"{i + 1}번 장면 '{tag}' 회전 {spec.get('rotation')}° — 회전으로 커지는 만큼은 검사에 안 넣음")
+            if not follow:
+                continue
+            # ⑤ 카메라 변환 후 위치(프레임 좌표) — 화면 밖은 정보로만
+            for frac in (0.05, 0.3, 0.6, 0.9):
+                t = dur * frac
+                v = _cam_view(t, dur, mode, cam, bw, bh, W, H)
+                x0 = (px0 * sx - v["cx"]) * v["kw"]
+                y0 = (py0 * sy - v["cy"]) * v["kh"]
+                x1 = ((px0 + w_px) * sx - v["cx"]) * v["kw"]
+                y1 = ((py0 + h_px) * sy - v["cy"]) * v["kh"]
+                n_frames += 1
+                # ④ 불투명(입) 영역이 화면에 남아 있는가 — 겹침 계산용 좌표도 같이 만든다
+                ox0 = x0 + obox[0] * v["kw"] * sx
+                oy0 = y0 + obox[1] * v["kh"] * sy
+                ox1 = x0 + obox[2] * v["kw"] * sx
+                oy1 = y0 + obox[3] * v["kh"] * sy
+                boxes_at.setdefault(tag, []).append((ox0, oy0, ox1, oy1))
+                if ox1 < 0 or oy1 < 0 or ox0 > W or oy0 > H:
+                    warns.append({"type": "patch_clip", "field": sid,
+                                  "message": f"{i + 1}번 장면 '{tag}' — 카메라 {mode} {frac * 100:.0f}% 지점에서 "
+                                             f"패치(입)가 화면 밖 (연출 확인)"})
+        tags = list(boxes_at)
+        for a in range(len(tags)):
+            for b in range(a + 1, len(tags)):
+                worst = 0.0
+                for (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) in zip(boxes_at[tags[a]], boxes_at[tags[b]]):
+                    ix = min(ax1, bx1) - max(ax0, bx0)
+                    iy = min(ay1, by1) - max(ay0, by0)
+                    if ix > 0 and iy > 0:
+                        worst = max(worst, min(ix, iy))
+                if worst > 2.0:
+                    errors.append({"type": "patch_overlap", "field": sid,
+                                   "message": f"{i + 1}번 장면 패치 '{tags[a]}' ↔ '{tags[b]}' 불투명 영역이 "
+                                              f"{worst:.1f}px 겹침 — 페더 경계 이음새가 생긴다(좌표 확인)"})
+    if not n_scenes:
+        return {"errors": errors, "warnings": warns,
+                "info": ["표정 파츠(parts)를 쓰는 장면이 없어 검사 생략"], "status": "SKIP"}
+    if missing > 4:
+        warns.append({"type": "patch_missing", "field": "job",
+                      "message": f"패치 파일 {missing}개를 찾을 수 없음(나머지도 검사 불가)"})
+    info.append(f"패치 장면 {n_scenes}개 · 패치 {n_parts}개 · 이음매 검사 {n_seam}장 · "
+                f"카메라 프레임 위치 {n_frames}회")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+def check_duration(job: dict) -> dict:
+    """분량 규칙 — 권장 180~420초(3~7분), 600초(10분) 초과는 FAIL.
+
+    2026-12-13 사용자 확정: "3분에서 7분 사이. 길어도 10분, 딱 거기까지."
+    장면 seconds 가 하나도 없으면 잴 수 없으므로 SKIP(검사 불가를 통과로 치지 않는다).
+    """
+    errors, warns, info = [], [], []
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    secs: list[float] = []
+    for sc in scenes:
+        if not isinstance(sc, dict):
+            continue
+        raw = sc.get("seconds")
+        if raw in (None, ""):
+            continue
+        try:
+            secs.append(float(raw))
+        except (TypeError, ValueError):
+            continue
+    if not secs:
+        info.append("장면 seconds 가 없어 분량 검사 생략(컷 길이 미정)")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+    try:
+        gap = float(job.get("scene_gap") if job.get("scene_gap") is not None else RULE_SCENE_TAIL)
+    except (TypeError, ValueError):
+        gap = RULE_SCENE_TAIL
+    try:
+        end_tail = float(job.get("end_tail_s", 2.0))
+    except (TypeError, ValueError):
+        end_tail = 2.0
+    expect = sum(secs) + gap * len(scenes) + end_tail
+    info.append(f"예상 분량 {expect:.1f}초({int(expect // 60)}분 {int(expect % 60):02d}초) · "
+                f"권장 {RULE_DURATION_MIN}~{RULE_DURATION_MAX}초 · 최대 {RULE_DURATION_HARD_MAX}초")
+    if expect > RULE_DURATION_HARD_MAX:
+        errors.append({"type": "duration_too_long", "field": "job",
+                       "message": f"예상 길이 {expect:.0f}초 — {RULE_DURATION_HARD_MAX}초(10분)를 넘습니다. "
+                                  f"컷을 줄이세요(최대 10분)"})
+    elif expect > RULE_DURATION_MAX:
+        warns.append({"type": "duration", "field": "job",
+                      "message": f"예상 길이 {expect:.0f}초 — 권장 {RULE_DURATION_MAX}초(7분)를 넘습니다"
+                                 f"(10분까지는 허용)"})
+    elif expect < RULE_DURATION_MIN:
+        warns.append({"type": "duration", "field": "job",
+                      "message": f"예상 길이 {expect:.0f}초 — {RULE_DURATION_MIN}초(3분)에 못 미칩니다"})
     status = "FAIL" if errors else ("WARN" if warns else "PASS")
     return {"errors": errors, "warnings": warns, "info": info, "status": status}
 
@@ -1384,22 +2040,517 @@ def check_cache_freshness(job: dict) -> dict:
     return {"errors": errors, "warnings": warns, "info": info, "status": status}
 
 
+# ════════════════════════════════════════════════════════════════════════
+# 7c. 2026-12-14 지침서 강제 추가 — ① 구도 복붙 차단 ② 한글 수 노랑
+#     ③ v5 규정집(통째 컷·군중·action 금지) 기계 검사
+# ════════════════════════════════════════════════════════════════════════
+RULE_LAYOUT_MIN_SCENES = 8      # 8컷 이상 본편만 대상(1~3컷 샘플은 통과)
+
+# 한글 수 표현 뒤에 오는 단위와 같은 말 — 검사기가 '수사'로 보는 범위
+_AMBIG_SINGLE_STEM = set("이그저일사오구영")
+
+
+def _scene_char_entries(sc: dict) -> list[tuple[str, str]]:
+    """장면에 세운 캐릭터 (id, side) 목록 — 통째 컷(char none)은 빈 목록."""
+    out: list[tuple[str, str]] = []
+    side = str(sc.get("side") or sc.get("side1") or "")
+    c = str(sc.get("char") or "").strip()
+    if c and c not in ("none", "off", "-"):
+        out.append((c.split("__")[0], side))
+    c2 = str(sc.get("char2") or "").strip()
+    if c2 and c2 not in ("none", "off", "-"):
+        out.append((c2.split("__")[0], str(sc.get("side2") or "")))
+    chs = sc.get("characters")
+    if isinstance(chs, dict):
+        for cid, spec in chs.items():
+            if str(cid) in ("none", ""):
+                continue
+            sd = str((spec or {}).get("side") or "") if isinstance(spec, dict) else ""
+            if all(str(cid).split("__")[0] != i for i, _ in out):
+                out.append((str(cid).split("__")[0], sd))
+    elif isinstance(chs, list):
+        for it in chs:
+            cid = str((it or {}).get("id") or "") if isinstance(it, dict) else str(it or "")
+            if not cid or cid in ("none", "-"):
+                continue
+            sd = str((it or {}).get("side") or "") if isinstance(it, dict) else ""
+            if all(cid.split("__")[0] != i for i, _ in out):
+                out.append((cid.split("__")[0], sd))
+    return out
+
+
+def check_layout_diversity(job: dict) -> dict:
+    """구도 복붙 차단 — 8컷 이상 본편 대상.
+
+    지침서 ③(마네킹 투샷 금지·샷리버스샷) · ⑦ v5(통째 컷 + 카메라 켄번즈만) 를 코드로 잡는다.
+    ⚠ v5 규정집의 `char:"none"` 통째 AI 컷은 **정상**이다 — 이미지·카메라가 반복되는
+      복붙만 FAIL. 3컷 미만 샘플·프리뷰는 대상이 아니다.
+    """
+    errors, warns, info = [], [], []
+    scenes = [s for s in (job.get(job.get("_scenes_key") or "scenes") or []) if isinstance(s, dict)]
+    n = len(scenes)
+    if n < RULE_LAYOUT_MIN_SCENES:
+        info.append(f"장면 {n}개 — {RULE_LAYOUT_MIN_SCENES}컷 미만(샘플·프리뷰)은 구도 다양성 검사 대상 아님")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+    imgs = [str(s.get("image") or "").strip() for s in scenes]
+    known = [i for i in imgs if i]
+    if not known:
+        info.append("장면 이미지 경로가 없어 구도 검사 생략(job 에 image 가 없음)")
+        return {"errors": errors, "warnings": warns, "info": info, "status": "SKIP"}
+    unique_imgs = len(set(known))
+    kbs = {str(s.get("kenburns") or "") for s in scenes if str(s.get("kenburns") or "")}
+    comp_sigs: list[tuple] = []
+    dialogue = 0
+    whole = 0
+    for s in scenes:
+        ids = _scene_char_entries(s)
+        if not ids:
+            whole += 1
+        else:
+            comp_sigs.append(tuple(sorted(ids)))
+        if (len(ids) >= 2 or str(s.get("side2") or "").strip()
+                or str(s.get("char2") or "").strip() not in ("", "none")
+                or bool(s.get("dialogue"))):
+            dialogue += 1
+    comp_cuts = len(comp_sigs)
+    unique_pos = len(set(comp_sigs))
+    info.append(f"구도: 장면 {n} · 그림 {unique_imgs}종 · 켄번즈 {len(kbs)}종 · "
+                f"통째컷(char none) {whole} · 캐릭터 합성컷 {comp_cuts}(자리 {unique_pos}종) · "
+                f"대화·투샷 {dialogue}컷")
+
+    # ① 같은 그림 한 장이 모든 컷에 반복 — 편 전체 복붙
+    if unique_imgs == 1:
+        errors.append({"type": "layout_repeat", "field": "job",
+                       "message": f"그림이 1종뿐인데 장면이 {n}개 — 같은 컷을 복붙한 편입니다"
+                                  f"(장소·시간마다 그림을 바꾸세요)"})
+    # ② 배경+단일 캐릭터가 같은 자리·같은 구도로만 반복(투샷·대화 0 · 켄번즈 1)
+    copy_hit = False
+    if (comp_cuts >= RULE_LAYOUT_MIN_SCENES and dialogue == 0 and unique_pos == 1
+            and len(kbs) <= 1 and unique_imgs < max(3, n // 4)):
+        copy_hit = True
+        errors.append({"type": "layout_copy", "field": "job",
+                       "message": f"{comp_cuts}컷이 모두 같은 배경 위 같은 캐릭터를 같은 자리에 세운"
+                                  f"복붙 구도입니다 — 대화(마주보기)·샷리버스샷·다른 구도를 넣으세요"})
+    # ③ 구도 변화 전무 — 그림 2종 이하 + 켄번즈 1 + 대화컷 0
+    if not copy_hit and unique_imgs <= 2 and len(kbs) <= 1 and dialogue == 0:
+        errors.append({"type": "layout_copy", "field": "job",
+                       "message": f"그림 {unique_imgs}종·켄번즈 {len(kbs)}종·대화컷 0 — "
+                                  f"구도 변화가 전혀 없는 복붙 편입니다"})
+    # 경고 — 캐릭터 합성편인데 투샷·대화 컷이 하나도 없고 그림 변화도 적다
+    if comp_cuts == n and dialogue == 0 and unique_imgs < n // 2:
+        warns.append({"type": "layout_dialogue", "field": "job",
+                      "message": f"투샷·대화 컷 0개(캐릭터 합성 {comp_cuts}컷) — "
+                                 f"지침서 ③ 마주보는 대화·샷리버스샷을 넣으세요"})
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+def _number_span_hit(text: str, start: int, end: int) -> bool:
+    """그 구간의 글자가 모두 노란 숫자 토큰 안에 있는가.
+
+    '2억 4,000만'처럼 토큰이 두 덩어리로 나뉘어도(공백 사이) 색은 둘 다 노랑이므로
+    공백만 건너뛰고 모든 글자가 덮이면 통과로 본다.
+    """
+    if _NUMHL is None:
+        return True                      # 모듈이 없으면 검사 불가 — 막지 않는다
+    spans = _NUMHL.number_spans(text)
+    for idx in range(start, min(end, len(text))):
+        if text[idx].isspace():
+            continue
+        if not any(s <= idx < e for s, e in spans):
+            return False
+    return True
+
+
+def check_number_highlight(job: dict) -> dict:
+    """④ 자막 숫자 전부 노랑(#FFD400) — 한글 수 표현(마흔둘·한 달·네 대·삼십 분)까지."""
+    errors, warns, info = [], [], []
+    if job.get("highlight_numbers") is not True:
+        errors.append({"type": "highlight_off", "field": "highlight_numbers",
+                       "message": "highlight_numbers 가 꺼져 있음 — 지침서 ④(자막 숫자 전부 #FFD400) 위반"})
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    kr_total = ar_total = missed_total = 0
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        text = subtitle_of(sc)
+        if not text.strip():
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        if _NUMHL is not None:
+            kr_total += len(_NUMHL.korean_number_spans(text))
+            ar_total += len([1 for s, e in _NUMHL.number_spans(text) if re.search(r"\d", text[s:e])])
+        missed = []
+        for hit in extract_numbers(text):
+            start = int(hit.get("start") or 0)
+            raw = str(hit.get("raw") or "")
+            if not raw:
+                continue
+            # 한글 단어 속의 한 글자('계약한 사람'·'바지사장'·'이자만이')는 수사가 아니다
+            if start > 0 and "가" <= text[start - 1] <= "힣":
+                continue
+            # '이 사람'·'이 시간' 같은 지시대명사는 수사가 아니다
+            if len(raw) >= 2 and raw[0] in _AMBIG_SINGLE_STEM and raw[1] == " " \
+                    and hit.get("unit") and len(raw.split(" ")[0]) == 1:
+                continue
+            # 자막 강조기도 한 글자 한자어 수사는 붙여 쓴 것만 색칠한다(검사도 같은 기준)
+            if raw[0] in _AMBIG_SINGLE_STEM and len(raw) >= 2 and raw[1] == " " \
+                    and hit.get("unit"):
+                continue
+            if not _number_span_hit(text, start, start + len(raw)):
+                missed.append(raw)
+        if missed:
+            missed_total += len(missed)
+            if len(warns) < 12:
+                warns.append({"type": "number_not_yellow", "field": sid,
+                              "message": f"{i + 1}번 장면 수 표현 "
+                                         f"{', '.join(repr(m) for m in missed[:3])} — "
+                                         f"노란색 강조 토큰에 안 잡혔습니다(#FFD400 누락)",
+                              "subtitle": text})
+    if missed_total > 12:
+        warns.append({"type": "number_not_yellow", "field": "job",
+                      "message": f"노란색 누락 수 표현 총 {missed_total}곳(위 12곳만 표시)"})
+    if _NUMHL is None:
+        warns.append({"type": "number_highlight_skip", "field": "guide_numhl",
+                      "message": "guide_numhl 모듈 없음 — 한글 수 표현 강조 검사 생략"})
+    elif kr_total or ar_total:
+        info.append(f"자막 숫자 토큰: 아라비아 {ar_total}개 · 한글 수 표현 {kr_total}개 색칠 확인")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+# 엔진 내장 자산 — 2026-12-14 태블릿 실측(소품 106 · 배경 22 · UI 카드 3 · 컷효과 4 · CC0 음원 170)
+ENGINE_ASSETS = {
+    "props_manifest": QC_DIR.parent / "presets" / "props" / "manifest.json",
+    "props_dir": QC_DIR.parent / "presets" / "props",
+    "bg_dir": QC_DIR.parent / "presets" / "backgrounds",
+    "overlay_dir": QC_DIR / "assets" / "overlay",
+    "fx_dir": QC_DIR / "assets" / "fx",
+    "sfx_dir": QC_DIR / "sfx",
+    "sfx_manifest": QC_DIR / "sfx" / "SOURCES_CC0.json",
+    "asset_bank": QC_DIR / "assets" / "xgoback_asset_bank_additions.json",
+}
+RULE_FX_NAMES = ("flash", "impact", "impact_dark", "vignette")
+
+
+def _is_xgoback_job(job: dict) -> bool:
+    """『엑스의 고백』 편인가 — master/preset/tts_preset 으로 본다(샘플 job 은 제외)."""
+    if str(job.get("preset") or "").lower() == "xgoback":
+        return True
+    if job.get("master") or job.get("xgoback") is True:
+        return True
+    return str(job.get("tts_preset") or "").lower().startswith("xgoback")
+
+
+def engine_asset_counts() -> dict:
+    """엔진이 들고 있는 공용 자산 개수(있으면 실측, 없으면 0)."""
+    out = {"props": 0, "backgrounds": 0, "overlay": 0, "fx": 0, "sfx": 0, "sfx_manifest": 0}
+    try:
+        p = ENGINE_ASSETS["props_manifest"]
+        if p.exists():
+            out["props"] = len((json.loads(p.read_text(encoding="utf-8")) or {}).get("props") or {})
+        elif ENGINE_ASSETS["props_dir"].exists():
+            out["props"] = len(list(ENGINE_ASSETS["props_dir"].glob("prop_*.png")))
+    except Exception:  # noqa: BLE001
+        pass
+    for key, d, pat in (("backgrounds", "bg_dir", "*"), ("overlay", "overlay_dir", "*.png"),
+                        ("fx", "fx_dir", "*.png")):
+        try:
+            if ENGINE_ASSETS[d].exists():
+                out[key] = len(list(ENGINE_ASSETS[d].glob(pat)))
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        m = ENGINE_ASSETS["sfx_manifest"]
+        if m.exists():
+            out["sfx_manifest"] = len((json.loads(m.read_text(encoding="utf-8")) or {}).get("items") or [])
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if ENGINE_ASSETS["sfx_dir"].exists():
+            out["sfx"] = len([x for x in ENGINE_ASSETS["sfx_dir"].iterdir()
+                              if x.suffix.lower() in (".wav", ".mp3", ".m4a", ".ogg")])
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def check_engine_assets(job: dict) -> dict:
+    """엔진 공용 자산(UI·소품 106 · 배경 22 · 컷효과 4 · CC0 실사운드 170) 활용도.
+
+    2026-12-14 사용자 지시 — "효과음이랑 UI, 엔진에 많이 있으니까 꺼내 써."
+    오버레이·컷효과·효과음이 전혀 없으면 WARN 으로 드러낸다(샘플·비 xgoback job 은 리포트만).
+    """
+    errors, warns, info = [], [], []
+    scenes = [s for s in (job.get(job.get("_scenes_key") or "scenes") or []) if isinstance(s, dict)]
+    ov_cuts = fx_cuts = sfx_items = 0
+    builtin = {"overlay": 0, "prop": 0, "fx": 0, "sfx": 0}
+    for sc in scenes:
+        ovs = []
+        if sc.get("overlay"):
+            ovs.append(sc["overlay"])
+        if isinstance(sc.get("overlays"), list):
+            ovs.extend(sc["overlays"])
+        if ovs:
+            ov_cuts += 1
+            for ov in ovs:
+                src = str((ov or {}).get("src") if isinstance(ov, dict) else ov or "")
+                if "assets/overlay" in src or src.startswith("ui_"):
+                    builtin["overlay"] += 1
+                if "presets/props" in src or src.startswith("prop_") or "/props/" in src:
+                    builtin["prop"] += 1
+        fxs = sc.get("fx")
+        if fxs:
+            fx_cuts += 1
+            names = fxs if isinstance(fxs, list) else [fxs]
+            if any(str((x or {}).get("name") if isinstance(x, dict) else x or "").lower() in RULE_FX_NAMES
+                   for x in names):
+                builtin["fx"] += 1
+        sfx = sc.get("sfx")
+        names = sfx if isinstance(sfx, list) else ([sfx] if sfx else [])
+        sfx_items += len(names)
+        for it in names:
+            name = str((it or {}).get("name") if isinstance(it, dict) else it or "")
+            base = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            if base and ((ENGINE_ASSETS["sfx_dir"] / f"{base}.wav").exists()
+                         or (ENGINE_ASSETS["sfx_dir"] / f"{base}.mp3").exists()):
+                builtin["sfx"] += 1
+    cnt = engine_asset_counts()
+    bank = (f"보유: 소품 {cnt['props']}종 · 배경 {cnt['backgrounds']}종 · UI 카드 {cnt['overlay']}종 · "
+            f"컷효과 {cnt['fx']}종 · CC0 실사운드 {cnt['sfx_manifest'] or cnt['sfx']}종")
+    info.append(f"공용 자산 사용: 오버레이 {ov_cuts}컷 · 컷효과 {fx_cuts}건 · 효과음 {sfx_items}건 "
+                f"(엔진 내장 참조 overlay {builtin['overlay']} · prop {builtin['prop']} · "
+                f"fx {builtin['fx']} · sfx {builtin['sfx']}) | {bank}")
+    total_builtin = sum(builtin.values())
+    if _is_xgoback_job(job) and len(scenes) >= RULE_LAYOUT_MIN_SCENES:
+        if ov_cuts == 0 and fx_cuts == 0 and sfx_items == 0:
+            warns.append({"type": "assets_none", "field": "job",
+                          "message": "엔진 공용 자산을 하나도 쓰지 않았습니다 — "
+                                     "assets/overlay(UI 카드)·presets/props 106종·"
+                                     "engine/sfx CC0 170종에서 장면에 맞게 꺼내 쓰세요"})
+        elif ov_cuts == 0:
+            warns.append({"type": "overlay_none", "field": "job",
+                          "message": "오버레이 0컷 — 카톡·잔고·계산표는 엔진 UI 카드로 얹으세요"
+                                     "(지침서 ⑤·v3 UI)"})
+        elif total_builtin == 0:
+            warns.append({"type": "assets_external", "field": "job",
+                          "message": "엔진 내장 자산 참조가 0 — 새로 만든 파일만 썼습니다. "
+                                     "재사용 가능한 UI·소품·효과음이 있는지 먼저 확인하세요"})
+    status = "WARN" if warns else "PASS"
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
+def check_guide_v5(job: dict) -> dict:
+    """⑦ v5 규정집(2026-12-12~13) 중 기계로 잡을 수 있는 것만."""
+    errors, warns, info = [], [], []
+    scenes = [s for s in (job.get(job.get("_scenes_key") or "scenes") or []) if isinstance(s, dict)]
+    acts = [str(s.get("id") or i + 1) for i, s in enumerate(scenes) if str(s.get("action") or "").strip()]
+    if acts:
+        warns.append({"type": "v5_action", "field": ",".join(acts[:8]),
+                      "message": f"scene.action {len(acts)}컷 — v5 규정집은 켄번즈만 허용(action 금지)"})
+    whole = sum(1 for s in scenes if not _scene_char_entries(s))
+    if scenes and whole == len(scenes):
+        info.append(f"통째 AI 컷 {whole}컷(char none) — v5 규정집 정상 방식")
+    crowd = [s for s in scenes if s.get("crowd") not in (None, "")]
+    if crowd:
+        zero = [str(s.get("id") or "?") for s in crowd
+                if str(s.get("crowd")).strip() in ("0", "0명", "none")]
+        info.append(f"군중 표시 {len(crowd)}컷(고립 예외 {len(zero)}컷)")
+    else:
+        info.append("군중(crowd) 표시 없음 — v5 배경 디테일 규칙은 사람 눈검수로 확인")
+    status = "WARN" if warns else "PASS"
+    return {"errors": errors, "warnings": warns, "info": info, "status": status}
+
+
 def enforce_v2(job: dict, images: bool = True, audio: bool = True,
-               mp4: str | None = None) -> dict:
-    """v2.0.0 강제 규칙 5개를 한 번에 검사한다."""
+               mp4: str | None = None, patch: bool = True) -> dict:
+    """v2.0.0 강제 규칙 5개 + 분량 + 2026-12-14 지침서 강제 규칙을 한 번에 검사한다.
+
+    2026-12-18 — `patch` 추가: 입 패치(parts) 카메라 정합 검사(check_patch_camera).
+    """
     res = {
         "sub_style": check_sub_style(job),
         "name_fixed": check_name_fixed(job),
         "audio_trim": check_audio_trim(job, mp4=mp4) if audio else
                       {"errors": [], "warnings": [], "info": [], "status": "SKIP"},
+        "duration": check_duration(job),
         "color_skin": check_color_skin(job, images=images),
         "cache_freshness": check_cache_freshness(job),
+        # 2026-12-14 — 노션 02 지침서 강제 적용
+        "layout_diversity": check_layout_diversity(job),
+        "number_highlight": check_number_highlight(job),
+        "engine_assets": check_engine_assets(job),
+        "guide_v5": check_guide_v5(job),
+        # 2026-12-18 — 입 패치 카메라 정합(패치 짤림·크기 불일치·겹침)
+        "patch_camera": check_patch_camera(job) if patch else
+                        {"errors": [], "warnings": [], "info": [], "status": "SKIP"},
     }
     errors = [e for r in res.values() for e in r["errors"]]
     warns = [w for r in res.values() for w in r["warnings"]]
     info = [i for r in res.values() for i in r["info"]]
     return {"errors": errors, "warnings": warns, "info": info,
             "checks": {k: v["status"] for k, v in res.items()}}
+
+
+def selftest_silent_and_patch(check) -> None:
+    """2026-12-18 회귀 — 무음 컷 예외(empty·오디오 트림) + 입 패치 카메라 정합."""
+    import wave
+    import struct
+    import math
+    from PIL import Image, ImageDraw      # noqa: F401  (③·④에서 쓴다)
+
+    tmpd = Path(tempfile.mkdtemp(prefix="qc_sp_"))
+
+    def mk_wav(path: Path, tone_s: float, silence_s: float) -> None:
+        rate = 24000
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(rate)
+            frames = b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * 240 * i / rate)))
+                              for i in range(int(tone_s * rate)))
+            frames += b"\x00\x00" * int(silence_s * rate)
+            wf.writeframes(frames)
+
+    def base_job(n: int = 10) -> dict:
+        return normalize_job({
+            "title": f"{RULE_PROTAGONIST}의 고백", "resolution": "720p", "fps": 20,
+            "sub_style": "underline", "highlight_numbers": True,
+            "speaker_color": RULE_SPEAKER_COLOR, "end_tail_s": 2.0,
+            "scenes": [{"id": f"S{i + 1:02d}", "text": f"{i + 1}번째 장면의 대사입니다.",
+                        "seconds": 3.0} for i in range(n)],
+        })
+
+    # ① 무음 컷 — 대사·자막·tts 가 모두 비어도 empty 오류가 아니다
+    j = base_job()
+    j["scenes"][2].pop("text", None)
+    j["scenes"][2]["seconds"] = 2.5
+    r = precheck(j, images=False, audio=False)
+    empty_s03 = [e for e in r["errors"] if e["type"] == "empty" and e["field"] == "S03"]
+    check(not empty_s03, "무음 컷(대사 없음·seconds 2.5) → empty 오류 아님",
+          f"오류 {len(r['errors'])}")
+    j2 = base_job()
+    j2["scenes"][2].pop("text", None)
+    j2["scenes"][2].pop("seconds", None)
+    r2 = precheck(j2, images=False, audio=False)
+    check(any(e["type"] == "empty" and e["field"] == "S03" for e in r2["errors"]),
+          "둘 다 빈 장면(길이도 없음) → empty 오류 유지")
+
+    # ② 무음 컷 wav 는 끝무음 과다·컷 길이 패딩으로 막지 않는다(일반 컷은 그대로 막음)
+    if shutil.which("ffmpeg"):
+        sil = tmpd / "silent25.wav"
+        with wave.open(str(sil), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(b"\x00\x00" * int(2.5 * 24000))
+        pad = tmpd / "pad12.wav"
+        mk_wav(pad, 1.0, 1.2)
+        j3 = base_job(3)
+        j3["scenes"][0].update({"text": "말이 있는 첫 장면입니다.", "seconds": 2.2})
+        j3["scenes"][1].pop("text", None)
+        j3["scenes"][1].update({"seconds": 2.5, "silent": True})
+        j3["audio"] = [str(pad), str(sil), ""]
+        r3 = check_audio_trim(j3)
+        bad = {e["field"] for e in r3["errors"] if e["type"] in ("audio_padded_tail", "audio_padded_cut")}
+        check("S01" in bad and "S02" not in bad,
+              "일반 컷 패딩 FAIL 유지 · 무음 컷은 제외", f"FAIL 필드={sorted(bad)}")
+
+    # ③ 입 패치 카메라 정합 — 이음매·크기·겹침·추종
+    try:
+        from PIL import Image, ImageDraw, ImageFilter
+        bg = Image.new("RGB", (1280, 720), (30, 40, 60))
+        d = ImageDraw.Draw(bg)
+        d.ellipse((520, 120, 760, 420), fill=(255, 255, 255))
+        for yy in range(0, 720, 24):                       # 경계 검사용 결이 있는 배경
+            d.line((0, yy, 1280, yy), fill=(60 + yy % 90, 50, 90))
+        import random
+        random.seed(7)                                     # 12px 이동도 잡을 불규칙 잡음
+        for _ in range(6000):
+            d.point((random.randrange(1280), random.randrange(720)),
+                    fill=(random.randrange(256), random.randrange(256), random.randrange(256)))
+        bg.save(tmpd / "bg.png")
+        patch = Image.new("RGBA", (200, 156), (0, 0, 0, 0))
+        ImageDraw.Draw(patch).ellipse((40, 40, 160, 116), fill=(120, 40, 40, 255))
+        patch.save(tmpd / "patch.png")
+        # 페더 알파 패치 — 배경의 같은 박스를 그대로 오려 만든 정상 패치
+        box = (384, 252, 584, 408)
+        crop = Image.open(tmpd / "bg.png").crop(box).convert("RGBA")
+        mask = Image.new("L", crop.size, 0)
+        ImageDraw.Draw(mask).ellipse((30, 26, 170, 130), fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(14))
+        crop.putalpha(mask)
+        crop.save(tmpd / "patch_soft.png")
+
+        def scene(xr: float, cam: dict, wr: float = 200 / 1280.0, sid: str = "S01",
+                  src: str = "patch.png", follow: bool = True) -> dict:
+            return {"id": sid, "text": "입이 움직이는 장면입니다.", "seconds": 3.0,
+                    "image": str(tmpd / "bg.png"),
+                    "parts": [{"id": "mouth", "x_ratio": xr, "y_ratio": 0.35, "w_ratio": wr,
+                               "variants": [{"src": str(tmpd / src), "from": 0.0}]}],
+                    "parts_follow_camera": follow, "camera": cam}
+
+        def run(scs: list[dict]) -> dict:
+            jj = normalize_job({"title": "패치 검사", "resolution": "720p", "fps": 20,
+                                "sub_style": "underline", "highlight_numbers": True,
+                                "speaker_color": RULE_SPEAKER_COLOR,
+                                "scenes": scs})
+            return check_patch_camera(jj)
+
+        r_ok = run([scene(0.30, {"mode": "hold", "zoom": 1.0})])
+        check(not r_ok["errors"], "패치 카메라 — 화면 안(hold) → 통과", f"{r_ok['status']}")
+        r_seam_ok = run([scene(0.30, {"mode": "hold", "zoom": 1.0}, src="patch_soft.png")])
+        check(not [e for e in r_seam_ok["errors"] if e["type"] == "patch_seam"],
+              "이음매 — 배경에서 오린 정상 패치 → 통과", f"{r_seam_ok['status']}")
+        r_seam = run([scene(0.30 + 12 / 1280.0, {"mode": "hold", "zoom": 1.0}, src="patch_soft.png")])
+        check(any(e["type"] == "patch_seam" for e in r_seam["errors"]),
+              "이음매 — 박스 12px 어긋나면 오류")
+        r_follow = run([scene(0.30, {"mode": "punch", "zoom": 1.34, "focus_x": 0.48, "focus_y": 0.33},
+                              follow=False)])
+        check(any(e["type"] == "patch_follow" for e in r_follow["errors"]),
+              "추종 — 줌 컷에 따라가지 않으면 오류")
+        r_clip = run([scene(0.80, {"mode": "punch", "zoom": 1.34, "focus_x": 0.48, "focus_y": 0.33})])
+        check(not [e for e in r_clip["errors"] if e["type"] == "patch_clip"],
+              "화면 밖 짤림은 오류 아님(경고만)", f"{r_clip['status']}")
+        r_size = run([scene(0.30, {"mode": "hold", "zoom": 1.0}, wr=0.10)])
+        check(any(e["type"] == "patch_size" for e in r_size["errors"]),
+              "패치 크기 — PNG 200px vs 선언 128px → 오류")
+        sc1 = scene(0.30, {"mode": "hold", "zoom": 1.0}, sid="S01")
+        sc1["parts"].append({"id": "mouth2", "x_ratio": 0.32, "y_ratio": 0.36, "w_ratio": 200 / 1280.0,
+                              "variants": [{"src": str(tmpd / "patch.png"), "from": 0.0}]})
+        r_ov = run([sc1])
+        check(any(e["type"] == "patch_overlap" for e in r_ov["errors"]),
+              "패치 겹침 — 같은 자리 두 패치 → 오류")
+    except Exception as e:  # noqa: BLE001
+        check(False, "패치 카메라 테스트 실행", f"{type(e).__name__}: {e}")
+
+    # ④ 엔진 변환 — 팬 카메라에서 파츠가 배경을 따라 움직이는가(2026-12-18 수정)
+    try:
+        import wattasi_fx as _wf
+        part = {"variants": [{"img": Image.new("RGBA", (100, 80), (0, 0, 0, 255)),
+                              "x": 500, "y": 300, "from": 0.0, "to": None}],
+                "start": 0.0, "end": None, "fade": 0.0, "blend": 0.0,
+                "opacity": 1.0, "pop": 0.0, "pop_dur": 0.22, "tag": "mouth"}
+        cam = {"mode": "left", "zoom": 1.16}
+        pos = []
+        for frac in (0.1, 0.9):
+            v = _wf.camera_view(3.0 * frac, 3.0, "left", cam, 1280, 720, 1280, 720)
+            fr = _wf.part_frames_at_cam(part, 3.0 * frac, v["kw"], v["kh"], v["cx"], v["cy"],
+                                        sx=1.0, sy=1.0, W=1280, H=720)
+            pos.append(fr[0][1] if fr else None)
+        moved = (pos[0] is not None and pos[1] is not None and abs(pos[0] - pos[1]) > 50)
+        check(moved, "팬(left) 카메라 — 입 패치가 배경과 같이 움직임", f"x {pos}")
+        v0 = _wf.camera_view(0.3, 3.0, "hold", {"mode": "hold", "zoom": 1.0}, 1280, 720, 1280, 720)
+        check(abs(v0["kw"] - 1.0) < 1e-6 and abs(v0["cx"]) < 1e-6,
+              "hold 카메라 — 기존과 같은 창(1배·이동 없음)", f"kw={v0['kw']:.3f}")
+        v_a = _wf.camera_view(0.0, 3.0, "push", {"mode": "push", "zoom_from": 1.0, "zoom_to": 1.5},
+                              1280, 720, 1280, 720)
+        v_b = _wf.camera_view(3.0, 3.0, "push", {"mode": "push", "zoom_from": 1.0, "zoom_to": 1.5},
+                              1280, 720, 1280, 720)
+        check(abs(v_b["z"] - 1.5) < 1e-6 and abs(v_a["z"] - 1.0) < 1e-6,
+              "zoom_from/zoom_to 별칭 인정", f"z {v_a['z']:.2f}→{v_b['z']:.2f}")
+    except Exception as e:  # noqa: BLE001
+        check(False, "엔진 팬 추종 테스트 실행", f"{type(e).__name__}: {e}")
 
 
 def selftest_v2(check) -> None:
@@ -1436,6 +2587,21 @@ def selftest_v2(check) -> None:
 
     r4 = enforce_v2(norm(title="grayscale 톤의 영상"), images=False, audio=False)
     check(any(e["type"] == "gray_keyword" for e in r4["errors"]), "규칙4 흑백 문구 → FAIL")
+
+    # 분량 — 3~7분 권장, 10분 초과 FAIL (2026-12-13)
+    def with_dur(total_s: float) -> dict:
+        j = norm()
+        j["scenes"] = [{"id": f"S{i:02d}", "text": "장면입니다.", "seconds": total_s / 10.0}
+                       for i in range(1, 11)]
+        return j
+
+    r_d1 = enforce_v2(with_dur(610), images=False, audio=False)
+    check(any(e["type"] == "duration_too_long" for e in r_d1["errors"]), "분량 610초 → FAIL")
+    r_d2 = enforce_v2(with_dur(500), images=False, audio=False)
+    check(any(w["type"] == "duration" for w in r_d2["warnings"]) and not r_d2["errors"],
+          "분량 500초 → WARN")
+    r_d3 = enforce_v2(with_dur(240), images=False, audio=False)
+    check(r_d3["checks"].get("duration") == "PASS", f"분량 240초 → PASS ({r_d3['checks']})")
 
     # 이미지: 회색 이미지 → 흑백 컷, 살색 얼굴 → 순백 위반, 컬러 배경+흰 얼굴 → 통과
     try:
@@ -1545,6 +2711,7 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
     rows = []                   # 장면별 검수 결과
     seen_text = {}
     digit_scenes, num_scenes, long_scenes = [], [], []
+    two_line_scenes: list[int] = []
     fix_needed = 0
 
     for i, sc in enumerate(scenes):
@@ -1556,9 +2723,15 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
 
         # 빈 장면 · 중복 대본
         if not text.strip() and not narr.strip():
-            errors.append({"type": "empty", "field": sid,
-                           "message": f"{i + 1}번 장면 대본이 비어 있음(무음·자막 없음)"})
-            row["errors"] += 1
+            if scene_is_silent(sc):
+                # 연출용 무음 컷 — 대사·자막이 없는 것이 의도다(엔진도 오토트림에서 제외).
+                row["silent"] = True
+                info.append(f"{i + 1}번 장면({sid}) — 무음 컷으로 인정(대사·자막 없음 · "
+                            f"길이 {sc.get('seconds') or '자동'}초)")
+            else:
+                errors.append({"type": "empty", "field": sid,
+                               "message": f"{i + 1}번 장면 대본이 비어 있음(무음·자막 없음)"})
+                row["errors"] += 1
         elif text.strip():
             if text in seen_text:
                 warns.append({"type": "duplicate", "field": sid,
@@ -1607,32 +2780,48 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
         if any(True for it in compare_numbers(text, narr) if it["severity"] == "error"):
             num_scenes.append(i + 1)
 
-        # ── 자막 줄·폭
+        # ── 자막 줄·폭 (지침서 ⑥: 화면 자막은 무조건 2줄 이내 · 3줄은 FAIL)
         if subtitle_on and text.strip():
-            lay = layout_scene(text, W, H, sub_scale, font_name, str(sc.get("speaker") or ""))
+            sc_style = norm_style(sc.get("sub_style") or job.get("sub_style") or "box")
+            lay = layout_scene(text, W, H, sub_scale, font_name,
+                               str(sc.get("speaker") or ""), style=sc_style)
             row["sub_lines"] = lay["max_lines"]
             row["sub_width_ratio"] = lay["max_width_ratio"]
+            row["sub_style"] = lay["style"]
             bad_lines = [c for c in lay["chunks"] if c["n_lines"] > SUB_MAX_LINES]
             bad_w = [c for c in lay["chunks"] if c["overflow_w"]]
             if bad_lines:
                 c = bad_lines[0]
                 errors.append({"type": "sub_len", "field": sid,
-                               "message": f"{i + 1}번 장면 자막이 {c['n_lines']}줄 — 박스 밖으로 넘침",
-                               "chunk": c["chunk"]})
+                               "message": f"{i + 1}번 장면 자막이 {c['n_lines']}줄 — "
+                                          f"지침서 ⑥ 위반(2줄 초과 절대 금지 · 컷을 나누세요)",
+                               "chunk": c["chunk"], "lines": c["lines"],
+                               "sub_style": lay["style"], "font_px": lay["font_px"]})
                 row["errors"] += 1
                 long_scenes.append(i + 1)
+            if any(c["n_lines"] == SUB_MAX_LINES for c in lay["chunks"]):
+                two_line_scenes.append(i + 1)
             if bad_w:
                 c = bad_w[0]
-                errors.append({"type": "sub_width", "field": sid,
-                               "message": f"{i + 1}번 장면 자막 한 줄이 폭 {c['width_ratio'] * 100:.0f}%"
-                                          f" — 줄바꿈이 안 된 긴 단어",
-                               "chunk": c["chunk"]})
-                row["errors"] += 1
+                if lay["style"] == "underline":
+                    # 밑줄 자막은 폭이 넘치면 글자를 줄여 한 줄에 넣는다 → 잘리지는 않지만 작아진다
+                    warns.append({"type": "sub_shrink", "field": sid,
+                                  "message": f"{i + 1}번 장면 자막이 안전폭의 "
+                                             f"{c['width_ratio'] * 100:.0f}% — 글자가 "
+                                             f"{lay['shrink_est'] * 100:.0f}%로 줄어 작아집니다",
+                                  "chunk": c["chunk"]})
+                    row["warnings"] += 1
+                else:
+                    errors.append({"type": "sub_width", "field": sid,
+                                   "message": f"{i + 1}번 장면 자막 한 줄이 폭 {c['width_ratio'] * 100:.0f}%"
+                                              f" — 줄바꿈이 안 된 긴 단어",
+                                   "chunk": c["chunk"]})
+                    row["errors"] += 1
             elif lay["max_width_ratio"] > 0.97:
                 warns.append({"type": "sub_width", "field": sid,
                               "message": f"{i + 1}번 장면 자막이 폭 {lay['max_width_ratio'] * 100:.0f}%까지 꽉 참"})
                 row["warnings"] += 1
-            if lay["box_width_ratio"] > 0.98:
+            if lay["style"] != "underline" and lay["box_width_ratio"] > 0.98:
                 warns.append({"type": "sub_width", "field": sid,
                               "message": f"{i + 1}번 장면 자막 박스가 화면 폭 {lay['box_width_ratio'] * 100:.0f}%"
                                          f"(화자 라벨 포함) — 잘릴 수 있음"})
@@ -1704,14 +2893,17 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
     verdict = "FAIL" if errors else ("WARN" if warns or (strict and warns) else "PASS")
     if strict and warns:
         verdict = "FAIL"
+    ml = [r.get("sub_lines") for r in rows if r.get("sub_lines")]
     return {
         "tool": "longform_qc",
         "version": VERSION,
         "kind": "precheck",
         "verdict": verdict,
         "source": job.get("_source", ""),
+        "guide": guide_snapshot(),
         "job": {"title": job.get("title", ""), "resolution": f"{W}x{H}", "fps": fps,
-                "scenes": len(scenes), "subtitle": subtitle_on, "auto_tts_numbers": auto_num},
+                "scenes": len(scenes), "subtitle": subtitle_on, "auto_tts_numbers": auto_num,
+                "sub_style": norm_style(job.get("sub_style"))},
         "counts": {
             "errors": len(errors), "warnings": len(warns),
             "tts_digits": len([e for e in errors + warns if e["type"] == "tts_digit"]),
@@ -1720,6 +2912,8 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
             "digit_scenes": sorted(set(digit_scenes)),
             "num_scenes": sorted(set(num_scenes)),
             "line_scenes": sorted(set(long_scenes)),
+            "two_line_scenes": sorted(set(two_line_scenes)),
+            "max_sub_lines": max(ml) if ml else 0,
             "fix_scenes": fix_needed,
         },
         "rules_v2": v2["checks"],
@@ -1779,14 +2973,20 @@ def fix_job(job: dict) -> tuple[dict | None, int]:
 def print_precheck(rep: dict, verbose: bool = True) -> None:
     icon = {"PASS": "✅ PASS", "WARN": "⚠️ WARN", "FAIL": "❌ FAIL"}[rep["verdict"]]
     print(f"[longform precheck] {icon}" + (f" — {rep['source']}" if rep.get("source") else ""))
+    g = rep.get("guide") or {}
+    if g:
+        print(f"  지침서 스냅샷 {g.get('version', '?')} · {g.get('file', '')}"
+              f"{' (md5 ' + g['md5'] + ')' if g.get('md5') else ''}")
+        print(f"  검사 항목 {len(g.get('items') or [])}개: " + " · ".join(g.get("items") or []))
     c, jb = rep["counts"], rep["job"]
-    print(f"  장면 {jb['scenes']}개 · {jb['resolution']}@{jb['fps']} · 오류 {c['errors']}건 · 경고 {c['warnings']}건")
+    print(f"  장면 {jb['scenes']}개 · {jb['resolution']}@{jb['fps']} · 자막 {jb.get('sub_style', '?')} · "
+          f"오류 {c['errors']}건 · 경고 {c['warnings']}건")
     print(f"  TTS 미변환 숫자 {c['tts_digits']}건 · 자막↔나레이션 숫자 불일치 {c['num_mismatch']}건 · "
-          f"자막 줄/폭 {c['sub_issues']}건")
+          f"자막 줄/폭 {c['sub_issues']}건 · 최대 {c.get('max_sub_lines', 0)}줄"
+          + (f" · 2줄 {len(c.get('two_line_scenes') or [])}컷" if c.get("two_line_scenes") else ""))
     rv = rep.get("rules_v2") or {}
     if rv:
-        print("  v2 규칙: " + " · ".join(
-            f"{k}={v}" for k, v in rv.items()))
+        print("  지침서 규칙: " + " · ".join(f"{k}={v}" for k, v in rv.items()))
     shown = 0
     for e in rep["errors"]:
         if e["type"] == "tts_digit":
@@ -2042,7 +3242,9 @@ def segments_to_sentences(d: dict) -> list[dict]:
 
 
 def _norm_for_match(s: str) -> str:
-    s = engine_num_to_tts(s or "")
+    # 2026-12-14 — 한글 수사와 아라비아 숫자를 같은 정규형으로 맞춘 뒤 엔진 독음으로 통일한다.
+    #   '삼십 분' ↔ '30분' · '한 달' ↔ '1달' 이 '문장 미확인'으로 새지 않는다.
+    s = engine_num_to_tts(to_digit_text(s or ""))
     s = re.sub(r"[^가-힣a-zA-Z0-9\u3040-\u30ff\u4e00-\u9fff]", "", s)
     return s.lower()
 
@@ -2166,7 +3368,8 @@ def compare_numbers_by_scene(exp_by_scene: list[list[dict]], heard_by_scene: lis
 
 def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
               chunk_seconds: int = 480, keep_audio: str | None = None,
-              allow_extra: list[str] | None = None) -> dict:
+              allow_extra: list[str] | None = None, make_540p: bool = True,
+              preview540_name: str | None = None) -> dict:
     if not Path(mp4).exists():
         raise FileNotFoundError(mp4)
     t0 = time.time()
@@ -2258,10 +3461,11 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
             sid = str(sc.get("id") or i + 1)
             exp_by_scene.append([{**{k: v for k, v in n.items() if k != "start"},
                                   "scene": i + 1, "id": sid}
-                                 for n in extract_numbers(narr)])
+                                 for n in extract_numbers(to_digit_text(narr))])
         heard_by_scene = [" ".join(m.get("heard") or "" for m in matched if m["scene"] == i + 1)
                           for i in range(len(scenes))]
-        nres = compare_numbers_by_scene(exp_by_scene, heard_by_scene, extract_numbers(tr_text))
+        heard_by_scene = [to_digit_text(t) for t in heard_by_scene]
+        nres = compare_numbers_by_scene(exp_by_scene, heard_by_scene, extract_numbers(to_digit_text(tr_text)))
         num_missing, num_extra = nres["missing"], nres["extra"]
         num_shifted, num_off = nres["shifted"], nres["off"]
         exp_total, matched_total = nres["expected"], nres["matched"]
@@ -2326,12 +3530,21 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         warnings.append(f"키워드 커버리지 {cov * 100:.0f}%")
 
     verdict = "FAIL" if failures else ("WARN" if warnings else "PASS")
+    # ── 검수용 540p 저용량 MP4 — PASS/WARN 직후에만 만든다(FAIL 이면 전달할 것이 없다)
+    prev540 = ""
+    if make_540p and job.get("preview540", True) is not False:
+        if verdict == "FAIL":
+            print("  · 검수용 540p 생략 — postcheck FAIL(완성본으로 내보내지 않는다)", flush=True)
+        else:
+            prev540 = make_review_540p(str(mp4), preview540_name) or ""
     return {
         "tool": "longform_qc",
         "version": VERSION,
         "kind": "postcheck",
         "verdict": verdict,
+        "guide": guide_snapshot(),
         "file": str(mp4),
+        "preview540": prev540,
         "job": job.get("_source", ""),
         "title": job.get("title", ""),
         "duration": round(dur, 2),
@@ -2353,6 +3566,39 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         "transcript": tr_text,
         "matched": matched,
     }
+
+
+def make_review_540p(mp4: str, out_name: str | None = None) -> str | None:
+    """지침서 5-3 규격 검수용 저용량 MP4 — 960×540 · 48kHz 스테레오 · aac 96k.
+
+    postcheck 가 PASS/WARN 으로 끝난 직후 자동으로 만든다(FAIL 이면 만들지 않는다).
+    기본 파일명은 지침서 문구 그대로 `longform_qc_540p.mp4`.
+    """
+    src = Path(mp4)
+    if not src.exists():
+        return None
+    dst = src.with_name(out_name or "longform_qc_540p.mp4")
+    if src.resolve() == dst.resolve():
+        return str(dst)
+    if not shutil.which("ffmpeg"):
+        print("  · ffmpeg 없음 — 검수용 540p 생략", flush=True)
+        return None
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+           "-vf", "scale=960:540:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "26", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-ac", "2",
+           "-movflags", "+faststart", str(dst)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    except Exception as e:  # noqa: BLE001
+        print(f"  · 검수용 540p 생성 오류: {type(e).__name__}: {e}", flush=True)
+        return None
+    if r.returncode == 0 and dst.exists() and dst.stat().st_size > 10000:
+        print(f"  · 검수용 540p 저용량 MP4 생성 — {dst.name} "
+              f"({dst.stat().st_size / 1048576:.1f}MB · 960×540·48kHz 스테레오)", flush=True)
+        return str(dst)
+    print(f"  · 검수용 540p 생성 실패(rc={r.returncode}): {(r.stderr or '').strip()[-160:]}", flush=True)
+    return None
 
 
 def print_postcheck(rep: dict) -> None:
@@ -2572,7 +3818,10 @@ def selftest() -> int:
     check("tts_digit" in types, "tts_text 아라비아 숫자 검출")
     check(rep2["counts"]["num_mismatch"] >= 1, "1,500만 ↔ 천오백 자릿수 검출",
           f"{rep2['counts']['num_mismatch']}건")
-    check("sub_width" in types, "자막 폭 초과 검출")
+    wtypes = [w["type"] for w in rep2["warnings"]]
+    check("sub_width" in types or "sub_len" in types or "sub_shrink" in wtypes,
+          "자막 폭/줄 초과 검출",
+          "" if ("sub_width" in types or "sub_len" in types or "sub_shrink" in wtypes) else str(types))
     check(any(w["type"] == "duplicate" for w in rep2["warnings"]), "중복 대본 경고")
     check(rep2["verdict"] == "FAIL", "결함 job → FAIL")
     for e in rep2["errors"][:6]:
@@ -2674,6 +3923,110 @@ def selftest() -> int:
     print("── v2.0.0 강제 규칙 회귀 (자막양식·이름·오디오 트림·색/피부·캐시) ──")
     selftest_v2(check)
 
+    print("── 무음 컷 예외 · 입 패치 카메라 정합 (2026-12-18) ──")
+    selftest_silent_and_patch(check)
+
+    print("── 지침서 스냅샷 · 한글 수 노랑(지침서 ④) ──")
+    g = guide_snapshot()
+    check(bool(g["version"]) and len(g["items"]) >= 8,
+          f"지침서 스냅샷 {g['version']} · 검사 {len(g['items'])}항목 · "
+          f"파일 {'있음' if g['exists'] else '없음'}")
+    if _NUMHL is not None:
+        for txt, want in (("네 대가 한 달 만에", ["네 대", "한 달"]),
+                          ("마흔둘 살에 삼십 분", ["마흔둘 살", "삼십 분"]),
+                          ("삼천사백이십 원이 남았다", ["삼천사백이십 원"]),
+                          ("일주일 동안 열여섯 달", ["일주일", "열여섯 달"]),
+                          ("스물셋 살 두 식구", ["스물셋 살"])):
+            pieces = [txt[s:e] for s, e in _NUMHL.number_spans(txt)]
+            ok = all(any(w == p for p in pieces) for w in want)
+            check(ok, f"한글 수 강조 {txt!r} → {pieces}", "" if ok else f"기대 {want}")
+        none = [txt[s:e] for s, e in _NUMHL.number_spans("이 사람은 저 사람과 달랐다")]
+        check(not none, f"지시대명사 '이 사람' → 수사 아님 {none}")        # 색이 실제로 #FFD400 인가(지침서 ④)
+        check(_NUMHL.SUB_NUM_YELLOW[:3] == (255, 212, 0), f"강조색 {_NUMHL.SUB_NUM_YELLOW_HEX}")
+        for word_txt in ("내가 계약한 사람은 거기 없었습니다.", "동시진행 바지사장이라고 부릅니다.",
+                         "이자만이 남았습니다."):
+            r_nw = check_number_highlight({"highlight_numbers": True,
+                                           "scenes": [{"id": "S01", "text": word_txt}]})
+            check(not r_nw["warnings"], f"단어 속 한 글자 수사 오탐 없음 {word_txt!r}",
+                  str([w["message"][:40] for w in r_nw["warnings"]]))
+    else:
+        check(False, "guide_numhl 모듈 로드")
+
+    print("── 자막 2줄 초과(지침서 ⑥) — 밑줄 자막 실측 크기로 계산 ──")
+    short_l = layout_scene("보증금 1,500만 원을 더 올리라고 했습니다.", 1280, 720, 1.19,
+                           "Pretendard-Bold.otf", style="underline")
+    check(short_l["max_lines"] <= 2,
+          f"30자 자막(밑줄·53px) → {short_l['max_lines']}줄 · 폭 {short_l['max_width_ratio'] * 100:.0f}%",
+          f"font={'ok' if short_l['font_found'] else '없음'}")
+    long3 = ("보증금을 다시 계산해 보니 생각보다 큰 금액이었고 집주인은 그 자리에서"
+             "또 올리라고 했습니다 정말로")
+    lay3 = layout_scene(long3, 1280, 720, 1.19, "Pretendard-Bold.otf", style="underline")
+    check(lay3["max_lines"] > 2, f"{len(long3)}자 자막(밑줄) → {lay3['max_lines']}줄",
+          "2줄 초과 검출" if lay3["max_lines"] > 2 else "놓침")
+    jline = normalize_job({
+        "resolution": "720p", "fps": 20, "title": "자막 3줄 시험", "sub_style": "underline",
+        "highlight_numbers": True, "speaker_color": RULE_SPEAKER_COLOR, "sub_scale": 1.19,
+        "scenes": [{"id": f"S{i + 1:02d}", "text": long3 if i == 1 else "보증금 1,500만 원입니다."}
+                   for i in range(3)]})
+    rep_line = precheck(jline, images=False, audio=False)
+    check(any(e["type"] == "sub_len" for e in rep_line["errors"]) and rep_line["verdict"] == "FAIL",
+          "자막 3줄 job → precheck FAIL(exit 2)", f"{rep_line['verdict']}")
+
+    print("── 구도 복붙 차단(지침서 ③ · v5 통째 컷은 허용) ──")
+    def cut_job(n, img_fn, kb, **kw):
+        scenes = []
+        for i in range(n):
+            sc = {"id": f"S{i + 1:02d}", "text": "장면입니다.", "image": img_fn(i), "seconds": 5}
+            sc.update(kw)
+            scenes.append(sc)
+        return normalize_job({"resolution": "720p", "fps": 20, "title": "구도 시험",
+                              "sub_style": "underline", "highlight_numbers": True,
+                              "scenes": scenes})
+
+    same_img = check_layout_diversity(cut_job(10, lambda i: "~/cut/one.jpg", "in", char="bogle_casual"))
+    check(same_img["status"] == "FAIL" and any(e["type"] == "layout_repeat" for e in same_img["errors"]),
+          "같은 그림 10컷 → FAIL", f"{same_img['status']}")
+    copy_job = check_layout_diversity(cut_job(10, lambda i: f"~/cut/{i % 2}.jpg", "in", char="bogle_casual"))
+    check(copy_job["status"] == "FAIL" and any(e["type"] == "layout_copy" for e in copy_job["errors"]),
+          "같은 배경+단일 캐릭터 같은 자리 10컷 → FAIL", f"{copy_job['status']}")
+    v5_job = check_layout_diversity(cut_job(10, lambda i: f"~/cut/{i}.jpg",
+                                            ["in", "out", "left", "right"][0], char="none"))
+    check(v5_job["status"] == "PASS",
+          "v5 통째 컷(char none) 10컷·그림 10종 → 통과(막지 않음)", f"{v5_job['status']}")
+    small = check_layout_diversity(cut_job(3, lambda i: "~/cut/one.jpg", "in", char="bogle_casual"))
+    check(small["status"] == "SKIP", "3컷 샘플 → 구도 검사 제외", f"{small['status']}")
+
+    print("── 엔진 공용 자산 활용(지침서 ⑧) ──")
+    xg = normalize_job({"preset": "xgoback", "resolution": "720p", "fps": 20, "title": "자산 시험",
+                        "sub_style": "underline", "highlight_numbers": True,
+                        "scenes": [{"id": f"S{i:02d}", "text": "장면입니다.",
+                                    "image": f"~/cut/{i}.jpg", "seconds": 5} for i in range(10)]})
+    a_none = check_engine_assets(xg)
+    check(any(w["type"] == "assets_none" for w in a_none["warnings"]),
+          "자산 0 사용(xgoback 10컷) → WARN", f"{a_none['status']}")
+    xg["scenes"][0]["overlay"] = {"src": "assets/overlay/ui_balance_card.png"}
+    a_ov = check_engine_assets(xg)
+    check(not a_ov["warnings"], "엔진 UI 카드 오버레이 1컷 → 자산 경고 없음", f"{a_ov['status']}")
+    print("  · " + (a_ov["info"][0] if a_ov["info"] else ""))
+
+    print("── 수사 정규화 (한글 수사 ↔ 아라비아 · postcheck 오탐 제거) ──")
+    for a_txt, b_txt in (("삼천사백이십 원이 남았다", "3,420원이 남았다"),
+                         ("한 달 만에", "1달 만에"),
+                         ("삼십 분을 기다렸다", "30분을 기다렸다"),
+                         ("일주일 뒤", "1주일 뒤"),
+                         ("이억 사천만 원", "2억 4,000만 원"),
+                         ("하루 뒤", "1일 뒤")):
+        got = compare_numbers(a_txt, b_txt)
+        check(not got, f"{a_txt!r} ↔ {b_txt!r} → 차이 없음",
+              "" if not got else str([(g1["raw"], g1.get("narration_raw")) for g1 in got]))
+    check(numerals_equivalent("3천4백20원", "3,420원") and numerals_equivalent("삼천사백이십 원", "3,420원"),
+          "섞인 표기 '3천4백20원' 정규화", to_digit_text("3천4백20원이 남았다"))
+    still = compare_numbers("보증금 1,500만 원", "보증금 천오백 원")
+    check(any(x["severity"] == "error" for x in still),
+          "실제 자릿수 착오는 그대로 검출")
+    miss = compare_numbers("한 달 만에 3,420원", "한 달 만에 3,420원")
+    check(not miss, "같은 문장 정규화 후 차이 0")
+
     print(f"\n{'✅ selftest PASS' if bad == 0 else f'❌ selftest FAIL — {bad}건'}")
     return 0 if bad == 0 else 1
 
@@ -2709,6 +4062,10 @@ def main() -> int:
     p3.add_argument("--chunk-seconds", type=int, default=480,
                     help="역전사 청크 길이(초) — 기본 480(8분)")
     p3.add_argument("--keep-audio", help="오디오·청크를 남길 폴더")
+    p3.add_argument("--no-540p", action="store_true",
+                    help="검수용 540p 저용량 MP4 자동 생성 생략")
+    p3.add_argument("--540p-name", dest="p540_name", default=None,
+                    help="검수용 540p 파일명 (기본 longform_qc_540p.mp4)")
     p3.add_argument("--allow-extra", action="append", default=[],
                     help="대본에 없는 음성으로 허용할 문구")
     p3.add_argument("--json", action="store_true")
@@ -2766,7 +4123,8 @@ def main() -> int:
         try:
             rep = postcheck(a.mp4, job, backend=a.backend, lang=a.lang,
                             chunk_seconds=a.chunk_seconds, keep_audio=a.keep_audio,
-                            allow_extra=a.allow_extra)
+                            allow_extra=a.allow_extra, make_540p=not a.no_540p,
+                            preview540_name=a.p540_name)
         except Exception as e:  # noqa: BLE001
             print(f"검수 실행 오류: {e}", file=sys.stderr)
             return 3

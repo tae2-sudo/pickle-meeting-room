@@ -256,6 +256,14 @@ def camera_zoom_focus(t: float, dur: float, mode: str, cam: Optional[dict]) -> T
     기존 모드(push/punch/in/out/left/right/hold) 계산은 한 줄도 바꾸지 않았다.
     """
     cam = cam if isinstance(cam, dict) else {}
+    # 2026-12-18 — job 이 `zoom_from`/`zoom_to` 로 적은 경우도 인정한다(원래 키 from/to 가 있으면 그쪽이 이긴다).
+    #   예전에는 EP11 S05·S60 처럼 zoom_from/zoom_to 만 적은 컷이 조용히 기본값(1.14)로 렌더됐다.
+    if cam.get("from") is None and cam.get("zoom_from") is not None:
+        cam = dict(cam)
+        cam["from"] = cam.get("zoom_from")
+    if cam.get("to") is None and cam.get("zoom_to") is not None:
+        cam = dict(cam)
+        cam["to"] = cam.get("zoom_to")
     p = 0.0 if dur <= 0 else clamp(t / dur)
     ease = smoothstep(p)
     m = cam_mode(cam.get("mode") or mode or "in")
@@ -833,15 +841,59 @@ def camera_base_window(base_w: float, base_h: float, zoom: float, focus_x: float
     return cx, cy, cw, ch
 
 
-def part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy: float):
+def camera_view(t: float, dur: float, mode: str, cam: Optional[dict],
+                base_w: float, base_h: float, W: int, H: int) -> dict:
+    """한 프레임의 **확정** 카메라 창 — 배경(kenburns)과 입 패치(parts_follow_camera)가 이 함수 하나를 같이 쓴다.
+
+    2026-12-18: 예전에는 배경은 `left/right/pan` 일 때 focus 를 진행도로 덮어쓰는데
+    파츠 경로는 그 덮어쓰기를 빼먹어, 팬 컷에서 입 패치만 제자리에 남고 얼굴이 흘러갔다.
+    창 계산을 한곳에 모아 두 경로가 다시는 어긋나지 않게 한다.
+
+    반환: {z, fx, fy, cx, cy, cw, ch, kw, kh}  (kw=출력폭/창폭, kh=출력높이/창높이)
+    """
+    cam_d = cam if isinstance(cam, dict) else {}
+    z, fx, fy = camera_zoom_focus(t, dur, mode, cam_d)
+    cm = str(cam_d.get("mode") or mode or "in").strip().lower()
+    if cm in ("left", "right", "pan"):
+        # 팬은 focus_x 를 무시하고 진행도로 좌우 이동한다(kenburns 와 같은 규칙).
+        p = 0.0 if dur <= 0 else clamp(t / dur)
+        e = smoothstep(p)
+        fx = e if cm == "right" else (1.0 - e)
+    cx, cy, cw, ch = camera_base_window(base_w, base_h, z, fx, fy)
+    return {"z": z, "fx": fx, "fy": fy, "cx": cx, "cy": cy, "cw": cw, "ch": ch,
+            "kw": (W / cw) if cw > 0 else 1.0, "kh": (H / ch) if ch > 0 else 1.0}
+
+
+def part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy: float,
+                       sx: float = 1.0, sy: float = 1.0,
+                       W: Optional[int] = None, H: Optional[int] = None):
     """카메라 추종 파츠 (parts_follow_camera, 2026-12-16) — 기준판 좌표의 파츠를
-    kenburns(cam) 창 변환(out = (base - c) * k)으로 잘라 확대해 돌려준다."""
+    kenburns(cam) 창 변환(out = (base - c) * k)으로 잘라 확대해 돌려준다.
+
+    2026-12-18 보정
+      · sx, sy = 기준판 폭/프레임 폭 — 파츠 좌표(x_ratio)는 **프레임** 기준이라
+        기준판 좌표로 옮긴 뒤 변환해야 한다(배경 화면비가 16:9 가 아닐 때의 위치 이탈 수정).
+      · W, H 를 주면 화면 밖으로 완전히 나간 파츠는 건너뛰고, 걸친 파츠는 프레임 안쪽만
+        남긴다(PIL 음수 좌표 붙이기에 맡기지 않고 명시적으로 클립).
+      · 기본값(sx=sy=1·W,H 없음)은 예전과 같은 출력이다.
+    """
     out = []
     for img, x, y in part_frames_at(part, t):
-        nw = max(2, int(round(img.width * kw)))
-        nh = max(2, int(round(img.height * kh)))
+        bw_, bh_ = img.width * sx, img.height * sy
+        px = int(round((x * sx - cx) * kw))
+        py = int(round((y * sy - cy) * kh))
+        nw = max(2, int(round(bw_ * kw)))
+        nh = max(2, int(round(bh_ * kh)))
         im2 = img if (nw == img.width and nh == img.height) else img.resize((nw, nh), Image.Resampling.BILINEAR)
-        out.append((im2, int(round((x - cx) * kw)), int(round((y - cy) * kh))))
+        if W is not None and H is not None:
+            x0, y0 = max(0, px), max(0, py)
+            x1, y1 = min(int(W), px + nw), min(int(H), py + nh)
+            if x1 <= x0 or y1 <= y0:
+                continue                      # 화면 밖 — 그리지 않는다(이음새 조각 방지)
+            if (x0, y0, x1, y1) != (px, py, px + nw, py + nh):
+                im2 = im2.crop((x0 - px, y0 - py, x1 - px, y1 - py))
+                px, py = x0, y0
+        out.append((im2, px, py))
     return out
 
 
