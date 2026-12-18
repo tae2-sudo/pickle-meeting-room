@@ -1612,6 +1612,9 @@ def _patch_seam_metrics(patch_path: Path, base: "object", px0: float, py0: float
         ring = (pa[:, :, 3] > 0) & (pa[:, :, 3] <= 80)
         if not ring.any():
             return None
+        d0 = np.abs(rb[my: my + ph, mx: mx + pw] - pa[:, :, :3]).max(axis=2)
+        mean0 = float(d0[ring].mean())
+        bad0 = float((d0[ring] > 40).mean() * 100.0)
         best = (1e9, 0, 0, 0.0)
         for dy in range(-my, my + 1):
             for dx in range(-mx, mx + 1):
@@ -1622,7 +1625,7 @@ def _patch_seam_metrics(patch_path: Path, base: "object", px0: float, py0: float
                 mean_d = float(d[ring].mean())
                 if mean_d < best[0]:
                     best = (mean_d, dx, dy, float((d[ring] > 40).mean() * 100.0))
-        return best[1], best[2], best[0], best[3]
+        return best[1], best[2], best[0], best[3], mean0, bad0
     except Exception:  # noqa: BLE001
         return None
 
@@ -1762,19 +1765,30 @@ def check_patch_camera(job: dict) -> dict:
                 seam = _patch_seam_metrics(p, bg, px0, py0, w_px, h_px, sx, sy)
                 if seam is not None:
                     n_seam += 1
-                    dx, dy, mean_d, bad_pct = seam
-                    if abs(dx) > 2 or abs(dy) > 2:
+                    dx, dy, mean_best, bad_best, mean0, bad0 = seam
+                    # 배경을 그대로 오린 패치인가? (그래야 오프셋·판본 차이를 자동 판정할 수 있다)
+                    crop_like = mean0 <= 25.0 and bad0 <= 20.0
+                    if crop_like and (abs(dx) > 2 or abs(dy) > 2):
                         errors.append({"type": "patch_seam", "field": sid,
                                        "message": f"{i + 1}번 장면 '{tag}' 패치가 선언 위치에서 "
                                                   f"{dx:+d},{dy:+d}px 어긋남 — 이 위치에 붙으면 입이 밀려 "
                                                   f"이음새가 보인다(박스 좌표 확인)",
                                        "dx": dx, "dy": dy})
-                    elif mean_d > 20.0 or bad_pct > 15.0:
+                    elif crop_like and (mean0 > 15.0 or bad0 > 12.0):
                         errors.append({"type": "patch_seam", "field": sid,
                                        "message": f"{i + 1}번 장면 '{tag}' 패치 페더 경계가 배경과 어긋남 "
-                                                  f"(평균차 {mean_d:.1f} · 큰차 {bad_pct:.1f}%) — "
+                                                  f"(평균차 {mean0:.1f} · 큰차 {bad0:.1f}%) — "
                                                   f"다른 판본에서 만든 패치(이음새 보임)",
-                                       "mean_diff": round(mean_d, 1), "bad_pct": round(bad_pct, 1)})
+                                       "mean_diff": round(mean0, 1), "bad_pct": round(bad0, 1)})
+                    elif crop_like and mean0 > 10.0:
+                        warns.append({"type": "patch_seam", "field": sid,
+                                      "message": f"{i + 1}번 장면 '{tag}' 패치 경계 차이가 조금 큼 "
+                                                 f"(평균차 {mean0:.1f} · 큰차 {bad0:.1f}%) — 박스·판본 재확인"})
+                    elif not crop_like:
+                        warns.append({"type": "patch_seam", "field": sid,
+                                      "message": f"{i + 1}번 장면 '{tag}' 패치 경계가 배경과 크게 다름 "
+                                                 f"(평균차 {mean0:.1f} · 큰차 {bad0:.1f}%) — 직접 그린 패치이거나 "
+                                                 f"다른 컷의 패치일 수 있음(눈검수)"})
             if spec.get("rotation") not in (None, "", 0, 0.0):
                 info.append(f"{i + 1}번 장면 '{tag}' 회전 {spec.get('rotation')}° — 회전으로 커지는 만큼은 검사에 안 넣음")
             if not follow:
