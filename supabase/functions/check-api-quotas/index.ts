@@ -1356,6 +1356,8 @@ async function writeRun(run: Dict): Promise<void> {
 // 코드에서 빠진 제공자가 남긴 옛 행을 api_quotas 에서 지운다.
 // (예: Gemini 1~4호 개별 카드 → 'Gemini (1~15호 풀)' 한 장으로 통합, 2026-12-18)
 // upsert 는 새 행만 쓰고 옛 행을 지우지 않아 화면에 유령 카드가 남는다.
+// anon 은 DELETE 정책이 없어 204 로 0행을 지우므로 service_role 로 부르고,
+// 실제로 지워진 행(return=representation)을 확인해야 성공으로 본다.
 // 지우지 못해도(권한·일시 오류) 실측 자체는 성공으로 두고, 결과에 남겨 보고한다.
 async function pruneStaleRows(active: string[], previous: Dict[]): Promise<Dict> {
   const keep = new Set(active);
@@ -1363,11 +1365,15 @@ async function pruneStaleRows(active: string[], previous: Dict[]): Promise<Dict>
     .map((p) => String((p && p.provider) || ""))
     .filter((p) => p && !keep.has(p) && /^[a-z0-9_]+$/i.test(p));
   if (!stale.length) return { removed: [], failed: null };
+  const url = `${SB_URL}/rest/v1/api_quotas?provider=in.(${stale.join(",")})`;
+  if (!SB_SERVICE) return { removed: [], failed: "SUPABASE_SERVICE_ROLE_KEY 미설정" };
   try {
-    await sbWrite(`${SB_URL}/rest/v1/api_quotas?provider=in.(${stale.join(",")})`, {
+    const r = await call(url, {
       method: "DELETE",
-      headers: { Prefer: "return=minimal" },
+      headers: sbHeaders(SB_SERVICE, { Prefer: "return=representation" }),
     });
+    const gone = r.status < 300 && Array.isArray(r.json) ? r.json.map((x: Dict) => String(x.provider)) : [];
+    if (gone.length) return { removed: gone, failed: null };
   } catch (exc) {
     return { removed: [], failed: scrub(String((exc && (exc as Dict).message) || exc)).slice(0, 160) };
   }
@@ -1379,7 +1385,7 @@ async function pruneStaleRows(active: string[], previous: Dict[]): Promise<Dict>
       ? { removed: stale.filter((p) => !still.includes(p)), failed: `남음: ${still.join(",")}` }
       : { removed: stale, failed: null };
   } catch {
-    return { removed: stale, failed: null };
+    return { removed: [], failed: "삭제 결과 확인 실패" };
   }
 }
 

@@ -100,6 +100,10 @@ where not exists (select 1 from public.messages where id = 'bbbbbbbb-bbbb-4bbb-8
 delete from public.api_quotas
  where provider in ('gemini', 'gemini_backup', 'gemini_free_3', 'gemini_free_4');
 
+-- 옛 카드 자동 정리(pruneStaleRows)는 service_role 로 DELETE 하므로 그 권한이 필요하다
+-- (anon 은 DELETE 정책이 없어 0행만 지우고 성공처럼 보인다).
+grant select, delete on public.api_quotas to service_role;
+
 insert into public.api_quotas (provider, label, emoji, category, status, sort_order, guide)
 values
   ('openrouter',    'OpenRouter',         '🌐', '라우터', 'unknown', 10, '무료 모델(:free) 1일 50회 · 유료 모델은 크레딧 필요'),
