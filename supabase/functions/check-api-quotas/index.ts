@@ -88,6 +88,11 @@ const THROTTLE_HOURS: Record<string, number> = {
   gemini_pool: 6,
 };
 
+// 풀 구성 서명 — 값이 바뀌면 옛 실측을 물려주지 않고 다시 잰다(키 추가·통합 시 즉시 반영)
+const POOL_SIGNATURE: Record<string, string> = {
+  gemini_pool: "gemini-1-15",
+};
+
 // ────────────────────────────── 기준 한도(예상 %) ──────────────────────────────
 // API 응답이 잔여 %를 직접 주지 않는 제공자는, 공개된 무료 한도에서
 // 우리가 집계한 이번 기간 사용량을 빼서 remaining_pct 를 계산한다(표시: '예상').
@@ -894,7 +899,7 @@ async function probeGeminiPool(): Promise<Dict> {
     .map((r) => `${r.key} ${r.status === "ok" ? "✅" : r.status === "limited" ? "⏳" : r.status === "missing" ? "—" : "⚠️"}`)
     .join(" · ");
   row.limit_text = "키당 1일 10회 · 합산 150회";
-  row.detail = { probe: "generateContent(text, 1토큰) · TTS RPD 미소모", keys: results };
+  row.detail = { probe: "generateContent(text, 1토큰) · TTS RPD 미소모", pool_signature: POOL_SIGNATURE.gemini_pool, keys: results };
   return row;
 }
 
@@ -1446,7 +1451,11 @@ async function runProbes(): Promise<Dict> {
       const t = Date.parse(prev.reset_at);
       if (!Number.isNaN(t)) reset = t;
     }
-    if (prev.status === "limited" && reset && reset > now0 + 120_000) {
+    // 풀 구성이 바뀌면(키 추가·통합) 재호출 생략을 하지 않는다 — 6시간 스로틀이
+    // 옛 키 구성(예: 11키)을 그대로 보여 주는 일을 막는다.
+    const sig = POOL_SIGNATURE[name];
+    const poolChanged = !!sig && !(prev.detail && prev.detail.pool_signature === sig);
+    if (!poolChanged && prev.status === "limited" && reset && reset > now0 + 120_000) {
       carried[name] = {
         row: prev,
         why: "한도 초과 유지 · 리셋까지 " + humanDelta((reset - now0) / 1000) + " 남아 재호출 생략",
@@ -1454,7 +1463,7 @@ async function runProbes(): Promise<Dict> {
       continue;
     }
     const th = THROTTLE_HOURS[name];
-    if (th && prev.checked_at) {
+    if (!poolChanged && th && prev.checked_at) {
       const ct = Date.parse(prev.checked_at);
       if (!Number.isNaN(ct) && now0 - ct < th * 3600 * 1000) {
         carried[name] = { row: prev, why: `${th}시간 내 재확인 생략 · 직전 실측값 유지` };
