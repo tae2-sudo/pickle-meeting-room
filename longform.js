@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.21 (2026-12-20) 정통 밈 워잭 22종 캐릭터 프리셋(CHAR_PRESETS +16 · assets/wojak/wojak22/) — 태블릿 8788 프리셋 wojak_* 와 1:1 · 장면 표정 선택지에 그 캐릭터가 가진 표정 키(오열·절망·가면·분노·충격·희망) 노출
    · v3.12.17 (2026-12-13) UI·소품 15종 5차(PROP_PRESETS 106종·manifest 1.6.0) · 실사운드 20종(SFX_OPTIONS 208개)
    · v3.12.16 (2026-12-13) UI·소품 15종 4차(PROP_PRESETS 91종·manifest 1.5.0) · 실사운드 20종(SFX_OPTIONS 188개)
    · v3.12.15 (2026-12-12) UI·소품 15종 3차(PROP_PRESETS 76종) · 실사운드 20종(SFX_OPTIONS 168개)
@@ -58,7 +59,30 @@
     { id: 'villain2', label: '빌런 체크조끼', frames: {
       base: asset('villain2_base'), mouth_half: asset('villain2_mouth_half'), mouth_open: asset('villain2_mouth_open') } },
     { id: 'villain3', label: '빌런 점퍼', frames: {
-      base: asset('villain3_base'), mouth_half: asset('villain3_mouth_half'), mouth_open: asset('villain3_mouth_open') } }
+      base: asset('villain3_base'), mouth_half: asset('villain3_mouth_half'), mouth_open: asset('villain3_mouth_open') } },
+    /* ── 정통 밈 워잭 22종 (2026-12-20 사용자 승인) — assets/wojak/wojak22/ · 864×1152 RGBA 컷아웃
+       태블릿 8788 프리셋 `wojak_*`(GET /presets)와 1:1. scale 0.62 · bottom 1.02 는 기존 ep08/ep09 상반신 규격.
+       세트 A 반곱슬 주연(표정 6 + 복장 3) · 세트 B 주연·조연 헤어 12종. */
+    { id: 'wojak_perm02', label: '정통 워잭 · 반곱슬 주연', scale: 0.62, bottom: 1.02, frames: {
+      base: asset('wojak22/perm02_base'), cry: asset('wojak22/perm02_cry'),
+      withered: asset('wojak22/perm02_withered'), mask: asset('wojak22/perm02_mask'),
+      angry: asset('wojak22/perm02_angry'), shock: asset('wojak22/perm02_shock'),
+      hope: asset('wojak22/perm02_hope') } },
+    { id: 'wojak_perm02_suit', label: '정통 워잭 · 반곱슬 정장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_suit') } },
+    { id: 'wojak_perm02_apron', label: '정통 워잭 · 반곱슬 앞치마', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_apron') } },
+    { id: 'wojak_perm02_jumper', label: '정통 워잭 · 반곱슬 점퍼', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_jumper') } },
+    { id: 'wojak_hero_01_parted', label: '정통 워잭 주연 · 가르마 정장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_01_parted') } },
+    { id: 'wojak_hero_02_pomade', label: '정통 워잭 주연 · 올백 포마드', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_02_pomade') } },
+    { id: 'wojak_hero_03_downcut', label: '정통 워잭 주연 · 내림머리 후드', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_03_downcut') } },
+    { id: 'wojak_hero_04_messy_cap', label: '정통 워잭 주연 · 캡 헝클', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_04_messy_cap') } },
+    { id: 'wojak_male_boss_middle', label: '정통 워잭 조연 · 50~60대 사장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_boss_middle') } },
+    { id: 'wojak_male_villain_slick', label: '정통 워잭 조연 · 사기꾼 팀장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_villain_slick') } },
+    { id: 'wojak_male_worker_beanie', label: '정통 워잭 조연 · 비니 알바', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_worker_beanie') } },
+    { id: 'wojak_male_elder_father', label: '정통 워잭 조연 · 60~70대 아버지', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_elder_father') } },
+    { id: 'wojak_female_bob_wife', label: '정통 워잭 조연 · 아내 단발', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_bob_wife') } },
+    { id: 'wojak_female_long_young', label: '정통 워잭 조연 · 손님 생머리', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_long_young') } },
+    { id: 'wojak_female_tied_owner', label: '정통 워잭 조연 · 사장 묶은머리', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_tied_owner') } },
+    { id: 'wojak_female_middle_landlady', label: '정통 워잭 조연 · 사모님 곱슬', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_middle_landlady') } }
   ];
   function presetById(id) {
     for (var k = 0; k < CHAR_PRESETS.length; k++) {
@@ -71,6 +95,24 @@
   }
   function presetLabel(id) {
     return id === 'none' ? '캐릭터 없음' : presetById(id).label;
+  }
+  /* 장면 표정 선택지 — 그 장면 캐릭터가 실제로 가진 표정 키까지 펼친다.
+     (정통 워잭 반곱슬의 cry·withered·mask·angry·shock·hope / 기존 프리셋은 smile·surprise·sad 그대로) */
+  var EXPR_LABELS = { base: '표정: 기본', smile: '표정: 웃음', surprise: '표정: 놀람', sad: '표정: 억울',
+    cry: '표정: 오열', withered: '표정: 절망', mask: '표정: 웃는 가면', angry: '표정: 분노',
+    shock: '표정: 충격', hope: '표정: 희망' };
+  var EXPR_BASE = ['base', 'smile', 'surprise', 'sad'];
+  function exprOptions(pid, cur) {
+    var opts = EXPR_BASE.slice();
+    var pr = pid && pid !== 'none' ? presetById(pid) : null;
+    if (pr && pr.frames) {
+      Object.keys(pr.frames).forEach(function (k) {
+        if (EXPR_BASE.indexOf(k) === -1 && k !== 'mouth_half' && k !== 'mouth_open' && k !== 'eyes_closed'
+            && opts.indexOf(k) === -1) opts.push(k);
+      });
+    }
+    if (cur && opts.indexOf(cur) === -1) opts.push(cur);
+    return opts;
   }
 
   /* ── 머리 파츠 (assets/wojak/hair/*.png · 720×760 RGBA) ─────────────────
@@ -1381,8 +1423,8 @@
           '<textarea class="lf-text" data-f="text" data-i="' + i + '" placeholder="이 장면의 자막·대사">' + esc(sc.text) + '</textarea>' +
           '<div class="lf-scene-foot">' +
             '<select data-f="expression" data-i="' + i + '" class="lf-select">' +
-              [['base', '표정: 기본'], ['smile', '표정: 웃음'], ['surprise', '표정: 놀람'], ['sad', '표정: 억울']].map(function (e) {
-                return '<option value="' + e[0] + '"' + (e[0] === sc.expression ? ' selected' : '') + '>' + e[1] + '</option>';
+              exprOptions(sc.char || (S.charMode === 'custom' ? '' : (S.charId || 'default')), sc.expression).map(function (k) {
+                return '<option value="' + k + '"' + (k === sc.expression ? ' selected' : '') + '>' + esc(EXPR_LABELS[k] || ('표정: ' + k)) + '</option>';
               }).join('') + '</select>' +
             '<select data-f="kenburns" data-i="' + i + '" class="lf-select">' +
               [['in', '카메라: 줌인'], ['out', '줌아웃'], ['left', '좌로 팬'], ['right', '우로 팬']].map(function (k) {
