@@ -2,7 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
-   · v3.12.21 (2026-12-20) 정통 밈 워잭 22종 캐릭터 프리셋(CHAR_PRESETS +16 · assets/wojak/wojak22/) — 태블릿 8788 프리셋 wojak_* 와 1:1 · 장면 표정 선택지에 그 캐릭터가 가진 표정 키(오열·절망·가면·분노·충격·희망) 노출
+   · v3.12.22 (2026-12-20) 정통 밈 워잭 22종 캐릭터 프리셋(CHAR_PRESETS +16 · assets/wojak/wojak22/) — 태블릿 8788 프리셋 wojak_* 와 1:1 · 장면 표정 선택지에 그 캐릭터가 가진 표정 키(오열·절망·가면·분노·충격·희망) 노출
    · v3.12.17 (2026-12-13) UI·소품 15종 5차(PROP_PRESETS 106종·manifest 1.6.0) · 실사운드 20종(SFX_OPTIONS 208개)
    · v3.12.16 (2026-12-13) UI·소품 15종 4차(PROP_PRESETS 91종·manifest 1.5.0) · 실사운드 20종(SFX_OPTIONS 188개)
    · v3.12.15 (2026-12-12) UI·소품 15종 3차(PROP_PRESETS 76종) · 실사운드 20종(SFX_OPTIONS 168개)
@@ -1832,7 +1832,7 @@
         var c = ch.getAttribute('data-char');
         if (c === 'custom') { S.charMode = 'custom'; }
         else { S.charMode = 'builtin'; S.charId = c; }
-        renderChars(); renderHairPreview(); save();
+        renderChars(); renderHairPreview(); renderScenes(); save();
         toast(S.charMode === 'custom' ? '내 캐릭터로 바꿨습니다.' : presetById(c).label + ' 캐릭터를 고릅니다.');
       }
     });
