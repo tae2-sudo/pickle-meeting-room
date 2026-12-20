@@ -32,7 +32,7 @@ curl -s -X POST "https://fbmgkbspiswuekvlhpth.supabase.co/functions/v1/youtube-t
        "publishAt":"2026-12-07T12:00:00+09:00","source":"보리"}'
 ```
 
-- `channel`: `kr` · `jp`(=엑스의 고백) · `shortkkatte`/`sk` · `rescenews`/`resc` · `gt`
+- `channel`: `kr` · `jp`(=엑스의 고백) · `shortkkatte`/`sk` · `gt`
 - `text`: 댓글 본문(8,000자 이내). 줄바꿈 그대로 들어간다.
 - `publishAt`(선택): 예약 공개 시각. 넣으면 그 시각 전에는 등록을 시도하지 않는다.
 - 같은 `videoId`에 이미 `posted`/`pinned` 상태면 `409 already_posted` — 바꾸려면 `replace: true`.

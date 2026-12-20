@@ -1,6 +1,6 @@
 // ──────────────────────────────────────────────────────────────
 //  Supabase Edge Function · studio-watch
-//  5채널(별별해외이슈 KR · 엑스의 고백 XG · 숏까뜨 SK · 리센뉴스 · 방구석테레비 GT) 감시.
+//  4채널(별별해외이슈 KR · 엑스의 고백 XG · 숏까뜨 SK · 방구석테레비 GT) 감시.
 //
 //   ① 방금 공개된 예약 영상 → **계획 댓글(planned comment)을 최우선으로** 채널 주인 명의로 등록
 //      · videoId 별 계획 문구가 있으면 그것을 단다(댓글 수와 무관 · 공개 후 72시간까지 재시도).
@@ -25,7 +25,7 @@
 //  · OAuth 리프레시 토큰·클라이언트는 이 프로젝트의 Edge Function Secrets 에만 있다.
 //
 //  ── 2026-12-13 · 호출 절감(P2) ─────────────────────────────
-//  ① 업로드 재생목록 ID(channels.list)는 24시간에 한 번만 — 5채널 × 96회 → 하루 5유닛 수준
+//  ① 업로드 재생목록 ID(channels.list)는 24시간에 한 번만 — 4채널 × 96회 → 하루 4유닛 수준
 //  ② 댓글 수가 지난 실행과 같으면 commentThreads.list 를 건너뛴다(회당 −5~15유닛)
 //     · 새 댓글이 달리면 commentCount 가 늘어나므로 놓치지 않는다(삭제·교체만 있는 경우는 넘어간다)
 //  ③ videos.list 는 최근 24시간·계획 댓글 대상만 골라 보낸다(목록 8편 중 보통 2~5편)
@@ -78,9 +78,8 @@ type Channel = {
 };
 
 // 2026-12-06 — 채널 이름·깃발·채널 ID·토큰 시크릿 이름은 `_shared/channels.ts` 한 곳에서 온다.
-// 화면·템플릿 키는 예전 이름('resc')을 그대로 쓴다.
 const CHANNELS: Channel[] = CHANNELS_ORDERED.map((c) => ({
-  key: c.key === "rs" ? "resc" : c.key,
+  key: c.key,
   label: c.label,
   flag: c.flag,
   channelId: c.youtubeId,
@@ -91,9 +90,9 @@ const CHANNELS: Channel[] = CHANNELS_ORDERED.map((c) => ({
 
 function channelByKey(key: string): Channel | null {
   const k = String(key || "").trim();
-  // 업로드 API 가 쓰는 이름도 받아 준다(shortkkatte → sk, rescenews → resc, rs → resc).
+  // 업로드 API 가 쓰는 이름도 받아 준다(shortkkatte → sk).
   const alias: Record<string, string> = {
-    shortkkatte: "sk", rescenews: "resc", rs: "resc", xg: "jp", roomtv: "gt", 그때시네: "gt",
+    shortkkatte: "sk", xg: "jp", roomtv: "gt", 그때시네: "gt",
   };
   const want = alias[k] || k;
   return CHANNELS.find((c) => c.key === want) || null;
@@ -115,11 +114,6 @@ const COMMENT_TEMPLATES: Record<string, string[]> = {
     "끝까지 봐주셔서 감사합니다 💜\n여러분은 이 장면 어떻게 보셨나요? 댓글로 알려주세요!",
     "리센느 매력 포인트, 여러분은 어디라고 생각하세요? 💬\n한 줄 감상 남겨주시면 다음 편에 힘이 됩니다!",
     "오늘 영상 어땠나요? 🔥\n좋아요와 댓글은 다음 편 제작에 큰 힘이 돼요!",
-  ],
-  resc: [
-    "리센느 새 소식, 끝까지 봐주셔서 감사합니다 💜\n여러분은 어떻게 보셨나요? 댓글로 알려주세요!",
-    "이번 소식에서 가장 반가운 부분은 무엇인가요? 💬\n한 줄만 남겨주시면 다음 소식에 반영할게요!",
-    "리센느 소식은 계속됩니다 🔥\n궁금한 점은 댓글로 남겨주세요!",
   ],
   gt: [
     "끝까지 봐주셔서 감사합니다 🙏\n여러분은 이 장면, 어떻게 생각하세요? 댓글로 알려주세요!",

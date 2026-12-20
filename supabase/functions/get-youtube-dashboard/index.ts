@@ -2,14 +2,14 @@
 //  Supabase Edge Function · get-youtube-dashboard
 //  # 📺 유튜브-대시보드 채널방이 호출하는 함수.
 //
-//  · 별별해외이슈(kr) · 엑스의 고백(jp · 구 ショッと見て) · 숏까뜨(sk) · 리센뉴스(rs) · 방구석테레비(gt) 채널의 YouTube Data API v3 /
+//  · 별별해외이슈(kr) · 엑스의 고백(jp · 구 ショッと見て) · 숏까뜨(sk) · 방구석테레비(gt) 채널의 YouTube Data API v3 /
 //    YouTube Analytics API v2 통계를 한 번에 모아 JSON 으로 돌려준다.
 //  · OAuth 클라이언트 ID/Secret 과 세 채널의 리프레시 토큰은 이 함수의
 //    Edge Function Secrets (YT_CLIENT_ID / YT_CLIENT_SECRET /
 //    YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SK) 에만 있다.
 //  · v1.2.0 쿼터 풀: 주력 프로젝트 쿼터가 차면 여분 풀 클라이언트로 자동 전환한다.
 //    풀 Secrets: YT_POOL_<B|C|D|E>_CLIENT_ID / _CLIENT_SECRET /
-//    YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SK|RESCENEWS|GT>
+//    YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SK|GT>
 //    (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰)
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다(피클 토큰도 쓰지 않음).
 //  · 전용 토큰이 아직 없는 채널은 다른 채널의 토큰으로 '공개 데이터'(채널 정보·영상·댓글)만 읽는다.
@@ -103,7 +103,7 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
   const raw = String(body.channel ?? body.ch ?? "kr").trim().toLowerCase();
   const meta = CHANNELS.find((c) => c.key === raw || c.channelId === raw) || null;
   if (!meta) {
-    return json(req, { ok: false, error: "unknown_channel", message: "channel 은 kr | jp | sk | rs | gt 중 하나입니다." }, 400);
+    return json(req, { ok: false, error: "unknown_channel", message: "channel 은 kr | jp | sk | gt 중 하나입니다." }, 400);
   }
   const commentId = String(body.commentId ?? body.comment_id ?? "").trim();
   const text = String(body.text ?? body.reply ?? "").trim();

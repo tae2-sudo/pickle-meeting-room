@@ -47,14 +47,14 @@ v2부터 **모든 Edge Function 이 이 파일 하나를 import** 한다(함수�
 ```
 YT_POOL_<B|C|D|E>_CLIENT_ID
 YT_POOL_<B|C|D|E>_CLIENT_SECRET
-YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|RESCENEWS|GT>
+YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|GT>
 ```
 
 레거시 이름(폴백): 2026-12-03에 이미 발급돼 있던 아래 이름을 새 이름이 비었을 때 읽는다.
 
 | 풀 | 클라이언트 | 채널 토큰 |
 | --- | --- | --- |
-| pool-B | `YT_CLIENT_ID_P2` / `YT_CLIENT_SECRET_P2` | `YT_REFRESH_TOKEN_<KR\|JP\|SHORTKKATTE\|RESCENEWS\|GT>_P2` |
+| pool-B | `YT_CLIENT_ID_P2` / `YT_CLIENT_SECRET_P2` | `YT_REFRESH_TOKEN_<KR\|JP\|SHORTKKATTE\|GT>_P2` |
 | pool-C | `..._P3` | `..._P3` |
 | pool-D | `..._P4` | `..._P4` |
 | pool-E | `..._P5` | `..._P5` |
@@ -85,7 +85,7 @@ deno test --allow-env supabase/functions/_shared/yt-pool_test.ts
 ## 2026-12-06 확인한 사실
 
 - 배포: youtube-team-api v30 · get-youtube-dashboard v45 · get-studio-formula v15 · get-upload-calendar v36 · studio-watch v13 · run-ai-meeting v75
-- 주력 쿼터가 소진된 상태에서 **별별해외이슈·엑스의 고백·숏까뜨·리센뉴스가 pool-B 로 자동 전환**되어
+- 주력 쿼터가 소진된 상태에서 **별별해외이슈·엑스의 고백·숏까뜨가 pool-B 로 자동 전환**되어
   대시보드·대박 공식·캘린더 상태 동기화·스튜디오 워치가 모두 정상(카드 20/20/16편, 대박 공식 Top3 채워짐).
 - **방구석테레비(gt)는 풀 토큰이 없어 주력만 쓴다.** 주력이 차면 대시보드만 **다른 채널의 풀 토큰으로 공개 데이터**를 읽어
   카드를 채운다(`quotaPool: "public-only"`, 분석 지표는 "주력·풀 쿼터가 모두 소진되어 공개 통제만 표시합니다.").

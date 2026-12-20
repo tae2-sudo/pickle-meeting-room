@@ -372,14 +372,13 @@ function channelOf(text: string): { key: string; episode: string; rest: string }
   if (key === "etc" && /JP\s*\d+/i.test(s)) key = "jp";
   if (key === "etc" && /GT\s*\d+/i.test(s)) key = "gt";
   if (key === "etc" && /SK\s*\d+/i.test(s)) key = "sk";
-  if (key === "etc" && /RS\s*\d+/i.test(s)) key = "rs";
   let episode = segs.length > 1 ? segs.slice(1).join(" · ") : "";
   if (!episode) {
-    const m = s.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+|리센\s*뉴스\s*\d+|RS\s*\d+)/i);
+    const m = s.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+)/i);
     episode = m ? m[1] : "";
   }
   // '쇼츠 12 팁 0원 …' 처럼 편 번호 뒤에 제목이 붙은 경우 편 코드와 나머지를 나눈다
-  const code = episode.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+|리센\s*뉴스\s*\d+|RS\s*\d+)/i);
+  const code = episode.match(/(쇼츠\s*\d+|JP\s*\d+|SK\s*\d+)/i);
   const episodeCode = code ? code[1].replace(/\s+/g, " ") : episode;
   let rest = code ? episode.slice(code.index! + code[1].length) : episode;
   rest = rest.replace(/^[\s·\-–—:,，、()|]+/, "").trim();

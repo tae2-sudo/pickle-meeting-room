@@ -103,15 +103,6 @@ const CHANNELS: Dict = {
       { q: "방송 화제", hl: "ko", gl: "KR", ceid: "KR:ko" },
     ],
   },
-  resc: {
-    key: "resc", label: "리센뉴스", short: "리센뉴스", flag: "▣",
-    queries: [
-      { q: "리센느", hl: "ko", gl: "KR", ceid: "KR:ko" },
-      { q: "RESCENE", hl: "ko", gl: "KR", ceid: "KR:ko" },
-      { q: "리센느 멤버", hl: "ko", gl: "KR", ceid: "KR:ko" },
-    ],
-    must: ["리센느", "RESCENE", "rescene"],
-  },
   gt: {
     key: "gt", label: "방구석테레비", short: "GT", flag: "📺",
     // 추억의 드라마·명장면 채널 — 옛 드라마 화제·재조명 기사를 찾는다.
@@ -125,9 +116,9 @@ const CHANNELS: Dict = {
 };
 
 // 2026-12-06 — 채널 이름·깃발·짧은 코드는 `_shared/channels.ts` 한 곳에서 온다.
-// (검색어·필수 키워드는 채널별 편집 내용이라 여기에 둔다. 레이더 키 'resc'는 리센뉴스(rs).)
+// (검색어·필수 키워드는 채널별 편집 내용이라 여기에 둔다.)
 for (const [localKey, def] of Object.entries(CHANNELS)) {
-  const shared = channelByKey(localKey === "resc" ? "rs" : localKey);
+  const shared = channelByKey(localKey);
   if (!shared) continue;
   def.label = shared.label;
   def.flag = shared.flag;
@@ -222,7 +213,7 @@ async function geminiRefine(items: Dict[]): Promise<Dict[]> {
     desc: String(it.description || it.summary || "").slice(0, 160),
   }));
   const prompt =
-    `너는 한국 쇼츠·롱폼 채널 5개(별별해외이슈 KR·엑스의 고백(40대 자영업 현실 고백)·숏까뜨(연예 이슈)·리센뉴스(리센느·K팝)·방구석테레비(추억의 드라마 명장면))의 소재 편집자다.\n` +
+    `너는 한국 쇼츠·롱폼 채널 4개(별별해외이슈 KR·엑스의 고백(40대 자영업 현실 고백)·숏까뜨(연예 이슈)·방구석테레비(추억의 드라마 명장면))의 소재 편집자다.\n` +
     `아래 뉴스 목록을 쇼츠 소재로 쓸 수 있게 정리해라. 각 항목에 대해\n` +
     `- summary: 한국어 1~2문장(최대 90자). 왜 화제인지, 무엇이 놀라운지. 과장·거짓 금지.\n` +
     `- score: 0~100 정수. 0.5초 스크롤 정지력(자극도) 기준.\n` +

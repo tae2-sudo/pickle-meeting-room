@@ -3,8 +3,8 @@
 //  # 비서-통합-회의실 팀 AI(보리·마지·수지·Muse …) 공용 유튜브 업로드·자막 API
 //
 //  · 채널 네 개를 한 엔드포인트로 다룬다.
-//      channel: "kr" (별별해외이슈) · "jp" (ショッと見て) · "shortkkatte" (숏까뜨, "sk" 도 허용)
-//               · "rescenews" (리센뉴스 @리쎈뉴스)
+//      channel: "kr" (별별해외이슈) · "jp" (엑스의 고백 @xgoback) · "shortkkatte" (숏까뜨, "sk" 도 허용)
+//               · "gt" (방구석테레비 @room_TV21)
 //  · 액션
 //      ping                인증·채널 확인 (부작용 없음)
 //      channel-info        채널 정보·구독자·영상 수 (읽기, 1 unit)
@@ -34,12 +34,12 @@
 //  · OAuth 클라이언트/리프레시 토큰은 이 함수의 Edge Function Secrets 에만 있다.
 //      YT_CLIENT_ID / YT_CLIENT_SECRET (kr·jp)
 //      YT_CLIENT_ID_SK / YT_CLIENT_SECRET_SK (숏까뜨 — 별도 데스크톱 클라이언트)
-//      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE / YT_REFRESH_TOKEN_RESCENEWS
+//      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE / YT_REFRESH_TOKEN_GT
 //      (숏까뜨는 옛 이름 YT_REFRESH_TOKEN_SK 도 함께 본다)
 //    · v1.2.0 쿼터 풀(자동 전환): 주력 클라이언트 쿼터가 차면 여분 풀 클라이언트로 자동 전환한다.
 //      풀 클라이언트: Gemini 001(pickle-yt-pool-b) · suji-free-ai(pool-c) · taxi-log(pool-d) · tube(pool-e)
 //      YT_POOL_<B|C|D|E>_CLIENT_ID / YT_POOL_<B|C|D|E>_CLIENT_SECRET /
-//      YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|RESCENEWS>
+//      YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|GT>
 //      (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰.
 //       세 가지가 다 있는 풀만 후보가 된다. quotaExceeded 를 받은 풀은 그날 17:00 KST까지 건너뛴다.)
 //    · v1.2.1: 풀 시크릿의 레거시 이름 폴백 — YT_POOL_<L>_* 가 비어 있으면
@@ -68,7 +68,7 @@ import {
 type Dict = Record<string, any>;
 
 const API_VERSION = "1.3.0";
-const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "rescenews"';
+const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "gt"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const SERVICE_KEY = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
@@ -187,17 +187,6 @@ const CHANNELS: ChannelMeta[] = [
     defaultLanguage: "ko",
     defaultCategoryId: "24",
     aliases: ["shortkkatte", "sk", "숏까뜨", "shortkkatte_channel"],
-  },
-  {
-    key: "rescenews",
-    label: "리센뉴스",
-    channelId: "UC9J24L1HvgClSOSLo_oyLIA",
-    handle: "@리쎈뉴스",
-    tokenEnvs: ["YT_REFRESH_TOKEN_RESCENEWS"],
-    // 토큰은 전역 웹 OAuth 클라이언트(YT_CLIENT_ID)로 발급됐다.
-    defaultLanguage: "ko",
-    defaultCategoryId: "24",
-    aliases: ["rescenews", "rescenew", "리센뉴스", "리쎈뉴스", "rescene_news"],
   },
   {
     // 📺 방구석테레비 — 2026-12-03 개설, 12-05 그때시네에서 이름을 바꿈(@room_TV21).
@@ -1017,7 +1006,6 @@ const API_DOC = {
   actions: [
     { action: "ping", body: { action: "ping", channel: "kr" } },
     { action: "channel-info", body: { action: "channel-info", channel: "shortkkatte" } },
-    { action: "channel-info", body: { action: "channel-info", channel: "rescenews" } },
     { action: "video-status", body: { action: "video-status", channel: "kr", videoId: "..." } },
     {
       action: "init-upload",
@@ -1033,7 +1021,7 @@ const API_DOC = {
       action: "video-update",
       body: {
         action: "video-update", channel: "kr", videoId: "...",
-        tags: ["리센느", "엽떡", "고음 라이브"], // 500자 한도까지 자동 패킹(중복 제거)
+        tags: ["숏까뜨", "직캠", "무대"], // 500자 한도까지 자동 패킹(중복 제거)
         title: "제목(선택)", description: "설명(선택)", categoryId: "24",
         appendTags: false, maxTagChars: 490,
       },
@@ -1095,7 +1083,6 @@ Deno.serve(async (req: Request) => {
         teamKeySet: !!TEAM_API_KEY,
         secretSk: (Deno.env.get("YT_REFRESH_TOKEN_SHORTKKATTE") || "").length > 0,
         secretSkOld: (Deno.env.get("YT_REFRESH_TOKEN_SK") || "").length > 0,
-        secretRescenews: (Deno.env.get("YT_REFRESH_TOKEN_RESCENEWS") || "").length > 0,
         // 풀 구성 상태(값 없이 이름만) — 공용 모듈이 실제 배포된 시크릿 이름을 그대로 본다
         pools: poolDiag(Deno.env.toObject()),
         // 공용 main(YT_CLIENT_ID)을 전용으로 쓰는 채널 — 기본 "gt" (2026-12-13 P1)

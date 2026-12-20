@@ -54,11 +54,10 @@ function assert(cond: unknown, msg: string) {
   if (!cond) throw new Error(`확인 실패: ${msg}`);
 }
 
-Deno.test("채널 해석 — 옛 키(shortkkatte·resc·@xgoback)도 같은 채널", () => {
+Deno.test("채널 해석 — 옛 키(shortkkatte·@xgoback)도 같은 채널", () => {
   assert(resolveChannel("kr")?.key === "kr", "kr");
   assert(resolveChannel("shortkkatte")?.key === "sk", "shortkkatte → sk");
-  assert(resolveChannel("resc")?.key === "rs", "resc → rs");
-  assert(resolveChannel("rescenews")?.key === "rs", "rescenews → rs");
+  assert(resolveChannel("rescenews") === null, "삭제된 채널 rescenews → null");
   assert(resolveChannel("@xgoback")?.key === "jp", "@xgoback → jp");
   assert(resolveChannel("UCWcC6Acggc8xgf17RqcVEHQ")?.key === "gt", "채널 ID → gt");
   assert(resolveChannel("없는채널") === null, "모르는 채널은 null");

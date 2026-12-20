@@ -1,12 +1,11 @@
 // ──────────────────────────────────────────────────────────────
 //  Supabase Edge Function · get-channel-guide
-//  [📋 5채널 지침서] 방이 호출하는 함수.
+//  [📋 4채널 지침서] 방이 호출하는 함수.
 //
-//  · 노션의 최신 제작 규격 문서를 읽어 5개 채널 카드(길이·목소리·자막·예약 시간 등)로 정리해 돌려준다.
+//  · 노션의 최신 제작 규격 문서를 읽어 4개 채널 카드(길이·목소리·자막·예약 시간 등)로 정리해 돌려준다.
 //      KR  → '02 - 채널 규칙 요약 (마스터 지침서)' 의 별별해외이슈 절
 //      엑스의 고백 → 같은 문서의 엑스의 고백 절 (2026-12-05 ショッと見て → 엑스의 고백)
 //      숏까뜨 → '🎬 리센느(숏까뜨) 쇼츠 제작 지침서'
-//      리센뉴스 → '🎬 리센느(숏까뜨) VER2 — 이슈 속보·모션그래픽 제작 지침서'
 //      방구석테레비 → 같은 문서의 방구석테레비 절 (없으면 카드만 두고 규격은 비워 둔다)
 //  · Gemini 무료 키가 있으면 문서 본문에서 규격을 뽑아 카드용 문장으로 다듬고,
 //    키가 없거나 실패하면 정규식으로 뽑은 값을 그대로 쓴다.
@@ -78,7 +77,6 @@ const NOTION_BASE = "https://api.notion.com/v1";
 const NOTION_VERSION = "2022-06-28";
 const PAGE_02 = "42184f0c-8f19-81be-98cc-df39e743cb20";
 const PAGE_SK = "42684f0c-8f19-812d-81c5-efe87c84c0b0";
-const PAGE_RESC = "42784f0c-8f19-8128-b814-e81eaba91169";
 
 function notionUrl(pageId: string, tag: string): string {
   return `https://app.notion.com/p/${tag}-${pageId.replace(/-/g, "")}`;
@@ -89,14 +87,13 @@ const CARDS: Dict[] = [
   { key: "jp", label: "엑스의 고백", flag: "🗣", badge: "XG", pageId: PAGE_02, section: "엑스의 고백", tag: "02", subtitle: "40대 퇴직·자영업 현실 고백 (한국어)", block: /일본|일본어|초단타|18\s*[~∼\-–]\s*30|하루\s*3편|07:30|JST|예약/, static: [{ icon: "🎬", label: "포맷", value: "한국어 · 40대 현실 고백" }, { icon: "📝", label: "규격", value: "노션 정리 중" }] },
   /* 같은 문서(02)를 쓰는 두 채널은 문서 전체를 주고, Gemini 프롬프트에서 채널을 구분한다 */
   { key: "sk", label: "숏까뜨", flag: "🎬", badge: "숏까뜨", pageId: PAGE_SK, section: "", tag: "숏까뜨", subtitle: "연예 핫이슈 · 리센느 시리즈" },
-  { key: "resc", label: "리센뉴스", flag: "▣", badge: "리센뉴스", pageId: PAGE_RESC, section: "", tag: "VER2", subtitle: "리센느 소식 · 이슈 속보형" },
   { key: "gt", label: "방구석테레비", flag: "📺", badge: "GT", pageId: PAGE_02, section: "방구석테레비", tag: "02", subtitle: "추억의 드라마·명장면 (구 그때시네)", static: [{ icon: "📺", label: "포맷", value: "추억의 드라마 명장면" }, { icon: "📝", label: "규격", value: "노션 정리 중" }] },
 ];
 
 // 2026-12-06 — 채널 이름·깃발·부제는 `_shared/channels.ts` 한 곳에서 온다.
-// (문서 페이지·절 위치는 채널별 편집 내용이라 여기에 둔다. 지침서 키 'resc'는 리센뉴스(rs).)
+// (문서 페이지·절 위치는 채널별 편집 내용이라 여기에 둔다.)
 for (const card of CARDS) {
-  const shared = channelByKey(card.key === "resc" ? "rs" : card.key);
+  const shared = channelByKey(card.key);
   if (!shared) continue;
   card.label = shared.label;
   card.flag = shared.flag;

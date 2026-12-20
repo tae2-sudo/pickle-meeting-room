@@ -13,7 +13,7 @@
 //  · 토큰·시크릿 값은 로그·응답·오류 메시지에 남기지 않는다. label 만 노출.
 //
 //  ── 2026-12-13 · 공용 main 을 한 채널 전용으로 (P1) ──────────────────────
-//  문제: 공용 클라이언트(YT_CLIENT_ID)의 `main` 세트를 5채널이 모두 첫 순서로 쓰고,
+//  문제: 공용 클라이언트(YT_CLIENT_ID)의 `main` 세트를 여러 채널이 모두 첫 순서로 쓰고,
 //  소진 기억이 인스턴스 메모리에만 있어 새 인스턴스마다 다시 main 을 쳤다. 그래서 main 10,000유닛이
 //  오전~정오에 먼저 말라붙고, **main 하나에만 묶여 있던 방구석테레비(gt)** 가 그때부터 17:00 KST
 //  리셋까지 조회·댓글 전부 403 이 됐다(12-12 07:38·12:06 gt 댓글 실패).
@@ -30,7 +30,7 @@
 //    주력 토큰:      채널의 refreshEnv / refreshEnvLegacy (channels.ts)
 //    풀 클라이언트:  YT_POOL_<B|C|D|E>_CLIENT_ID / _CLIENT_SECRET
 //                    (없으면 2026-12-03 레거시 이름 YT_CLIENT_ID_P2~P5 / YT_CLIENT_SECRET_P2~P5)
-//    풀 토큰:        YT_POOL_<L>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|SK|RESCENEWS|RS|GT>
+//    풀 토큰:        YT_POOL_<L>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|SK|GT>
 //                    (없으면 레거시 이름 YT_REFRESH_TOKEN_<SUFFIX>_P2~P5)
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
@@ -84,13 +84,10 @@ const TOKEN_SUFFIXES: Record<ChannelKey, string[]> = {
   kr: ["KR"],
   jp: ["JP"],
   sk: ["SHORTKKATTE", "SK"],
-  rs: ["RESCENEWS", "RS"],
   gt: ["GT"],
 };
 /** 화면·함수가 쓰는 옛 키 */
 const CHANNEL_ALIASES: Record<string, ChannelKey> = {
-  resc: "rs",
-  rescenews: "rs",
   shortkkatte: "sk",
   shortkkatte_channel: "sk",
   korean: "kr",
@@ -162,7 +159,7 @@ function firstNonEmpty(env: EnvMap, names: string[]): string {
   return "";
 }
 
-/** 함수·화면이 쓰는 채널 키("kr" · "shortkkatte" · "resc" · "@xgoback" · 채널 ID) 해석 */
+/** 함수·화면이 쓰는 채널 키("kr" · "shortkkatte" · "@xgoback" · 채널 ID) 해석 */
 export function resolveChannel(input: unknown): ChannelDef | null {
   const raw = String(input ?? "").trim();
   if (!raw) return null;
@@ -176,7 +173,7 @@ export function resolveChannel(input: unknown): ChannelDef | null {
   return CHANNELS.find((c) => c.youtubeId.toLowerCase() === lower) || null;
 }
 
-/** 모든 채널 key 목록("kr · jp · sk · rs · gt") */
+/** 모든 채널 key 목록("kr · jp · sk · gt") */
 export function channelKeysText(): string {
   return CHANNELS.map((c) => c.key).join(" · ");
 }

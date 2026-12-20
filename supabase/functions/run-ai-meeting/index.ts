@@ -1268,7 +1268,7 @@ async function runCommentReplyDraft(input: Dict): Promise<Dict> {
 // 별도 무료 AI 검수자에게 도파민 점수(7/10 미만 = 반려)를 받는다.
 // 같은 응답에 유튜브 클립 검색어 · 검색 링크 · (시크릿이 있으면) 실제 영상 후보까지 담는다.
 // AI 키 · 노션 키 · 유튜브 토큰은 Edge Function Secrets 에만 있고 브라우저로 오지 않는다.
-type ShortsKey = "kr" | "jp" | "sk" | "rescenews" | "gt";
+type ShortsKey = "kr" | "jp" | "sk" | "gt";
 
 type ShortsChannelSpec = {
   key: ShortsKey;
@@ -1310,9 +1310,6 @@ const SS_CHANNEL_ALIAS: Dict = {
   sk: "sk",
   shortkkatte: "sk",
   shortkkat: "sk",
-  rescenews: "rescenews",
-  rescene: "rescenews",
-  rs: "rescenews",
   gt: "gt",
   roomtv: "gt",
   room_tv21: "gt",
@@ -1321,7 +1318,7 @@ const SS_CHANNEL_ALIAS: Dict = {
   그때시네: "gt",
 };
 
-/** 채널 키를 정규화한다(별칭 shortkkatte·rs 등 → 내부 키). 숏까뜨는 skMode('rescene'|'general') 지원 */
+/** 채널 키를 정규화한다(별칭 shortkkatte 등 → 내부 키). 숏까뜨는 skMode('rescene'|'general') 지원 */
 function ssSpecOf(key: unknown, skModeRaw?: unknown): ShortsChannelSpec {
   const raw = String(key == null ? "" : key).trim();
   const want = SS_CHANNEL_ALIAS[raw.toLowerCase()] || SS_CHANNEL_ALIAS[raw] || raw.toLowerCase();
@@ -1442,30 +1439,6 @@ const SHORTS_CHANNELS: ShortsChannelSpec[] = [
       "- 썸네일 문구는 숫자·결과·인물만 2~5단어, 제목은 맥락. 둘이 같은 말을 반복하지 않는다.",
       "- 고정 댓글: 궁금증 유발 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
       "- 도파민 7/10 미만은 반려. 팬덤·안티 어느 쪽도 근거 없이 비하하지 않는다.",
-    ].join("\n"),
-  },
-  {
-    key: "rescenews",
-    flag: "🎤",
-    name: "리센뉴스",
-    sub: "한국어 · 리센느·K팝 연예 뉴스 25~45초",
-    lang: "한국어",
-    ytLang: "ko",
-    target: "25~45초(내레이션 120~270자 + 실제 클립·자막)",
-    minChars: 90,
-    maxChars: 300,
-    lengthNote: "리센뉴스는 리센느·K팝 연예 뉴스 전용 채널입니다. 숫자·랭킹·반응으로 짧게 끊습니다.",
-    rules: [
-      "- 채널 성격: 리센느(RESCENE)를 중심으로 K팝·연예 뉴스를 다루는 뉴스형 쇼츠. 근거는 기사·공식 발표·방송 클립이다.",
-      "- 구조: 0~4초 숫자·랭킹 훅(예: '브랜드평판 1위, 2위와 두 배 차이') → 4~15초 근거 수치·순위 → 15~25초 반응·해석 → 마지막 한 줄 질문.",
-      "- 확인된 기사·발표에 있는 수치와 사실만 쓴다. 루머·미확인 열애설·악플성 추측은 쓰지 않고, 출처가 없으면 수치 없이 사실만 쓴다.",
-      "- 100% 실제 클립·화면(방송·무대·기사 캡처)으로 만든다. 정지 사진·글씨 카드만으로 채우지 않는다.",
-      "- 팬덤·안티 어느 쪽도 근거 없이 비하하지 않는다. 특정 멤버를 조롱하는 표현 금지.",
-      "- 상단 고정 제목: 2줄, 각 12자 안팎. 1줄 사실, 2줄 반전·의미.",
-      "- 유튜브 제목 15~22자, 숫자·궁금증형. 영어·일본어 제목도 함께 낸다.",
-      "- 썸네일 문구는 숫자·순위·인물만 2~5단어, 제목은 맥락. 둘이 같은 말을 반복하지 않는다.",
-      "- 고정 댓글: 궁금증 유발 1줄 + 1️⃣ vs 2️⃣ 질문 + 구독 유도 1줄.",
-      "- 도파민 7/10 미만은 반려.",
     ].join("\n"),
   },
 ];
@@ -1620,7 +1593,7 @@ async function ssLoadGuides(force: boolean): Promise<Dict> {
 function ssGuideDigest(guides: Dict, spec: ShortsChannelSpec): string {
   const keys = spec.key === "sk" && spec.skMode === "general"
     ? ["숏까뜨", "제목", "자막", "고정", "길이", "TTS", "구성"]
-    : spec.key === "sk" || spec.key === "rescenews"
+    : spec.key === "sk"
     ? ["숏까뜨", "리센느", "제목", "자막", "고정", "길이", "TTS", "구성"]
     : spec.key === "jp"
     ? ["엑스의 고백", "현실", "자영업", "대본", "제목", "썸네일", "고정", "TTS"]
@@ -2544,9 +2517,6 @@ function ssClipQueries(spec: ShortsChannelSpec, topic: string, notes: string): s
   } else if (spec.key === "gt") {
     add(`${base} 드라마 명장면`);
     add(`${base} 다시보기`);
-  } else if (spec.key === "rescenews") {
-    add(`${base} 리센느`);
-    add(`${base} 아이돌 뉴스`);
   } else if (spec.key === "sk") {
     if (spec.skMode === "general") {
       add(`${base} 예능`);
@@ -3022,7 +2992,6 @@ const SS_IDEA_STYLE: Dict = {
   jp: "퇴직·창업·폐업·임대료·마진·손익분기점처럼 40대 자영업 사장이 실제 겪은 숫자와 경험. 인터뷰·뉴스·계산 예시가 있는 소재.",
   sk: "걸그룹 리센느(RESCENE — 원이·리브·미나미·메이·제나)의 실제 무대·직캠·예능·라디오·브이로그·비하인드·멤버 육성 케미 클립. 리센느 팬덤과 K팝 대중이 모두 빠져드는 입덕/화제 순간만 낸다(타 연예인·일반 예능 금지).",
   sk_general: "한국 연예·아이돌·레전드 예능·방송 화제·논란. 실제 방송·라이브 클립이 존재하는 대중적 이슈 소재.",
-  rescenews: "리센느(RESCENE)·K팝·연예 뉴스. 브랜드평판·차트·컴백·무대·인터뷰처럼 기사·공식 발표로 확인되는 숫자와 순위가 있는 소재.",
   gt: "옛 한국 드라마의 실제 명장면·명대사. 모래시계처럼 다시 회자되는 장면, 배우의 레전드 연기, 지금 봐도 통하는 대사가 있는 소재.",
 };
 
@@ -3032,7 +3001,6 @@ const SS_IDEA_SEEDS: Dict = {
   jp: ["자영업 폐업 사연", "퇴직금 창업 실패", "소상공인 임대료", "치킨집 창업 후기"],
   sk: ["RESCENE 직캠", "리센느 무대", "리센느 예능"],
   sk_general: ["연예 이슈 화제", "아이돌 직캠 무대"],
-  rescenews: ["RESCENE 리센느", "리센느 컴백 무대"],
   gt: ["모래시계 명장면", "옛 드라마 명대사", "드라마 레전드 장면"],
 };
 
@@ -4631,17 +4599,16 @@ async function resolveShortsSource(body: Dict): Promise<{ url: string; label: st
 
 async function publishShortsYouTube(body: Dict): Promise<Dict> {
   const channelRaw = String(body.channel || "kr").trim().toLowerCase();
-  // 업로드 대상 채널 — _shared/channels.ts 의 코드 키(kr·jp·sk·rs·gt)와
-  // youtube-team-api 키(shortkkatte·rescenews)를 모두 받는다.
+  // 업로드 대상 채널 — _shared/channels.ts 의 코드 키(kr·jp·sk·gt)와
+  // youtube-team-api 키(shortkkatte)를 모두 받는다.
   const publishChannel = channelByTeamKey(channelRaw);
-  const teamChannel = publishChannel && publishChannel.key !== "rs" ? publishChannel.teamKey : "";
+  const teamChannel = publishChannel ? publishChannel.teamKey : "";
   const dryRun = body.dryRun === true || body.dryRun === "true";
   const title = String(body.title || "").trim().slice(0, 100);
   const description = String(body.description || "").slice(0, 4_900);
   // 2026-12-08: 태그를 30개로 자르던 하드컷 제거.
-  //   여기서 잘라 버리면 youtube-team-api 의 packTags(500자 패킹)가 아무리 채워도 30개까지만 간다
-  //   (리센뉴스 21편: 495자 92개 전송 → 30개·121자 저장). 정리·중복제거·500자 상한은
-  //   youtube-team-api 가 맡는다. 여기서는 소문자 같은 쓰레기 값만 걸러 넘긴다.
+  //   여기서 잘라 버리면 youtube-team-api 의 packTags(500자 패킹)가 아무리 채워도 30개까지만 간다.
+  //   정리·중복제거·500자 상한은 youtube-team-api 가 맡는다. 여기서는 소문자 같은 쓰레기 값만 걸러 넘긴다.
   const tags = arr(body.tags).map((t: unknown) => String(t || "").trim()).filter(Boolean);
   const pinnedComment = String(body.pinnedComment || "").trim().slice(0, 9_000);
   const publishAtInput = String(body.publishAt || "").trim();
@@ -4657,7 +4624,7 @@ async function publishShortsYouTube(body: Dict): Promise<Dict> {
     return {
       ok: false,
       error: "channel_not_supported",
-      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: ${CHANNELS.filter((c) => c.key !== "rs").map((c) => c.label).join("·")}). 리센뉴스는 유튜브 스튜디오에서 직접 올려 주세요.`,
+      message: `${channelRaw} 채널은 자동 업로드 대상이 아닙니다(자동 업로드: ${CHANNELS.map((c) => c.label).join("·")}).`,
     };
   }
   if (!title) {

@@ -1,7 +1,7 @@
 // ──────────────────────────────────────────────────────────────
 //  채널 단일 소스 (2026-12-06)
 //
-//  5개 채널(별별해외이슈·엑스의 고백·숏까뜨·리센뉴스·방구석테레비)의 이름·깃발·편 번호
+//  4개 채널(별별해외이슈·엑스의 고백·숏까뜨·방구석테레비)의 이름·깃발·편 번호
 //  머리·유튜브 채널 ID·토큰 시크릿 이름을 **여기 한 곳**에만 적는다.
 //
 //  · Edge Function 은 이 파일을 import 한다(get-upload-calendar · get-youtube-dashboard ·
@@ -14,7 +14,7 @@
 //    만 하면 나머지(지침서·대박 공식·레이더·캘린더·대시보드)는 자동으로 따라온다.
 // ──────────────────────────────────────────────────────────────
 
-export type ChannelKey = "kr" | "jp" | "sk" | "rs" | "gt";
+export type ChannelKey = "kr" | "jp" | "sk" | "gt";
 
 export type ChannelDef = {
   /** 코드 키 — 함수·화면이 쓰는 식별자 */
@@ -103,22 +103,6 @@ export const CHANNELS: ChannelDef[] = [
     order: 3,
   },
   {
-    key: "rs",
-    label: "리센뉴스",
-    flag: "🎤",
-    short: "RS",
-    episodePrefix: "리센뉴스",
-    notionName: "리센뉴스",
-    aliases: ["리센뉴스", "리센 뉴스", "RS"],
-    youtubeId: "UC9J24L1HvgClSOSLo_oyLIA",
-    handle: "@리센뉴스",
-    refreshEnv: "YT_REFRESH_TOKEN_RESCENEWS",
-    publicEnv: "YT_REFRESH_TOKEN_KR",
-    teamKey: "rescenews",
-    subtitle: "리센느 소식 · 이슈 속보형",
-    order: 4,
-  },
-  {
     // 📺 방구석테레비 — 그때시네에서 이름을 바꾼 5번째 채널(@room_TV21).
     key: "gt",
     label: "방구석테레비",
@@ -133,7 +117,7 @@ export const CHANNELS: ChannelDef[] = [
     publicEnv: "YT_REFRESH_TOKEN_KR",
     teamKey: "gt",
     subtitle: "추억의 드라마·명장면",
-    order: 5,
+    order: 4,
   },
 ];
 
@@ -156,7 +140,7 @@ export function channelByNotionName(name: string): ChannelDef | null {
     || null;
 }
 
-/** youtube-team-api 채널 키로 찾기 (shortkkatte·shortkkatte·resc 등 옛 키 포함) */
+/** youtube-team-api 채널 키로 찾기 (shortkkatte 등 옛 키 포함) */
 export function channelByTeamKey(key: string): ChannelDef | null {
   const k = String(key || "").trim().toLowerCase();
   if (!k) return null;
@@ -171,7 +155,7 @@ export function refreshEnvNames(ch: ChannelDef): string[] {
   return [ch.refreshEnv, ...(ch.refreshEnvLegacy || [])].filter(Boolean);
 }
 
-/** 편 번호 문자열('KR 51'·'숏까뜨 16'·'19회'·'리센뉴스 03')에서 숫자만 뽑는다 */
+/** 편 번호 문자열('KR 51'·'숏까뜨 16'·'19회'·'방구석테레비 25회')에서 숫자만 뽑는다 */
 export function episodeNumber(text: string): number {
   const s = String(text || "");
   const m = s.match(/(\d{1,4})\s*(?:회|화|편)?\s*$/);
@@ -180,7 +164,7 @@ export function episodeNumber(text: string): number {
   return any ? Number(any[1]) : 0;
 }
 
-/** 다음 편 번호 문자열 만들기 — 'KR 52' / '숏까뜨 18' / '리센뉴스 17' / '방구석테레비 25회' */
+/** 다음 편 번호 문자열 만들기 — 'KR 52' / '숏까뜨 18' / '방구석테레비 25회' */
 export function nextEpisodeText(ch: ChannelDef, existing: string[]): string {
   const max = existing.reduce((acc, t) => Math.max(acc, episodeNumber(t)), 0);
   const n = max + 1;

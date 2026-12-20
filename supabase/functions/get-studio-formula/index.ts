@@ -2,7 +2,7 @@
 //  Supabase Edge Function · get-studio-formula
 //  🔥 대박 공식 분석 & 소재 추천 (사이드바 전용 화면 ?view=formula)
 //
-//  · 5채널(별별해외이슈 kr · 엑스의 고백 jp · 숏까뜨 sk · 리센뉴스 rs · 방구석테레비 gt)의
+//  · 4채널(별별해외이슈 kr · 엑스의 고백 jp · 숏까뜨 sk · 방구석테레비 gt)의
 //    YouTube Analytics API v2 '스튜디오 지표'를 채널 주인 토큰으로 직접 읽는다.
 //      - 조회수(views) · 구독자 유입(subscribersGained)
 //      - 평균 시청 시간(averageViewDuration, 초) · 시청 유지율(averageViewPercentage, %)
@@ -12,7 +12,7 @@
 //    「🔥 대박 공식 3가지」와 「💡 다음 소재 3가지」를 JSON 으로 받는다.
 //    AI 가 모두 실패해도 수치에서 계산한 규칙 기반 공식으로 화면이 비지 않는다.
 //  · 비용 0: 피클 토큰 0 · YouTube Data/Analytics API(무료 할당량) · Gemini 무료 키만 사용.
-//  · OAuth 클라이언트 ID/Secret 과 5채널 리프레시 토큰은 Edge Function Secrets 에만 있다.
+//  · OAuth 클라이언트 ID/Secret 과 4채널 리프레시 토큰은 Edge Function Secrets 에만 있다.
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 //  · 3시간 캐시: 같은 결과를 다시 계산하지 않는다(무료 한도 보호). ?refresh=1 로 수동 갱신
 //    (단 10초 안의 연타는 캐시 — 새로고침 버튼 연타 보호).
@@ -95,13 +95,12 @@ const RECENT_UPLOADS = 50;              // Data API 로 함께 보는 최근 업
 const FORMULA_VERSION = "1.1.0";   // 2026-12-06 · 방구석테레비(gt) 추가
 
 // 2026-12-06 — 채널 이름·깃발·채널 ID·토큰 시크릿 이름은 `_shared/channels.ts` 한 곳에서 온다.
-// (cls 는 화면 색상 클래스: 리센뉴스만 'resc')
 const CHANNELS: Dict[] = CHANNELS_ORDERED.map((c) => ({
   key: c.key,
   label: c.label,
   nameKo: c.label,
   flag: c.flag,
-  cls: c.key === "rs" ? "resc" : c.key,
+  cls: c.key,
   channelId: c.youtubeId,
   env: c.refreshEnv,
   ...(c.clientEnv ? { clientEnv: { id: c.clientEnv.id, secret: c.clientEnv.secret } } : {}),

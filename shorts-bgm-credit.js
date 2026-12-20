@@ -109,7 +109,7 @@
         if (txt.indexOf("황당") !== -1 || txt.indexOf("어이없") !== -1 || txt.indexOf("실수") !== -1 || txt.indexOf("엉뚱") !== -1 || txt.indexOf("코믹") !== -1 || txt.indexOf("웃음") !== -1) {
             return "comic";
         }
-        if (isSkChannel(channel) || channel === "rescenews" || txt.indexOf("논란") !== -1 || txt.indexOf("충격") !== -1 || txt.indexOf("반전") !== -1 || txt.indexOf("폭로") !== -1 || txt.indexOf("결국") !== -1 || txt.indexOf("실제") !== -1) {
+        if (isSkChannel(channel) || txt.indexOf("논란") !== -1 || txt.indexOf("충격") !== -1 || txt.indexOf("반전") !== -1 || txt.indexOf("폭로") !== -1 || txt.indexOf("결국") !== -1 || txt.indexOf("실제") !== -1) {
             return "news";
         }
         if (txt.indexOf("긴장") !== -1 || txt.indexOf("위험") !== -1 || txt.indexOf("사고") !== -1 || txt.indexOf("경고") !== -1 || txt.indexOf("수사") !== -1) {

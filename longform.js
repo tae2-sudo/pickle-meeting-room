@@ -1556,7 +1556,7 @@
       /* 🔊 확정 TTS 프리셋 — 태블릿 롱폼 엔진이 모델·보이스·연기 지침·배속을 이 이름으로 고른다 */
       tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       title: S.title || '롱폼',
-      channel: 'rescenews',
+      channel: 'jp',
       subtitle: !!S.subtitle,
       highlight_numbers: S.highlightNumbers !== false,
       auto_tts_numbers: S.autoTtsNumbers !== false,
@@ -1621,7 +1621,7 @@
       script: JSON.stringify(cfg),
       timeline: timeline,
       top_line1: S.title || '롱폼',
-      channel: 'rescenews',
+      channel: 'jp',
       tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       voice: S.voice,
       bgm: S.bgm,
