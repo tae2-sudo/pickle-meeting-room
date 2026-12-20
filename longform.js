@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.26 (2026-12-21) 롱폼 제작실 캐릭터 77종 전체 노출 + 주인공/조연 탭 + 오른쪽 큰 미리보기 패널 — 태블릿 8788 /presets 77종과 1:1(`assets/wojak/presets77/*.webp` 경량 썸네일 · 렌더는 `character.preset` 전달) · 타일·미리보기 확대
    · v3.12.25 (2026-12-21) blend_baeksutal 확정 변경 — 목소리 Puck · 백수탈식 연기 톤(지치고 체념한 듯 빠르게) · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)
    · v3.12.24 (2026-12-21) 블렌드 음색 프리셋 blend_baeksutal 추가 — 백수탈 2 : Puck 1 · Seed-VC 변환 (Puck 낭독 후 태희님 PC 변환 서버 7861 필요)
    · v3.12.22 (2026-12-20) 정통 밈 워잭 22종 캐릭터 프리셋(CHAR_PRESETS +16 · assets/wojak/wojak22/) — 태블릿 8788 프리셋 wojak_* 와 1:1 · 장면 표정 선택지에 그 캐릭터가 가진 표정 키(오열·절망·가면·분노·충격·희망) 노출
@@ -23,6 +24,11 @@
   function asset(name) {
     return new URL('assets/wojak/' + name + '.png', location.href).href;
   }
+  /* 태블릿 8788 프리셋 77종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
+     토큰 없이 열어도 77종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
+  function charThumb(name) {
+    return new URL('assets/wojak/presets77/' + name + '.webp', location.href).href;
+  }
   /* ── 캐릭터 프리셋 (assets/wojak/*.png) — PNG 업로드 없이 클릭 한 번
      파트가 없는 캐릭터는 렌더가 그 캐릭터의 base 로 대신 채운다.
      scale·bottom 은 상반신 확대용 기본 배치값. */
@@ -38,53 +44,118 @@
   var HERO_BOTTOM = 1.043;   // 상반신 컷이 프레임 아래 끝에 닿도록 (기본 scale 0.62 기준)
   var BUST_SCALE = 1.28, BUST_BOTTOM = 1.31;
   var CHAR_PRESETS = [
-    { id: 'default', label: '주인공 · 후드', bottom: HERO_BOTTOM, frames: hero('hero_hood') },
-    { id: 'hero_suit', label: '주인공 · 정장', bottom: HERO_BOTTOM, frames: hero('hero_suit') },
-    { id: 'hero_shirt', label: '주인공 · 셔츠', bottom: HERO_BOTTOM, frames: hero('hero_shirt') },
-    { id: 'hero_coat', label: '주인공 · 코트', bottom: HERO_BOTTOM, frames: hero('hero_coat') },
-    { id: 'hero_tee', label: '주인공 · 반팔티', bottom: HERO_BOTTOM, frames: hero('hero_tee') },
-    { id: 'hero_bare', label: '주인공 · 맨몸', bottom: HERO_BOTTOM, frames: hero('hero_bare') },
+    { id: 'default', label: '주인공 · 후드', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_hood') },
+    { id: 'hero_suit', label: '주인공 · 정장', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_suit') },
+    { id: 'hero_shirt', label: '주인공 · 셔츠', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_shirt') },
+    { id: 'hero_coat', label: '주인공 · 코트', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_coat') },
+    { id: 'hero_tee', label: '주인공 · 반팔티', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_tee') },
+    { id: 'hero_bare', label: '주인공 · 맨몸', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_bare') },
     /* 차콜 라운드넥 반팔티 — 대머리 베이스라 머리 파츠(바가지 등)를 그대로 얹을 수 있다. */
-    { id: 'hero_roundtee', label: '주인공 · 라운드티(차콜)', bottom: HERO_BOTTOM, frames: hero('hero_roundtee') },
-    { id: 'pose_laptop', label: '주인공 · 노트북', frames: { base: asset('hero_laptop') } },
-    { id: 'pose_subway', label: '주인공 · 지하철', frames: { base: asset('hero_subway') } },
-    { id: 'pose_carry', label: '주인공 · 이삿짐', frames: { base: asset('hero_carry') } },
-    { id: 'pose_sign', label: '주인공 · 서명', frames: { base: asset('hero_sign') } },
-    { id: 'char_wife', label: '아내 · 평상복', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
+    { id: 'hero_roundtee', label: '주인공 · 라운드티(차콜)', group: 'lead', bottom: HERO_BOTTOM, frames: hero('hero_roundtee') },
+    { id: 'pose_laptop', label: '주인공 · 노트북', group: 'lead', frames: { base: asset('hero_laptop') } },
+    { id: 'pose_subway', label: '주인공 · 지하철', group: 'lead', frames: { base: asset('hero_subway') } },
+    { id: 'pose_carry', label: '주인공 · 이삿짐', group: 'lead', frames: { base: asset('hero_carry') } },
+    { id: 'pose_sign', label: '주인공 · 서명', group: 'lead', frames: { base: asset('hero_sign') } },
+    { id: 'char_wife', label: '아내 · 평상복', group: 'support', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
       base: asset('char_wife_base'), mouth_open: asset('char_wife_mouth_open') } },
-    { id: 'char_park', label: '박 팀장 · 정장', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
+    { id: 'char_park', label: '박 팀장 · 정장', group: 'support', scale: BUST_SCALE, bottom: BUST_BOTTOM, frames: {
       base: asset('char_park_base'), mouth_open: asset('char_park_mouth_open') } },
-    { id: 'boss', label: '본사 아저씨', frames: {
+    { id: 'boss', label: '본사 아저씨', group: 'support', frames: {
       base: asset('boss_base'), mouth_half: asset('boss_mouth_half'), mouth_open: asset('boss_mouth_open') } },
-    { id: 'villain1', label: '빌런 가죽자켓', frames: {
+    { id: 'villain1', label: '빌런 가죽자켓', group: 'support', frames: {
       base: asset('villain1_base'), mouth_half: asset('villain1_mouth_half'), mouth_open: asset('villain1_mouth_open') } },
-    { id: 'villain2', label: '빌런 체크조끼', frames: {
+    { id: 'villain2', label: '빌런 체크조끼', group: 'support', frames: {
       base: asset('villain2_base'), mouth_half: asset('villain2_mouth_half'), mouth_open: asset('villain2_mouth_open') } },
-    { id: 'villain3', label: '빌런 점퍼', frames: {
+    { id: 'villain3', label: '빌런 점퍼', group: 'support', frames: {
       base: asset('villain3_base'), mouth_half: asset('villain3_mouth_half'), mouth_open: asset('villain3_mouth_open') } },
     /* ── 정통 밈 워잭 22종 (2026-12-20 사용자 승인) — assets/wojak/wojak22/ · 864×1152 RGBA 컷아웃
        태블릿 8788 프리셋 `wojak_*`(GET /presets)와 1:1. scale 0.62 · bottom 1.02 는 기존 ep08/ep09 상반신 규격.
        세트 A 반곱슬 주연(표정 6 + 복장 3) · 세트 B 주연·조연 헤어 12종. */
-    { id: 'wojak_perm02', label: '정통 워잭 · 반곱슬 주연', scale: 0.62, bottom: 1.02, frames: {
+    { id: 'wojak_perm02', label: '정통 워잭 · 반곱슬 주연', group: 'lead', preset: 'wojak_perm02', scale: 0.62, bottom: 1.02, frames: {
       base: asset('wojak22/perm02_base'), cry: asset('wojak22/perm02_cry'),
       withered: asset('wojak22/perm02_withered'), mask: asset('wojak22/perm02_mask'),
       angry: asset('wojak22/perm02_angry'), shock: asset('wojak22/perm02_shock'),
       hope: asset('wojak22/perm02_hope') } },
-    { id: 'wojak_perm02_suit', label: '정통 워잭 · 반곱슬 정장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_suit') } },
-    { id: 'wojak_perm02_apron', label: '정통 워잭 · 반곱슬 앞치마', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_apron') } },
-    { id: 'wojak_perm02_jumper', label: '정통 워잭 · 반곱슬 점퍼', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_jumper') } },
-    { id: 'wojak_hero_01_parted', label: '정통 워잭 주연 · 가르마 정장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_01_parted') } },
-    { id: 'wojak_hero_02_pomade', label: '정통 워잭 주연 · 올백 포마드', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_02_pomade') } },
-    { id: 'wojak_hero_03_downcut', label: '정통 워잭 주연 · 내림머리 후드', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_03_downcut') } },
-    { id: 'wojak_hero_04_messy_cap', label: '정통 워잭 주연 · 캡 헝클', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_04_messy_cap') } },
-    { id: 'wojak_male_boss_middle', label: '정통 워잭 조연 · 50~60대 사장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_boss_middle') } },
-    { id: 'wojak_male_villain_slick', label: '정통 워잭 조연 · 사기꾼 팀장', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_villain_slick') } },
-    { id: 'wojak_male_worker_beanie', label: '정통 워잭 조연 · 비니 알바', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_worker_beanie') } },
-    { id: 'wojak_male_elder_father', label: '정통 워잭 조연 · 60~70대 아버지', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_elder_father') } },
-    { id: 'wojak_female_bob_wife', label: '정통 워잭 조연 · 아내 단발', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_bob_wife') } },
-    { id: 'wojak_female_long_young', label: '정통 워잭 조연 · 손님 생머리', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_long_young') } },
-    { id: 'wojak_female_tied_owner', label: '정통 워잭 조연 · 사장 묶은머리', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_tied_owner') } },
-    { id: 'wojak_female_middle_landlady', label: '정통 워잭 조연 · 사모님 곱슬', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_middle_landlady') } }
+    { id: 'wojak_perm02_suit', label: '정통 워잭 · 반곱슬 정장', group: 'lead', preset: 'wojak_perm02_suit', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_suit') } },
+    { id: 'wojak_perm02_apron', label: '정통 워잭 · 반곱슬 앞치마', group: 'lead', preset: 'wojak_perm02_apron', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_apron') } },
+    { id: 'wojak_perm02_jumper', label: '정통 워잭 · 반곱슬 점퍼', group: 'lead', preset: 'wojak_perm02_jumper', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_jumper') } },
+    { id: 'wojak_hero_01_parted', label: '정통 워잭 주연 · 가르마 정장', group: 'lead', preset: 'wojak_hero_01_parted', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_01_parted') } },
+    { id: 'wojak_hero_02_pomade', label: '정통 워잭 주연 · 올백 포마드', group: 'lead', preset: 'wojak_hero_02_pomade', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_02_pomade') } },
+    { id: 'wojak_hero_03_downcut', label: '정통 워잭 주연 · 내림머리 후드', group: 'lead', preset: 'wojak_hero_03_downcut', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_03_downcut') } },
+    { id: 'wojak_hero_04_messy_cap', label: '정통 워잭 주연 · 캡 헝클', group: 'lead', preset: 'wojak_hero_04_messy_cap', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/hero_04_messy_cap') } },
+    { id: 'wojak_male_boss_middle', label: '정통 워잭 조연 · 50~60대 사장', group: 'support', preset: 'wojak_male_boss_middle', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_boss_middle') } },
+    { id: 'wojak_male_villain_slick', label: '정통 워잭 조연 · 사기꾼 팀장', group: 'support', preset: 'wojak_male_villain_slick', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_villain_slick') } },
+    { id: 'wojak_male_worker_beanie', label: '정통 워잭 조연 · 비니 알바', group: 'support', preset: 'wojak_male_worker_beanie', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_worker_beanie') } },
+    { id: 'wojak_male_elder_father', label: '정통 워잭 조연 · 60~70대 아버지', group: 'support', preset: 'wojak_male_elder_father', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/male_elder_father') } },
+    { id: 'wojak_female_bob_wife', label: '정통 워잭 조연 · 아내 단발', group: 'support', preset: 'wojak_female_bob_wife', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_bob_wife') } },
+    { id: 'wojak_female_long_young', label: '정통 워잭 조연 · 손님 생머리', group: 'support', preset: 'wojak_female_long_young', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_long_young') } },
+    { id: 'wojak_female_tied_owner', label: '정통 워잭 조연 · 사장 묶은머리', group: 'support', preset: 'wojak_female_tied_owner', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_tied_owner') } },
+    { id: 'wojak_female_middle_landlady', label: '정통 워잭 조연 · 사모님 곱슬', group: 'support', preset: 'wojak_female_middle_landlady', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_middle_landlady') } },
+    /* ── 태블릿 8788 프리셋 61종 추가 (2026-12-21) — GET /presets 77종 전부를 웹에 1:1 노출.
+       group: 'lead'(주인공) / 'support'(조연) 탭 분류 · thumb 은 assets/wojak/presets77/*.webp 경량 썸네일.
+       렌더 요청에는 `preset: '<태블릿 프리셋 id>'`를 그대로 실어 보내 8788 render_longform.py 의
+       load_preset() 이 태블릿 안 프리셋 원본으로 렌더한다(웹은 썸네일만 가짐). */
+    { id: 'bogle_apron', label: '뽀글이 · 앞치마', group: 'lead', preset: 'bogle_apron', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_apron'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'bogle_casual', label: '뽀글이 · 평상복', group: 'lead', preset: 'bogle_casual', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_casual'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'bogle_dark', label: '뽀글이 · 검은티', group: 'lead', preset: 'bogle_dark', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_dark'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'bogle_hair_dark', label: '뽀글이 검은티 · 올빽', group: 'lead', preset: 'bogle_hair_dark', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_hair_dark'), exprs: ["despair"] },
+    { id: 'bogle_hair_shirt', label: '뽀글이 셔츠 · 올빽', group: 'lead', preset: 'bogle_hair_shirt', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_hair_shirt'), exprs: ["nervous"] },
+    { id: 'bogle_jumper', label: '뽀글이 · 점퍼', group: 'lead', preset: 'bogle_jumper', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_jumper'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'bogle_shirt', label: '뽀글이 · 셔츠', group: 'lead', preset: 'bogle_shirt', scale: 1.19, bottom: 1.24, thumb: charThumb('bogle_shirt'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'char_ep06_office__office', label: '30대 사무직 · 사무직', group: 'lead', preset: 'char_ep06_office__office', scale: 1.19, bottom: 1.24, thumb: charThumb('char_ep06_office__office'), exprs: ["shock"] },
+    { id: 'char_ep09__casual', label: '32세 중견기업 대리 · casual', group: 'lead', preset: 'char_ep09__casual', scale: 1.19, bottom: 1.24, thumb: charThumb('char_ep09__casual'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_ep09__jumper', label: '32세 중견기업 대리 · jumper', group: 'lead', preset: 'char_ep09__jumper', scale: 1.19, bottom: 1.24, thumb: charThumb('char_ep09__jumper'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_ep09__shirt', label: '32세 중견기업 대리 · shirt', group: 'lead', preset: 'char_ep09__shirt', scale: 1.19, bottom: 1.24, thumb: charThumb('char_ep09__shirt'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_ep09__suit', label: '32세 중견기업 대리 · suit', group: 'lead', preset: 'char_ep09__suit', scale: 1.19, bottom: 1.24, thumb: charThumb('char_ep09__suit'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_ep12_construction__construction', label: '40대 공사 · 공사', group: 'lead', preset: 'char_ep12_construction__construction', scale: 1.19, bottom: 1.24, thumb: charThumb('char_ep12_construction__construction'), exprs: ["exhausted"] },
+    { id: 'char_smoke_cafe__apron', label: '카페 홀 알바 20대 · apron', group: 'lead', preset: 'char_smoke_cafe__apron', scale: 1.19, bottom: 1.24, thumb: charThumb('char_smoke_cafe__apron'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_smoke_cafe__casual', label: '카페 홀 알바 20대 · casual', group: 'lead', preset: 'char_smoke_cafe__casual', scale: 1.19, bottom: 1.24, thumb: charThumb('char_smoke_cafe__casual'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_test01__casual', label: '테스트 대리 · casual', group: 'lead', preset: 'char_test01__casual', scale: 1.19, bottom: 1.24, thumb: charThumb('char_test01__casual'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'char_test01__shirt', label: '테스트 대리 · shirt', group: 'lead', preset: 'char_test01__shirt', scale: 1.19, bottom: 1.24, thumb: charThumb('char_test01__shirt'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "smile", "teary"] },
+    { id: 'ep08_bailiff', label: '나락 · 법원 집행관', group: 'support', preset: 'ep08_bailiff', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_bailiff'), exprs: [] },
+    { id: 'ep08_bride', label: '나락 · 예비신부', group: 'support', preset: 'ep08_bride', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_bride'), exprs: [] },
+    { id: 'ep08_broker', label: '나락 · 브로커', group: 'support', preset: 'ep08_broker', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_broker'), exprs: [] },
+    { id: 'ep08_clerk', label: '나락 · 은행원', group: 'support', preset: 'ep08_clerk', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_clerk'), exprs: [] },
+    { id: 'ep08_cop', label: '나락 · 경찰관', group: 'support', preset: 'ep08_cop', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_cop'), exprs: [] },
+    { id: 'ep08_lawyer', label: '나락 · 변호사', group: 'support', preset: 'ep08_lawyer', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_lawyer'), exprs: [] },
+    { id: 'ep08_oldman', label: '나락 · 지하도 노인', group: 'support', preset: 'ep08_oldman', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_oldman'), exprs: [] },
+    { id: 'ep08_realtor', label: '나락 · 공인중개사', group: 'support', preset: 'ep08_realtor', scale: 0.62, bottom: 1.02, thumb: charThumb('ep08_realtor'), exprs: [] },
+    { id: 'ep09_colleague_b', label: '동기 B · 20대 후반(흰 티+가디건)', group: 'support', preset: 'ep09_colleague_b', scale: 0.62, bottom: 1.02, thumb: charThumb('ep09_colleague_b'), exprs: [] },
+    { id: 'ep09_court_staff', label: '법원 담당 · 40대 여성(묶은머리+검은 조끼)', group: 'support', preset: 'ep09_court_staff', scale: 0.62, bottom: 1.02, thumb: charThumb('ep09_court_staff'), exprs: [] },
+    { id: 'ep09_new_rep', label: '새 대리 · 20대 후반(흰 셔츠+네이비 타이)', group: 'support', preset: 'ep09_new_rep', scale: 0.62, bottom: 1.02, thumb: charThumb('ep09_new_rep'), exprs: [] },
+    { id: 'ep09_park_lead', label: '박 팀장 · 40대 팀장(흰 셔츠+회색 니트 조끼)', group: 'support', preset: 'ep09_park_lead', scale: 0.62, bottom: 1.02, thumb: charThumb('ep09_park_lead'), exprs: [] },
+    { id: 'ep09_sales_rep', label: '영업사원 · 30대(회색 정장+사원증)', group: 'support', preset: 'ep09_sales_rep', scale: 0.62, bottom: 1.02, thumb: charThumb('ep09_sales_rep'), exprs: [] },
+    { id: 'hero_1', label: '주인공 1', group: 'lead', preset: 'hero_1', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_1'), exprs: [] },
+    { id: 'hero_2', label: '주인공 2', group: 'lead', preset: 'hero_2', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_2'), exprs: [] },
+    { id: 'hero_3', label: '주인공 3', group: 'lead', preset: 'hero_3', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_3'), exprs: [] },
+    { id: 'hero_4', label: '주인공 4', group: 'lead', preset: 'hero_4', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_4'), exprs: [] },
+    { id: 'hero_5', label: '주인공 5', group: 'lead', preset: 'hero_5', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_5'), exprs: [] },
+    { id: 'hero_6', label: '주인공 6', group: 'lead', preset: 'hero_6', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_6'), exprs: [] },
+    { id: 'hero_7', label: '주인공 7', group: 'lead', preset: 'hero_7', scale: 0.62, bottom: 1.02, thumb: charThumb('hero_7'), exprs: [] },
+    { id: 'husband_suit', label: '뽀글이 · 정장', group: 'lead', preset: 'husband_suit', scale: 1.19, bottom: 1.24, thumb: charThumb('husband_suit'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'kim_dae', label: '김 대리 · 30대 후배', group: 'support', preset: 'kim_dae', scale: 0.62, bottom: 1.02, thumb: charThumb('kim_dae'), exprs: ["numb", "smile"] },
+    { id: 'narak_30s_tie', label: '나락 · 30대 직장인 넥타이', group: 'lead', preset: 'narak_30s_tie', scale: 0.62, bottom: 1.02, thumb: charThumb('narak_30s_tie'), exprs: [] },
+    { id: 'narak_allback_apron', label: '이나락 올백 카페 앞치마(전신)', group: 'lead', preset: 'narak_allback_apron', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_apron'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_coat', label: '이나락 올백 코트(전신)', group: 'lead', preset: 'narak_allback_coat', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_coat'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_dark', label: '이나락 올백 검은 반팔티(전신)', group: 'lead', preset: 'narak_allback_dark', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_dark'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_dirty', label: '이나락 올백 땀젖은 앞치마(전신)', group: 'lead', preset: 'narak_allback_dirty', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_dirty'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_hood', label: '이나락 올백 후드(전신)', group: 'lead', preset: 'narak_allback_hood', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_hood'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_shirt', label: '이나락 올백 셔츠(전신)', group: 'lead', preset: 'narak_allback_shirt', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_shirt'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_suit', label: '이나락 올백 정장(전신)', group: 'lead', preset: 'narak_allback_suit', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_suit'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_allback_tee', label: '이나락 올백 반팔티(전신)', group: 'lead', preset: 'narak_allback_tee', scale: 0.9529, bottom: 1.281, thumb: charThumb('narak_allback_tee'), exprs: ["base_smile", "bitter", "cry", "despair", "exhausted", "fluster", "nervous", "numb", "shock", "teary"] },
+    { id: 'narak_apron', label: '나락 · 앞치마', group: 'lead', preset: 'narak_apron', scale: 0.62, bottom: 1.043, thumb: charThumb('narak_apron'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'narak_casual', label: '나락 · 평상복', group: 'lead', preset: 'narak_casual', scale: 0.62, bottom: 1.043, thumb: charThumb('narak_casual'), exprs: ["bitter", "cry", "despair", "exhausted", "fluster", "insomnia", "nervous", "numb", "rage", "shock", "teary"] },
+    { id: 'narak_trucker', label: '나락 · 지입차 작업조끼', group: 'lead', preset: 'narak_trucker', scale: 0.62, bottom: 1.02, thumb: charThumb('narak_trucker'), exprs: ["cry"] },
+    { id: 'narak_unmanned', label: '나락 · 무인매장', group: 'lead', preset: 'narak_unmanned', scale: 0.62, bottom: 1.02, thumb: charThumb('narak_unmanned'), exprs: ["cry"] },
+    { id: 'nr_dark', label: '이나락 · 무인매장 어두운 겉옷', group: 'lead', preset: 'nr_dark', scale: 0.62, bottom: 1.02, thumb: charThumb('nr_dark'), exprs: ["despair", "dread", "exhausted", "expect", "forced_smile", "hollow", "numb", "panic", "rage", "wail"] },
+    { id: 'nr_night', label: '이나락 · 무인매장 야간 작업복', group: 'lead', preset: 'nr_night', scale: 0.62, bottom: 1.02, thumb: charThumb('nr_night'), exprs: ["dread", "exhausted", "expect", "forced_smile", "hollow", "panic", "rage", "wail"] },
+    { id: 'nr_shirt', label: '이나락 · 회사 셔츠(본업)', group: 'lead', preset: 'nr_shirt', scale: 0.62, bottom: 1.02, thumb: charThumb('nr_shirt'), exprs: ["bitter", "dread", "expect", "fluster", "forced_smile", "hollow", "nervous", "numb", "panic", "rage", "wail"] },
+    { id: 'nr_store', label: '이나락 · 무인매장 매장 조끼(사장)', group: 'lead', preset: 'nr_store', scale: 0.62, bottom: 1.02, thumb: charThumb('nr_store'), exprs: ["base_neutral", "base_smile", "bitter", "despair", "dread", "exhausted", "expect", "forced_smile", "hollow", "numb", "panic", "rage", "shock", "wail"] },
+    { id: 'nr_tee', label: '이나락 · 무인매장 반팔티(집)', group: 'lead', preset: 'nr_tee', scale: 0.62, bottom: 1.02, thumb: charThumb('nr_tee'), exprs: ["base_smile", "bitter", "despair", "dread", "exhausted", "expect", "fluster", "forced_smile", "hollow", "numb", "panic", "rage", "teary", "wail"] },
+    { id: 'police', label: '경관 · 경찰 조끼+모자', group: 'support', preset: 'police', scale: 0.62, bottom: 1.02, thumb: charThumb('police'), exprs: ["numb", "smile"] },
+    { id: 'wife_v2', label: '아내 · 무인매장(새)', group: 'support', preset: 'wife_v2', scale: 0.78, bottom: 1.02, thumb: charThumb('wife_v2'), exprs: ["still"] },
+    { id: 'wj_20s_delivery__delivery', label: '20대 배달 · 배달', group: 'support', preset: 'wj_20s_delivery__delivery', scale: 1.19, bottom: 1.24, thumb: charThumb('wj_20s_delivery__delivery'), exprs: [] },
+    { id: 'wj_50s_taxi__taxi', label: '50대 택시 · 택시', group: 'support', preset: 'wj_50s_taxi__taxi', scale: 1.19, bottom: 1.24, thumb: charThumb('wj_50s_taxi__taxi'), exprs: ["exhausted"] },
   ];
   function presetById(id) {
     for (var k = 0; k < CHAR_PRESETS.length; k++) {
@@ -93,25 +164,53 @@
     return CHAR_PRESETS[0];
   }
   function presetFrames(id) {
-    return Object.assign({}, presetById(id).frames);
+    return Object.assign({}, presetById(id).frames || {});
   }
   function presetLabel(id) {
     return id === 'none' ? '캐릭터 없음' : presetById(id).label;
   }
+  /* 카드·오른쪽 미리보기에 쓰는 그림 — 태블릿 77종 프리셋(preset)은 경량 WebP 썸네일, 웹 전용 기존 프리셋은 frames.base */
+  function presetThumbOf(p) {
+    if (!p) return '';
+    if (p.preset) return p.thumb || charThumb(p.preset);
+    return p.thumb || (p.frames && p.frames.base) || '';
+  }
+  function presetGroup(p) { return p && p.group === 'support' ? 'support' : 'lead'; }
+  var CHAR_TAB_LABELS = { lead: '주인공', support: '조연' };
+  var charTab = 'lead';   // 현재 캐릭터 탭 — 주인공(lead) / 조연(support) 두 개만
+  var charTabLast = { lead: '', support: '' };   // 탭별로 마지막에 고른 캐릭터 기억
+  function charTabCounts() {
+    var n = { lead: 0, support: 0 };
+    CHAR_PRESETS.forEach(function (p) { n[presetGroup(p)]++; });
+    return n;
+  }
   /* 장면 표정 선택지 — 그 장면 캐릭터가 실제로 가진 표정 키까지 펼친다.
-     (정통 워잭 반곱슬의 cry·withered·mask·angry·shock·hope / 기존 프리셋은 smile·surprise·sad 그대로) */
-  var EXPR_LABELS = { base: '표정: 기본', smile: '표정: 웃음', surprise: '표정: 놀람', sad: '표정: 억울',
+     (정통 워잭 반곱슬의 cry·withered·mask·angry·shock·hope / 기존 프리셋은 smile·surprise·sad 그대로)
+     태블릿 77종 프리셋(exprs 배열)은 실제 표정 키만 [기본]+표정들 로 보여 준다. */
+  var EXPR_LABELS = { base: '표정: 기본', base_neutral: '표정: 기본(무표정)', base_smile: '표정: 기본(웃음)',
+    smile: '표정: 웃음', surprise: '표정: 놀람', sad: '표정: 억울',
     cry: '표정: 오열', withered: '표정: 절망', mask: '표정: 웃는 가면', angry: '표정: 분노',
-    shock: '표정: 충격', hope: '표정: 희망' };
+    shock: '표정: 충격', hope: '표정: 희망', bitter: '표정: 씁쓸', despair: '표정: 절망', exhausted: '표정: 지침',
+    fluster: '표정: 당황', insomnia: '표정: 불면', nervous: '표정: 불안', numb: '표정: 무감각', rage: '표정: 분노',
+    teary: '표정: 눈물', dread: '표정: 두려움', expect: '표정: 기대', forced_smile: '표정: 억지 웃음',
+    hollow: '표정: 공허', panic: '표정: 패닉', wail: '표정: 통곡', still: '표정: 정지' };
   var EXPR_BASE = ['base', 'smile', 'surprise', 'sad'];
   function exprOptions(pid, cur) {
-    var opts = EXPR_BASE.slice();
     var pr = pid && pid !== 'none' ? presetById(pid) : null;
-    if (pr && pr.frames) {
-      Object.keys(pr.frames).forEach(function (k) {
-        if (EXPR_BASE.indexOf(k) === -1 && k !== 'mouth_half' && k !== 'mouth_open' && k !== 'eyes_closed'
-            && opts.indexOf(k) === -1) opts.push(k);
+    var opts;
+    if (pr && pr.exprs) {
+      opts = ['base'];
+      pr.exprs.forEach(function (k) {
+        if (k !== 'mouth_half' && k !== 'mouth_open' && k !== 'eyes_closed' && opts.indexOf(k) === -1) opts.push(k);
       });
+    } else {
+      opts = EXPR_BASE.slice();
+      if (pr && pr.frames) {
+        Object.keys(pr.frames).forEach(function (k) {
+          if (EXPR_BASE.indexOf(k) === -1 && k !== 'mouth_half' && k !== 'mouth_open' && k !== 'eyes_closed'
+              && opts.indexOf(k) === -1) opts.push(k);
+        });
+      }
     }
     if (cur && opts.indexOf(cur) === -1) opts.push(cur);
     return opts;
@@ -835,18 +934,26 @@
             '<div class="lf-row"><select class="lf-select" id="lfCount">' +
               [4, 5, 6, 7, 8, 9, 10, 12].map(function (n) { return '<option value="' + n + '"' + (n === 6 ? ' selected' : '') + '>' + n + '장면</option>'; }).join('') +
             '</select><button type="button" class="lf-btn" data-lf="plan">장면 나누기</button></div></div>' +
-          '<div class="lf-field"><label>캐릭터</label>' +
-            '<div class="lf-chars" id="lfChars"></div>' +
-            '<div class="lf-hairbox">' +
-              '<div class="lf-hair-head"><span>머리 스타일</span>' +
-                '<span class="lf-hair-note" id="lfHairNote"></span></div>' +
-              '<div class="lf-hair-body">' +
-                '<div class="lf-hair-prev" id="lfHairPrev">' +
-                  '<img id="lfPrevBase" alt="머리 미리보기" />' +
+          '<div class="lf-field lf-charfield"><label>캐릭터</label>' +
+            '<div class="lf-char-tabs" id="lfCharTabs" role="tablist" aria-label="캐릭터 분류">' +
+              '<button type="button" class="lf-char-tab on" data-chartab="lead" role="tab" aria-selected="true">주인공 <b id="lfTabLeadN"></b></button>' +
+              '<button type="button" class="lf-char-tab" data-chartab="support" role="tab" aria-selected="false">조연 <b id="lfTabSupN"></b></button>' +
+            '</div>' +
+            '<div class="lf-char-picker">' +
+              '<div class="lf-char-listwrap"><div class="lf-chars" id="lfChars"></div></div>' +
+              '<aside class="lf-char-side" id="lfCharSide">' +
+                '<div class="lf-char-bigimg" id="lfCharBig"><div class="lf-char-stage" id="lfHairPrev">' +
+                  '<img id="lfPrevBase" alt="선택한 캐릭터 미리보기" />' +
                   '<img id="lfPrevHair" alt="" />' +
+                '</div></div>' +
+                '<div class="lf-char-bigname" id="lfCharBigName"></div>' +
+                '<div class="lf-char-bigmeta" id="lfCharBigMeta"></div>' +
+                '<div class="lf-hairbox">' +
+                  '<div class="lf-hair-head"><span>머리 스타일</span>' +
+                    '<span class="lf-hair-note" id="lfHairNote"></span></div>' +
+                  '<div class="lf-hair-list" id="lfHairList"></div>' +
                 '</div>' +
-                '<div class="lf-hair-list" id="lfHairList"></div>' +
-              '</div>' +
+              '</aside>' +
             '</div>' +
             '<div class="lf-row" style="margin-top:8px">' +
               '<button type="button" class="lf-btn" data-lf="uploadChar">캐릭터 PNG 올리기</button>' +
@@ -973,6 +1080,12 @@
     el('lfSide').value = S.charSide;
     el('lfScale').value = String(S.charScale);
     el('lfCount').value = String(Math.max(4, Math.min(12, S.scenes.length || 6)));
+    /* 저장된 캐릭터가 새 77종 목록에 있는지 확인하고 그 캐릭터의 탭을 연다 */
+    var savedId = S.charId || 'default';
+    var exists = CHAR_PRESETS.some(function (p) { return p.id === savedId; });
+    if (!exists) S.charId = savedId = 'default';
+    charTab = S.charMode === 'custom' ? 'lead' : presetGroup(presetById(savedId));
+    if (S.charMode !== 'custom') charTabLast[charTab] = savedId;
     renderChars();
     renderHair();
     renderParts();
@@ -998,6 +1111,21 @@
   }
 
   var _hairPrevSeq = 0;
+  var _hairFit = null;
+  /* 머리 파츠 합성 오버레이 위치 — 오른쪽 큰 미리보기(#lfPrevBase) 크기에 맞춰 픽셀 스케일 */
+  function sizeHairOverlay() {
+    if (!_hairFit) return;
+    var base = el('lfPrevBase'), hair = el('lfPrevHair');
+    if (!base || !hair) return;
+    var xf = _hairFit.xf;
+    var W = base.clientWidth || 0;
+    if (!W) return;
+    var k = W / (base.naturalWidth || 905);
+    hair.style.width = (720 * k) + 'px';
+    hair.style.height = (760 * k) + 'px';
+    hair.style.transform = 'translate(' + (xf.tx * k) + 'px,' + (xf.ty * k) + 'px) rotate(' +
+      xf.rot + 'deg) scale(' + xf.s + ')';
+  }
   function renderHairPreview() {
     var base = el('lfPrevBase');
     var hair = el('lfPrevHair');
@@ -1005,30 +1133,33 @@
     if (!base || !hair) return;
     var seq = ++_hairPrevSeq;
     var pr = presetById(S.charId || 'default');
-    var pid = S.charMode === 'custom' ? 'custom' : pr.id;
+    var custom = S.charMode === 'custom' && S.customFrames && S.customFrames.base;
+    var pid = custom ? 'custom' : pr.id;
     var xf = HAIR_XF[pid];
     var st = hairStyle(S.hairId || 'none');
+    var img = custom ? S.customFrames.base : presetThumbOf(pr);
     if (note) {
-      note.textContent = xf ? '주인공 상반신 7벌에 적용' : '상반신 주인공에서만 적용돼요';
+      note.textContent = xf ? '주인공 7벌 전용' : '주인공 상반신 전용';
     }
-    if (!xf || !st.file || S.charMode === 'custom') {
-      base.src = pr.frames.base;
+    _hairFit = null;
+    if (!xf || !st.file || custom) {
+      base.src = img;
       hair.style.display = 'none';
       return;
     }
     if (st.eraseFile) {
       hair.style.display = 'none';
-      base.src = pr.frames.base;
+      base.src = img;
       var loadImg = function (u) {
         return new Promise(function (res, rej) {
-          var img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = function () { res(img); };
-          img.onerror = rej;
-          img.src = u;
+          var img2 = new Image();
+          img2.crossOrigin = 'anonymous';
+          img2.onload = function () { res(img2); };
+          img2.onerror = rej;
+          img2.src = u;
         });
       };
-      Promise.all([loadImg(pr.frames.base), loadImg(hairUrl(st.eraseFile)), loadImg(hairUrl(st.file))])
+      Promise.all([loadImg(img), loadImg(hairUrl(st.eraseFile)), loadImg(hairUrl(st.file))])
         .then(function (imgs) {
           if (seq !== _hairPrevSeq) return;
           var bImg = imgs[0], mImg = imgs[1], hImg = imgs[2];
@@ -1050,32 +1181,74 @@
         }).catch(function () {});
       return;
     }
-    base.src = pr.frames.base;
+    base.src = img;
     hair.style.display = '';
     hair.src = hairUrl(st.file);
-    var W = base.clientWidth || 74;
-    var k = W / (base.naturalWidth || 905);
-    hair.style.width = (720 * k) + 'px';
-    hair.style.height = (760 * k) + 'px';
-    hair.style.transform = 'translate(' + (xf.tx * k) + 'px,' + (xf.ty * k) + 'px) rotate(' +
-      xf.rot + 'deg) scale(' + xf.s + ')';
+    _hairFit = { xf: xf };
+    sizeHairOverlay();
+  }
+
+  function renderCharTabs() {
+    var counts = charTabCounts();
+    var ln = el('lfTabLeadN'), sn = el('lfTabSupN');
+    if (ln) ln.textContent = counts.lead;
+    if (sn) sn.textContent = counts.support;
+    var tabs = root.querySelectorAll('[data-chartab]');
+    Array.prototype.forEach.call(tabs, function (t) {
+      var on = t.getAttribute('data-chartab') === charTab;
+      if (on) t.classList.add('on'); else t.classList.remove('on');
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+  /* 오른쪽 상세 패널 — 선택한 캐릭터 이름·분류·표정 수 + 큰 미리보기(머리 합성 포함) */
+  function renderCharSide() {
+    var nameEl = el('lfCharBigName'), metaEl = el('lfCharBigMeta');
+    var custom = S.charMode === 'custom' && S.customFrames && S.customFrames.base;
+    if (custom) {
+      if (nameEl) nameEl.textContent = '내 PNG';
+      if (metaEl) metaEl.textContent = '직접 올린 캐릭터';
+      renderHairPreview();
+      return;
+    }
+    var pr = presetById(S.charId || 'default');
+    var ex = 0;
+    if (pr.exprs) ex = pr.exprs.length;
+    else if (pr.frames) {
+      ex = Object.keys(pr.frames).filter(function (k) {
+        return ['base', 'mouth_half', 'mouth_open', 'eyes_closed'].indexOf(k) === -1;
+      }).length;
+    }
+    if (nameEl) nameEl.textContent = pr.label;
+    if (metaEl) {
+      var bits = [CHAR_TAB_LABELS[presetGroup(pr)] || '주인공'];
+      if (ex) bits.push('표정 ' + ex + '종');
+      if (pr.preset) bits.push('태블릿 프리셋');
+      metaEl.textContent = bits.join(' · ');
+    }
+    renderHairPreview();
   }
 
   function renderChars() {
     var box = el('lfChars');
+    if (!box) return;
     var cur = S.charId || 'default';
     var customOn = S.charMode === 'custom';
-    box.innerHTML = CHAR_PRESETS.map(function (p) {
+    var list = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === charTab; });
+    renderCharTabs();
+    box.innerHTML = list.map(function (p) {
       var on = !customOn && cur === p.id;
+      var th = presetThumbOf(p);
       return '<button type="button" class="lf-char lf-char-tile" data-char="' + p.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
         ' title="' + esc(p.label) + ' 출연">' +
-        '<img src="' + p.frames.base + '" alt="' + esc(p.label) + '" loading="lazy" />' +
+        '<img src="' + th + '" alt="' + esc(p.label) + '" loading="lazy" decoding="async" />' +
         '<span>' + esc(p.label) + '</span></button>';
     }).join('') +
       (customOn && S.customFrames.base
         ? '<button type="button" class="lf-char lf-char-tile" data-char="custom" aria-pressed="true" title="내가 올린 캐릭터">' +
           '<img src="' + S.customFrames.base + '" alt="내 캐릭터" /><span>내 PNG</span></button>'
         : '');
+    renderCharSide();
   }
 
   var PART_LABELS = {
@@ -1438,8 +1611,10 @@
           '<div class="lf-scene-foot lf-scene-cast">' +
             '<select data-f="char" data-i="' + i + '" class="lf-select" title="이 장면에 나오는 캐릭터">' +
               '<option value=""' + (curChar ? '' : ' selected') + '>캐릭터: 기본 따라가기</option>' +
-              CHAR_PRESETS.map(function (p) {
-                return '<option value="' + p.id + '"' + (curChar === p.id ? ' selected' : '') + '>캐릭터: ' + esc(p.label) + '</option>';
+              ['lead', 'support'].map(function (g) {
+                return '<optgroup label="' + CHAR_TAB_LABELS[g] + '">' + CHAR_PRESETS.filter(function (p) { return presetGroup(p) === g; }).map(function (p) {
+                  return '<option value="' + p.id + '"' + (curChar === p.id ? ' selected' : '') + '>캐릭터: ' + esc(p.label) + '</option>';
+                }).join('') + '</optgroup>';
               }).join('') +
               '<option value="none"' + (curChar === 'none' ? ' selected' : '') + '>캐릭터: 없음</option>' +
             '</select>' +
@@ -1547,9 +1722,20 @@
 
   /* ── 렌더 ──────────────────────────────────────────────── */
   function buildPayload(opts) {
-    var frames = S.charMode === 'custom'
-      ? Object.assign({}, S.customFrames)
-      : presetFrames(S.charId || 'default');
+    /* 캐릭터 한 벌 — 태블릿 8788 프리셋은 `preset: <id>`만 실어 보내 엔진의 load_preset()이
+       태블릿 안 원본 파츠(모든 표정)로 렌더하게 한다. 웹 전용 기존 프리셋·직접 올린 PNG만 frames 를 싣는다. */
+    function buildCharSpec(pid, side) {
+      var pr = presetById(pid);
+      var c = { side: side, scale: Number(pr.scale || S.charScale),
+        bottom_ratio: Number(pr.bottom || 1.02) };
+      if (pid === 'custom') c.frames = Object.assign({}, S.customFrames);
+      else if (pr.preset) c.preset = pr.preset;
+      else c.frames = presetFrames(pid);
+      var hs = pid === 'custom' ? null : hairSpec(pid);
+      if (hs) c.hair = hs;
+      return c;
+    }
+    var mainPid = S.charMode === 'custom' ? 'custom' : (S.charId || 'default');
     var cfg = {
       resolution: S.resolution,
       fps: Number(S.fps || 20),
@@ -1569,29 +1755,14 @@
       base_cache: S.baseCache !== false,
       reuse_base: !!S.reuseBase,
       bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
-      character: (function () {
-        var pr = presetById(S.charId || 'default');
-        var c = { side: S.charSide, scale: Number(pr.scale || S.charScale),
-          bottom_ratio: Number(pr.bottom || 1.02), frames: frames };
-        var hs = hairSpec(pr.id);
-        if (hs) c.hair = hs;
-        return c;
-      })()
+      character: buildCharSpec(mainPid, S.charSide)
     };
-    /* 장면별 캐릭터 — 렌더 서버는 characters{id:{frames,scale,side}} 를 받고,
+    /* 장면별 캐릭터 — 렌더 서버는 characters{id:{preset|frames,scale,side}} 를 받고,
        side 가 left 면 그 세트를 좌우 반전한다. 그래서 (캐릭터×배치) 조합마다 세트를 만든다. */
     var extra = {};
     function charSetId(pid, side) {
       var key = pid + '__' + side;
-      if (!extra[key]) {
-        var pr = presetById(pid);
-        extra[key] = {
-          side: side, scale: Number(pr.scale || S.charScale), bottom_ratio: Number(pr.bottom || 1.02),
-          frames: pid === 'custom' ? Object.assign({}, S.customFrames) : presetFrames(pid)
-        };
-        var hs = hairSpec(pid);
-        if (hs) extra[key].hair = hs;
-      }
+      if (!extra[key]) extra[key] = buildCharSpec(pid, side);
       return key;
     }
     var timeline = S.scenes.map(function (sc, i) {
@@ -1730,6 +1901,9 @@
 
   /* ── 이벤트 ────────────────────────────────────────────── */
   function bind() {
+    var prevBase = el('lfPrevBase');
+    if (prevBase) prevBase.addEventListener('load', sizeHairOverlay);
+    window.addEventListener('resize', sizeHairOverlay);
     root.addEventListener('click', function (ev) {
       var b = ev.target.closest('[data-lf]');
       if (b) {
@@ -1819,6 +1993,24 @@
         if (act === 'puUpload') { puUpload(); return; }
         if (act === 'puClear') { PU.files = []; puRenderFiles(); puMsg(''); return; }
       }
+      var tb = ev.target.closest('[data-chartab]');
+      if (tb) {
+        var tg = tb.getAttribute('data-chartab');
+        if (tg === charTab || (tg !== 'lead' && tg !== 'support')) return;
+        charTab = tg;
+        /* 탭을 바꿔 그 탭에 현재 선택 캐릭터가 없으면 그 탭에서 마지막에 골랐던(없으면 첫) 캐릭터로 바꾼다 */
+        if (S.charMode !== 'custom' && presetGroup(presetById(S.charId || 'default')) !== tg) {
+          var first = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === tg; })[0];
+          var lastId = charTabLast[tg];
+          var hit = lastId && CHAR_PRESETS.filter(function (p) { return p.id === lastId && presetGroup(p) === tg; })[0];
+          S.charId = (hit || first).id;
+          charTabLast[tg] = S.charId;
+          renderChars(); renderScenes(); save();
+        } else {
+          renderChars();
+        }
+        return;
+      }
       var hr = ev.target.closest('[data-hair]');
       if (hr) {
         var hid = hr.getAttribute('data-hair');
@@ -1834,8 +2026,8 @@
       if (ch) {
         var c = ch.getAttribute('data-char');
         if (c === 'custom') { S.charMode = 'custom'; }
-        else { S.charMode = 'builtin'; S.charId = c; }
-        renderChars(); renderHairPreview(); renderScenes(); save();
+        else { S.charMode = 'builtin'; S.charId = c; charTabLast[charTab] = c; }
+        renderChars(); renderScenes(); save();
         toast(S.charMode === 'custom' ? '내 캐릭터로 바꿨습니다.' : presetById(c).label + ' 캐릭터를 고릅니다.');
       }
     });
