@@ -389,6 +389,8 @@ function channelOf(text: string): { key: string; episode: string; rest: string }
 type ColMap = { date: number; time: number; channel: number; title: number; status: number; note: number };
 
 const EMPTY_COLS: ColMap = { date: -1, time: -1, channel: -1, title: -1, status: -1, note: -1 };
+/** 2026-12-20 삭제된 리센뉴스 채널의 과거 행 — 달력에 '기타'로 다시 나타나지 않게 건너뛴다 */
+const REMOVED_CH_RE = /리센\s*뉴스|리쎈\s*뉴스|rescenews|(?:^|\s)RS\s*\d+/i;
 
 function mapHeader(cells: string[]): ColMap {
   const cols: ColMap = { ...EMPTY_COLS };
@@ -488,8 +490,9 @@ function episodeItems(rows: Dict[], nowMs: number): Item[] {
     const date = isoDate(k.year, k.month, k.day);
     const timeText = `${pad2(k.hour)}:${pad2(k.minute)}`;
     const chName = propertyText(propertyOf(row, "채널"));
-    const ch = channelOf(chName);
     const episodeRaw = propertyText(propertyOf(row, "편"));
+    if (REMOVED_CH_RE.test(squash(chName)) || REMOVED_CH_RE.test(squash(episodeRaw))) continue;
+    const ch = channelOf(chName);
     const title = propertyText(propertyOf(row, "제목")) || "—";
     const urlRaw = propertyText(propertyOf(row, "URL"));
     const url = (urlRaw.match(/https?:\/\/\S+/) || [null])[0];
@@ -662,6 +665,7 @@ async function buildPayload(key: string, opts: { force: boolean }): Promise<Dict
       }
 
       const time = parseTime(timeCell.text);
+      if (REMOVED_CH_RE.test(squash(chCell.text))) continue;
       const ch = channelOf(chCell.text);
       const st = statusOf(statusCell.text || chCell.text || "");
       const titleText = squash(titleCell.text);
