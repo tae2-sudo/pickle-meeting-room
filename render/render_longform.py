@@ -121,6 +121,7 @@ from __future__ import annotations
 
 import array
 import base64
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -128,12 +129,14 @@ import os
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import wave
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -2269,6 +2272,249 @@ def batch_groups(scenes: List[dict], audio_specs: List, max_chars: float = 1200)
     return groups
 
 
+# ── 블렌드 음색 (2026-12-21 태희님 확정 · 백수탈 2 : Puck 1 · Seed-VC 변환) ──────
+class BlendConvertError(RuntimeError):
+    """블렌드 음색 변환 실패 — Puck 원본을 최종본으로 대신 쓰지 않도록 렌더를 중단한다."""
+    pass
+
+
+_SEEDVC_URL_CACHE: Dict[str, str] = {}
+
+
+def _seedvc_needed(preset: Optional[dict]) -> bool:
+    return bool(preset) and str(preset.get("postprocess") or "").strip().lower() in (
+        "seedvc", "seed-vc", "seed_vc", "blend")
+
+
+def _seedvc_normalize_url(raw: str) -> str:
+    u = str(raw or "").strip()
+    if not u:
+        return ""
+    if not re.match(r"^https?://", u, re.I):
+        u = "http://" + u
+    if not u.rstrip("/").endswith("/convert"):
+        u = u.rstrip("/") + "/convert"
+    return u
+
+
+def _seedvc_local_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.5)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:  # noqa: BLE001
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:  # noqa: BLE001
+            return ""
+
+
+def _seedvc_tcp_open(host: str, port: int, timeout: float = 0.25) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect((host, int(port)))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        try:
+            s.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _seedvc_discover(port: int) -> List[str]:
+    """같은 Wi-Fi(/24)에서 7861 포트가 열린 PC를 찾는다 — 주소를 몰라도 발견용."""
+    ip = _seedvc_local_ip()
+    if not ip or "." not in ip or ip.startswith("127."):
+        return []
+    prefix = ip.rsplit(".", 1)[0]
+    hosts = [f"{prefix}.{i}" for i in range(1, 255) if f"{prefix}.{i}" != ip]
+
+    def _probe(h: str) -> Optional[str]:
+        return h if _seedvc_tcp_open(h, port, 0.25) else None
+
+    found: List[str] = []
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+            for hit in ex.map(_probe, hosts):
+                if hit:
+                    found.append(hit)
+    except Exception as e:  # noqa: BLE001
+        log(f"[tts] Seed-VC 서버 자동 탐색 실패({type(e).__name__}) — BLEND_VC_URL 로 주소를 지정하세요")
+    return found
+
+
+def _seedvc_candidate_urls(preset: dict) -> List[str]:
+    urls: List[str] = []
+    for raw in (preset.get("convert_url"), os.environ.get("BLEND_VC_URL"),
+                os.environ.get("SEEDVC_URL"), os.environ.get("SEED_VC_URL")):
+        u = _seedvc_normalize_url(str(raw or ""))
+        if u and u not in urls:
+            urls.append(u)
+    if urls:
+        return urls
+    try:
+        port = int(preset.get("convert_port") or 7861)
+    except (TypeError, ValueError):
+        port = 7861
+    cached = _SEEDVC_URL_CACHE.get("auto")
+    if cached:
+        return [cached]
+    log(f"[tts] Seed-VC 변환 서버 주소 미설정 — 같은 Wi-Fi에서 포트 {port} 자동 탐색")
+    ips = _seedvc_discover(port)
+    auto = [f"http://{h}:{port}/convert" for h in ips]
+    if auto:
+        _SEEDVC_URL_CACHE["auto"] = auto[0]
+        log(f"[tts] Seed-VC 변환 서버 발견 → {auto[0]}")
+    return auto
+
+
+def _seedvc_multipart(wav_path: Path) -> Tuple[str, bytes]:
+    boundary = "----pickleBlend" + uuid.uuid4().hex
+    data = wav_path.read_bytes()
+    head = (f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="audio"; filename="{wav_path.name}"\r\n'
+            "Content-Type: audio/wav\r\n\r\n").encode("utf-8")
+    tail = f"\r\n--{boundary}--\r\n".encode("utf-8")
+    return boundary, head + data + tail
+
+
+def _seedvc_audio_from_json(obj) -> Optional[bytes]:
+    if isinstance(obj, dict):
+        if obj.get("ok") is False or obj.get("error"):
+            raise BlendConvertError(f"PC 변환 서버 오류: {str(obj.get('error') or obj.get('message') or obj)[:300]}")
+        for k in ("audio", "audio_base64", "audio_b64", "b64", "wav", "data", "result"):
+            if k in obj:
+                got = _seedvc_audio_from_json(obj[k])
+                if got:
+                    return got
+        for k in ("url", "audio_url", "download_url"):
+            v = obj.get(k)
+            if isinstance(v, str) and v.startswith(("http://", "https://")):
+                try:
+                    with urllib.request.urlopen(v, timeout=300) as r:
+                        b = r.read()
+                    if len(b) > 1000:
+                        return b
+                except Exception:  # noqa: BLE001
+                    pass
+        for v in obj.values():
+            if isinstance(v, str) and len(v) > 500:
+                got = _seedvc_audio_from_json(v)
+                if got:
+                    return got
+    elif isinstance(obj, str):
+        if len(obj) > 500:
+            s = obj.split(",", 1)[1] if obj.startswith("data:") else obj
+            try:
+                b = base64.b64decode(s)
+                if len(b) > 1000:
+                    return b
+            except Exception:  # noqa: BLE001
+                pass
+    elif isinstance(obj, list):
+        for x in obj:
+            got = _seedvc_audio_from_json(x)
+            if got:
+                return got
+    return None
+
+
+def _seedvc_extract_audio(raw: bytes, ctype: str) -> bytes:
+    if raw[:4] == b"RIFF" or "audio/" in (ctype or "") or "octet-stream" in (ctype or ""):
+        return raw
+    stripped = raw.lstrip()
+    if stripped[:1] in (b"{", b"["):
+        try:
+            j = json.loads(stripped.decode("utf-8", "ignore"))
+        except Exception as e:  # noqa: BLE001
+            raise BlendConvertError(f"PC 변환 서버 JSON 응답 해석 실패: {e}") from e
+        got = _seedvc_audio_from_json(j)
+        if got:
+            return got
+    return b""
+
+
+def convert_seedvc_wav(wav_path: Path, preset: dict, tag: str = "") -> Path:
+    """1단계 Gemini TTS(Puck) WAV → 태희님 PC Seed-VC POST /convert(multipart audio) → 24k WAV.
+
+    PC 서버가 꺼져 있거나 응답이 오디오가 아니면 BlendConvertError 를 던진다.
+    호출자는 절대 Puck 원본을 최종본으로 쓰지 않는다.
+    """
+    label = f"[{tag}] " if tag else ""
+    try:
+        port = int(preset.get("convert_port") or 7861)
+    except (TypeError, ValueError):
+        port = 7861
+    urls = _seedvc_candidate_urls(preset)
+    if not urls:
+        raise BlendConvertError(
+            f"{label}PC Seed-VC 변환 서버(포트 {port})에 연결할 수 없습니다 — "
+            "태희님 PC에서 web_server.py(7861)가 켜져 있는지 확인하세요. "
+            f"같은 Wi-Fi에서 {port} 포트 응답 없음 · BLEND_VC_URL 미설정. "
+            "Puck 원본은 최종본으로 사용하지 않습니다.")
+    try:
+        timeout = float(preset.get("convert_timeout_s") or 900)
+    except (TypeError, ValueError):
+        timeout = 900.0
+    last_err = ""
+    for url in urls:
+        try:
+            boundary, body = _seedvc_multipart(wav_path)
+            req = urllib.request.Request(
+                url, data=body, method="POST",
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                         "Accept": "audio/wav, application/json, */*"})
+            log(f"[tts] {label}Seed-VC 변환 요청 → {url} ({wav_path.stat().st_size / 1024:.0f}KB)")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                status = getattr(resp, "status", 200)
+            if not raw:
+                raise BlendConvertError(f"PC 변환 서버 빈 응답 (HTTP {status})")
+            audio = _seedvc_extract_audio(raw, ctype)
+            if not audio or len(audio) < 1000:
+                raise BlendConvertError(
+                    f"PC 변환 서버 응답에서 WAV 오디오를 찾지 못했습니다 "
+                    f"(HTTP {status}, {ctype or 'ctype 없음'}, {len(raw)}B)")
+            raw_path = wav_path.with_suffix(".seedvc_raw.wav")
+            raw_path.write_bytes(audio)
+            ok = to_wav_24k(raw_path, wav_path)
+            try:
+                raw_path.unlink()
+            except Exception:  # noqa: BLE001
+                pass
+            if not ok:
+                raise BlendConvertError("PC 변환 결과를 24kHz 모노 WAV로 정리하지 못했습니다")
+            secs = wav_seconds(wav_path)
+            if secs < 0.2:
+                raise BlendConvertError(f"PC 변환 결과 오디오가 너무 짧습니다({secs:.2f}s)")
+            log(f"[tts] {label}Seed-VC 변환 완료 — {secs:.2f}s ({url})")
+            return wav_path
+        except BlendConvertError:
+            raise
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read().decode("utf-8", "ignore")[:300]
+            except Exception:  # noqa: BLE001
+                pass
+            last_err = f"HTTP {e.code} {body}"
+            log(f"[tts] {label}Seed-VC 변환 실패 → {url}: {last_err}")
+        except Exception as e:  # noqa: BLE001
+            last_err = f"{type(e).__name__}: {e}"
+            log(f"[tts] {label}Seed-VC 변환 실패 → {url}: {last_err}")
+    raise BlendConvertError(
+        f"{label}PC Seed-VC 변환 실패 — {last_err or '응답 없음'}. "
+        "태희님 PC에서 web_server.py(포트 7861)가 켜져 있는지 확인하세요. "
+        "Puck 원본은 최종본으로 사용하지 않습니다.")
+
+
 def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: Path,
                      preset: dict, voice: str, style: str, atempo: float, model: str,
                      channel: str, auto_num: bool, tts_clean: bool) -> Dict[int, Path]:
@@ -2277,6 +2523,7 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
     실패한 묶음은 조용히 넘겨 컷별 합성(기존 경로)으로 되돌린다.
     """
     out: Dict[int, Path] = {}
+    strict_blend = _seedvc_needed(preset)
     try:
         max_sil = float(preset.get("tighten_max_s") or 0.55)
         thr = int(float(preset.get("tighten_db") or -42))
@@ -2286,7 +2533,8 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
     groups = batch_groups(scenes, audio_specs, max_chars)
     if not groups:
         return out
-    log(f"[tts] 일괄 톤 고정 — 컷 {len(scenes)}개를 묶음 {len(groups)}회로 합성합니다")
+    log(f"[tts] 일괄 톤 고정 — 컷 {len(scenes)}개를 묶음 {len(groups)}회로 합성합니다"
+        + (" · 블렌드 음색: 전체 대본 1회 합성 → Seed-VC 변환" if strict_blend else ""))
     for gi, idxs in enumerate(groups, 1):
         lines = []
         for i in idxs:
@@ -2302,6 +2550,8 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
         akey = _hash_obj({"v": CACHE_VERSION, "kind": "tts", "batch": len(idxs), "text": joined,
                           "voice": voice, "speed": round(atempo, 3), "engine": "gemini",
                           "model": model, "style": style, "channel": channel, "clean": tts_clean,
+                          "temperature": preset.get("temperature"),
+                          "postprocess": preset.get("postprocess") or "",
                           "tighten": round(max_sil, 3), "thr": thr})
         chunk: Optional[Path] = None
         hit = cache_get(croot, "tts", akey)
@@ -2312,11 +2562,18 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
             tmp = work / f"tts_batch_{gi:02d}.wav"
             try:
                 log(f"[tts] 묶음 {gi}/{len(groups)} 일괄 호출 — 컷 {len(idxs)}개 · {len(joined)}자 · "
-                    f"voice={voice} model={model or 'default'}")
+                    f"voice={voice} model={model or 'default'}"
+                    + (f" temperature={preset.get('temperature'):g}" if preset.get("temperature") is not None else ""))
                 used = synthesize_tts(joined, voice, channel, tmp, trim=False, style=style or None,
-                                      speaking_rate=None, gemini_speed=None, model=model or None)
+                                      speaking_rate=None, gemini_speed=None, model=model or None,
+                                      temperature=preset.get("temperature"))
+                if strict_blend and used != "gemini":
+                    raise BlendConvertError(f"블렌드 음색은 Gemini TTS(Puck)로 합성해야 합니다 (사용된 엔진: {used})")
                 if used == "gemini":
                     tighten_silence(tmp, max_sil, thr)
+                    if strict_blend:
+                        # 2단계 — 태희님 PC Seed-VC 변환. 실패하면 Puck 원본을 쓰지 않고 렌더를 중단한다.
+                        convert_seedvc_wav(tmp, preset, tag=f"묶음 {gi}/{len(groups)}")
                     _apply_atempo(tmp, atempo)
                     if tts_clean:
                         clean_tts_wav(tmp)
@@ -2325,19 +2582,33 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
                 cache_put(croot, "tts", akey, {"tts.wav": tmp},
                           {"seconds": round(wav_seconds(tmp), 3), "voice": voice,
                            "speed": round(atempo, 3), "model": model, "batch": len(idxs),
+                           "postprocess": preset.get("postprocess") or "",
                            "text": joined[:400]})
                 chunk = croot / "tts" / akey / "tts.wav"
+            except BlendConvertError:
+                raise
             except Exception as e:  # noqa: BLE001
+                if strict_blend:
+                    raise BlendConvertError(
+                        f"블렌드 음색 1단계 합성 실패(대본 전체 1회 합성 유지): {type(e).__name__}: {e}") from e
                 log(f"[warn] 일괄 TTS 실패 묶음 {gi}: {type(e).__name__}: {e} → 컷별 합성으로 되돌립니다")
                 continue
         if not chunk or not chunk.exists():
+            if strict_blend:
+                raise BlendConvertError(f"블렌드 음색 묶음 {gi} 결과 오디오가 없습니다")
             continue
         try:
             segs = split_by_silence(chunk, len(idxs))
         except Exception as e:  # noqa: BLE001
+            if strict_blend:
+                raise BlendConvertError(f"블렌드 음색 묶음 {gi} 무음 분리 실패: {type(e).__name__}: {e}") from e
             log(f"[warn] 묶음 {gi} 무음 분리 실패({type(e).__name__}) → 컷별 합성으로 되돌립니다")
             continue
         if not segs or len(segs) != len(idxs) or any((b - a) < 0.15 for a, b in segs):
+            if strict_blend:
+                raise BlendConvertError(
+                    f"블렌드 음색 묶음 {gi} 분리 구간이 컷 수({len(idxs)})와 맞지 않습니다 — "
+                    "대본 전체 1회 합성 결과를 장면별로 나누지 못했습니다")
             log(f"[warn] 묶음 {gi} 분리 구간이 컷 수와 맞지 않아 컷별 합성으로 되돌립니다")
             continue
         ok = 0
@@ -3219,6 +3490,7 @@ def render(job: dict, out_dir: Path) -> int:
             log(f"[tts] 알 수 없는 TTS 프리셋 '{preset_name}' — 확정 메인 프리셋으로 대신 합성합니다")
             preset = _resolve_tts_preset(DEFAULT_TTS_PRESET)
     tts_model = ""
+    strict_blend = _seedvc_needed(preset)
     batch_wavs: Dict[int, Path] = {}
     if preset:
         voice = str(preset.get("voice") or voice)
@@ -3232,7 +3504,9 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[tts] 프리셋 {preset.get('name', preset_name)} — {preset.get('label', '')} "
             f"model={tts_model or 'default'} voice={voice} atempo={tts_speed:.2f} "
             f"tighten<={float(preset.get('tighten_max_s') or 0):.2f}s "
-            f"batch={'on' if preset.get('batch') else 'off'}")
+            f"batch={'on' if preset.get('batch') else 'off'}"
+            + (f" temperature={preset.get('temperature'):g}" if preset.get("temperature") is not None else "")
+            + (" postprocess=seedvc" if strict_blend else ""))
     log(f"[tts] voice={voice} speed={tts_speed:.2f} engine={tts_engine or 'auto'} "
         f"style={'preset' if (preset and preset.get('style')) else ('custom' if job.get('tts_style') else 'default')} "
         f"auto_num={'on' if auto_num else 'off'}")
@@ -3296,6 +3570,8 @@ def render(job: dict, out_dir: Path) -> int:
                               "speed": round(sc_speed, 3), "engine": sc_engine or "auto",
                               "style": sc_style, "channel": channel, "clean": tts_clean,
                               "model": sc_model,
+                              "temperature": preset.get("temperature") if sc_preset_mode and preset else None,
+                              "postprocess": (preset.get("postprocess") or "") if sc_preset_mode and preset else "",
                               "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
             hit = cache_get(croot, "tts", akey)
             if hit:
@@ -3310,13 +3586,18 @@ def render(job: dict, out_dir: Path) -> int:
                         + (f" model={sc_model}" if sc_model else ""))
                     # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 변환한 한글 발음(tts_src)을 읽는다
                     if sc_preset_mode:
-                        # 확정 사양: 자연 속도로 합성 → 긴 무음 0.55초 상한 → atempo 1.25 → 정리
+                        # 확정 사양: 자연 속도로 합성 → 긴 무음 0.55초 상한 → (블렌드) Seed-VC → atempo → 정리
                         used = synthesize_tts(tts_src, sc_voice, channel, tmp, trim=False,
                                               style=sc_style or None, speaking_rate=None,
-                                              gemini_speed=None, model=sc_model or None)
+                                              gemini_speed=None, model=sc_model or None,
+                                              temperature=preset.get("temperature"))
+                        if strict_blend and used != "gemini":
+                            raise BlendConvertError(f"블렌드 음색은 Gemini TTS(Puck)로 합성해야 합니다 (사용된 엔진: {used})")
                         if used == "gemini":
                             tighten_silence(tmp, float(preset.get("tighten_max_s") or 0.55),
                                             int(float(preset.get("tighten_db") or -42)))
+                            if strict_blend:
+                                convert_seedvc_wav(tmp, preset, tag=f"scene {i+1}/{len(scenes)}")
                             _apply_atempo(tmp, sc_speed)
                             if tts_clean:
                                 clean_tts_wav(tmp)
@@ -3330,11 +3611,20 @@ def render(job: dict, out_dir: Path) -> int:
                         secs = wav_seconds(tmp)
                         cache_put(croot, "tts", akey, {"tts.wav": tmp},
                                   {"seconds": round(secs, 3), "voice": sc_voice,
-                                   "speed": round(sc_speed, 3), "text": tts_src[:400]})
+                                   "speed": round(sc_speed, 3), "postprocess":
+                                   ((preset.get("postprocess") or "") if sc_preset_mode and preset else ""),
+                                   "text": tts_src[:400]})
                         wav = croot / "tts" / akey / "tts.wav"
                     else:
+                        if sc_preset_mode and strict_blend:
+                            raise BlendConvertError(f"블렌드 음색 scene {i+1} 결과 오디오가 없습니다")
                         wav = None
+                except BlendConvertError:
+                    raise
                 except Exception as e:  # noqa: BLE001
+                    if sc_preset_mode and strict_blend:
+                        raise BlendConvertError(
+                            f"블렌드 음색 scene {i+1} 처리 실패: {type(e).__name__}: {e}") from e
                     log(f"[warn] TTS 실패 scene {i+1}: {type(e).__name__}: {e}")
                     wav = None
         scene_wavs.append(wav)
@@ -4049,4 +4339,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except BlendConvertError as e:
+        log(f"[tts] ❌ {e}")
+        sys.exit(2)

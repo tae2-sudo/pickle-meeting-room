@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.24 (2026-12-21) 블렌드 음색 프리셋 blend_baeksutal 추가 — 백수탈 2 : Puck 1 · Seed-VC 변환 (Puck 낭독 후 태희님 PC 변환 서버 7861 필요)
    · v3.12.22 (2026-12-20) 정통 밈 워잭 22종 캐릭터 프리셋(CHAR_PRESETS +16 · assets/wojak/wojak22/) — 태블릿 8788 프리셋 wojak_* 와 1:1 · 장면 표정 선택지에 그 캐릭터가 가진 표정 키(오열·절망·가면·분노·충격·희망) 노출
    · v3.12.17 (2026-12-13) UI·소품 15종 5차(PROP_PRESETS 106종·manifest 1.6.0) · 실사운드 20종(SFX_OPTIONS 208개)
    · v3.12.16 (2026-12-13) UI·소품 15종 4차(PROP_PRESETS 91종·manifest 1.5.0) · 실사운드 20종(SFX_OPTIONS 188개)
@@ -380,6 +381,7 @@
   var TTS_PRESETS = [
     { id: 'xgoback_main', label: 'Algenib 1.25x · 메인 (썰 톤 · 기본)', short: 'TTS 메인 Algenib 1.25x' },
     { id: 'xgoback_save', label: 'Fenrir 1.25x · 세이브 (백업)', short: 'TTS 세이브 Fenrir 1.25x' },
+    { id: 'blend_baeksutal', label: '블렌드 음색 (백수탈 2 : Puck 1 · Seed-VC 변환)', short: 'TTS 블렌드 음색' },
     { id: 'off', label: '기존 기본 음성 (Cloud Chirp3-HD 화자 · 1.1배속)', short: 'TTS 기존 화자 1.1배속' }
   ];
   var DEFAULT_TTS_PRESET = 'xgoback_main';
@@ -389,9 +391,9 @@
     return TTS_PRESETS[0];
   }
   function ttsPresetHint(id) {
-    return id === 'off'
-      ? '예전 방식 — 아래에서 고른 Google Cloud 화자로 1.1배속 낭독합니다.'
-      : '확정 톤 — 자연 속도로 읽고 → 긴 무음 0.55초 상한 → 1.25배속. 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
+    if (id === 'off') return '예전 방식 — 아래에서 고른 Google Cloud 화자로 1.1배속 낭독합니다.';
+    if (id === 'blend_baeksutal') return 'Puck 낭독 후 Seed-VC 변환, 태희님 PC 서버가 켜져 있어야 함.';
+    return '확정 톤 — 자연 속도로 읽고 → 긴 무음 0.55초 상한 → 1.25배속. 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
   }
   function syncTtsPresetUi() {
     if (!root) return;

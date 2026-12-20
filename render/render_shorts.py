@@ -678,13 +678,15 @@ def apply_atempo(wav_path: Path, speed: float) -> bool:
 
 def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True,
                    style: str | None = None, speaking_rate: float | None = None,
-                   gemini_speed: float | None = None, model: str | None = None) -> str:
+                   gemini_speed: float | None = None, model: str | None = None,
+                   temperature: float | None = None) -> str:
     """대본 → WAV. 반환값은 실제로 쓴 엔진(`cloud` | `gemini`).
 
     style: Gemini TTS 감정·톤 지시문(없으면 채널 기본).
     speaking_rate: Cloud TTS speakingRate(1.10 = 1.1배속, 피치 유지).
     model: Gemini TTS 모델 이름(없으면 TTS_MODEL). 롱폼 확정 TTS 는 gemini-3.8-flash-tts 를 넘긴다.
     gemini_speed: Gemini 로 대체 합성했을 때 사후 atempo 배속(피치 유지).
+    temperature: Gemini generationConfig.temperature (블렌드 음색 지침: 1.0).
     """
     cloud_voice = resolve_cloud_tts_voice(voice)
     if cloud_voice:
@@ -727,13 +729,21 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
         style = "Read in a crisp, energetic, confident Korean YouTube Shorts narrator tone. Keep pacing tight and punchy with zero hesitation."
 
     prompt = f"{style}\n\n{script.strip()}"
+    gen_cfg: dict = {
+        "responseModalities": ["AUDIO"],
+        "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
+    }
+    if temperature is not None:
+        try:
+            gen_cfg["temperature"] = float(temperature)
+        except (TypeError, ValueError):
+            pass
     payload = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
-        },
+        "generationConfig": gen_cfg,
     }).encode("utf-8")
+    # 대본 전체를 1회로 합성할 때(블렌드 음색 등)는 응답이 오래 걸릴 수 있어 글자 수에 따라 늘린다.
+    tts_timeout = max(90, min(900, 90 + int(len(script) * 0.15)))
 
     last_err = None
     for idx, key in enumerate(keys, 1):
@@ -741,7 +751,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model or TTS_MODEL}:generateContent?key={key}"
         req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with urllib.request.urlopen(req, timeout=tts_timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             parts = data["candidates"][0]["content"]["parts"]
             for part in parts:

@@ -41,6 +41,12 @@ ALIASES = {
     "fenrir": "xgoback_save",
     "펜리르": "xgoback_save",
     "펜리어": "xgoback_save",
+    # 2026-12-21 태희님 확정 블렌드 음색 (백수탈 2 : Puck 1 · Seed-VC 변환)
+    "blend": "blend_baeksutal",
+    "블렌드": "blend_baeksutal",
+    "블렌드음색": "blend_baeksutal",
+    "백수탈": "blend_baeksutal",
+    "baeksutal": "blend_baeksutal",
 }
 
 # 프리셋 파일이 없어도 엔진이 도는 기본값(파일 값과 같다)
@@ -68,6 +74,25 @@ FALLBACK = {
         "tighten_db": -42,
         "batch": True,
         "batch_max_chars": 1200,
+    },
+    "blend_baeksutal": {
+        "label": "블렌드 음색 (백수탈 2 : Puck 1 · Seed-VC 변환)",
+        "engine": "gemini",
+        "model": "gemini-2.5-flash-preview-tts",
+        "voice": "Puck",
+        "temperature": 1.0,
+        "style_file": "",
+        "atempo": 1.0,
+        "tighten_max_s": 0.55,
+        "tighten_db": -42,
+        "batch": True,
+        "batch_max_chars": 200000,
+        "postprocess": "seedvc",
+        "convert_url": "",
+        "convert_port": 7861,
+        "convert_timeout_s": 900,
+        "reference_voice": "C:\\Users\\forle\\seed-vc-audio\\target_blend.wav",
+        "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
     },
 }
 
@@ -155,6 +180,11 @@ def resolve(name: str) -> Optional[dict]:
     out["engine"] = str(out.get("engine") or "gemini")
     out["voice"] = str(out.get("voice") or "Algenib")
     out["model"] = str(out.get("model") or "")
+    if out.get("temperature") is not None:
+        try:
+            out["temperature"] = float(out["temperature"])
+        except (TypeError, ValueError):
+            out.pop("temperature", None)
     return out
 
 
@@ -163,9 +193,11 @@ def describe(name: str) -> str:
     if not p:
         return f"{name}: 없는 프리셋"
     style_len = len(p.get("style") or "")
+    temp = f" temperature={p['temperature']:g}" if p.get("temperature") is not None else ""
+    post = f" post={p['postprocess']}" if p.get("postprocess") else ""
     return (f"{p['name']:14s} {p.get('label', ''):16s} engine={p['engine']} model={p['model'] or 'default'} "
-            f"voice={p['voice']} atempo={p['atempo']:.2f} tighten<={p['tighten_max_s']:.2f}s "
-            f"style={p.get('style_file') or '-'}({style_len}자) batch={'on' if p['batch'] else 'off'}")
+            f"voice={p['voice']}{temp} atempo={p['atempo']:.2f} tighten<={p['tighten_max_s']:.2f}s "
+            f"style={p.get('style_file') or '-'}({style_len}자) batch={'on' if p['batch'] else 'off'}{post}")
 
 
 def main(argv: list) -> int:
