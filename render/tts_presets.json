@@ -1,9 +1,9 @@
 {
- "version": "1.1.0",
+ "version": "1.2.0",
  "created": "2026-12-12",
  "updated": "2026-12-21",
- "decided_by": "태쁘님(이레이) 확정 — 2026-12-12 09:43 샘플 확정, 지침서·태블릿 엔진 동시 반영 · 2026-12-21 태희님 확정 블렌드 음색(백수탈 2 : Puck 1 · Seed-VC 변환) 추가",
- "note": "render_longform.py 가 job['tts_preset'] 으로 읽는다. style_file 은 엔진(~/tablet-render/engine) 기준 상대경로. 두 스타일 파일은 같은 style_C3(가시탈 썰 톤) 원문이다. blend_baeksutal 은 1단계 Gemini TTS Puck(전체 대본 1회) → 2단계 태희님 PC Seed-VC 변환(POST /convert multipart audio, 포트 7861) 후 사용한다. PC 서버가 꺼져 있으면 변환 실패로 렌더를 중단하고 Puck 원본을 최종본으로 쓰지 않는다. convert_url 이 비면 환경변수 BLEND_VC_URL → 같은 Wi-Fi 7861 포트 자동 탐색 순서로 찾는다.",
+ "decided_by": "태쁘님(이레이) 확정 — 2026-12-12 09:43 샘플 확정, 지침서·태블릿 엔진 동시 반영 · 2026-12-21 태희님 최종 확정(음색 방향 변경): blend_baeksutal = 목소리 Puck · 감정·연기 톤 백수탈 · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)",
+ "note": "render_longform.py 가 job['tts_preset'] 으로 읽는다. style_file 은 엔진(~/tablet-render/engine) 기준 상대경로. xgoback_main·xgoback_save 의 스타일 파일은 같은 style_C3(가시탈 썰 톤) 원문이다. blend_baeksutal 은 2026-12-21 태희님 최종 확정 — 목소리 Puck · 감정·연기 톤 백수탈(지치고 체념한 듯 빠르게). 1단계 Gemini TTS Puck(temperature 1.0, 전체 대본 1회)에 style_file(tts_styles/puck_baeksutal_act.txt)의 백수탈식 연기 지시문을 붙여 읽고 → 2단계 태희님 PC Seed-VC 변환(POST /convert multipart audio, 포트 7861)을 Puck 단독 참고 음성으로 한다(50스텝 · f0-condition True · auto-f0-adjust False). PC 서버가 꺼져 있으면 변환 실패로 렌더를 중단하고 Puck 원본을 최종본으로 쓰지 않는다. convert_url 이 비면 환경변수 BLEND_VC_URL → 같은 Wi-Fi 7861 포트 자동 탐색 순서로 찾는다. PC /convert 는 audio·token 만 받고 참고 음성 선택 파라미터가 없다 — 참고 음성은 PC web_server.py 기본값이다.",
  "default": "xgoback_main",
  "presets": {
   "xgoback_main": {
@@ -31,12 +31,12 @@
    "batch_max_chars": 1200
   },
   "blend_baeksutal": {
-   "label": "블렌드 음색 (백수탈 2 : Puck 1 · Seed-VC 변환)",
+   "label": "블렌드 음색 (목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환)",
    "engine": "gemini",
    "model": "gemini-2.5-flash-preview-tts",
    "voice": "Puck",
    "temperature": 1.0,
-   "style_file": "",
+   "style_file": "tts_styles/puck_baeksutal_act.txt",
    "atempo": 1.0,
    "tighten_max_s": 0.55,
    "tighten_db": -42,
@@ -46,7 +46,7 @@
    "convert_url": "",
    "convert_port": 7861,
    "convert_timeout_s": 900,
-   "reference_voice": "C:\\Users\\forle\\seed-vc-audio\\target_blend.wav",
+   "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
    "seedvc": {
     "diffusion_steps": 50,
     "f0_condition": true,

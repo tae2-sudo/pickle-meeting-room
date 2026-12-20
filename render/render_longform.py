@@ -2272,9 +2272,9 @@ def batch_groups(scenes: List[dict], audio_specs: List, max_chars: float = 1200)
     return groups
 
 
-# ── 블렌드 음색 (2026-12-21 태희님 확정 · 백수탈 2 : Puck 1 · Seed-VC 변환) ──────
+# ── Puck 음색 · 백수탈 연기 톤 (2026-12-21 태희님 최종 확정 · Puck 단독 Seed-VC 변환) ──
 class BlendConvertError(RuntimeError):
-    """블렌드 음색 변환 실패 — Puck 원본을 최종본으로 대신 쓰지 않도록 렌더를 중단한다."""
+    """블렌드 음색(Puck · 백수탈 연기 톤) 변환 실패 — Puck 원본을 최종본으로 대신 쓰지 않도록 렌더를 중단한다."""
     pass
 
 
@@ -2441,7 +2441,9 @@ def _seedvc_extract_audio(raw: bytes, ctype: str) -> bytes:
 
 
 def convert_seedvc_wav(wav_path: Path, preset: dict, tag: str = "") -> Path:
-    """1단계 Gemini TTS(Puck) WAV → 태희님 PC Seed-VC POST /convert(multipart audio) → 24k WAV.
+    """1단계 Gemini TTS(Puck + 백수탈식 연기 지시) WAV → 태희님 PC Seed-VC POST /convert(multipart audio) → 24k WAV.
+
+    PC /convert 는 audio·token 만 받고 참고 음성 선택 파라미터가 없다 — 참고 음성은 PC web_server.py 기본값(Puck 단독)이다.
 
     PC 서버가 꺼져 있거나 응답이 오디오가 아니면 BlendConvertError 를 던진다.
     호출자는 절대 Puck 원본을 최종본으로 쓰지 않는다.
@@ -2534,7 +2536,7 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
     if not groups:
         return out
     log(f"[tts] 일괄 톤 고정 — 컷 {len(scenes)}개를 묶음 {len(groups)}회로 합성합니다"
-        + (" · 블렌드 음색: 전체 대본 1회 합성 → Seed-VC 변환" if strict_blend else ""))
+        + (" · 블렌드 음색: 1단계 Gemini TTS Puck(백수탈식 연기 톤) 전체 대본 1회 합성 → 2단계 Puck 단독 Seed-VC 변환" if strict_blend else ""))
     for gi, idxs in enumerate(groups, 1):
         lines = []
         for i in idxs:
@@ -2563,7 +2565,8 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
             try:
                 log(f"[tts] 묶음 {gi}/{len(groups)} 일괄 호출 — 컷 {len(idxs)}개 · {len(joined)}자 · "
                     f"voice={voice} model={model or 'default'}"
-                    + (f" temperature={preset.get('temperature'):g}" if preset.get("temperature") is not None else ""))
+                    + (f" temperature={preset.get('temperature'):g}" if preset.get("temperature") is not None else "")
+                    + (f" · 연기 지시 {len(style)}자" if style else ""))
                 used = synthesize_tts(joined, voice, channel, tmp, trim=False, style=style or None,
                                       speaking_rate=None, gemini_speed=None, model=model or None,
                                       temperature=preset.get("temperature"))

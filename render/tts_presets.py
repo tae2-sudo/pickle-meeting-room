@@ -41,7 +41,7 @@ ALIASES = {
     "fenrir": "xgoback_save",
     "펜리르": "xgoback_save",
     "펜리어": "xgoback_save",
-    # 2026-12-21 태희님 확정 블렌드 음색 (백수탈 2 : Puck 1 · Seed-VC 변환)
+    # 2026-12-21 태희님 최종 확정: 목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)
     "blend": "blend_baeksutal",
     "블렌드": "blend_baeksutal",
     "블렌드음색": "blend_baeksutal",
@@ -76,12 +76,12 @@ FALLBACK = {
         "batch_max_chars": 1200,
     },
     "blend_baeksutal": {
-        "label": "블렌드 음색 (백수탈 2 : Puck 1 · Seed-VC 변환)",
+        "label": "블렌드 음색 (목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환)",
         "engine": "gemini",
         "model": "gemini-2.5-flash-preview-tts",
         "voice": "Puck",
         "temperature": 1.0,
-        "style_file": "",
+        "style_file": "tts_styles/puck_baeksutal_act.txt",
         "atempo": 1.0,
         "tighten_max_s": 0.55,
         "tighten_db": -42,
@@ -91,7 +91,7 @@ FALLBACK = {
         "convert_url": "",
         "convert_port": 7861,
         "convert_timeout_s": 900,
-        "reference_voice": "C:\\Users\\forle\\seed-vc-audio\\target_blend.wav",
+        "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
         "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
     },
 }
