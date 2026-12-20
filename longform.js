@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.27 (2026-12-21) 오픈(hidden 해제) 뒤 머리 합성 미리보기 크기 재계산 · 표시 후 renderHairPreview + rAF sizeHairOverlay
    · v3.12.26 (2026-12-21) 롱폼 제작실 캐릭터 77종 전체 노출 + 주인공/조연 탭 + 오른쪽 큰 미리보기 패널 — 태블릿 8788 /presets 77종과 1:1(`assets/wojak/presets77/*.webp` 경량 썸네일 · 렌더는 `character.preset` 전달) · 타일·미리보기 확대
    · v3.12.25 (2026-12-21) blend_baeksutal 확정 변경 — 목소리 Puck · 백수탈식 연기 톤(지치고 체념한 듯 빠르게) · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)
    · v3.12.24 (2026-12-21) 블렌드 음색 프리셋 blend_baeksutal 추가 — 백수탈 2 : Puck 1 · Seed-VC 변환 (Puck 낭독 후 태희님 PC 변환 서버 7861 필요)
@@ -2094,6 +2095,9 @@
     hydrate();
     root.hidden = false;
     document.body.style.overflow = 'hidden';
+    /* hidden 상태에서 hydrate 되면 미리보기 img 크기(clientWidth)가 0이라 머리 합성 위치가 잡히지 않는다 — 표시 후 다시 계산 */
+    renderHairPreview();
+    if (window.requestAnimationFrame) window.requestAnimationFrame(function () { sizeHairOverlay(); });
     try { history.replaceState(null, '', location.pathname + '?view=longform'); } catch (e) { /* ignore */ }
     tabletStatus();
   }
