@@ -211,7 +211,7 @@ function heuristicPills(text: string): Dict[] {
   if (dur) {
     pills.push({ icon: "⏱", label: "길이", value: dur[2] ? `${dur[1]}~${dur[2]}초` : `${dur[1]}초` });
   }
-  const voice = t.match(/(Puck|Umbriel|Leda|Kore|Charon|Fenrir|Algenib|Rasalgethi)/);
+  const voice = t.match(/(Puck|Umbriel|Leda|Kore|Charon|Fenrir)/);
   const tts = t.match(/gemini-[\d.]*(?:-flash)?(?:-preview)?-tts/);
   if (voice || tts) {
     pills.push({ icon: "🎙", label: "목소리", value: [voice ? voice[1] : "", tts ? tts[0].replace("gemini-", "").replace("-preview-tts", "") : ""].filter(Boolean).join(" · ") });
