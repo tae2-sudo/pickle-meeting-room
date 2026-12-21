@@ -23,7 +23,7 @@
   "title": "1,500원 커피 창업한 점주의 삶",
   "voice": "ko-KR-Chirp3-HD-Enceladus",
   "subtitle": true,
-  "bgm": {"track": "calm_soft_piano", "volume": 0.11, "duck": false},
+  "bgm": {"track": "the_last_message", "volume": 0.11, "duck": false},
   "character": {
     "side": "right", "scale": 0.62,
     "frames": {"base": "https://…/base.png"}

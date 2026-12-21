@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.29 (2026-12-21) Pixabay BGM 10곡·매핑·선택지 전부 삭제 — 롱폼 BGM 선택지에서 Soft Piano·Emotional Piano·Tension Suspense 제거
    · v3.12.28 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제(주인공·조연 전체) — 카드마다 체크박스·삭제 버튼, 전체 선택, '선택 삭제 (N개)' 일괄 삭제(confirm) · 태블릿 8788 POST /presets/delete · 웹 내장은 목록 숨김(localStorage)
    · v3.12.27 (2026-12-21) 오픈(hidden 해제) 뒤 머리 합성 미리보기 크기 재계산 · 표시 후 renderHairPreview + rAF sizeHairOverlay
    · v3.12.26 (2026-12-21) 롱폼 제작실 캐릭터 77종 전체 노출 + 주인공/조연 탭 + 오른쪽 큰 미리보기 패널 — 태블릿 8788 /presets 77종과 1:1(`assets/wojak/presets77/*.webp` 경량 썸네일 · 렌더는 `character.preset` 전달) · 타일·미리보기 확대
@@ -582,11 +583,8 @@
   /* 기본 BGM 은 어두운 썰 톤만 — 신나는·코믹·트렌디 곡은 목록에서 뺐다. */
   var BGM_OPTIONS = [
     { id: 'the_last_message', label: '어두운 피아노 · The Last Message (기본)' },
-    { id: 'calm_soft_piano', label: '잔잔 · Soft Piano' },
-    { id: 'emotional_piano', label: '감동 · Emotional Piano' },
     { id: 'starry_winter_night_3', label: '고요 · Starry Winter Night 3' },
     { id: 'singularity', label: '무거운 긴장 · Singularity' },
-    { id: 'tension_suspense', label: '긴장 · Tension Suspense' },
     { id: 'none', label: 'BGM 없음' }
   ];
 

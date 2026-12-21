@@ -358,8 +358,8 @@ CLOUD_TTS_RATE = 24000          # WAV 24kHz 16bit mono (Gemini TTS 와 같은 �
 CLOUD_TTS_MAX_BYTES = 4200      # Cloud TTS 요청 본문 5000바이트 제한 — 문장 단위로 나눠 보낸다
 CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 대부분 깎아낸다)
 
-# ── BGM 14곡 ──────────────────────────────────────────────────
-# 1) 브금대통령(기존 4곡) · 2) Pixabay Music 무료·상업용 음원 10곡(로그인 없이 받은 실제 MP3)
+# ── BGM 10곡 (브금대통령) ────────────────────────────────────
+#   2026-12-21 사용자 지시로 외부 무료 음원(저작권 차단 위험) 10곡과 매핑을 전부 삭제했다.
 #   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
 BGM_TRACKS = {
@@ -374,33 +374,18 @@ BGM_TRACKS = {
     "nice_try": ("31-nice-try.mp3", "브금대통령 - Nice Try", 4.0, 0.13),
     "starry_winter_night_3": ("32-starry-winter-night-3.mp3", "브금대통령 - Starry Winter Night 3", 4.0, 0.13),
     "little_steps": ("33-little-steps.mp3", "브금대통령 - Little Steps", 4.0, 0.13),
-    # 긴장
-    "tension_suspense": ("21-tension-suspense.mp3", "Pixabay - Tension Suspense", 0.0, 0.13),
-    "suspense_tense": ("22-suspense-tense.mp3", "Pixabay - Suspenseful Tense", 0.0, 0.13),
-    # 코믹
-    "comedy_cartoon": ("23-comedy-cartoon.mp3", "Pixabay - Comedy Cartoon", 0.0, 0.12),
-    "comedy_quirky": ("24-comedy-quirky.mp3", "Pixabay - Comedy Quirky", 0.0, 0.12),
-    # 감동
-    "emotional_piano": ("25-emotional-piano.mp3", "Pixabay - Emotional Piano", 0.0, 0.13),
-    "emotional_epic": ("26-emotional-epic.mp3", "Pixabay - Emotional Epic", 0.0, 0.13),
-    # 트렌디
-    "trendy_upbeat_pop": ("27-trendy-upbeat-pop.mp3", "Pixabay - Trendy Upbeat Pop", 0.0, 0.13),
-    "trendy_fashion_house": ("28-trendy-fashion-house.mp3", "Pixabay - Trendy Fashion House", 0.0, 0.13),
-    # 잔잔
-    "calm_white_clouds": ("29-calm-white-clouds.mp3", "Pixabay - White Clouds", 0.0, 0.12),
-    "calm_soft_piano": ("30-calm-soft-piano.mp3", "Pixabay - Soft Piano", 0.0, 0.12),
 }
 
 # 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.
 BGM_MOODS = {
-    "tension": ["tension_suspense", "suspense_tense", "singularity", "lucky7"],
-    "comic": ["beautiful_chaos", "comedy_cartoon", "comedy_quirky", "nice_try", "little_steps"],
-    "emotional": ["emotional_piano", "emotional_epic", "the_last_message", "sunrise", "starry_winter_night_3"],
-    "trendy": ["trendy_upbeat_pop", "trendy_fashion_house", "lucky7"],
-    "calm": ["calm_white_clouds", "calm_soft_piano", "modern_times", "starry_winter_night_3"],
-    "food": ["ready_to_eat", "trendy_upbeat_pop", "little_steps"],
-    "news": ["singularity", "lucky7", "tension_suspense", "modern_times"],
-    "default": ["modern_times", "trendy_upbeat_pop", "calm_soft_piano"],
+    "tension": ["singularity", "lucky7"],
+    "comic": ["beautiful_chaos", "nice_try", "little_steps"],
+    "emotional": ["the_last_message", "sunrise", "starry_winter_night_3"],
+    "trendy": ["lucky7"],
+    "calm": ["modern_times", "starry_winter_night_3"],
+    "food": ["ready_to_eat", "little_steps"],
+    "news": ["singularity", "lucky7", "modern_times"],
+    "default": ["modern_times", "starry_winter_night_3", "the_last_message"],
 }
 
 

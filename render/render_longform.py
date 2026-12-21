@@ -3699,7 +3699,7 @@ def render(job: dict, out_dir: Path) -> int:
                 except (TypeError, ValueError):
                     pass
         elif track == "auto":
-            pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "calm_soft_piano"
+            pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "modern_times"
             bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick in BGM_TRACKS else None
         if bgm_path and not bgm_path.exists():
             bgm_path = None

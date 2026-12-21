@@ -4780,18 +4780,6 @@
               '<option value="starry_winter_night_3"' + (defBgm === 'starry_winter_night_3' ? ' selected' : '') + '>🎵 Starry Winter Night 3 (감성)</option>' +
               '<option value="little_steps"' + (defBgm === 'little_steps' ? ' selected' : '') + '>🎵 Little Steps (귀여움)</option>' +
             '</optgroup>' +
-            '<optgroup label="무료 음원 (Pixabay)">' +
-              '<option value="tension_suspense"' + (defBgm === 'tension_suspense' ? ' selected' : '') + '>🎻 Tension Suspense</option>' +
-              '<option value="suspense_tense"' + (defBgm === 'suspense_tense' ? ' selected' : '') + '>🎻 Suspenseful Tense</option>' +
-              '<option value="comedy_cartoon"' + (defBgm === 'comedy_cartoon' ? ' selected' : '') + '>🎪 Comedy Cartoon</option>' +
-              '<option value="comedy_quirky"' + (defBgm === 'comedy_quirky' ? ' selected' : '') + '>🎪 Comedy Quirky</option>' +
-              '<option value="emotional_piano"' + (defBgm === 'emotional_piano' ? ' selected' : '') + '>🎹 Emotional Piano</option>' +
-              '<option value="emotional_epic"' + (defBgm === 'emotional_epic' ? ' selected' : '') + '>🎻 Emotional Epic</option>' +
-              '<option value="trendy_upbeat_pop"' + (defBgm === 'trendy_upbeat_pop' ? ' selected' : '') + '>🕺 Trendy Upbeat Pop</option>' +
-              '<option value="trendy_fashion_house"' + (defBgm === 'trendy_fashion_house' ? ' selected' : '') + '>🕺 Trendy Fashion House</option>' +
-              '<option value="calm_white_clouds"' + (defBgm === 'calm_white_clouds' ? ' selected' : '') + '>🕊️ White Clouds</option>' +
-              '<option value="calm_soft_piano"' + (defBgm === 'calm_soft_piano' ? ' selected' : '') + '>🕊️ Soft Piano</option>' +
-            '</optgroup>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
           '</select>' +
           '<select id="ssRenderDesign" aria-label="디자인 세트 / 3단 프리셋" title="🎞️ 3단 프리셋을 고르면 상·하단 띠까지 시안 디자인으로 바뀝니다. 클래식·배지 스타일은 지금처럼 위아래 검은 띠 고정입니다." ' +

@@ -11,28 +11,18 @@
         "ready_to_eat": { name: "Ready To Eat", credit: true },
         "the_last_message": { name: "The Last Message", credit: true },
         "beautiful_chaos": { name: "Beautiful Chaos", credit: true },
-        "singularity": { name: "Singularity", credit: true },
-        "tension_suspense": { name: "Tension Suspense", credit: false },
-        "suspense_tense": { name: "Suspenseful Tense", credit: false },
-        "comedy_cartoon": { name: "Comedy Cartoon", credit: false },
-        "comedy_quirky": { name: "Comedy Quirky", credit: false },
-        "emotional_piano": { name: "Emotional Piano", credit: false },
-        "emotional_epic": { name: "Emotional Epic", credit: false },
-        "trendy_upbeat_pop": { name: "Trendy Upbeat Pop", credit: false },
-        "trendy_fashion_house": { name: "Trendy Fashion House", credit: false },
-        "calm_white_clouds": { name: "White Clouds", credit: false },
-        "calm_soft_piano": { name: "Soft Piano", credit: false }
+        "singularity": { name: "Singularity", credit: true }
     };
 
     var BGM_MOODS = {
-        "tension": ["tension_suspense", "suspense_tense", "singularity", "lucky7"],
-        "comic": ["beautiful_chaos", "comedy_cartoon", "comedy_quirky"],
-        "emotional": ["emotional_piano", "emotional_epic", "the_last_message", "sunrise"],
-        "trendy": ["trendy_upbeat_pop", "trendy_fashion_house", "lucky7"],
-        "calm": ["calm_white_clouds", "calm_soft_piano", "modern_times"],
-        "food": ["ready_to_eat", "trendy_upbeat_pop"],
-        "news": ["singularity", "lucky7", "tension_suspense", "modern_times"],
-        "default": ["modern_times", "trendy_upbeat_pop", "calm_soft_piano"]
+        "tension": ["singularity", "lucky7"],
+        "comic": ["beautiful_chaos", "nice_try", "little_steps"],
+        "emotional": ["the_last_message", "sunrise", "starry_winter_night_3"],
+        "trendy": ["lucky7"],
+        "calm": ["modern_times", "starry_winter_night_3"],
+        "food": ["ready_to_eat", "little_steps"],
+        "news": ["singularity", "lucky7", "modern_times"],
+        "default": ["modern_times", "starry_winter_night_3", "the_last_message"]
     };
 
     function rtrim(str) {
@@ -109,7 +99,7 @@
         if (txt.indexOf("황당") !== -1 || txt.indexOf("어이없") !== -1 || txt.indexOf("실수") !== -1 || txt.indexOf("엉뚱") !== -1 || txt.indexOf("코믹") !== -1 || txt.indexOf("웃음") !== -1) {
             return "comic";
         }
-        if (isSkChannel(channel) || txt.indexOf("논란") !== -1 || txt.indexOf("충격") !== -1 || txt.indexOf("반전") !== -1 || txt.indexOf("폭로") !== -1 || txt.indexOf("결국") !== -1 || txt.indexOf("실제") !== -1) {
+        if (isSkChannel(channel) || (channel || "").toString().trim().toLowerCase() === "rescenews" || txt.indexOf("논란") !== -1 || txt.indexOf("충격") !== -1 || txt.indexOf("반전") !== -1 || txt.indexOf("폭로") !== -1 || txt.indexOf("결국") !== -1 || txt.indexOf("실제") !== -1) {
             return "news";
         }
         if (txt.indexOf("긴장") !== -1 || txt.indexOf("위험") !== -1 || txt.indexOf("사고") !== -1 || txt.indexOf("경고") !== -1 || txt.indexOf("수사") !== -1) {

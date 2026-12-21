@@ -46,16 +46,18 @@ test('NEW 브금대통령 track via tracksFromOptions is credited without hardco
     assert.ok(res.indexOf('New Track') !== -1);
 });
 
-test('Pixabay track and mood picks resolving to Pixabay are unchanged (credit false)', function() {
-    var pixabayTrack = { key: 'tension_suspense', name: credit.DEFAULT_TRACKS['tension_suspense'].name, credit: credit.DEFAULT_TRACKS['tension_suspense'].credit };
-    assert.strictEqual(pixabayTrack.credit, false);
-    var res = credit.append('Base', pixabayTrack);
-    assert.strictEqual(res, 'Base');
+test('삭제된 Pixabay 곡은 목록에 없고 출처도 붙지 않는다', function() {
+    assert.strictEqual(credit.DEFAULT_TRACKS['tension_suspense'], undefined);
+    assert.strictEqual(credit.DEFAULT_TRACKS['calm_soft_piano'], undefined);
+    var unknown = credit.effectiveTrack({ bgm: 'tension_suspense' });
+    assert.strictEqual(unknown, null);
+    assert.strictEqual(credit.append('Base', unknown), 'Base');
 
-    var resolved = credit.effectiveTrack({ bgm: 'auto', channel: 'kr', script: '라면 먹방 3초 완성' });
-    assert.strictEqual(resolved.credit, false);
+    var resolved = credit.effectiveTrack({ bgm: 'auto', channel: 'sk', script: '충격 반전 논란' });
+    assert.strictEqual(resolved.key, 'lucky7');
+    assert.strictEqual(resolved.credit, true);
     var res2 = credit.append('Base', resolved);
-    assert.strictEqual(res2, 'Base');
+    assert.ok(res2 !== 'Base');
 });
 
 test('none or off bgm leaves description unchanged', function() {
@@ -72,9 +74,9 @@ test('description already containing 브금대통령 is unchanged (idempotent/no
     assert.strictEqual(first, second);
 });
 
-test('effectiveTrack with renderedLabel wins over explicit Pixabay selection', function() {
+test('effectiveTrack with renderedLabel wins over selected track', function() {
     var tr = credit.effectiveTrack({
-        bgm: 'tension_suspense',
+        bgm: 'lucky7',
         renderedLabel: '브금대통령 - Ready To Eat'
     });
     assert.strictEqual(tr.credit, true);
@@ -82,13 +84,13 @@ test('effectiveTrack with renderedLabel wins over explicit Pixabay selection', f
 });
 
 test('resolveAutoKey matches expected Python-computed values strictly', function() {
-    assert.strictEqual(credit.resolveAutoKey('auto', 'kr', '라면 먹방 3초 완성'), 'trendy_upbeat_pop');
-    assert.strictEqual(credit.resolveAutoKey('auto', 'kr', '눈물의 구조 현장'), 'sunrise');
-    assert.strictEqual(credit.resolveAutoKey('auto', 'sk', '충격 반전 논란'), 'singularity');
-    assert.strictEqual(credit.resolveAutoKey('default', 'kr', '평범한 하루'), 'calm_soft_piano');
+    assert.strictEqual(credit.resolveAutoKey('auto', 'kr', '라면 먹방 3초 완성'), 'little_steps');
+    assert.strictEqual(credit.resolveAutoKey('auto', 'kr', '눈물의 구조 현장'), 'the_last_message');
+    assert.strictEqual(credit.resolveAutoKey('auto', 'sk', '충격 반전 논란'), 'lucky7');
+    assert.strictEqual(credit.resolveAutoKey('default', 'kr', '평범한 하루'), 'the_last_message');
     assert.strictEqual(credit.resolveAutoKey('tension', 'kr', '긴장감 폭발'), 'lucky7');
     assert.strictEqual(credit.resolveAutoKey('auto', 'jp', '今日はいい天気ですね'), 'modern_times');
-    assert.strictEqual(credit.resolveAutoKey('auto', 'kr', '황당한 실수'), 'comedy_cartoon');
+    assert.strictEqual(credit.resolveAutoKey('auto', 'kr', '황당한 실수'), 'nice_try');
 });
 
 test('effectiveTrack with custom track option and unknown track handling', function() {
@@ -126,15 +128,12 @@ test('이모지가 붙은 곡 이름도 깨지지 않는다 (🎻/🛸/🕊️)'
     var tracks = credit.tracksFromOptions([
         { value: 'the_last_message', text: '🎻 The Last Message (웅장·영화)', group: '브금대통령' },
         { value: 'singularity', text: '🛸 Singularity (미스터리·다큐)', group: '브금대통령' },
-        { value: '31-new-track', text: '🎵 New Track (신남)', group: '브금대통령' },
-        { value: 'calm_soft_piano', text: '🕊️ Soft Piano', group: '무료 음원 (Pixabay)' }
+        { value: '31-new-track', text: '🎵 New Track (신남)', group: '브금대통령' }
     ]);
     assert.strictEqual(tracks['the_last_message'].name, 'The Last Message');
     assert.strictEqual(tracks['the_last_message'].credit, true);
     assert.strictEqual(tracks['singularity'].name, 'Singularity');
     assert.strictEqual(tracks['31-new-track'].name, 'New Track');
-    assert.strictEqual(tracks['calm_soft_piano'].name, 'Soft Piano');
-    assert.strictEqual(tracks['calm_soft_piano'].credit, false);
     var desc = credit.append('Base description', tracks['the_last_message']);
     assert.strictEqual(desc.indexOf('\uFFFD'), -1);
     assert.ok(desc.indexOf('🎵 Track : The Last Message') !== -1);
