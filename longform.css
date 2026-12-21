@@ -175,6 +175,32 @@
 }
 .lf-char-tile[aria-pressed="true"] span { color: #e6efff; font-weight: 700; }
 
+/* 🗑️ 캐릭터 프리셋 삭제(2026-12-21) — 카드마다 체크박스 + 삭제 버튼, 탭 아래 일괄 삭제 줄 */
+.lf-char-bulk {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; padding: 6px 8px;
+  border: 1px solid #24304a; border-radius: 11px; background: #10151f;
+}
+.lf-char-allwrap { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #9fb0c7; cursor: pointer; white-space: nowrap; }
+.lf-char-allwrap input { width: 16px; height: 16px; margin: 0; accent-color: #4b8bff; cursor: pointer; }
+.lf-char-selcount { flex: 1 1 50px; min-width: 0; font-size: 11px; color: #5b6779; white-space: nowrap; }
+.lf-char-bulkdel { padding: 6px 10px !important; font-size: 12px !important; border-color: #4a2a33 !important; background: #24141a !important; color: #ffb3b3 !important; white-space: nowrap; }
+.lf-char-bulkdel:disabled { opacity: .45; cursor: not-allowed; }
+.lf-char-cell { position: relative; display: flex; min-width: 0; }
+.lf-char-cell .lf-char-tile { flex: 1; min-width: 0; }
+.lf-char-cell.is-sel .lf-char-tile { border-color: #ff9a5a; background: #241a14; }
+.lf-char-check {
+  position: absolute; top: 5px; left: 5px; z-index: 2; display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 7px; background: #0b0f16cc; border: 1px solid #33415a; cursor: pointer;
+}
+.lf-char-check input { width: 16px; height: 16px; margin: 0; accent-color: #ff8a4b; cursor: pointer; }
+.lf-char-check:hover { border-color: #6d8bd6; }
+.lf-char-del {
+  position: absolute; top: 5px; right: 5px; z-index: 2; display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border-radius: 7px; background: #1c1014e6; border: 1px solid #4a2a33;
+  color: #ffb3b3; font-size: 13px; line-height: 1; cursor: pointer; font-family: inherit;
+}
+.lf-char-del:hover { background: #3a1a22; border-color: #ff6b6b; }
+
 /* 오른쪽 상세 패널 — 선택한 캐릭터 큰 미리보기 + 머리 스타일 */
 .lf-char-side {
   position: sticky; top: 0; min-width: 0; box-sizing: border-box;
@@ -313,8 +339,11 @@
 @media (max-width: 520px) {
   .lf-char-picker { grid-template-columns: minmax(0, 1fr) 128px; gap: 7px; }
   .lf-chars { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 7px; }
-  .lf-char-tile { padding: 5px 4px 6px; gap: 4px; border-radius: 11px; }
+  .lf-char-tile { padding: 5px 4px 6px; gap: 4px; border-radius: 11px; padding-top: 26px; }
   .lf-char-tile img { height: 108px; }
+  .lf-char-check { width: 22px; height: 22px; top: 3px; left: 3px; }
+  .lf-char-del { width: 24px; height: 24px; top: 3px; right: 3px; font-size: 12px; }
+  .lf-char-bulkdel { padding: 5px 8px !important; font-size: 11px !important; }
   .lf-char-tile span { font-size: 11px; }
   .lf-char-listwrap { max-height: 320px; padding-right: 2px; }
   .lf-char-side { padding: 6px; gap: 5px; border-radius: 12px; }

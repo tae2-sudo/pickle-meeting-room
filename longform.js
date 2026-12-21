@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.28 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제(주인공·조연 전체) — 카드마다 체크박스·삭제 버튼, 전체 선택, '선택 삭제 (N개)' 일괄 삭제(confirm) · 태블릿 8788 POST /presets/delete · 웹 내장은 목록 숨김(localStorage)
    · v3.12.27 (2026-12-21) 오픈(hidden 해제) 뒤 머리 합성 미리보기 크기 재계산 · 표시 후 renderHairPreview + rAF sizeHairOverlay
    · v3.12.26 (2026-12-21) 롱폼 제작실 캐릭터 77종 전체 노출 + 주인공/조연 탭 + 오른쪽 큰 미리보기 패널 — 태블릿 8788 /presets 77종과 1:1(`assets/wojak/presets77/*.webp` 경량 썸네일 · 렌더는 `character.preset` 전달) · 타일·미리보기 확대
    · v3.12.25 (2026-12-21) blend_baeksutal 확정 변경 — 목소리 Puck · 백수탈식 연기 톤(지치고 체념한 듯 빠르게) · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)
@@ -180,10 +181,75 @@
   var CHAR_TAB_LABELS = { lead: '주인공', support: '조연' };
   var charTab = 'lead';   // 현재 캐릭터 탭 — 주인공(lead) / 조연(support) 두 개만
   var charTabLast = { lead: '', support: '' };   // 탭별로 마지막에 고른 캐릭터 기억
+  /* ── 🗑️ 캐릭터 프리셋 삭제 (2026-12-21 v3.12.28) ─────────────────────
+     · 태블릿 프리셋(p.preset) : 8788 POST /presets/delete 로 실제 삭제(되돌릴 수 있게 .trash 로 이동)
+     · 웹 내장 프리셋(preset 없음) : 이 브라우저 목록에서만 숨김(localStorage 'lf.hiddenChars')
+     · 숨긴 id 는 localStorage 에 남아 새로고침 후에도 목록에 안 나온다. */
+  var CHAR_HIDE_KEY = 'lf.hiddenChars';
+  var charHidden = [];
+  var charSel = {};   // 체크박스로 고른 캐릭터 프리셋 id → true
+  function charHiddenLoad() {
+    try {
+      var a = JSON.parse(localStorage.getItem(CHAR_HIDE_KEY) || '[]');
+      charHidden = (Array.isArray(a) ? a.map(String) : []).filter(function (id) {
+        return CHAR_PRESETS.some(function (p) { return p.id === id; });
+      });
+    } catch (e) { charHidden = []; }
+  }
+  function charHiddenSave() {
+    try { localStorage.setItem(CHAR_HIDE_KEY, JSON.stringify(charHidden)); } catch (e) { /* ignore */ }
+  }
+  function charHiddenHas(id) { return charHidden.indexOf(id) !== -1; }
+  function charHide(id) {
+    if (!charHiddenHas(id)) { charHidden.push(id); charHiddenSave(); }
+  }
+  function charUnhide(id) {
+    var i = charHidden.indexOf(id);
+    if (i >= 0) { charHidden.splice(i, 1); charHiddenSave(); }
+  }
+  function charPresetOf(id) {
+    for (var i = 0; i < CHAR_PRESETS.length; i++) if (CHAR_PRESETS[i].id === id) return CHAR_PRESETS[i];
+    return null;
+  }
+  /* 목록에 보일 캐릭터인가 — 숨김 목록에 있으면 false, 8788 프리셋 목록에 연결돼 있으면 태블릿에 실재하는 것만 */
+  function charVisible(p) {
+    if (!p || charHiddenHas(p.id)) return false;
+    if (p.preset && PU.connected) {
+      for (var i = 0; i < PU.presets.length; i++) if (PU.presets[i].name === p.preset) return true;
+      return false;
+    }
+    return true;
+  }
   function charTabCounts() {
     var n = { lead: 0, support: 0 };
-    CHAR_PRESETS.forEach(function (p) { n[presetGroup(p)]++; });
+    CHAR_PRESETS.forEach(function (p) { if (charVisible(p)) n[presetGroup(p)]++; });
     return n;
+  }
+  /* 삭제·숨김 뒤 현재 선택 캐릭터가 목록에 없으면 남은 캐릭터(같은 탭 우선)로 바꾼다 */
+  function ensureCharSelection() {
+    var vis = CHAR_PRESETS.filter(charVisible);
+    if (!vis.length || S.charMode === 'custom') return;
+    if (vis.some(function (p) { return p.id === (S.charId || 'default'); })) return;
+    var sameTab = vis.filter(function (p) { return presetGroup(p) === charTab; })[0];
+    var pick = sameTab || vis[0];
+    S.charId = pick.id;
+    charTab = presetGroup(pick);
+    charTabLast[charTab] = pick.id;
+  }
+  function updateCharBulkUi() {
+    var list = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === charTab && charVisible(p); });
+    var selN = 0, tabSelN = 0;
+    Object.keys(charSel).forEach(function (k) { if (charSel[k] && charVisible(charPresetOf(k))) selN++; });
+    list.forEach(function (p) { if (charSel[p.id]) tabSelN++; });
+    var all = el('lfCharAll');
+    if (all) {
+      all.checked = list.length > 0 && tabSelN === list.length;
+      all.indeterminate = tabSelN > 0 && tabSelN < list.length;
+      all.disabled = list.length === 0;
+    }
+    var cnt = el('lfCharSelCount'); if (cnt) cnt.textContent = selN + '개 선택';
+    var btn = el('lfCharBulkDel');
+    if (btn) { btn.disabled = selN === 0; btn.textContent = '🗑️ 선택 삭제 (' + selN + '개)'; }
   }
   /* 장면 표정 선택지 — 그 장면 캐릭터가 실제로 가진 표정 키까지 펼친다.
      (정통 워잭 반곱슬의 cry·withered·mask·angry·shock·hope / 기존 프리셋은 smile·surprise·sad 그대로)
@@ -940,6 +1006,11 @@
               '<button type="button" class="lf-char-tab on" data-chartab="lead" role="tab" aria-selected="true">주인공 <b id="lfTabLeadN"></b></button>' +
               '<button type="button" class="lf-char-tab" data-chartab="support" role="tab" aria-selected="false">조연 <b id="lfTabSupN"></b></button>' +
             '</div>' +
+            '<div class="lf-char-bulk" id="lfCharBulk">' +
+              '<label class="lf-char-allwrap" title="이 탭의 캐릭터 전체 선택/해제"><input type="checkbox" id="lfCharAll" /> <span>전체 선택</span></label>' +
+              '<span class="lf-char-selcount" id="lfCharSelCount">0개 선택</span>' +
+              '<button type="button" class="lf-btn lf-char-bulkdel" id="lfCharBulkDel" data-lf="bulkDelChar" disabled>🗑️ 선택 삭제 (0개)</button>' +
+            '</div>' +
             '<div class="lf-char-picker">' +
               '<div class="lf-char-listwrap"><div class="lf-chars" id="lfChars"></div></div>' +
               '<aside class="lf-char-side" id="lfCharSide">' +
@@ -1083,8 +1154,11 @@
     el('lfCount').value = String(Math.max(4, Math.min(12, S.scenes.length || 6)));
     /* 저장된 캐릭터가 새 77종 목록에 있는지 확인하고 그 캐릭터의 탭을 연다 */
     var savedId = S.charId || 'default';
-    var exists = CHAR_PRESETS.some(function (p) { return p.id === savedId; });
-    if (!exists) S.charId = savedId = 'default';
+    var exists = CHAR_PRESETS.some(function (p) { return p.id === savedId && charVisible(p); });
+    if (!exists) {
+      var visAll = CHAR_PRESETS.filter(charVisible);
+      S.charId = savedId = visAll.length ? visAll[0].id : 'default';
+    }
     charTab = S.charMode === 'custom' ? 'lead' : presetGroup(presetById(savedId));
     if (S.charMode !== 'custom') charTabLast[charTab] = savedId;
     renderChars();
@@ -1233,23 +1307,31 @@
   function renderChars() {
     var box = el('lfChars');
     if (!box) return;
-    var cur = S.charId || 'default';
     var customOn = S.charMode === 'custom';
-    var list = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === charTab; });
+    ensureCharSelection();
+    var cur = S.charId || 'default';
+    var list = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === charTab && charVisible(p); });
     renderCharTabs();
     box.innerHTML = list.map(function (p) {
       var on = !customOn && cur === p.id;
       var th = presetThumbOf(p);
-      return '<button type="button" class="lf-char lf-char-tile" data-char="' + p.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
-        ' title="' + esc(p.label) + ' 출연">' +
-        '<img src="' + th + '" alt="' + esc(p.label) + '" loading="lazy" decoding="async" />' +
-        '<span>' + esc(p.label) + '</span></button>';
+      var sel = !!charSel[p.id];
+      return '<div class="lf-char-cell' + (sel ? ' is-sel' : '') + '" data-charcell="' + esc(p.id) + '">' +
+        '<label class="lf-char-check" data-charlabel="' + esc(p.id) + '" title="선택">' +
+          '<input type="checkbox" data-charcheck="' + esc(p.id) + '" aria-label="' + esc(p.label) + ' 선택"' + (sel ? ' checked' : '') + ' /></label>' +
+        '<button type="button" class="lf-char lf-char-tile" data-char="' + esc(p.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+          ' title="' + esc(p.label) + ' 출연">' +
+          '<img src="' + th + '" alt="' + esc(p.label) + '" loading="lazy" decoding="async" />' +
+          '<span>' + esc(p.label) + '</span></button>' +
+        '<button type="button" class="lf-char-del" data-chardel="' + esc(p.id) + '" title="' + esc(p.label) + ' 삭제" aria-label="' + esc(p.label) + ' 프리셋 삭제">🗑️</button>' +
+        '</div>';
     }).join('') +
       (customOn && S.customFrames.base
-        ? '<button type="button" class="lf-char lf-char-tile" data-char="custom" aria-pressed="true" title="내가 올린 캐릭터">' +
-          '<img src="' + S.customFrames.base + '" alt="내 캐릭터" /><span>내 PNG</span></button>'
+        ? '<div class="lf-char-cell"><button type="button" class="lf-char lf-char-tile" data-char="custom" aria-pressed="true" title="내가 올린 캐릭터">' +
+          '<img src="' + S.customFrames.base + '" alt="내 캐릭터" /><span>내 PNG</span></button></div>'
         : '');
     renderCharSide();
+    updateCharBulkUi();
   }
 
   var PART_LABELS = {
@@ -1367,8 +1449,15 @@
         if (!j.ok) { puPill('bad', '목록 실패'); puMsg('프리셋 목록을 못 읽었습니다: ' + (j.error || x.status), 'bad'); return; }
         PU.presets = j.presets || [];
         PU.connected = true;
+        /* 8788 프리셋 목록과 맞춰 본다 — 태블릿에서 다시 올라온 프리셋은 숨김에서 빼고, 없는 프리셋 카드는 charVisible 이 숨긴다 */
+        var have = {};
+        PU.presets.forEach(function (p) { have[p.name] = true; });
+        CHAR_PRESETS.forEach(function (p) {
+          if (p.preset && have[p.preset] && charHiddenHas(p.id)) charUnhide(p.id);
+        });
         puPill('ok', '연결됨 · ' + PU.presets.length + '종');
         puRenderList();
+        renderChars();
         puMsg('');
       })
       .catch(function () { puPill('bad', '연결 실패'); puMsg('태블릿 서버에 못 붙었습니다 — 연결을 한 번 더 눌러 주세요.', 'bad'); });
@@ -1390,10 +1479,13 @@
         ? '<img src="' + PU.render + p.thumb + (PU.token ? '?token=' + encodeURIComponent(PU.token) : '') + '" alt="" loading="lazy" ' +
           'style="width:22px;height:28px;object-fit:contain;border-radius:4px;background:#0e131a;flex:none" />'
         : '';
-      return '<button type="button" data-pu="' + esc(p.name) + '" title="' + esc(p.label || p.name) + ' · 프레임 ' + (p.frames || 0) + '개"' +
+      return '<span style="flex:none;display:inline-flex;align-items:stretch;gap:2px">' +
+        '<button type="button" data-pu="' + esc(p.name) + '" title="' + esc(p.label || p.name) + ' · 프레임 ' + (p.frames || 0) + '개"' +
         ' style="flex:none;display:flex;align-items:center;gap:6px;padding:3px 8px 3px 3px;border-radius:8px;cursor:pointer;' +
         'border:1px solid ' + (on ? '#5b8cff' : '#2b3442') + ';background:' + (on ? 'rgba(91,140,255,.16)' : '#151b24') + ';color:#cdd7e5;font-size:12px;white-space:nowrap">' +
-        thumb + '<span>' + esc(p.name) + '</span><span style="color:#5b6779">' + (p.frames || 0) + '</span></button>';
+        thumb + '<span>' + esc(p.name) + '</span><span style="color:#5b6779">' + (p.frames || 0) + '</span></button>' +
+        '<button type="button" data-pudel="' + esc(p.name) + '" title="' + esc(p.name) + ' 프리셋 삭제" aria-label="' + esc(p.name) + ' 프리셋 삭제"' +
+        ' style="flex:none;padding:3px 6px;border-radius:8px;border:1px solid #3a2630;background:#1c1218;color:#ff9a9a;font-size:12px;cursor:pointer">🗑️</button></span>';
     }).join('');
   }
 
@@ -1563,6 +1655,105 @@
       if (btn) { btn.disabled = false; btn.textContent = '8788에 저장'; }
       puMsg('저장 실패: ' + (e && e.message ? e.message : String(e)), 'bad');
     });
+  }
+
+  /* ── 🗑️ 캐릭터 프리셋 삭제 (개별 버튼 · 체크박스 일괄) ───────────────── */
+  function puToken() {
+    if (!PU.token) { try { PU.token = (localStorage.getItem('parts.token') || '').trim(); } catch (e) { /* ignore */ } }
+    return PU.token;
+  }
+  function puEnsureRender() {
+    if (PU.render) return Promise.resolve(PU.render);
+    return jget(bridge() + '?action=render_status').then(function (r) {
+      var j = (r && r.j) || {};
+      if (!j.url) throw new Error('렌더 서버 주소를 못 받았습니다.');
+      PU.render = j.url;
+      return j.url;
+    });
+  }
+  /* 8788 일괄 삭제 — POST /presets/delete {names:[…]} */
+  function charDeleteApi(names) {
+    if (!names || !names.length) return Promise.resolve({ ok: true, deleted: [], not_found: [], failed: [] });
+    return puEnsureRender().then(function (base) {
+      var token = puToken();
+      if (!token) throw new Error('TOKEN');
+      return fetch(base + '/presets/delete', {
+        method: 'POST',
+        headers: { 'X-Tablet-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ names: names })
+      }).then(function (r) {
+        return r.json().then(function (j) { return { status: r.status, j: j }; });
+      });
+    }).then(function (x) {
+      if (x.status === 401 || x.status === 403) throw new Error('TOKEN');
+      if (!x.j || !x.j.ok) throw new Error((x.j && (x.j.message || x.j.error)) || ('HTTP ' + x.status));
+      return x.j;
+    });
+  }
+  function charApplyDeleted(ids) {
+    ids.forEach(function (id) {
+      var p = charPresetOf(id);
+      charHide(id);
+      delete charSel[id];
+      if (p) {
+        for (var i = PU.presets.length - 1; i >= 0; i--) {
+          if (PU.presets[i].name === p.preset || PU.presets[i].name === p.id) PU.presets.splice(i, 1);
+        }
+      }
+    });
+    renderChars(); renderScenes(); save();
+    puRenderList();
+  }
+  function charDeleteError(e) {
+    if (e && e.message === 'TOKEN') {
+      puMsg('삭제하려면 태블릿 토큰이 필요합니다 — 🧩 8788 프리셋 업로더에 토큰을 넣어 주세요.', 'bad');
+      toast('태블릿 토큰이 필요합니다 — 🧩 8788 프리셋 업로더에서 연결해 주세요.');
+      return;
+    }
+    toast('삭제 실패: ' + (e && e.message ? e.message : e));
+  }
+  function deleteCharPreset(id) {
+    var p = charPresetOf(id);
+    if (!p) return;
+    var msg = p.preset
+      ? '‘' + p.label + '’ 캐릭터 프리셋을 태블릿에서 삭제할까요?\n(삭제하면 롱폼 제작실 캐릭터 목록에서 사라집니다.)'
+      : '‘' + p.label + '’ 내장 캐릭터를 이 화면 목록에서 숨길까요?\n(웹 내장 자산이라 태블릿 프리셋은 아닙니다.)';
+    if (!window.confirm(msg)) return;
+    if (!p.preset) {
+      charApplyDeleted([id]);
+      toast('‘' + p.label + '’ 캐릭터를 목록에서 숨겼습니다.');
+      return;
+    }
+    toast('삭제 중…');
+    charDeleteApi([p.preset]).then(function (j) {
+      var gone = (j.deleted || []).concat(j.not_found || []);
+      if (gone.indexOf(p.preset) < 0) {
+        var f = (j.failed || [])[0];
+        toast('삭제 실패: ' + (f ? f.error : '알 수 없음'));
+        return;
+      }
+      charApplyDeleted([id]);
+      toast('‘' + p.label + '’ 캐릭터 프리셋을 삭제했습니다.');
+    }).catch(charDeleteError);
+  }
+  function bulkDeleteSelectedChars() {
+    var items = CHAR_PRESETS.filter(function (p) { return charSel[p.id] && charVisible(p); });
+    if (!items.length) { toast('삭제할 캐릭터를 먼저 체크해 주세요.'); return; }
+    var labels = items.slice(0, 6).map(function (p) { return p.label; }).join(', ') +
+      (items.length > 6 ? ' 외 ' + (items.length - 6) + '개' : '');
+    if (!window.confirm('선택한 캐릭터 프리셋 ' + items.length + '개를 삭제할까요?\n' + labels)) return;
+    var names = items.filter(function (p) { return !!p.preset; }).map(function (p) { return p.preset; });
+    toast('선택한 ' + items.length + '개 삭제 중…');
+    charDeleteApi(names).then(function (j) {
+      var gone = {};
+      (j.deleted || []).concat(j.not_found || []).forEach(function (n) { gone[n] = true; });
+      var okIds = [], failN = 0;
+      items.forEach(function (p) {
+        if (!p.preset || gone[p.preset]) okIds.push(p.id); else failN++;
+      });
+      if (okIds.length) charApplyDeleted(okIds);
+      toast('✅ ' + okIds.length + '개 삭제 완료' + (failN ? ' · ' + failN + '개 실패' : ''));
+    }).catch(charDeleteError);
   }
 
   function renderScenes() {
@@ -1993,7 +2184,29 @@
         if (act === 'puConnect') { puConnect(); return; }
         if (act === 'puUpload') { puUpload(); return; }
         if (act === 'puClear') { PU.files = []; puRenderFiles(); puMsg(''); return; }
+        if (act === 'bulkDelChar') { bulkDeleteSelectedChars(); return; }
       }
+      var cdel = ev.target.closest('[data-chardel]');
+      if (cdel) { deleteCharPreset(cdel.getAttribute('data-chardel')); return; }
+      var pud = ev.target.closest('[data-pudel]');
+      if (pud) {
+        var pn = pud.getAttribute('data-pudel');
+        var cp = null;
+        for (var ci = 0; ci < CHAR_PRESETS.length; ci++) if (CHAR_PRESETS[ci].preset === pn) { cp = CHAR_PRESETS[ci]; break; }
+        if (cp) { deleteCharPreset(cp.id); return; }
+        if (!window.confirm('‘' + pn + '’ 프리셋을 태블릿에서 삭제할까요?')) return;
+        charDeleteApi([pn]).then(function (j) {
+          if ((j.deleted || []).indexOf(pn) >= 0 || (j.not_found || []).indexOf(pn) >= 0) {
+            puList(); renderChars();
+            toast('‘' + pn + '’ 프리셋을 삭제했습니다.');
+          } else {
+            var f0 = (j.failed || [])[0];
+            toast('삭제 실패: ' + (f0 ? f0.error : '알 수 없음'));
+          }
+        }).catch(charDeleteError);
+        return;
+      }
+      if (ev.target.closest('[data-charcheck],[data-charlabel]')) return;
       var tb = ev.target.closest('[data-chartab]');
       if (tb) {
         var tg = tb.getAttribute('data-chartab');
@@ -2001,15 +2214,18 @@
         charTab = tg;
         /* 탭을 바꿔 그 탭에 현재 선택 캐릭터가 없으면 그 탭에서 마지막에 골랐던(없으면 첫) 캐릭터로 바꾼다 */
         if (S.charMode !== 'custom' && presetGroup(presetById(S.charId || 'default')) !== tg) {
-          var first = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === tg; })[0];
+          var visTab = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === tg && charVisible(p); });
+          var first = visTab[0];
           var lastId = charTabLast[tg];
-          var hit = lastId && CHAR_PRESETS.filter(function (p) { return p.id === lastId && presetGroup(p) === tg; })[0];
-          S.charId = (hit || first).id;
-          charTabLast[tg] = S.charId;
-          renderChars(); renderScenes(); save();
-        } else {
-          renderChars();
+          var hit = lastId && visTab.filter(function (p) { return p.id === lastId; })[0];
+          if (hit || first) {
+            S.charId = (hit || first).id;
+            charTabLast[tg] = S.charId;
+            renderChars(); renderScenes(); save();
+            return;
+          }
         }
+        renderChars();
         return;
       }
       var hr = ev.target.closest('[data-hair]');
@@ -2050,6 +2266,20 @@
 
     root.addEventListener('change', function (ev) {
       var t = ev.target;
+      if (t.id === 'lfCharAll') {
+        var visAllTab = CHAR_PRESETS.filter(function (p) { return presetGroup(p) === charTab && charVisible(p); });
+        visAllTab.forEach(function (p) { if (t.checked) charSel[p.id] = true; else delete charSel[p.id]; });
+        renderChars();
+        return;
+      }
+      if (t.getAttribute && t.getAttribute('data-charcheck') != null) {
+        var cid = t.getAttribute('data-charcheck');
+        if (t.checked) charSel[cid] = true; else delete charSel[cid];
+        var cell = t.closest('[data-charcell]');
+        if (cell) cell.classList.toggle('is-sel', !!t.checked);
+        updateCharBulkUi();
+        return;
+      }
       if (t.id === 'lfRes') { S.resolution = t.value; save(); }
       if (t.id === 'lfFps') { S.fps = Number(t.value) || 20; save(); }
       if (t.id === 'lfEncode') { S.encodeSpeed = t.value; save(); }
@@ -2111,6 +2341,7 @@
     if (window.PickleShell && window.PickleShell.go) window.PickleShell.go('shorts');
   }
 
+  charHiddenLoad();
   load();
   window.LongformStudio = {
     open: open,
