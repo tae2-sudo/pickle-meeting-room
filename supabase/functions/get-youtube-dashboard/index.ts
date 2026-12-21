@@ -284,9 +284,13 @@ async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
 
   // 모든 세트가 쿼터로 막혔으면 다른 채널 토큰으로 공개 데이터만이라도 읽는다.
   // 빌려 쓰는 토큰도 '쿼터가 남아 있는 프로젝트'의 것이어야 하므로 뒤쪽 풀(E→B)부터 시도한다.
-  // 세트를 하나도 못 써봤거나(last=null, 쿼터로 이미 건너뜀) 쿼터로 막혔으면 공개 데이터만이라도 읽는다
-  if ((!last || QUOTA_RE.test(poolErrorText(last))) && sets.length) {
-    // 이 채널에 풀 세트가 없으면(예: 방구석테레비) 별별해외이슈(kr)의 풀 세트를 빌려 공개 데이터만 읽는다
+  // 세트를 하나도 못 써봤거나(last=null, 쿼터로 이미 건너뜀) 쿼터로 막혔으면 공개 데이터만이라도 읽는다.
+  // 2026-12-21 — 전용 토큰이 아직 없는 신규 채널(케이스 404)은 sets 가 비어 있으므로 sets.length 조건 없이 빌려 읽는다.
+  if (!last || QUOTA_RE.test(poolErrorText(last))) {
+    // 이 채널에 풀 세트가 없으면(예: 방구석테레비·케이스 404) 별별해외이슈(kr)의 풀 세트를 빌려 공개 데이터만 읽는다
+    const borrowNote = sets.length
+      ? "주력·풀 쿼터가 모두 소진되어 공개 통계만 표시합니다."
+      : "전용 토큰이 없어 공개 통계만 표시합니다.";
     let borrowSets = sets.filter((s2) => s2.label !== "main");
     if (!borrowSets.length) borrowSets = setsFor({ key: "kr" }).filter((s2) => s2.label !== "main");
     let best: Dict | null = null;
@@ -295,14 +299,14 @@ async function buildChannelWithPool(meta: Dict, debug: boolean): Promise<Dict> {
         const pub = await buildChannel(meta, cand, debug, true);
         const bad = [pub.error, pub.videosError, pub.comments?.error].filter(Boolean).join(" ");
         if (!pub.error && !QUOTA_RE.test(bad)) {
-          pub.analytics = { ...pub.analytics, error: "주력·풀 쿼터가 모두 소진되어 공개 통계만 표시합니다." };
+          pub.analytics = { ...pub.analytics, error: borrowNote };
           return { ...pub, quotaPool: "public-only" };
         }
         if (!best) best = pub;
       } catch { /* 다음 후보 세트 */ }
     }
     if (best) {
-      best.analytics = { ...best.analytics, error: "주력·풀 쿼터가 모두 소진되어 공개 통계만 표시합니다." };
+      best.analytics = { ...best.analytics, error: borrowNote };
       return { ...best, quotaPool: "public-only" };
     }
   }
