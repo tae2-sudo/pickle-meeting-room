@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.31 (2026-12-21) 🔑 태블릿 토큰 자동 연결 — 토큰을 비워 두면 tablet-bridge(presets_list·presets_delete·preset_thumb·presets_save·admin_file)가 서버의 태블릿 토큰으로 8788 프리셋 목록·삭제·썸네일·저장을 중계한다(브라우저에 토큰 비노출) · 토큰을 넣으면 기존처럼 직접 호출
    · v3.12.30 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제 핫픽스 — 태블릿 토큰이 없거나 태블릿 호출이 실패해도 웹 목록(lf.hiddenChars + PU.presets)에서 무조건 즉시 삭제 · 토큰이 있으면 태블릿 8788 /presets/delete 도 함께 호출
    · v3.12.29 (2026-12-21) Pixabay BGM 10곡·매핑·선택지 전부 삭제 — 롱폼 BGM 선택지에서 Soft Piano·Emotional Piano·Tension Suspense 제거
    · v3.12.28 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제(주인공·조연 전체) — 카드마다 체크박스·삭제 버튼, 전체 선택, '선택 삭제 (N개)' 일괄 삭제(confirm) · 태블릿 8788 POST /presets/delete · 웹 내장은 목록 숨김(localStorage)
@@ -1039,9 +1040,9 @@
                 '<div class="lf-row" style="gap:6px;align-items:center">' +
                   '<span class="lf-pill" id="lfPUPill" data-state="none">연결 전</span>' +
                   '<button type="button" class="lf-btn" data-lf="puConnect">연결</button>' +
-                  '<span style="font-size:11px;color:#5b6779">렌더 서버 주소는 태블릿 브리지에서 자동</span>' +
+                  '<span style="font-size:11px;color:#5b6779">렌더 서버 주소·태블릿 토큰은 브리지에서 자동</span>' +
                 '</div>' +
-                '<input class="lf-in" id="lfPUToken" type="password" autocomplete="off" placeholder="태블릿 토큰 (한 번 넣으면 이 브라우저가 기억)" />' +
+                '<input class="lf-in" id="lfPUToken" type="password" autocomplete="off" placeholder="태블릿 토큰 (비워 두면 자동 연결 · 넣으면 이 브라우저가 기억)" />' +
                 '<div id="lfPUList" style="display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;min-height:36px"></div>' +
                 '<div class="lf-row" style="gap:6px">' +
                   '<input class="lf-in" id="lfPUName" placeholder="프리셋 ID (예: trucker)" style="flex:1" />' +
@@ -1352,7 +1353,8 @@
        GET  <render>/presets                     등록된 프리셋 목록
        POST <render>/presets  {name,frames,…}    저장·등록 (헤더 X-Tablet-Token)
        GET  <admin>/admin/file?path=…&token=…    기존 preset.json 읽기(다른 프레임 유지)
-     토큰은 이 브라우저 localStorage('parts.token')에만 둔다(공개 페이지에 넣지 않는다). */
+     토큰은 이 브라우저 localStorage('parts.token')에만 둔다(공개 페이지에 넣지 않는다).
+     토큰을 비워 두면 tablet-bridge 가 서버의 태블릿 토큰으로 같은 일을 중계한다(자동 연결). */
   var PU = { token: '', render: '', admin: '', presets: [], target: '', manifest: null,
     files: [], busy: false, uid: 0, connected: false, wired: false };
   var PU_KEYS = [
@@ -1424,11 +1426,12 @@
     var t = puEl('lfPUToken');
     if (t) PU.token = (t.value || '').trim();
     try { localStorage.setItem('parts.token', PU.token); } catch (e) { /* ignore */ }
-    if (!PU.token) { puPill('off', '토큰 필요'); puMsg('태블릿 토큰을 넣고 다시 눌러 주세요. 한 번 넣으면 이 브라우저가 기억합니다.', 'bad'); return; }
+    /* 토큰을 비워 두면 브리지(tablet-bridge)가 서버에 있는 태블릿 토큰으로 중계한다 — 자동 연결 */
     puPill('busy', '연결 중…');
     var chain = jget(bridge() + '?action=render_status').then(function (r) {
       var j = (r && r.j) || {};
       if (j.url) PU.render = j.url;
+      if (!PU.token) return null;
       return jget(bridge() + '?action=status');
     }).then(function (r2) {
       var j2 = (r2 && r2.j) || {};
@@ -1439,6 +1442,7 @@
   }
 
   function puList() {
+    if (!puToken()) return puListBridge();
     if (!PU.render) { puPill('bad', '서버 주소 없음'); return; }
     return fetch(PU.render + '/presets', { headers: { 'X-Tablet-Token': PU.token }, cache: 'no-store' })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
@@ -1459,6 +1463,20 @@
       .catch(function () { puPill('bad', '연결 실패'); puMsg('태블릿 서버에 못 붙었습니다 — 연결을 한 번 더 눌러 주세요.', 'bad'); });
   }
 
+  /* 토큰 없이 자동 연결 — tablet-bridge 의 presets_list 가 서버의 태블릿 토큰으로 8788 /presets 를 읽는다 */
+  function puListBridge() {
+    return jget(bridge() + '?action=presets_list').then(function (r) {
+      var j = (r && r.j) || {};
+      if (!j.ok) { puPill('bad', '목록 실패'); puMsg('프리셋 목록을 못 읽었습니다: ' + (j.error || 'bridge'), 'bad'); return; }
+      PU.presets = j.presets || [];
+      PU.connected = true;
+      puPill('ok', '자동 연결 · ' + PU.presets.length + '종');
+      puRenderList();
+      renderChars();
+      puMsg('');
+    }).catch(function () { puPill('bad', '연결 실패'); puMsg('태블릿 브리지에 못 붙었습니다 — 연결을 한 번 더 눌러 주세요.', 'bad'); });
+  }
+
   function puRenderList() {
     var box = puEl('lfPUList'); if (!box) return;
     if (!PU.presets.length) {
@@ -1471,8 +1489,11 @@
       (PU.target ? '#9aa7ba' : '#9fb8ff') + ';font-size:12px;white-space:nowrap">＋ 새 프리셋</button>' +
       PU.presets.map(function (p) {
       var on = PU.target === p.name;
-      var thumb = p.thumb
-        ? '<img src="' + PU.render + p.thumb + (PU.token ? '?token=' + encodeURIComponent(PU.token) : '') + '" alt="" loading="lazy" ' +
+      var thumbSrc = p.thumb ? (puToken()
+        ? PU.render + p.thumb + '?token=' + encodeURIComponent(PU.token)
+        : bridge() + '?action=preset_thumb&name=' + encodeURIComponent(p.name)) : '';
+      var thumb = thumbSrc
+        ? '<img src="' + esc(thumbSrc) + '" alt="" loading="lazy" ' +
           'style="width:22px;height:28px;object-fit:contain;border-radius:4px;background:#0e131a;flex:none" />'
         : '';
       return '<span style="flex:none;display:inline-flex;align-items:stretch;gap:2px">' +
@@ -1513,12 +1534,19 @@
   function puReadManifest(p) {
     PU.manifest = null;
     puMsg('기존 프리셋 서랍(preset.json) 읽는 중…');
-    if (!S_ADMIN_READY()) { puMsg('관리 서버 주소가 없어 기존 프레임을 못 읽습니다 — 새 프리셋으로만 저장할 수 있습니다.', 'bad'); return; }
-    var url = PU.admin + '/admin/file?path=' + encodeURIComponent((p.dir || '') + '/preset.json') +
-      '&token=' + encodeURIComponent(PU.token);
-    fetch(url, { cache: 'no-store' })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) {
+    var mpath = (p.dir || '') + '/preset.json';
+    var req;
+    if (puToken()) {
+      if (!S_ADMIN_READY()) { puMsg('관리 서버 주소가 없어 기존 프레임을 못 읽습니다 — 새 프리셋으로만 저장할 수 있습니다.', 'bad'); return; }
+      var url = PU.admin + '/admin/file?path=' + encodeURIComponent(mpath) +
+        '&token=' + encodeURIComponent(PU.token);
+      req = fetch(url, { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; });
+    } else {
+      req = jget(bridge() + '?action=admin_file&path=' + encodeURIComponent(mpath))
+        .then(function (x) { return (x && x.j) || null; });
+    }
+    req.then(function (j) {
         if (!j || !j.ok || !j.b64) throw new Error('read');
         var bin = atob(j.b64), bytes = new Uint8Array(bin.length);
         for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1624,6 +1652,13 @@
       };
       var payload = JSON.stringify(body);
       if (payload.length > 7.4 * 1024 * 1024) throw new Error('큰 파일입니다 — 8MB를 넘습니다. 나눠 올리세요.');
+      if (!puToken()) {
+        /* 토큰 없이 자동 연결 — 브리지가 서버의 태블릿 토큰으로 8788 /presets 에 저장한다 */
+        return jpost(bridge() + '?action=presets_save', body).then(function (x) {
+          var j = (x && x.j) || {};
+          return { status: j.ok ? 200 : 0, j: j };
+        });
+      }
       return fetch(PU.render + '/presets', {
         method: 'POST',
         headers: { 'X-Tablet-Token': PU.token, 'Content-Type': 'application/json' },
@@ -1671,9 +1706,21 @@
       return j.url;
     });
   }
-  /* 8788 일괄 삭제 — POST /presets/delete {names:[…]} */
+  /* 8788 일괄 삭제 — POST /presets/delete {names:[…]}
+     로컬 토큰이 없으면 tablet-bridge 의 presets_delete 가 서버의 태블릿 토큰으로 중계한다. */
   function charDeleteApi(names) {
     if (!names || !names.length) return Promise.resolve({ ok: true, deleted: [], not_found: [], failed: [] });
+    if (!puToken()) {
+      return jpost(bridge() + '?action=presets_delete', { names: names }).then(function (x) {
+        var j = (x && x.j) || {};
+        if (!j.ok) {
+          var err = String(j.error || 'bridge_error');
+          if (err === 'unknown_action' || err === 'no_tablet_token') throw new Error('BRIDGE');
+          throw new Error(String(j.message || err));
+        }
+        return j;
+      });
+    }
     return puEnsureRender().then(function (base) {
       var token = puToken();
       if (!token) throw new Error('TOKEN');
@@ -1713,7 +1760,9 @@
     toast('삭제 실패: ' + (e && e.message ? e.message : e));
   }
   function charDeleteErrText(e) {
-    return (e && e.message === 'TOKEN') ? '토큰 거부' : (e && e.message ? e.message : String(e));
+    if (e && e.message === 'TOKEN') return '토큰 거부';
+    if (e && e.message === 'BRIDGE') return '브리지 중계 실패';
+    return (e && e.message ? e.message : String(e));
   }
   function deleteCharPreset(id) {
     var p = charPresetOf(id);
@@ -1728,10 +1777,7 @@
       toast('‘' + p.label + '’ 캐릭터를 목록에서 숨겼습니다.');
       return;
     }
-    if (!puToken()) {
-      toast('‘' + p.label + '’ 캐릭터를 목록에서 삭제했습니다. (태블릿 토큰 미연결 — 태블릿 프리셋은 그대로)');
-      return;
-    }
+    /* 토큰이 있으면 8788 직접 호출, 없으면 브리지 중계로 태블릿에서도 삭제한다 */
     toast('삭제 중…');
     charDeleteApi([p.preset]).then(function (j) {
       var gone = (j.deleted || []).concat(j.not_found || []);
@@ -1754,8 +1800,8 @@
     var names = items.filter(function (p) { return !!p.preset; }).map(function (p) { return p.preset; });
     /* 웹 목록에서는 무조건 즉시 삭제(숨김) — 토큰·태블릿 응답을 기다리지 않는다 */
     charApplyDeleted(items.map(function (p) { return p.id; }));
-    if (!names.length || !puToken()) {
-      toast('✅ ' + items.length + '개 삭제 완료' + (names.length ? ' (태블릿 토큰 미연결 — 태블릿 프리셋은 그대로)' : ''));
+    if (!names.length) {
+      toast('✅ ' + items.length + '개 삭제 완료');
       return;
     }
     toast('선택한 ' + items.length + '개 삭제 중…');

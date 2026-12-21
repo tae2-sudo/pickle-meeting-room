@@ -22,6 +22,13 @@
 //      GET  ?action=render_thumb&id=..&k=..  썸네일 PNG
 //      POST { tunnel_url, token, service:"render" }  렌더 워커가 새 터널 주소 보고
 //
+//  · 웹: 캐릭터 프리셋(8788) 중계 — 브라우저에 태블릿 토큰 없이도 동작한다
+//      GET  ?action=presets_list              태블릿 GET /presets 중계
+//      POST { action:"presets_delete", names:[…] }  태블릿 POST /presets/delete 중계
+//      GET  ?action=preset_thumb&name=…       태블릿 /preset-thumb/<name>.png 중계
+//      POST { action:"presets_save", name,label,frames,… }  태블릿 POST /presets 중계
+//      GET  ?action=admin_file&path=…         다운로드 서버(8787) /admin/file 중계 (preset.json)
+//
 //  · 저장소: GitHub 저장소 변수 TABLET_DL_URL (평문·워크플로가 읽는다)
 //      + 가능하면 GitHub Secret TABLET_DL_URL 도 갱신(libsodium sealed box)
 //      + 노션 02 페이지의 trycloudflare 주소 문자열 갱신
@@ -31,7 +38,7 @@
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -679,7 +686,128 @@ Deno.serve(async (req: Request) => {
       return json(req, 200, { ok: true, version: VERSION, at: new Date().toISOString() });
     }
 
-    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel", "render_status", "render_start", "render_job", "render_video", "render_thumb"] });
+    // ── 10) 웹: 캐릭터 프리셋 목록 (8788 · 태블릿 토큰은 서버에서만 쓴다) ──
+    if (action === "presets_list") {
+      const prev = await tabletRenderUrl();
+      if (!prev.url) return json(req, 200, { ok: false, error: "no_render_url", presets: [] });
+      if (!TABLET_TOKEN) return json(req, 200, { ok: false, error: "no_tablet_token", presets: [] });
+      try {
+        const r = await timedFetch(`${prev.url}/presets`, { headers: { "x-tablet-token": TABLET_TOKEN } }, 15_000);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.ok === false) {
+          return json(req, 200, { ok: false, error: String(d.error || `http_${r.status}`), presets: [] });
+        }
+        const presets = Array.isArray(d.presets) ? d.presets : [];
+        return json(req, 200, { ok: true, source: "bridge", version: VERSION, count: presets.length, presets });
+      } catch (e) {
+        return json(req, 200, { ok: false, error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160), presets: [] });
+      }
+    }
+
+    // ── 11) 웹: 캐릭터 프리셋 삭제 ─────────────────────────────
+    if (req.method === "POST" && action === "presets_delete") {
+      if (!appKeyOk(req)) return json(req, 401, { ok: false, error: "unauthorized" });
+      const names = Array.isArray(body.names)
+        ? body.names.map((x: unknown) => String(x || "").trim()).filter(Boolean).slice(0, 200)
+        : [];
+      if (!names.length) return json(req, 400, { ok: false, error: "names_required" });
+      if (!TABLET_TOKEN) return json(req, 200, { ok: false, error: "no_tablet_token" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) return json(req, 200, { ok: false, error: "no_render_url" });
+      try {
+        const r = await timedFetch(`${prev.url}/presets/delete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-tablet-token": TABLET_TOKEN },
+          body: JSON.stringify({ names }),
+        }, 20_000);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.ok === false) {
+          return json(req, 200, { ok: false, error: String(d.error || `http_${r.status}`), message: String(d.message || "").slice(0, 200) });
+        }
+        return json(req, 200, { ok: true, deleted: d.deleted || [], not_found: d.not_found || [], failed: d.failed || [] });
+      } catch (e) {
+        return json(req, 200, { ok: false, error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160) });
+      }
+    }
+
+    // ── 12) 웹: 캐릭터 프리셋 썸네일 ───────────────────────────
+    if (action === "preset_thumb") {
+      const name = String(u.searchParams.get("name") || body.name || "").trim();
+      if (!/^[A-Za-z0-9가-힣][A-Za-z0-9_.가-힣-]{0,63}$/.test(name)) return json(req, 400, { ok: false, error: "bad_name" });
+      if (!TABLET_TOKEN) return json(req, 502, { ok: false, error: "no_tablet_token" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) return json(req, 409, { ok: false, error: "no_render_url" });
+      try {
+        const r = await timedFetch(`${prev.url}/preset-thumb/${encodeURIComponent(name)}.png`,
+          { headers: { "x-tablet-token": TABLET_TOKEN } }, 30_000);
+        if (!r.ok || !r.body) return json(req, 404, { ok: false, error: "thumb_unavailable", http: r.status });
+        const out = new Headers(corsHeaders(origin));
+        out.set("Content-Type", r.headers.get("content-type") || "image/png");
+        const len = r.headers.get("content-length");
+        if (len) out.set("Content-Length", len);
+        out.set("Cache-Control", "private, max-age=60");
+        return new Response(r.body, { status: 200, headers: out });
+      } catch (e) {
+        return json(req, 502, { ok: false, error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160) });
+      }
+    }
+
+    // ── 13) 웹: 캐릭터 프리셋 저장 (파츠 PNG 업로드) ────────────
+    if (req.method === "POST" && action === "presets_save") {
+      if (!appKeyOk(req)) return json(req, 401, { ok: false, error: "unauthorized" });
+      if (!TABLET_TOKEN) return json(req, 200, { ok: false, error: "no_tablet_token" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) return json(req, 200, { ok: false, error: "no_render_url" });
+      const payload: Dict = {
+        name: String(body.name || "").trim().slice(0, 60),
+        label: String(body.label || body.name || "").trim().slice(0, 80),
+        scale: body.scale ?? null,
+        side: String(body.side || "right").slice(0, 12),
+        bottom_ratio: body.bottom_ratio ?? null,
+        frames: body.frames && typeof body.frames === "object" ? body.frames : {},
+      };
+      try {
+        const r = await timedFetch(`${prev.url}/presets`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-tablet-token": TABLET_TOKEN },
+          body: JSON.stringify(payload),
+        }, 60_000);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.ok === false) {
+          return json(req, 200, { ok: false, error: String(d.error || `http_${r.status}`), message: String(d.message || "").slice(0, 200) });
+        }
+        return json(req, 200, { ok: true, ...d });
+      } catch (e) {
+        return json(req, 200, { ok: false, error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160) });
+      }
+    }
+
+    // ── 14) 웹: 기존 preset.json 읽기 (8787 관리 서버 중계) ─────
+    if (action === "admin_file") {
+      const path = String(u.searchParams.get("path") || body.path || "").trim();
+      if (!path || path.length > 240 || path.includes("..") || !/^[A-Za-z0-9_./가-힣-]+$/.test(path)
+        || !/(^|\/)preset\.json$/.test(path)) {
+        return json(req, 400, { ok: false, error: "bad_path" });
+      }
+      if (!TABLET_TOKEN) return json(req, 200, { ok: false, error: "no_tablet_token" });
+      const prev = await tabletUrl();
+      if (!prev.url) return json(req, 200, { ok: false, error: "no_tablet_url" });
+      try {
+        const r = await timedFetch(`${prev.url}/admin/file?path=${encodeURIComponent(path)}&token=${encodeURIComponent(TABLET_TOKEN)}`,
+          { headers: { "x-tablet-token": TABLET_TOKEN } }, 15_000);
+        const d = await r.json().catch(() => ({}));
+        return json(req, 200, { ...d, ok: r.ok && d.ok !== false });
+      } catch (e) {
+        return json(req, 200, { ok: false, error: "tablet_unreachable",
+          detail: String((e as Error)?.message || e).slice(0, 160) });
+      }
+    }
+
+    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel", "render_status", "render_start", "render_job", "render_video", "render_thumb", "presets_list", "presets_delete", "preset_thumb", "presets_save", "admin_file"] });
   } catch (e) {
     return json(req, 500, { ok: false, error: "internal", detail: String((e as Error)?.message || e).slice(0, 300) });
   }
