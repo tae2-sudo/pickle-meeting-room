@@ -30,7 +30,7 @@
 //    주력 토큰:      채널의 refreshEnv / refreshEnvLegacy (channels.ts)
 //    풀 클라이언트:  YT_POOL_<B|C|D|E>_CLIENT_ID / _CLIENT_SECRET
 //                    (없으면 2026-12-03 레거시 이름 YT_CLIENT_ID_P2~P5 / YT_CLIENT_SECRET_P2~P5)
-//    풀 토큰:        YT_POOL_<L>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|SK|GT>
+//    풀 토큰:        YT_POOL_<L>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|SK|GT|CASE404>
 //                    (없으면 레거시 이름 YT_REFRESH_TOKEN_<SUFFIX>_P2~P5)
 // ──────────────────────────────────────────────────────────────
 // deno-lint-ignore-file no-explicit-any
@@ -85,6 +85,7 @@ const TOKEN_SUFFIXES: Record<ChannelKey, string[]> = {
   jp: ["JP"],
   sk: ["SHORTKKATTE", "SK"],
   gt: ["GT"],
+  c404: ["CASE404"],
 };
 /** 화면·함수가 쓰는 옛 키 */
 const CHANNEL_ALIASES: Record<string, ChannelKey> = {
@@ -92,6 +93,7 @@ const CHANNEL_ALIASES: Record<string, ChannelKey> = {
   shortkkatte_channel: "sk",
   korean: "kr",
   xgoback: "jp",
+  case404: "c404",
 };
 
 const QUOTA_RE = /quotaExceeded|dailyLimitExceeded/i;
@@ -173,7 +175,7 @@ export function resolveChannel(input: unknown): ChannelDef | null {
   return CHANNELS.find((c) => c.youtubeId.toLowerCase() === lower) || null;
 }
 
-/** 모든 채널 key 목록("kr · jp · sk · gt") */
+/** 모든 채널 key 목록("kr · jp · sk · gt · c404") */
 export function channelKeysText(): string {
   return CHANNELS.map((c) => c.key).join(" · ");
 }

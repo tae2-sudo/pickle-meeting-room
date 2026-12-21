@@ -1,7 +1,7 @@
 // ──────────────────────────────────────────────────────────────
 //  채널 단일 소스 (2026-12-06)
 //
-//  4개 채널(별별해외이슈·엑스의 고백·숏까뜨·방구석테레비)의 이름·깃발·편 번호
+//  5개 채널(별별해외이슈·엑스의 고백·숏까뜨·방구석테레비·케이스 404)의 이름·깃발·편 번호
 //  머리·유튜브 채널 ID·토큰 시크릿 이름을 **여기 한 곳**에만 적는다.
 //
 //  · Edge Function 은 이 파일을 import 한다(get-upload-calendar · get-youtube-dashboard ·
@@ -14,7 +14,7 @@
 //    만 하면 나머지(지침서·대박 공식·레이더·캘린더·대시보드)는 자동으로 따라온다.
 // ──────────────────────────────────────────────────────────────
 
-export type ChannelKey = "kr" | "jp" | "sk" | "gt";
+export type ChannelKey = "kr" | "jp" | "sk" | "gt" | "c404";
 
 export type ChannelDef = {
   /** 코드 키 — 함수·화면이 쓰는 식별자 */
@@ -119,6 +119,26 @@ export const CHANNELS: ChannelDef[] = [
     subtitle: "추억의 드라마·명장면",
     order: 4,
   },
+  {
+    // 🕵️ 케이스 404 — 2026-12-20 개설(@case404kr). 미스터리·미제사건 실화 다큐 롱폼.
+    //   대표 목소리 Rasalgethi · 첫 에피소드 EP01 bAfdaoCxr9c(2026-12-21 업로드).
+    //   전용 토큰(YT_REFRESH_TOKEN_CASE404)이 Secrets 에 들어오기 전에는 다른 채널 토큰으로
+    //   공개 데이터(채널 정보·영상·댓글)만 읽는다(publicEnv = 별별해외이슈 토큰).
+    key: "c404",
+    label: "케이스 404",
+    flag: "🕵️",
+    short: "C404",
+    episodePrefix: "EP",
+    notionName: "케이스 404",
+    aliases: ["케이스 404", "케이스404", "CASE 404", "case404", "C404"],
+    youtubeId: "UCIFWbYmOG1zy--elh5_kAcA",
+    handle: "@case404kr",
+    refreshEnv: "YT_REFRESH_TOKEN_CASE404",
+    publicEnv: "YT_REFRESH_TOKEN_KR",
+    teamKey: "case404",
+    subtitle: "미스터리·미제사건 실화 다큐 (롱폼)",
+    order: 5,
+  },
 ];
 
 /** 화면·응답에 쓰는 순서(1번부터) */
@@ -155,7 +175,7 @@ export function refreshEnvNames(ch: ChannelDef): string[] {
   return [ch.refreshEnv, ...(ch.refreshEnvLegacy || [])].filter(Boolean);
 }
 
-/** 편 번호 문자열('KR 51'·'숏까뜨 16'·'19회'·'방구석테레비 25회')에서 숫자만 뽑는다 */
+/** 편 번호 문자열('KR 51'·'숏까뜨 16'·'19회'·'방구석테레비 25회'·'EP01')에서 숫자만 뽑는다 */
 export function episodeNumber(text: string): number {
   const s = String(text || "");
   const m = s.match(/(\d{1,4})\s*(?:회|화|편)?\s*$/);
@@ -164,10 +184,11 @@ export function episodeNumber(text: string): number {
   return any ? Number(any[1]) : 0;
 }
 
-/** 다음 편 번호 문자열 만들기 — 'KR 52' / '숏까뜨 18' / '방구석테레비 25회' */
+/** 다음 편 번호 문자열 만들기 — 'KR 52' / '숏까뜨 18' / '방구석테레비 25회' / 'EP01' */
 export function nextEpisodeText(ch: ChannelDef, existing: string[]): string {
   const max = existing.reduce((acc, t) => Math.max(acc, episodeNumber(t)), 0);
   const n = max + 1;
   if (ch.key === "gt") return `${n}회`;
+  if (ch.key === "c404") return `${ch.episodePrefix}${String(n).padStart(2, "0")}`;
   return `${ch.episodePrefix} ${String(n).padStart(2, "0")}`;
 }

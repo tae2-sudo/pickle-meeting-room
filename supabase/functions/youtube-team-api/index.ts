@@ -2,9 +2,9 @@
 //  Supabase Edge Function · youtube-team-api
 //  # 비서-통합-회의실 팀 AI(보리·마지·수지·Muse …) 공용 유튜브 업로드·자막 API
 //
-//  · 채널 네 개를 한 엔드포인트로 다룬다.
+//  · 채널 다섯 개를 한 엔드포인트로 다룬다.
 //      channel: "kr" (별별해외이슈) · "jp" (엑스의 고백 @xgoback) · "shortkkatte" (숏까뜨, "sk" 도 허용)
-//               · "gt" (방구석테레비 @room_TV21)
+//               · "gt" (방구석테레비 @room_TV21) · "case404" (케이스 404 @case404kr, "c404" 도 허용)
 //  · 액션
 //      ping                인증·채널 확인 (부작용 없음)
 //      channel-info        채널 정보·구독자·영상 수 (읽기, 1 unit)
@@ -34,12 +34,12 @@
 //  · OAuth 클라이언트/리프레시 토큰은 이 함수의 Edge Function Secrets 에만 있다.
 //      YT_CLIENT_ID / YT_CLIENT_SECRET (kr·jp)
 //      YT_CLIENT_ID_SK / YT_CLIENT_SECRET_SK (숏까뜨 — 별도 데스크톱 클라이언트)
-//      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE / YT_REFRESH_TOKEN_GT
+//      YT_REFRESH_TOKEN_KR / YT_REFRESH_TOKEN_JP / YT_REFRESH_TOKEN_SHORTKKATTE / YT_REFRESH_TOKEN_GT / YT_REFRESH_TOKEN_CASE404
 //      (숏까뜨는 옛 이름 YT_REFRESH_TOKEN_SK 도 함께 본다)
 //    · v1.2.0 쿼터 풀(자동 전환): 주력 클라이언트 쿼터가 차면 여분 풀 클라이언트로 자동 전환한다.
 //      풀 클라이언트: Gemini 001(pickle-yt-pool-b) · suji-free-ai(pool-c) · taxi-log(pool-d) · tube(pool-e)
 //      YT_POOL_<B|C|D|E>_CLIENT_ID / YT_POOL_<B|C|D|E>_CLIENT_SECRET /
-//      YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|GT>
+//      YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|GT|CASE404>
 //      (풀 토큰은 각 풀 클라이언트로 채널 소유자가 승인해 발급한 리프레시 토큰.
 //       세 가지가 다 있는 풀만 후보가 된다. quotaExceeded 를 받은 풀은 그날 17:00 KST까지 건너뛴다.)
 //    · v1.2.1: 풀 시크릿의 레거시 이름 폴백 — YT_POOL_<L>_* 가 비어 있으면
@@ -67,8 +67,8 @@ import {
 
 type Dict = Record<string, any>;
 
-const API_VERSION = "1.3.0";
-const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "gt"';
+const API_VERSION = "1.3.1";
+const CHANNEL_KEYS_TEXT = '"kr" | "jp" | "shortkkatte" | "gt" | "case404"';
 
 const PROJECT_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const SERVICE_KEY = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
@@ -199,6 +199,18 @@ const CHANNELS: ChannelMeta[] = [
     defaultLanguage: "ko",
     defaultCategoryId: "24",
     aliases: ["gt", "roomtv", "room_tv21", "방구석테레비", "방구석", "그때시네"],
+  },
+  {
+    // 🕵️ 케이스 404 — 2026-12-20 개설(@case404kr). 미스터리·미제사건 실화 다큐 롱폼.
+    // 전용 토큰(YT_REFRESH_TOKEN_CASE404)이 Secrets 에 들어오면 업로드·자막·수정까지 쓸 수 있다.
+    key: "case404",
+    label: "케이스 404",
+    channelId: "UCIFWbYmOG1zy--elh5_kAcA",
+    handle: "@case404kr",
+    tokenEnvs: ["YT_REFRESH_TOKEN_CASE404"],
+    defaultLanguage: "ko",
+    defaultCategoryId: "24",
+    aliases: ["case404", "c404", "케이스 404", "케이스404", "케이스"],
   },
 ];
 
@@ -1006,6 +1018,7 @@ const API_DOC = {
   actions: [
     { action: "ping", body: { action: "ping", channel: "kr" } },
     { action: "channel-info", body: { action: "channel-info", channel: "shortkkatte" } },
+    { action: "channel-info", body: { action: "channel-info", channel: "case404" } },
     { action: "video-status", body: { action: "video-status", channel: "kr", videoId: "..." } },
     {
       action: "init-upload",
@@ -1083,6 +1096,7 @@ Deno.serve(async (req: Request) => {
         teamKeySet: !!TEAM_API_KEY,
         secretSk: (Deno.env.get("YT_REFRESH_TOKEN_SHORTKKATTE") || "").length > 0,
         secretSkOld: (Deno.env.get("YT_REFRESH_TOKEN_SK") || "").length > 0,
+        secretCase404: (Deno.env.get("YT_REFRESH_TOKEN_CASE404") || "").length > 0,
         // 풀 구성 상태(값 없이 이름만) — 공용 모듈이 실제 배포된 시크릿 이름을 그대로 본다
         pools: poolDiag(Deno.env.toObject()),
         // 공용 main(YT_CLIENT_ID)을 전용으로 쓰는 채널 — 기본 "gt" (2026-12-13 P1)

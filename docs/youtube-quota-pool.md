@@ -47,7 +47,7 @@ v2부터 **모든 Edge Function 이 이 파일 하나를 import** 한다(함수�
 ```
 YT_POOL_<B|C|D|E>_CLIENT_ID
 YT_POOL_<B|C|D|E>_CLIENT_SECRET
-YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|GT>
+YT_POOL_<B|C|D|E>_REFRESH_TOKEN_<KR|JP|SHORTKKATTE|GT|CASE404>
 ```
 
 레거시 이름(폴백): 2026-12-03에 이미 발급돼 있던 아래 이름을 새 이름이 비었을 때 읽는다.

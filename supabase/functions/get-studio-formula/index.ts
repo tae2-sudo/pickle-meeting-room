@@ -2,7 +2,7 @@
 //  Supabase Edge Function · get-studio-formula
 //  🔥 대박 공식 분석 & 소재 추천 (사이드바 전용 화면 ?view=formula)
 //
-//  · 4채널(별별해외이슈 kr · 엑스의 고백 jp · 숏까뜨 sk · 방구석테레비 gt)의
+//  · 5채널(별별해외이슈 kr · 엑스의 고백 jp · 숏까뜨 sk · 방구석테레비 gt · 케이스 404 c404)의
 //    YouTube Analytics API v2 '스튜디오 지표'를 채널 주인 토큰으로 직접 읽는다.
 //      - 조회수(views) · 구독자 유입(subscribersGained)
 //      - 평균 시청 시간(averageViewDuration, 초) · 시청 유지율(averageViewPercentage, %)
@@ -12,7 +12,7 @@
 //    「🔥 대박 공식 3가지」와 「💡 다음 소재 3가지」를 JSON 으로 받는다.
 //    AI 가 모두 실패해도 수치에서 계산한 규칙 기반 공식으로 화면이 비지 않는다.
 //  · 비용 0: 피클 토큰 0 · YouTube Data/Analytics API(무료 할당량) · Gemini 무료 키만 사용.
-//  · OAuth 클라이언트 ID/Secret 과 4채널 리프레시 토큰은 Edge Function Secrets 에만 있다.
+//  · OAuth 클라이언트 ID/Secret 과 5채널 리프레시 토큰은 Edge Function Secrets 에만 있다.
 //    코드·응답·DB·저장소·브라우저 어디에도 쓰지 않는다.
 //  · 3시간 캐시: 같은 결과를 다시 계산하지 않는다(무료 한도 보호). ?refresh=1 로 수동 갱신
 //    (단 10초 안의 연타는 캐시 — 새로고침 버튼 연타 보호).
@@ -638,6 +638,8 @@ function formulaPrompt(ch: Dict): string {
   lines.push("- 쇼츠 채널이다. title 은 영상 제목(25자 내외, 클릭하고 싶게), hook 은 첫 1~2초에 말할 한 문장(20자 내외).");
   if (ch.key === "jp") {
     lines.push("- 이 채널은 40대 퇴직·자영업·현실 고백을 다루는 한국어 채널이다. title 과 hook 은 한국어로, 사장의 1인칭 고백체로 쓴다(일본어 금지).");
+  } else if (ch.key === "c404") {
+    lines.push("- 이 채널은 미스터리·미제사건 실화 다큐 롱폼 채널이다. title 과 hook 은 한국어로, 확인된 사실만 근거로 사건을 파고드는 다큐 내레이션으로 쓴다(추측·과장 금지).");
   } else {
     lines.push("- 모든 문장은 한국어. 딱딱한 보고서 말투 대신 짧고 선명하게.");
   }

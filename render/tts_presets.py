@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""『엑스의 고백』 확정 TTS 프리셋 (2026-12-12 태쁘님 확정).
+"""『엑스의 고백』·『케이스 404』 확정 TTS 프리셋 (2026-12-12 태쁘님 확정).
 
 확정 사양
+  케이스 404 메인      : gemini-2.5-flash-preview-tts · Rasalgethi · tts_styles/case404_rasalgethi.txt
+                        · tighten 0.55초 · atempo 1.0 (2026-12-21 추가 · EP01 v4 와 같은 STYLE 지침)
   메인(기본 내레이션) : gemini-3.8-flash-tts · Algenib · tts_styles/xgoback_algenib_haera.txt
                         (= work-tts/gaksital/style_C3.txt) · 무음 0.55초 상한(tighten) · atempo 1.25
   세이브(보조/백업)   : gemini-3.8-flash-tts · Fenrir · tts_styles/fenrir_haera_save.txt
@@ -47,6 +49,13 @@ ALIASES = {
     "블렌드음색": "blend_baeksutal",
     "백수탈": "blend_baeksutal",
     "baeksutal": "blend_baeksutal",
+    # 2026-12-21 케이스 404(@case404kr) — 미스터리·미제사건 실화 다큐 롱폼 대표 목소리 Rasalgethi
+    "case404": "case404_main",
+    "c404": "case404_main",
+    "케이스404": "case404_main",
+    "케이스 404": "case404_main",
+    "케이스사공사": "case404_main",
+    "rasalgethi": "case404_main",
 }
 
 # 프리셋 파일이 없어도 엔진이 도는 기본값(파일 값과 같다)
@@ -93,6 +102,18 @@ FALLBACK = {
         "convert_timeout_s": 900,
         "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
         "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
+    },
+    "case404_main": {
+        "label": "케이스 404 메인",
+        "engine": "gemini",
+        "model": "gemini-2.5-flash-preview-tts",
+        "voice": "Rasalgethi",
+        "style_file": "tts_styles/case404_rasalgethi.txt",
+        "atempo": 1.0,
+        "tighten_max_s": 0.55,
+        "tighten_db": -42,
+        "batch": True,
+        "batch_max_chars": 1200,
     },
 }
 

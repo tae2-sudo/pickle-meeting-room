@@ -8,6 +8,16 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.32 (2026-12-21) — 🕵️ 케이스 404(@case404kr) 채널 전면 추가
+
+- **5채널**: 별별해외이슈(`kr`) · 엑스의 고백(`jp`) · 숏까뜨(`sk`) · 방구석테레비(`gt`) · **케이스 404(`c404`)**.
+  - 채널 ID `UCIFWbYmOG1zy--elh5_kAcA` · 핸들 `@case404kr` · 미스터리·미제사건 실화 다큐 롱폼 · 대표 목소리 `Rasalgethi` · 첫 에피소드 EP01 `bAfdaoCxr9c`(`https://www.youtube.com/watch?v=bAfdaoCxr9c`).
+- **단일 소스** `supabase/functions/_shared/channels.ts` 의 `CHANNELS` 에 추가 → `get-youtube-dashboard` · `get-upload-calendar` · `get-channel-guide` · `get-studio-formula` · `get-viral-radar` · `studio-watch` · `youtube-team-api`(`case404`) · `run-ai-meeting` 자동 반영.
+- **웹** `app.js`·`index.html`: 캘린더·유튜브 대시보드·대박 공식 필터 버튼, 제작 접수 채널 라디오, 우리 채널 현황(`YS_CHANNELS`), 레이더·대박 공식 채널 라벨, "5채널 지침서". `styles.css`·`studio.css`·`shell-v2.css` 에 케이스 404 색상(`c404`).
+- **롱폼 제작실**: 확정 TTS 프리셋 `case404_main`(Rasalgethi 1.0x · gemini-2.5-flash-preview-tts · `render/tts_styles/case404_rasalgethi.txt`) 추가 — `render/tts_presets.json`·`tts_presets.py`·`longform.js` `TTS_PRESETS`. 선택하면 job `channel` 이 `c404` 로 나간다.
+- **리센뉴스 잔여 정리**: `.resc` 색 클래스, `shorts-bgm-credit.js`·`render/render_shorts.py` 의 `rescenews` 분기 제거.
+- 전용 토큰 `YT_REFRESH_TOKEN_CASE404` 이 Secrets 에 들어오기 전까지 대시보드는 `publicEnv`(=`YT_REFRESH_TOKEN_KR`)로 공개 데이터만 읽는다.
+
 ## 이번 버전(v3.2.8)에서 달라진 점 — 🧹 5탭 리모델링 + 🆕 우리 채널 현황
 
 - **하단 탭 9개 → 5개**: `🏢 오피스` · `📥 소재 & 접수` · `🎬 쇼츠 제작실` · `📺 채널 분석` · `💬 비서실`.

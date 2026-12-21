@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """비서 통합 회의실 · 🔥 대박 공식 분석(get-studio-formula) 배포 점검
 
-배포한 Edge Function 이 4채널 스튜디오 Top3 · 대박 공식 3 · 추천 소재 3 을
+배포한 Edge Function 이 5채널 스튜디오 Top3 · 대박 공식 3 · 추천 소재 3 을
 정상으로 돌려주는지 확인합니다. GET 만 쓰고, 기본은 서버 캐시(3시간)를 그대로
 읽으므로 유튜브 할당량·Gemini 무료 한도를 거의 쓰지 않습니다(피클 토큰 0).
 
@@ -19,7 +19,7 @@ import urllib.request
 HERE = __file__.rsplit('/', 1)[0] if '/' in __file__ else '.'
 CONFIG = HERE + '/../config.js'
 ORIGIN = 'https://tae2-sudo.github.io'
-WANT = ('kr', 'jp', 'sk', 'rs')
+WANT = ('kr', 'jp', 'sk', 'gt', 'c404')
 
 
 def read_config():
@@ -83,6 +83,10 @@ def main():
             'OK' if an.get('ok') else '실패', (ai.get('model') or ai.get('provider') or '—'))
         print(line)
         if c.get('error'):
+            # 전용 토큰이 아직 없는 채널(케이스 404)은 공개 데이터만·스튜디오 지표 없음이 정상이다
+            if c.get('key') == 'c404' and '시크릿' in c['error']:
+                print('     · 전용 토큰 없음 — 스튜디오 지표 생략:', c['error'])
+                continue
             print('     ✗ 채널 오류:', c['error'])
             bad = 1
             continue

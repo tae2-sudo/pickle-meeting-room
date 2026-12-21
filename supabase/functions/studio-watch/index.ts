@@ -1,6 +1,6 @@
 // ──────────────────────────────────────────────────────────────
 //  Supabase Edge Function · studio-watch
-//  4채널(별별해외이슈 KR · 엑스의 고백 XG · 숏까뜨 SK · 방구석테레비 GT) 감시.
+//  5채널(별별해외이슈 KR · 엑스의 고백 XG · 숏까뜨 SK · 방구석테레비 GT · 케이스 404 C404) 감시.
 //
 //   ① 방금 공개된 예약 영상 → **계획 댓글(planned comment)을 최우선으로** 채널 주인 명의로 등록
 //      · videoId 별 계획 문구가 있으면 그것을 단다(댓글 수와 무관 · 공개 후 72시간까지 재시도).
@@ -25,7 +25,7 @@
 //  · OAuth 리프레시 토큰·클라이언트는 이 프로젝트의 Edge Function Secrets 에만 있다.
 //
 //  ── 2026-12-13 · 호출 절감(P2) ─────────────────────────────
-//  ① 업로드 재생목록 ID(channels.list)는 24시간에 한 번만 — 4채널 × 96회 → 하루 4유닛 수준
+//  ① 업로드 재생목록 ID(channels.list)는 24시간에 한 번만 — 5채널 × 96회 → 하루 5유닛 수준
 //  ② 댓글 수가 지난 실행과 같으면 commentThreads.list 를 건너뛴다(회당 −5~15유닛)
 //     · 새 댓글이 달리면 commentCount 가 늘어나므로 놓치지 않는다(삭제·교체만 있는 경우는 넘어간다)
 //  ③ videos.list 는 최근 24시간·계획 댓글 대상만 골라 보낸다(목록 8편 중 보통 2~5편)
@@ -92,7 +92,7 @@ function channelByKey(key: string): Channel | null {
   const k = String(key || "").trim();
   // 업로드 API 가 쓰는 이름도 받아 준다(shortkkatte → sk).
   const alias: Record<string, string> = {
-    shortkkatte: "sk", xg: "jp", roomtv: "gt", 그때시네: "gt",
+    shortkkatte: "sk", xg: "jp", roomtv: "gt", 그때시네: "gt", case404: "c404",
   };
   const want = alias[k] || k;
   return CHANNELS.find((c) => c.key === want) || null;
@@ -118,6 +118,11 @@ const COMMENT_TEMPLATES: Record<string, string[]> = {
   gt: [
     "끝까지 봐주셔서 감사합니다 🙏\n여러분은 이 장면, 어떻게 생각하세요? 댓글로 알려주세요!",
     "오늘 영상 어떠셨나요? 🔥\n여러분의 한 줄이 다음 편 소재가 됩니다!",
+  ],
+  c404: [
+    "끝까지 봐주셔서 감사합니다 🙏\n여러분은 이 사건, 어떻게 보셨나요? 댓글로 알려주세요!",
+    "오늘 사건에서 가장 의문이 남는 부분은 무엇인가요? 💬\n한 줄 남겨주시면 다음 편에 큰 힘이 됩니다!",
+    "다음에는 어떤 미제사건을 파헤쳐 볼까요? 🔎\n궁금한 사건이 있으면 댓글로 남겨주세요!",
   ],
 };
 

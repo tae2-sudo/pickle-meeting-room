@@ -60,6 +60,10 @@ Deno.test("채널 해석 — 옛 키(shortkkatte·@xgoback)도 같은 채널", (
   assert(resolveChannel("rescenews") === null, "삭제된 채널 rescenews → null");
   assert(resolveChannel("@xgoback")?.key === "jp", "@xgoback → jp");
   assert(resolveChannel("UCWcC6Acggc8xgf17RqcVEHQ")?.key === "gt", "채널 ID → gt");
+  assert(resolveChannel("c404")?.key === "c404", "c404");
+  assert(resolveChannel("case404")?.key === "c404", "case404 → c404");
+  assert(resolveChannel("UCIFWbYmOG1zy--elh5_kAcA")?.key === "c404", "케이스 404 채널 ID → c404");
+  assert(resolveChannel("@case404kr")?.key === "c404", "@case404kr → c404");
   assert(resolveChannel("없는채널") === null, "모르는 채널은 null");
 });
 

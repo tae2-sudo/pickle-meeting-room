@@ -402,7 +402,7 @@ def detect_mood_key(channel: str, script: str) -> str:
         return "food"
     if any(k in txt for k in ("황당", "어이없", "실수", "엉뚱", "코믹", "웃음")):
         return "comic"
-    if is_sk_channel(channel) or channel == "rescenews" or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
+    if is_sk_channel(channel) or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
         return "news"
     if any(k in txt for k in ("긴장", "위험", "사고", "경고", "수사")):
         return "tension"

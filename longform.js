@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.32 (2026-12-21) 🕵️ 케이스 404(@case404kr) 채널 프리셋 추가 — 확정 TTS 프리셋 case404_main(Rasalgethi 1.0x · 미스터리·미제사건 실화 다큐 톤) · 선택 시 job channel c404
    · v3.12.31 (2026-12-21) 🔑 태블릿 토큰 자동 연결 — 토큰을 비워 두면 tablet-bridge(presets_list·presets_delete·preset_thumb·presets_save·admin_file)가 서버의 태블릿 토큰으로 8788 프리셋 목록·삭제·썸네일·저장을 중계한다(브라우저에 토큰 비노출) · 토큰을 넣으면 기존처럼 직접 호출
    · v3.12.30 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제 핫픽스 — 태블릿 토큰이 없거나 태블릿 호출이 실패해도 웹 목록(lf.hiddenChars + PU.presets)에서 무조건 즉시 삭제 · 토큰이 있으면 태블릿 8788 /presets/delete 도 함께 호출
    · v3.12.29 (2026-12-21) Pixabay BGM 10곡·매핑·선택지 전부 삭제 — 롱폼 BGM 선택지에서 Soft Piano·Emotional Piano·Tension Suspense 제거
@@ -552,6 +553,7 @@
     { id: 'xgoback_main', label: 'Algenib 1.25x · 메인 (썰 톤 · 기본)', short: 'TTS 메인 Algenib 1.25x' },
     { id: 'xgoback_save', label: 'Fenrir 1.25x · 세이브 (백업)', short: 'TTS 세이브 Fenrir 1.25x' },
     { id: 'blend_baeksutal', label: '블렌드 음색 (목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환)', short: 'TTS Puck · 백수탈 연기 톤' },
+    { id: 'case404_main', label: 'Rasalgethi 1.0x · 케이스 404 (미스터리·미제사건 실화 다큐)', short: 'TTS 케이스 404 Rasalgethi' },
     { id: 'off', label: '기존 기본 음성 (Cloud Chirp3-HD 화자 · 1.1배속)', short: 'TTS 기존 화자 1.1배속' }
   ];
   var DEFAULT_TTS_PRESET = 'xgoback_main';
@@ -563,7 +565,12 @@
   function ttsPresetHint(id) {
     if (id === 'off') return '예전 방식 — 아래에서 고른 Google Cloud 화자로 1.1배속 낭독합니다.';
     if (id === 'blend_baeksutal') return 'Puck이 백수탈식 연기 톤(지치고 체념한 듯 빠르게)으로 낭독 → Puck 참고 음성 단독 Seed-VC 변환. 태희님 PC 서버(7861)가 켜져 있어야 함.';
+    if (id === 'case404_main') return '케이스 404 확정 톤 — Rasalgethi(gemini-2.5-flash-preview-tts)가 진실을 추적하는 다큐 앵커 톤으로 읽고 → 긴 무음 0.55초 상한 · 배속 1.0(원속도). 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
     return '확정 톤 — 자연 속도로 읽고 → 긴 무음 0.55초 상한 → 1.25배속. 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
+  }
+  /* 채널 프리셋 — TTS 프리셋이 채널 규격을 정한다: 케이스 404 는 channel c404, 나머지는 엑스의 고백(jp) */
+  function lfJobChannel() {
+    return (S.ttsPreset || DEFAULT_TTS_PRESET) === 'case404_main' ? 'c404' : 'jp';
   }
   function syncTtsPresetUi() {
     if (!root) return;
@@ -1997,7 +2004,7 @@
       /* 🔊 확정 TTS 프리셋 — 태블릿 롱폼 엔진이 모델·보이스·연기 지침·배속을 이 이름으로 고른다 */
       tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       title: S.title || '롱폼',
-      channel: 'jp',
+      channel: lfJobChannel(),
       subtitle: !!S.subtitle,
       highlight_numbers: S.highlightNumbers !== false,
       auto_tts_numbers: S.autoTtsNumbers !== false,
@@ -2047,7 +2054,7 @@
       script: JSON.stringify(cfg),
       timeline: timeline,
       top_line1: S.title || '롱폼',
-      channel: 'jp',
+      channel: lfJobChannel(),
       tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       voice: S.voice,
       bgm: S.bgm,

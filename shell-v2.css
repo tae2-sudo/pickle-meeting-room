@@ -593,6 +593,7 @@ select { color-scheme: dark; }
 .c-chip[data-ch="kr"] { background: rgba(59, 130, 246, .22); }
 .c-chip[data-ch="jp"] { background: rgba(139, 92, 246, .24); }
 .c-chip[data-ch="sk"] { background: rgba(219, 39, 119, .24); }
+.c-chip[data-ch="c404"] { background: rgba(56, 189, 248, .24); }
 .c-chip[data-ch="etc"] { background: rgba(16, 185, 129, .2); }
 .c-day.sel .c-chip { background: rgba(255, 255, 255, .26); color: #fff; }
 .c-legend { color: var(--muted-2); }

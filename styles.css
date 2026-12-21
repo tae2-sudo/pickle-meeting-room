@@ -1627,9 +1627,11 @@ body.yt-mode {
   --y-kr: #1D4ED8;
   --y-jp: #7C3AED;
   --y-sk: #BE185D;
+  --y-c404: #0E7490;
   --y-bar-kr: #0284C7;
   --y-bar-jp: #7C3AED;
   --y-bar-sk: #DB2777;
+  --y-bar-c404: #0891B2;
   --y-bar-zero: #E2E8F0;
   --y-hot-bg: #FFEDD5;
   --y-hot-text: #9A3412;
@@ -1657,9 +1659,11 @@ body.yt-mode.yt-dark {
   --y-kr: #2563EB;
   --y-jp: #7C3AED;
   --y-sk: #DB2777;
+  --y-c404: #06B6D4;
   --y-bar-kr: #38BDF8;
   --y-bar-jp: #C084FC;
   --y-bar-sk: #F472B6;
+  --y-bar-c404: #22D3EE;
   --y-bar-zero: #64748B;
   --y-hot-bg: #431407;
   --y-hot-text: #FDBA74;
@@ -1826,6 +1830,7 @@ body.yt-dark .y-aibtn.primary { background: var(--y-primary); border-color: var(
 }
 .y-card[data-ch="jp"] .y-badge { background: var(--y-jp); }
 .y-card[data-ch="sk"] .y-badge { background: var(--y-sk); }
+.y-card[data-ch="c404"] .y-badge { background: var(--y-c404); }
 .y-flag { flex: 0 0 auto; font-size: 13px; line-height: 1; }
 .y-hint { margin: 10px 0 0; font-size: 12px; font-weight: 600; line-height: 1.55; color: var(--y-text-3); }
 
@@ -1851,6 +1856,7 @@ body.yt-dark .y-aibtn.primary { background: var(--y-primary); border-color: var(
 }
 .y-card[data-ch="jp"] .y-bar { background: var(--y-bar-jp); }
 .y-card[data-ch="sk"] .y-bar { background: var(--y-bar-sk); }
+.y-card[data-ch="c404"] .y-bar { background: var(--y-bar-c404); }
 .y-bar.zero { background: var(--y-bar-zero); }
 /* 막대 위 날짜별 조회수 — 7개 모두 표시, 좁은 화면은 '1.3만'으로 줄여 겹침을 막는다 */
 .y-val {
@@ -1941,6 +1947,7 @@ body.yt-dark .y-aibtn.primary { background: var(--y-primary); border-color: var(
 }
 .y-pill[data-ch="jp"] { background: var(--y-jp); }
 .y-pill[data-ch="sk"] { background: var(--y-sk); }
+.y-pill[data-ch="c404"] { background: var(--y-c404); }
 .y-pill.hot { background: var(--y-hot-bg); color: var(--y-hot-text); border: 1px solid var(--y-hot-line); }
 .y-pill.scheduled { background: var(--y-warn-bg); color: var(--y-warn-text); border: 1px solid var(--y-warn-line); }
 .y-pill.private, .y-pill.unlisted { background: var(--y-soft); color: var(--y-text-2); border: 1px solid var(--y-line-2); }
@@ -2742,3 +2749,6 @@ body.ss-mode .ssroom { display: flex; }
 /* 2026-12-06 — 5번째 채널 방구석테레비(gt) 색 */
 .c-badge.ch[data-ch="gt"] { color: #fde68a; border-color: rgba(245, 158, 11, .38); background: rgba(245, 158, 11, .14); }
 .c-chip[data-ch="gt"] { background: rgba(245, 158, 11, .18); }
+/* 2026-12-21 — 케이스 404(c404) 색 */
+.c-badge.ch[data-ch="c404"] { color: #7dd3fc; border-color: rgba(56, 189, 248, .38); background: rgba(56, 189, 248, .14); }
+.c-chip[data-ch="c404"] { background: rgba(56, 189, 248, .18); }

@@ -4599,8 +4599,8 @@ async function resolveShortsSource(body: Dict): Promise<{ url: string; label: st
 
 async function publishShortsYouTube(body: Dict): Promise<Dict> {
   const channelRaw = String(body.channel || "kr").trim().toLowerCase();
-  // 업로드 대상 채널 — _shared/channels.ts 의 코드 키(kr·jp·sk·gt)와
-  // youtube-team-api 키(shortkkatte)를 모두 받는다.
+  // 업로드 대상 채널 — _shared/channels.ts 의 코드 키(kr·jp·sk·gt·c404)와
+  // youtube-team-api 키(shortkkatte·case404)를 모두 받는다.
   const publishChannel = channelByTeamKey(channelRaw);
   const teamChannel = publishChannel ? publishChannel.teamKey : "";
   const dryRun = body.dryRun === true || body.dryRun === "true";

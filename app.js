@@ -190,7 +190,7 @@
     loaded: false,
     intakeOpen: false,   // 📥 제작 접수 & 레이더 화면
     formulaOpen: false,  // 🔥 대박 공식 분석 & 소재 추천 화면
-    guideOpen: false,    // 📋 4채널 지침서 화면
+    guideOpen: false,    // 📋 5채널 지침서 화면
     shortsOpen: false,   // 🎬 쇼츠 제작실 화면
     officeOpen: false,   // 🏢 AI 오피스 화면
     realOpen: false      // 📊 실측 분석 — 2026-12-04 채널 분석에서 떼어낸 독립 탭
@@ -679,8 +679,8 @@
       return;
     }
     if (ui.guideOpen) {
-      $('#roomTitle').textContent = '📋 4채널 지침서';
-      document.title = '# 📋 4채널 지침서';
+      $('#roomTitle').textContent = '📋 5채널 지침서';
+      document.title = '# 📋 5채널 지침서';
       $('#roomMeta').textContent = guideState.cards.length
         ? guideState.cards.length + '채널 · ' + (guideState.loading ? '새로 읽는 중' : relTime(guideState.fetchedAt))
         : (guideState.loading ? '노션에서 읽는 중…' : (guideState.error ? '읽기 실패' : '지침서'));
@@ -1209,6 +1209,7 @@
     jp: { flag: '🗣', name: '엑스의 고백' },
     sk: { flag: '🎬', name: '숏까뜨' },
     gt: { flag: '📺', name: '방구석테레비' },
+    c404: { flag: '🕵️', name: '케이스 404' },
     etc: { flag: '🗓', name: '기타' }
   };
   var CAL_STATUS = {
@@ -1410,7 +1411,7 @@
         (key === today ? ' today' : '') + (key === calState.selected ? ' sel' : '');
       var label = (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
       var chips = '';
-      ['kr', 'jp', 'sk', 'gt', 'etc'].forEach(function (ch) {
+      ['kr', 'jp', 'sk', 'gt', 'c404', 'etc'].forEach(function (ch) {
         if (calState.filter !== 'all' && calState.filter !== ch) return;
         var part = list.filter(function (it) { return it.channel === ch; });
         if (!part.length) return;
@@ -1549,13 +1550,14 @@
   /* ── 📺 유튜브-대시보드 채널방 (YouTube Data·Analytics · Edge Function이 직접 읽는다) ── */
   var YT_SLUG = 'youtube-dashboard';
   /* 채널 이름표 — 2026-12-05 ショッと見て → 엑스의 고백(@xgoback), 12-06부터 한국어 현실 고백 채널 */
-  var YT_CH_LABEL = { kr: '별별해외이슈', jp: '엑스의 고백', sk: '숏까뜨', gt: '방구석테레비' };
+  var YT_CH_LABEL = { kr: '별별해외이슈', jp: '엑스의 고백', sk: '숏까뜨', gt: '방구석테레비', c404: '케이스 404' };
   var YT_CH_ORIG = {};   /* 2026-12-05 이름 변경 이후 옛 이름 툴팁은 두지 않는다 */
   var YT_FALLBACK = {
     kr: { flag: '<img src="https://flagcdn.com/w20/kr.png" alt="KR" class="flag-img">', name: '별별해외이슈' },
     jp: { flag: '🗣', name: '엑스의 고백' },
     sk: { flag: '🎬', name: '숏까뜨' },
-    gt: { flag: '📺', name: '방구석테레비' }
+    gt: { flag: '📺', name: '방구석테레비' },
+    c404: { flag: '🕵️', name: '케이스 404' }
   };
   var ytState = {
     data: null, fetchedAt: 0, lastAttempt: 0, error: null, snapAt: 0,
@@ -1607,7 +1609,7 @@
       if (have[k]) return;
       list.push({
         key: k, label: YT_FALLBACK[k].name, flag: YT_FALLBACK[k].flag, pending: true,
-        url: k === 'sk' ? 'https://www.youtube.com/@숏까뜨' : (k === 'jp' ? 'https://www.youtube.com/@xgoback' : (k === 'gt' ? 'https://www.youtube.com/@room_TV21' : 'https://www.youtube.com/@별별해외이슈')),
+        url: k === 'sk' ? 'https://www.youtube.com/@숏까뜨' : (k === 'jp' ? 'https://www.youtube.com/@xgoback' : (k === 'gt' ? 'https://www.youtube.com/@room_TV21' : (k === 'c404' ? 'https://www.youtube.com/@case404kr' : 'https://www.youtube.com/@별별해외이슈'))),
         stats: null, videos: [], avgViews: 0, hotCount: 0, comments: {}, analytics: {}
       });
     });
@@ -1819,7 +1821,7 @@
   }
 
   function ytCleanTitle(t) {
-    return String(t || '').replace(/\s*[|｜]\s*(별별해외이슈|ショッと見て|엑스의 고백|쇼츠 좀 봐|숏까뜨|방구석테레비|그때시네)\s*$/, '').trim() || String(t || '');
+    return String(t || '').replace(/\s*[|｜]\s*(별별해외이슈|ショッと見て|엑스의 고백|쇼츠 좀 봐|숏까뜨|방구석테레비|그때시네|케이스 404|CASE 404)\s*$/, '').trim() || String(t || '');
   }
 
   function ytVideoRowHTML(ch, v) {
@@ -2126,7 +2128,10 @@
     { key: 'sk', name: '숏까뜨', flag: '🎬', channelId: 'UCfxVHXwRxYGGInnytvCb2FA', keyword: '숏까뜨', target: 3 },
     /* 4번째 채널 — 그때시네에서 이름을 바꾼 방구석테레비(@room_TV21).
        전용 토큰 YT_REFRESH_TOKEN_GT 를 Secrets 에 넣어 실측 통계가 채워진다(2026-12-05). */
-    { key: 'gt', name: '방구석테레비', flag: '📺', channelId: 'UCWcC6Acggc8xgf17RqcVEHQ', keyword: '방구석테레비', target: 1 }
+    { key: 'gt', name: '방구석테레비', flag: '📺', channelId: 'UCWcC6Acggc8xgf17RqcVEHQ', keyword: '방구석테레비', target: 1 },
+    /* 5번째 채널 — 2026-12-20 개설한 미스터리·미제사건 실화 다큐 롱폼(@case404kr).
+       전용 토큰 YT_REFRESH_TOKEN_CASE404 이전에는 공개 데이터만 읽고, EP01 bAfdaoCxr9c 첫 업로드. */
+    { key: 'c404', name: '케이스 404', flag: '🕵️', channelId: 'UCIFWbYmOG1zy--elh5_kAcA', keyword: '케이스 404', target: 1 }
   ];
   var YT_SNAP_KEY = 'pickle.ytSnap.v3';
 
@@ -6909,7 +6914,7 @@
   }
 
   /* ──────────────────────────────────────────────────────────────
-     📥 제작 접수 & 레이더 · 📋 4채널 지침서
+     📥 제작 접수 & 레이더 · 📋 5채널 지침서
      · 레이더: Edge Function get-viral-radar 가 공개 뉴스를 채널별로 골라 준다(OAuth·피클 토큰 0).
      · 접수함: URL·메모·채널·담당 비서를 받아 # 비서-통합-회의실 Supabase messages 에
        표준 포맷 한 줄로 즉시 게시한다(초대 링크로 들어온 비서들도 바로 본다).
@@ -6919,13 +6924,15 @@
     kr: { flag: '🇰🇷', label: '별별해외이슈', short: 'KR', cls: 'kr' },
     jp: { flag: '🗣', label: '엑스의 고백', short: 'XG', cls: 'jp' },
     sk: { flag: '🎬', label: '숏까뜨', short: '숏까뜨', cls: 'sk' },
-    gt: { flag: '📺', label: '방구석테레비', short: 'GT', cls: 'gt' }
+    gt: { flag: '📺', label: '방구석테레비', short: 'GT', cls: 'gt' },
+    c404: { flag: '🕵️', label: '케이스 404', short: 'C404', cls: 'c404' }
   };
   var INTAKE_CH_LABEL = {
     kr: '별별해외이슈 KR',
     jp: '엑스의 고백',
     sk: '숏까뜨',
-    gt: '방구석테레비'
+    gt: '방구석테레비',
+    c404: '케이스 404'
   };
   var RADAR_STORE = 'pickle-meeting-room.radar.v1';
   var radarState = {
@@ -7507,7 +7514,7 @@
     });
   }
 
-  /* ── 4채널 지침서 ────────────────────────────────────────── */
+  /* ── 5채널 지침서 ────────────────────────────────────────── */
   function guideFetch(force) {
     if (guideState.inFlight) return;
     guideState.inFlight = true;
@@ -7726,7 +7733,7 @@
 
   /* ──────────────────────────────────────────────────────────────
      🔥 대박 공식 분석 & 소재 추천
-     · Edge Function get-studio-formula 가 4채널의 YouTube Analytics(스튜디오) 지표를
+     · Edge Function get-studio-formula 가 5채널의 YouTube Analytics(스튜디오) 지표를
        채널 주인 토큰으로 직접 읽어 Top3 + 대박 공식 3 + 추천 소재 3 으로 돌려준다.
        (피클 토큰 0 · 무료 Gemini · 서버 3시간 캐시)
      · 추천 소재의 「＋ 접수함으로」는 # 비서-통합-회의실 접수함 양식에 제목·훅·근거를
@@ -7736,7 +7743,8 @@
     kr: { flag: '🇰🇷', label: '별별해외이슈', intake: 'kr', cls: 'kr' },
     jp: { flag: '🗣', label: '엑스의 고백', intake: 'jp', cls: 'jp' },
     sk: { flag: '🎬', label: '숏까뜨', intake: 'sk', cls: 'sk' },
-    gt: { flag: '📺', label: '방구석테레비', intake: 'gt', cls: 'gt' }
+    gt: { flag: '📺', label: '방구석테레비', intake: 'gt', cls: 'gt' },
+    c404: { flag: '🕵️', label: '케이스 404', intake: 'c404', cls: 'c404' }
   };
   var formulaState = {
     data: null, fetchedAt: 0, loading: false, started: false, inFlight: false, error: null, filter: 'all'
@@ -7754,7 +7762,7 @@
     if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
     renderTop();
     var sync = $('#formulaSynced');
-    if (sync && !formulaState.data) sync.textContent = '4채널 유튜브 스튜디오 지표를 읽고 대박 공식을 뽑는 중…';
+    if (sync && !formulaState.data) sync.textContent = '5채널 유튜브 스튜디오 지표를 읽고 대박 공식을 뽑는 중…';
     fetch(formulaUrl() + (force ? '?refresh=1' : ''), { headers: functionHeaders(), cache: 'no-store' })
       .then(function (res) {
         return res.json().then(function (j) { return { ok: res.ok, body: j }; })
@@ -7921,7 +7929,7 @@
     if (formulaState.loading && !formulaState.data) {
       host.innerHTML = '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>' +
         '<div class="s-skel"><i class="w30"></i><i class="w90"></i><i class="w60"></i></div>';
-      if (sync) sync.textContent = '4채널 유튜브 스튜디오 지표를 읽고 대박 공식을 뽑는 중… (처음 10초 안팎)';
+      if (sync) sync.textContent = '5채널 유튜브 스튜디오 지표를 읽고 대박 공식을 뽑는 중… (처음 10초 안팎)';
       if (cacheEl) cacheEl.textContent = '';
       return;
     }
@@ -7932,7 +7940,7 @@
       return;
     }
     if (!formulaState.data) {
-      host.innerHTML = '<div class="s-empty"><b>아직 불러온 공식이 없습니다</b>「새로고침」을 눌러 4채널 스튜디오 수치를 읽어 오세요.</div>';
+      host.innerHTML = '<div class="s-empty"><b>아직 불러온 공식이 없습니다</b>「새로고침」을 눌러 5채널 스튜디오 수치를 읽어 오세요.</div>';
       return;
     }
 
@@ -8298,7 +8306,7 @@
       var fch = fChannels();
       $('#drawerMemberCount').textContent = fch.length;
       if (!fch.length) {
-        listEl.innerHTML = '<p class="set-hint">' + (formulaState.loading ? '스튜디오 지표를 읽는 중…' : '「새로고침」을 눌러 4채널 공식을 읽어 오세요.') + '</p>';
+        listEl.innerHTML = '<p class="set-hint">' + (formulaState.loading ? '스튜디오 지표를 읽는 중…' : '「새로고침」을 눌러 5채널 공식을 읽어 오세요.') + '</p>';
       }
       fch.forEach(function (ch) {
         var row = document.createElement('div');
@@ -9483,7 +9491,7 @@
     office: [
       { id: 'office', icon: '🏢', label: 'AI 오피스', short: '오피스' },
       { id: 'usage', icon: '📊', label: 'AI-API 사용량', short: '사용량' },
-      { id: 'guide', icon: '📋', label: '4채널 지침서', short: '지침서' },
+      { id: 'guide', icon: '📋', label: '5채널 지침서', short: '지침서' },
       { id: 'cal', icon: '📅', label: '업로드 캘린더', short: '캘린더' }
     ],
     yt: [
