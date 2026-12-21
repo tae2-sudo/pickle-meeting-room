@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.30 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제 핫픽스 — 태블릿 토큰이 없거나 태블릿 호출이 실패해도 웹 목록(lf.hiddenChars + PU.presets)에서 무조건 즉시 삭제 · 토큰이 있으면 태블릿 8788 /presets/delete 도 함께 호출
    · v3.12.29 (2026-12-21) Pixabay BGM 10곡·매핑·선택지 전부 삭제 — 롱폼 BGM 선택지에서 Soft Piano·Emotional Piano·Tension Suspense 제거
    · v3.12.28 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제(주인공·조연 전체) — 카드마다 체크박스·삭제 버튼, 전체 선택, '선택 삭제 (N개)' 일괄 삭제(confirm) · 태블릿 8788 POST /presets/delete · 웹 내장은 목록 숨김(localStorage)
    · v3.12.27 (2026-12-21) 오픈(hidden 해제) 뒤 머리 합성 미리보기 크기 재계산 · 표시 후 renderHairPreview + rAF sizeHairOverlay
@@ -1447,12 +1448,9 @@
         if (!j.ok) { puPill('bad', '목록 실패'); puMsg('프리셋 목록을 못 읽었습니다: ' + (j.error || x.status), 'bad'); return; }
         PU.presets = j.presets || [];
         PU.connected = true;
-        /* 8788 프리셋 목록과 맞춰 본다 — 태블릿에서 다시 올라온 프리셋은 숨김에서 빼고, 없는 프리셋 카드는 charVisible 이 숨긴다 */
-        var have = {};
-        PU.presets.forEach(function (p) { have[p.name] = true; });
-        CHAR_PRESETS.forEach(function (p) {
-          if (p.preset && have[p.preset] && charHiddenHas(p.id)) charUnhide(p.id);
-        });
+        /* 숨김(lf.hiddenChars)은 유지한다 — 토큰 없이 지운 프리셋이 태블릿에 남아 있어도 다시 나타나지 않게.
+           이 화면에서 새로 올린 프리셋은 puUpload 성공 시 charUnhide 로 되살린다.
+           태블릿에 없는 프리셋 카드는 charVisible 이 숨긴다. */
         puPill('ok', '연결됨 · ' + PU.presets.length + '종');
         puRenderList();
         renderChars();
@@ -1643,6 +1641,7 @@
       puMsg('✅ ' + j.name + ' 저장 완료 — 프레임 ' + j.frames + '개 · ' + Math.round((j.bytes || 0) / 1024) + 'KB' +
         ((j.expressions && j.expressions.length) ? ' · 표정 ' + j.expressions.join(', ') : ''), 'ok');
       toast(j.name + ' 프리셋을 태블릿에 저장했습니다.');
+      CHAR_PRESETS.forEach(function (cp) { if (cp.preset === j.name || cp.id === j.name) charUnhide(cp.id); });
       return puList().then(function () {
         for (var i = 0; i < PU.presets.length; i++) {
           if (PU.presets[i].name === j.name) { PU.target = j.name; puSelect(j.name); break; }
@@ -1655,7 +1654,10 @@
     });
   }
 
-  /* ── 🗑️ 캐릭터 프리셋 삭제 (개별 버튼 · 체크박스 일괄) ───────────────── */
+  /* ── 🗑️ 캐릭터 프리셋 삭제 (개별 버튼 · 체크박스 일괄) ─────────────────
+     웹 목록(lf.hiddenChars + PU.presets + 화면)에서는 태블릿 토큰·태블릿 응답과 관계없이
+     무조건 즉시 삭제(숨김)한다. 토큰이 연결돼 있으면 태블릿 8788 POST /presets/delete 도
+     함께 호출하고, 토큰이 없거나 호출이 실패하면 웹 목록만 지우고 그 사실을 알린다. */
   function puToken() {
     if (!PU.token) { try { PU.token = (localStorage.getItem('parts.token') || '').trim(); } catch (e) { /* ignore */ } }
     return PU.token;
@@ -1710,16 +1712,24 @@
     }
     toast('삭제 실패: ' + (e && e.message ? e.message : e));
   }
+  function charDeleteErrText(e) {
+    return (e && e.message === 'TOKEN') ? '토큰 거부' : (e && e.message ? e.message : String(e));
+  }
   function deleteCharPreset(id) {
     var p = charPresetOf(id);
     if (!p) return;
     var msg = p.preset
-      ? '‘' + p.label + '’ 캐릭터 프리셋을 태블릿에서 삭제할까요?\n(삭제하면 롱폼 제작실 캐릭터 목록에서 사라집니다.)'
+      ? '‘' + p.label + '’ 캐릭터 프리셋을 삭제할까요?\n(목록에서 바로 사라집니다. 태블릿 토큰이 연결돼 있으면 태블릿에서도 삭제합니다.)'
       : '‘' + p.label + '’ 내장 캐릭터를 이 화면 목록에서 숨길까요?\n(웹 내장 자산이라 태블릿 프리셋은 아닙니다.)';
     if (!window.confirm(msg)) return;
+    /* 웹 목록에서는 무조건 즉시 삭제(숨김) — 토큰·태블릿 응답을 기다리지 않는다 */
+    charApplyDeleted([id]);
     if (!p.preset) {
-      charApplyDeleted([id]);
       toast('‘' + p.label + '’ 캐릭터를 목록에서 숨겼습니다.');
+      return;
+    }
+    if (!puToken()) {
+      toast('‘' + p.label + '’ 캐릭터를 목록에서 삭제했습니다. (태블릿 토큰 미연결 — 태블릿 프리셋은 그대로)');
       return;
     }
     toast('삭제 중…');
@@ -1727,12 +1737,13 @@
       var gone = (j.deleted || []).concat(j.not_found || []);
       if (gone.indexOf(p.preset) < 0) {
         var f = (j.failed || [])[0];
-        toast('삭제 실패: ' + (f ? f.error : '알 수 없음'));
+        toast('목록에서 삭제했습니다 · 태블릿 삭제 실패: ' + (f ? f.error : '알 수 없음'));
         return;
       }
-      charApplyDeleted([id]);
       toast('‘' + p.label + '’ 캐릭터 프리셋을 삭제했습니다.');
-    }).catch(charDeleteError);
+    }).catch(function (e) {
+      toast('목록에서 삭제했습니다 · 태블릿 삭제 실패: ' + charDeleteErrText(e));
+    });
   }
   function bulkDeleteSelectedChars() {
     var items = CHAR_PRESETS.filter(function (p) { return charSel[p.id] && charVisible(p); });
@@ -1741,17 +1752,22 @@
       (items.length > 6 ? ' 외 ' + (items.length - 6) + '개' : '');
     if (!window.confirm('선택한 캐릭터 프리셋 ' + items.length + '개를 삭제할까요?\n' + labels)) return;
     var names = items.filter(function (p) { return !!p.preset; }).map(function (p) { return p.preset; });
+    /* 웹 목록에서는 무조건 즉시 삭제(숨김) — 토큰·태블릿 응답을 기다리지 않는다 */
+    charApplyDeleted(items.map(function (p) { return p.id; }));
+    if (!names.length || !puToken()) {
+      toast('✅ ' + items.length + '개 삭제 완료' + (names.length ? ' (태블릿 토큰 미연결 — 태블릿 프리셋은 그대로)' : ''));
+      return;
+    }
     toast('선택한 ' + items.length + '개 삭제 중…');
     charDeleteApi(names).then(function (j) {
       var gone = {};
       (j.deleted || []).concat(j.not_found || []).forEach(function (n) { gone[n] = true; });
-      var okIds = [], failN = 0;
-      items.forEach(function (p) {
-        if (!p.preset || gone[p.preset]) okIds.push(p.id); else failN++;
-      });
-      if (okIds.length) charApplyDeleted(okIds);
-      toast('✅ ' + okIds.length + '개 삭제 완료' + (failN ? ' · ' + failN + '개 실패' : ''));
-    }).catch(charDeleteError);
+      var okN = 0, failN = 0;
+      names.forEach(function (n) { if (gone[n]) okN++; else failN++; });
+      toast('✅ 목록 ' + items.length + '개 삭제 · 태블릿 ' + (failN ? okN + '개 삭제, ' + failN + '개 실패' : okN + '개 삭제'));
+    }).catch(function (e) {
+      toast('✅ 목록 ' + items.length + '개 삭제 · 태블릿 삭제 실패: ' + charDeleteErrText(e));
+    });
   }
 
   function renderScenes() {
