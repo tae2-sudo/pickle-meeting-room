@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.35 (2026-12-22) 🎨 정통 밈 워잭 신규 주연 6 + 조연 12 = 18종 캐릭터 프리셋 추가 — 투블럭·웨이브 단발·5:5 가르마·포니테일·픽시 숏컷·애즈펌 / 50대 사장·어머니·아버지·40대 변호사·사기꾼·중개사·70대 할머니·인자한 수위 아저씨 / 젊은 조연 4종 · 태블릿 8788 프리셋 97종과 1:1(assets/wojak/presets77/*.webp) · 표정 없음(기본 1장씩)
    · v3.12.34 (2026-12-22) 🖼️ EP15 이나락 합성 헤어 2종 캐릭터 프리셋 추가 — wojak_inarak_40s_v1(46세 덮은 머리) · wojak_inarak_40s_v2(46세 짧은 7:3 · EP15 확정) · 태블릿 8788 프리셋 79종과 1:1(assets/wojak/presets77/*.webp)
    · v3.12.33 (2026-12-22) 🧹 파츠 덮어씌우기 삭제 — 캐릭터 클릭 시 머리 파츠 합성 미리보기·머리 스타일 선택·파츠별 올리기·8788 파츠 프리셋 업로더 제거 · 오른쪽 큰 미리보기는 캐릭터 원본 이미지만 표시
    · v3.12.32 (2026-12-21) 🕵️ 케이스 404(@case404kr) 채널 프리셋 추가 — 확정 TTS 프리셋 case404_main(Rasalgethi 1.0x · 미스터리·미제사건 실화 다큐 톤) · 선택 시 job channel c404
@@ -32,8 +33,8 @@
   function asset(name) {
     return new URL('assets/wojak/' + name + '.png', location.href).href;
   }
-  /* 태블릿 8788 프리셋 79종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
-     토큰 없이 열어도 79종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
+  /* 태블릿 8788 프리셋 97종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
+     토큰 없이 열어도 97종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
   function charThumb(name) {
     return new URL('assets/wojak/presets77/' + name + '.webp', location.href).href;
   }
@@ -167,6 +168,26 @@
     /* ── EP15 이나락 합성 헤어 2종 (2026-12-22 루나비서 요청 · 태희님 지시) — 태블릿 8788 프리셋 79종과 1:1 */
     { id: 'wojak_inarak_40s_v1', label: '이나락 · 46세 덮은 머리 (v1)', group: 'lead', preset: 'wojak_inarak_40s_v1', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_inarak_40s_v1'), exprs: [] },
     { id: 'wojak_inarak_40s_v2', label: '이나락 · 46세 짧은 7:3 (v2 · EP15 확정)', group: 'lead', preset: 'wojak_inarak_40s_v2', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_inarak_40s_v2'), exprs: [] },
+    /* ── 정통 밈 워잭 신규 주연 6 + 조연 12 = 18종 (2026-12-22 태쁘님 지시 · 마지 22종과 헤어·의상 겹침 0) — 태블릿 8788 프리셋 97종과 1:1
+       표정 없음(기본 1장씩) · 조연도 주연과 같은 대두 버스트(864×1152) · group: lead 6 / support 12 */
+    { id: 'wojak_lead_twoblock_varsity', label: '정통 워잭 주연 · 투블럭 야구점퍼', group: 'lead', preset: 'wojak_lead_twoblock_varsity', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_twoblock_varsity'), exprs: [] },
+    { id: 'wojak_lead_wavebob_trench', label: '정통 워잭 주연 · 웨이브 단발 트렌치', group: 'lead', preset: 'wojak_lead_wavebob_trench', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_wavebob_trench'), exprs: [] },
+    { id: 'wojak_lead_middlepart_knit', label: '정통 워잭 주연 · 5:5 가르마 니트', group: 'lead', preset: 'wojak_lead_middlepart_knit', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_middlepart_knit'), exprs: [] },
+    { id: 'wojak_lead_ponytail_shirt', label: '정통 워잭 주연 · 포니테일 오피스 셔츠', group: 'lead', preset: 'wojak_lead_ponytail_shirt', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_ponytail_shirt'), exprs: [] },
+    { id: 'wojak_lead_pixie_leather', label: '정통 워잭 주연 · 픽시 숏컷 레더', group: 'lead', preset: 'wojak_lead_pixie_leather', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_pixie_leather'), exprs: [] },
+    { id: 'wojak_lead_asper_glasses_cardigan', label: '정통 워잭 주연 · 애즈펌 안경 가디건', group: 'lead', preset: 'wojak_lead_asper_glasses_cardigan', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_asper_glasses_cardigan'), exprs: [] },
+    { id: 'wojak_sub_ceo_50s_polo', label: '정통 워잭 조연 · 50대 사장님 골프룩', group: 'support', preset: 'wojak_sub_ceo_50s_polo', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_ceo_50s_polo'), exprs: [] },
+    { id: 'wojak_sub_mother_50s_floral', label: '정통 워잭 조연 · 50대 어머니 꽃무늬', group: 'support', preset: 'wojak_sub_mother_50s_floral', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_mother_50s_floral'), exprs: [] },
+    { id: 'wojak_sub_father_50s_check', label: '정통 워잭 조연 · 50대 아버지 체크남방', group: 'support', preset: 'wojak_sub_father_50s_check', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_father_50s_check'), exprs: [] },
+    { id: 'wojak_sub_counselor_40s_glasses', label: '정통 워잭 조연 · 40대 변호사 안경', group: 'support', preset: 'wojak_sub_counselor_40s_glasses', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_counselor_40s_glasses'), exprs: [] },
+    { id: 'wojak_sub_fraudster_sunglasses', label: '정통 워잭 조연 · 선글라스 사기꾼', group: 'support', preset: 'wojak_sub_fraudster_sunglasses', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_fraudster_sunglasses'), exprs: [] },
+    { id: 'wojak_sub_realtor_40s_lanyard', label: '정통 워잭 조연 · 40대 중개사 사원증', group: 'support', preset: 'wojak_sub_realtor_40s_lanyard', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_realtor_40s_lanyard'), exprs: [] },
+    { id: 'wojak_sub_grandma_70s_bun', label: '정통 워잭 조연 · 70대 할머니 쪽머리', group: 'support', preset: 'wojak_sub_grandma_70s_bun', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_grandma_70s_bun'), exprs: [] },
+    { id: 'wojak_sub_kind_uncle_60s', label: '정통 워잭 조연 · 인자한 수위 아저씨', group: 'support', preset: 'wojak_sub_kind_uncle_60s', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_kind_uncle_60s'), exprs: [] },
+    { id: 'wojak_sub_young_cafe_apron', label: '정통 워잭 젊은 조연 · 20대 카페 알바', group: 'support', preset: 'wojak_sub_young_cafe_apron', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_cafe_apron'), exprs: [] },
+    { id: 'wojak_sub_young_office_junior', label: '정통 워잭 젊은 조연 · 20대 여직장 후배', group: 'support', preset: 'wojak_sub_young_office_junior', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_office_junior'), exprs: [] },
+    { id: 'wojak_sub_young_friend_buzz', label: '정통 워잭 젊은 조연 · 20대 친구 버즈컷', group: 'support', preset: 'wojak_sub_young_friend_buzz', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_friend_buzz'), exprs: [] },
+    { id: 'wojak_sub_young_leader_shadowperm', label: '정통 워잭 젊은 조연 · 30대 대리 쉐도우펌', group: 'support', preset: 'wojak_sub_young_leader_shadowperm', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_leader_shadowperm'), exprs: [] },
   ];
   function presetById(id) {
     for (var k = 0; k < CHAR_PRESETS.length; k++) {
