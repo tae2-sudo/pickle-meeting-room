@@ -126,7 +126,8 @@
 /* v176: 🎵 AI 생성 BGM 3번 곡 추가 — ai_music_case404_calm_underscore(Calm Investigation Underscore · 잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로 · 2:30 · 내레이션 본편용) · 기본 볼륨 0.14 (v3.12.40) */
 /* v177: 🎵 AI 생성 BGM 4·5번 곡 추가 — ai_music_case404_tension_riser(Tension Riser Build · 하이라이트 빌드업 · 심박 펄스 · 16분음표 현악 · 1:43 · 기본 볼륨 0.12) · ai_music_case404_dark_eerie(Dark Eerie Cold Case · 다크 · 으스스 · 현장/냉기 앰비언스 · 1:55 · 기본 볼륨 0.13) (v3.12.41) */
 /* v178: 🎵 AI 생성 BGM 6번 곡 추가(풀세트 완성) — ai_music_case404_plot_twist(Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발 · 0:34 · 반전 대사 타이밍용 · 기본 볼륨 0.12) (v3.12.42) */
-const CACHE = 'pickle-meeting-room-v178';
+/* v179: 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) (v3.12.43) */
+const CACHE = 'pickle-meeting-room-v179';
 const ASSETS = [
   './',
   './index.html',
@@ -135,12 +136,12 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.42',
+  './config.js?v=3.12.43',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.1',
   './app.js?v=3.12.32',
-  './longform.js?v=3.12.42',
+  './longform.js?v=3.12.43',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',

@@ -383,6 +383,7 @@ BGM_TRACKS = {
     "ai_music_case404_tension_riser": ("ai_music/case404_tension_riser_bgm.mp3", "AI 생성 BGM - Tension Riser Build (케이스 404)", 0.0, 0.12),
     "ai_music_case404_dark_eerie": ("ai_music/case404_dark_eerie_bgm.mp3", "AI 생성 BGM - Dark Eerie Cold Case (케이스 404)", 0.0, 0.13),
     "ai_music_case404_plot_twist": ("ai_music/case404_plot_twist_cut.mp3", "AI 생성 BGM - Plot Twist Reveal (케이스 404)", 0.0, 0.12),
+    "ai_music_case404_ending_piano": ("ai_music/case404_ending_piano_bgm.mp3", "AI 생성 BGM - Ending Memorial Piano (케이스 404)", 0.0, 0.14),
 }
 
 # 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.

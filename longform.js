@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.43 (2026-12-22) 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 7」
    · v3.12.42 (2026-12-22) 🎵 AI 생성 BGM 6번 곡 추가(풀세트 완성) — ai_music_case404_plot_twist(Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발 · 0:34 · 반전 대사 타이밍용 · 기본 볼륨 0.12) · 탭 카운트 「AI 생성 BGM 6」
    · v3.12.41 (2026-12-22) 🎵 AI 생성 BGM 4·5번 곡 추가 — ai_music_case404_tension_riser(Tension Riser Build · 하이라이트 빌드업 · 심박 펄스 · 16분음표 현악 · 1:43 · 기본 볼륨 0.12) · ai_music_case404_dark_eerie(Dark Eerie Cold Case · 다크 · 으스스 · 현장/냉기 앰비언스 · 1:55 · 기본 볼륨 0.13) · 탭 카운트 「AI 생성 BGM 5」
    · v3.12.40 (2026-12-22) 🎵 AI 생성 BGM 3번 곡 추가 — ai_music_case404_calm_underscore(Calm Investigation Underscore · 잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로 · 2:30 · 내레이션 본편용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 3」
@@ -603,7 +604,11 @@
     { id: 'ai_music_case404_plot_twist', source: 'ai_music', category: 'ai_music',
       title: 'Plot Twist Reveal', label: 'Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발',
       mood: '반전·쇼크 리빌 포인트용', seconds: 34, createdAt: '2026-12-22',
-      file: 'render/bgm/ai_music/case404_plot_twist_cut.mp3' }
+      file: 'render/bgm/ai_music/case404_plot_twist_cut.mp3' },
+    { id: 'ai_music_case404_ending_piano', source: 'ai_music', category: 'ai_music',
+      title: 'Ending Memorial Piano', label: 'Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 사건 마무리/아웃트로용',
+      mood: '엔딩 여운/추모 마무리용', seconds: 107, createdAt: '2026-12-22',
+      file: 'render/bgm/ai_music/case404_ending_piano_bgm.mp3' }
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id

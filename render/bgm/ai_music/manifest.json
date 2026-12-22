@@ -94,6 +94,21 @@
       "instrumental": true,
       "createdAt": "2026-12-22",
       "note": "반전·쇼크 리빌 포인트용 · 정적 후 폭발 · 0:34. 반전 대사 타이밍에 얹는 34초 큐. AI 생성(저작권 0)."
+    },
+    {
+      "id": "ai_music_case404_ending_piano",
+      "file": "case404_ending_piano_bgm.mp3",
+      "title": "Ending Memorial Piano",
+      "label": "AI 생성 BGM · Ending Memorial Piano (엔딩 여운 · 추모 피아노 · 사건 마무리/아웃트로용)",
+      "mood": "엔딩 여운/추모 마무리용",
+      "seconds": 107,
+      "volume": 0.14,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-22",
+      "note": "엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM. 사건 마무리/아웃트로용. AI 생성(저작권 0)."
     }
   ]
 }
