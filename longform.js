@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.44 (2026-12-22) ✨ 얄쌍 워잭 v2 시리즈 신규 16종 추가(wojak_slim_* · 주연 6 + 조연 6 + 젊은 조연 4) — v2 애즈펌 기준 원본 화풍 · 평면 검은 옆보기 동공·하이라이트 0 · 여성 짧은 속눈썹 2~3가닥 · 20~30대 이마 주름 0줄 · 합격본 2종 그대로 · 태블릿 8788 프리셋 98→114종과 1:1 · assets/wojak/presets77/wojak_slim_*.webp 16장 추가 · 라벨 「얄쌍 워잭 주연 · …」/「얄쌍 워잭 조연 · …」
    · v3.12.43 (2026-12-22) 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 7」
    · v3.12.42 (2026-12-22) 🎵 AI 생성 BGM 6번 곡 추가(풀세트 완성) — ai_music_case404_plot_twist(Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발 · 0:34 · 반전 대사 타이밍용 · 기본 볼륨 0.12) · 탭 카운트 「AI 생성 BGM 6」
    · v3.12.41 (2026-12-22) 🎵 AI 생성 BGM 4·5번 곡 추가 — ai_music_case404_tension_riser(Tension Riser Build · 하이라이트 빌드업 · 심박 펄스 · 16분음표 현악 · 1:43 · 기본 볼륨 0.12) · ai_music_case404_dark_eerie(Dark Eerie Cold Case · 다크 · 으스스 · 현장/냉기 앰비언스 · 1:55 · 기본 볼륨 0.13) · 탭 카운트 「AI 생성 BGM 5」
@@ -41,8 +42,8 @@
   function asset(name) {
     return new URL('assets/wojak/' + name + '.png', location.href).href;
   }
-  /* 태블릿 8788 프리셋 97종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
-     토큰 없이 열어도 97종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
+  /* 태블릿 8788 프리셋 114종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
+     토큰 없이 열어도 114종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
   function charThumb(name) {
     return new URL('assets/wojak/presets77/' + name + '.webp', location.href).href;
   }
@@ -197,6 +198,24 @@
     { id: 'wojak_sub_young_office_junior', label: '정통 워잭 젊은 조연 · 20대 여직장 후배', group: 'support', preset: 'wojak_sub_young_office_junior', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_office_junior'), exprs: [] },
     { id: 'wojak_sub_young_friend_buzz', label: '정통 워잭 젊은 조연 · 20대 친구 버즈컷', group: 'support', preset: 'wojak_sub_young_friend_buzz', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_friend_buzz'), exprs: [] },
     { id: 'wojak_sub_young_leader_shadowperm', label: '정통 워잭 젊은 조연 · 30대 대리 쉐도우펌', group: 'support', preset: 'wojak_sub_young_leader_shadowperm', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_young_leader_shadowperm'), exprs: [] },
+    /* ── ✨ 얄쌍 워잭 v2 시리즈 신규 16종 (2026-12-22 태쁘님 완전 합격 · 신규 ID wojak_slim_*) — 태블릿 8788 프리셋 114종과 1:1
+       v2 애즈펌 기준 원본(work/wojak_slim_test/ref_asper_v2.png)만 참조 · 정통 워잭 98종은 일절 변경 없음 · 표정 없음(기본 1장씩) · 864×1152 투명 PNG · group: lead 6 / support 10 */
+    { id: 'wojak_slim_lead_wavebob_trench', label: '얄쌍 워잭 주연 · 웨이브 단발 트렌치', group: 'lead', preset: 'wojak_slim_lead_wavebob_trench', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_lead_wavebob_trench'), exprs: [] },
+    { id: 'wojak_slim_lead_twoblock_varsity', label: '얄쌍 워잭 주연 · 투블럭 야구점퍼', group: 'lead', preset: 'wojak_slim_lead_twoblock_varsity', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_lead_twoblock_varsity'), exprs: [] },
+    { id: 'wojak_slim_lead_middlepart_knit', label: '얄쌍 워잭 주연 · 5:5 가르마 카멜 니트', group: 'lead', preset: 'wojak_slim_lead_middlepart_knit', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_lead_middlepart_knit'), exprs: [] },
+    { id: 'wojak_slim_lead_ponytail_shirt', label: '얄쌍 워잭 주연 · 포니테일 오피스 셔츠', group: 'lead', preset: 'wojak_slim_lead_ponytail_shirt', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_lead_ponytail_shirt'), exprs: [] },
+    { id: 'wojak_slim_lead_pixie_leather', label: '얄쌍 워잭 주연 · 픽시 숏컷 레더 자켓', group: 'lead', preset: 'wojak_slim_lead_pixie_leather', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_lead_pixie_leather'), exprs: [] },
+    { id: 'wojak_slim_lead_wolf_hoodie', label: '얄쌍 워잭 주연 · 울프컷 후드집업', group: 'lead', preset: 'wojak_slim_lead_wolf_hoodie', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_lead_wolf_hoodie'), exprs: [] },
+    { id: 'wojak_slim_sub_ceo_50s_polo', label: '얄쌍 워잭 조연 · 50대 사장님 골프룩', group: 'support', preset: 'wojak_slim_sub_ceo_50s_polo', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_ceo_50s_polo'), exprs: [] },
+    { id: 'wojak_slim_sub_mother_50s_floral', label: '얄쌍 워잭 조연 · 50대 어머니 꽃무늬 블라우스', group: 'support', preset: 'wojak_slim_sub_mother_50s_floral', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_mother_50s_floral'), exprs: [] },
+    { id: 'wojak_slim_sub_father_50s_check', label: '얄쌍 워잭 조연 · 50대 아버지 체크남방', group: 'support', preset: 'wojak_slim_sub_father_50s_check', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_father_50s_check'), exprs: [] },
+    { id: 'wojak_slim_sub_counselor_40s_glasses', label: '얄쌍 워잭 조연 · 40대 여성 변호사 안경', group: 'support', preset: 'wojak_slim_sub_counselor_40s_glasses', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_counselor_40s_glasses'), exprs: [] },
+    { id: 'wojak_slim_sub_fraudster_sunglasses', label: '얄쌍 워잭 조연 · 선글라스 사기꾼', group: 'support', preset: 'wojak_slim_sub_fraudster_sunglasses', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_fraudster_sunglasses'), exprs: [] },
+    { id: 'wojak_slim_sub_kind_uncle_60s', label: '얄쌍 워잭 조연 · 인자한 60대 수위 아저씨', group: 'support', preset: 'wojak_slim_sub_kind_uncle_60s', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_kind_uncle_60s'), exprs: [] },
+    { id: 'wojak_slim_sub_young_cafe_apron', label: '얄쌍 워잭 조연 · 20대 카페 알바 울프컷', group: 'support', preset: 'wojak_slim_sub_young_cafe_apron', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_young_cafe_apron'), exprs: [] },
+    { id: 'wojak_slim_sub_young_office_junior', label: '얄쌍 워잭 조연 · 20대 여직장 후배 허쉬컷', group: 'support', preset: 'wojak_slim_sub_young_office_junior', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_young_office_junior'), exprs: [] },
+    { id: 'wojak_slim_sub_young_friend_buzz', label: '얄쌍 워잭 조연 · 20대 친구 버즈컷', group: 'support', preset: 'wojak_slim_sub_young_friend_buzz', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_young_friend_buzz'), exprs: [] },
+    { id: 'wojak_slim_sub_young_leader_shadowperm', label: '얄쌍 워잭 조연 · 30대 대리 쉐도우펌', group: 'support', preset: 'wojak_slim_sub_young_leader_shadowperm', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_slim_sub_young_leader_shadowperm'), exprs: [] },
   ];
   function presetById(id) {
     for (var k = 0; k < CHAR_PRESETS.length; k++) {
