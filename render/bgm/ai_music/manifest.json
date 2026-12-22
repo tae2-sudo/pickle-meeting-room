@@ -49,6 +49,36 @@
       "instrumental": true,
       "createdAt": "2026-12-22",
       "note": "잔잔한 다크 앰비언트 수사 언더스코어 · 펠트 피아노 + 나직한 첼로 + 미세한 시계 펄스 · 68 BPM · 2:30. 내레이션 본편용. 중역대가 비어 있는 잔잔한 곡이라 기본 볼륨을 0.13 → 0.14로 살짝 여유 있게."
+    },
+    {
+      "id": "ai_music_case404_tension_riser",
+      "file": "case404_tension_riser_bgm.mp3",
+      "title": "Tension Riser Build",
+      "label": "AI 생성 BGM · Tension Riser Build (하이라이트 빌드업 · 심박 펄스 · 16분음표 현악)",
+      "mood": "하이라이트/반전 직전 빌드업용",
+      "seconds": 103,
+      "volume": 0.12,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-22",
+      "note": "하이라이트/반전 직전 빌드업용 · 심박 펄스 · 16분음표 현악 · 1:43. 점점 조여 오는 긴장을 쌓아 클라이맥스 직전까지 올리는 구성."
+    },
+    {
+      "id": "ai_music_case404_dark_eerie",
+      "file": "case404_dark_eerie_bgm.mp3",
+      "title": "Dark Eerie Cold Case",
+      "label": "AI 생성 BGM · Dark Eerie Cold Case (다크 · 으스스 · 현장/냉기 앰비언스)",
+      "mood": "사건 현장/미제 으스스 구간용",
+      "seconds": 115,
+      "volume": 0.13,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-22",
+      "note": "사건 현장/미제 으스스 구간용 · 다크 · 으스스 · 현장/냉기 앰비언스 · 1:55. 사건 현장을 비추는 차갑고 기괴한 분위기의 앰비언스."
     }
   ]
 }
