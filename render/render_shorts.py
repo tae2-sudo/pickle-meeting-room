@@ -358,7 +358,7 @@ CLOUD_TTS_RATE = 24000          # WAV 24kHz 16bit mono (Gemini TTS 와 같은 �
 CLOUD_TTS_MAX_BYTES = 4200      # Cloud TTS 요청 본문 5000바이트 제한 — 문장 단위로 나눠 보낸다
 CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 대부분 깎아낸다)
 
-# ── BGM 10곡 (브금대통령) ────────────────────────────────────
+# ── BGM 10곡 (브금대통령) + 🎵 AI 생성 BGM (category=ai_music) ─────────────
 #   2026-12-21 사용자 지시로 외부 무료 음원(저작권 차단 위험) 10곡과 매핑을 전부 삭제했다.
 #   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
@@ -374,6 +374,10 @@ BGM_TRACKS = {
     "nice_try": ("31-nice-try.mp3", "브금대통령 - Nice Try", 4.0, 0.13),
     "starry_winter_night_3": ("32-starry-winter-night-3.mp3", "브금대통령 - Starry Winter Night 3", 4.0, 0.13),
     "little_steps": ("33-little-steps.mp3", "브금대통령 - Little Steps", 4.0, 0.13),
+    # 🎵 AI 생성 BGM (category/source = ai_music · `music` 명령으로 만든 오리지널 곡 · 저작권 0)
+    #    파일은 bgm/ai_music/ 하위 폴더 · 라벨이 'AI 생성 BGM'으로 시작해 브금대통령 출처 표기와 분리된다.
+    #    롱폼 제작실 「AI 생성 BGM」 탭 선택 시 job bgm.track 으로 이 id 가 온다.
+    "ai_music_case404_epic_suspense": ("ai_music/case404_epic_suspense_bgm.mp3", "AI 생성 BGM - Epic Suspense (케이스 404)", 0.0, 0.13),
 }
 
 # 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.

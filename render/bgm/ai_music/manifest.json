@@ -1,0 +1,24 @@
+{
+  "category": "ai_music",
+  "source": "ai_music",
+  "label": "AI 생성 BGM",
+  "description": "music 명령으로 생성한 오리지널 인스트루멘탈 BGM(저작권 0). 기본 BGM(브금대통령)과 섞지 않고 롱폼 제작실 「AI 생성 BGM」 탭에서만 모아 보여 주고 고른다.",
+  "updatedAt": "2026-12-22",
+  "tracks": [
+    {
+      "id": "ai_music_case404_epic_suspense",
+      "file": "case404_epic_suspense_bgm.mp3",
+      "title": "Epic Suspense",
+      "label": "AI 생성 BGM · Epic Suspense (웅장한 다크 시네마틱 서스펜스)",
+      "mood": "미스터리 · 긴장",
+      "seconds": 119,
+      "volume": 0.13,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-22",
+      "note": "깊은 서브베이스 드론 · 저음 브라스 스웰 · 느린 타악기 클라이맥스 → 차가운 서스펜스로 마무리. 케이스 404용으로 생성."
+    }
+  ]
+}

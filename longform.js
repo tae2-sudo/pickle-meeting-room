@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.37 (2026-12-22) 🎵 「AI 생성 BGM (Music)」 탭 신설 — 기본 BGM(브금대통령)과 분리된 별도 탭 · AI_BGM_OPTIONS 목록(▶ 미리듣기 · 선택) · 첫 곡 ai_music_case404_epic_suspense(웅장한 다크 시네마틱 서스펜스 · 119초) · render/bgm/ai_music/ + manifest.json · 렌더 job의 bgm.track 도 같은 id
    · v3.12.36 (2026-12-22) 🎨 정통 밈 워잭 신규 18종 v2 — 어제 정통 워잭·합격 70대 할머니와 같은 굵은 그림판 선(8~10px)으로 17종 재제작(할머니 쪽머리 원본 유지) · assets/wojak/presets77/*.webp 17장 갱신
    · v3.12.35 (2026-12-22) 🎨 정통 밈 워잭 신규 주연 6 + 조연 12 = 18종 캐릭터 프리셋 추가 — 투블럭·웨이브 단발·5:5 가르마·포니테일·픽시 숏컷·애즈펌 / 50대 사장·어머니·아버지·40대 변호사·사기꾼·중개사·70대 할머니·인자한 수위 아저씨 / 젊은 조연 4종 · 태블릿 8788 프리셋 97종과 1:1(assets/wojak/presets77/*.webp) · 표정 없음(기본 1장씩)
    · v3.12.34 (2026-12-22) 🖼️ EP15 이나락 합성 헤어 2종 캐릭터 프리셋 추가 — wojak_inarak_40s_v1(46세 덮은 머리) · wojak_inarak_40s_v2(46세 짧은 7:3 · EP15 확정) · 태블릿 8788 프리셋 79종과 1:1(assets/wojak/presets77/*.webp)
@@ -566,6 +567,89 @@
     { id: 'none', label: 'BGM 없음' }
   ];
 
+  /* ── 🎵 AI 생성 BGM (category/source = ai_music) — `music` 명령으로 만든 오리지널 곡(저작권 0)
+     기본 BGM(브금대통령)과 섞지 않고 별도 「AI 생성 BGM」 탭에만 따로 모아 보여 주고 고른다.
+     새 곡 추가: ① render/bgm/ai_music/<file>.mp3 + manifest.json 커밋
+                 ② 아래 AI_BGM_OPTIONS에 한 줄 추가(같은 id·file)
+                 ③ render/render_shorts.py BGM_TRACKS + 태블릿 ~/tablet-render/engine/render_shorts.py에 같은 id 등록 */
+  var AI_BGM_TAB = 'ai_music';
+  var AI_BGM_OPTIONS = [
+    { id: 'ai_music_case404_epic_suspense', source: 'ai_music', category: 'ai_music',
+      title: 'Epic Suspense', label: 'Epic Suspense · 웅장한 다크 시네마틱 서스펜스',
+      mood: '미스터리 · 긴장', seconds: 119, createdAt: '2026-12-22',
+      file: 'render/bgm/ai_music/case404_epic_suspense_bgm.mp3' }
+  ];
+  var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
+  var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id
+
+  function isAiBgm(id) {
+    return AI_BGM_OPTIONS.some(function (b) { return b.id === id; });
+  }
+  function aiBgmById(id) {
+    return AI_BGM_OPTIONS.filter(function (b) { return b.id === id; })[0] || null;
+  }
+  function bgmFileUrl(b) {
+    return new URL(b.file, location.href).href;
+  }
+  function bgmDuration(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+  }
+  function stopAiBgmPreview() {
+    var a = root && el('lfAiBgmAudio');
+    if (a) { try { a.pause(); } catch (e) { /* ignore */ } }
+    aiBgmPlaying = null;
+  }
+  function renderAiBgmList() {
+    var box = el('lfAiBgmList');
+    if (!box) return;
+    if (!AI_BGM_OPTIONS.length) {
+      box.innerHTML = '<div class="lf-aibgm-empty">아직 AI 생성 BGM이 없습니다.</div>';
+      return;
+    }
+    box.innerHTML = AI_BGM_OPTIONS.map(function (b) {
+      var on = S.bgm === b.id;
+      var playing = aiBgmPlaying === b.id;
+      return '<div class="lf-aibgm' + (on ? ' on' : '') + '" data-bgm-pick="' + esc(b.id) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<button type="button" class="lf-aibgm-play" data-bgm-play="' + esc(b.id) + '" title="미리듣기" aria-label="' + esc(b.title) + ' 미리듣기">' + (playing ? '⏸' : '▶') + '</button>' +
+        '<div class="lf-aibgm-info"><div class="lf-aibgm-title">' + esc(b.label) + '</div>' +
+          '<div class="lf-aibgm-meta">' + esc(b.mood) + ' · ' + bgmDuration(b.seconds) + ' · AI 생성(저작권 0)</div></div>' +
+        '<span class="lf-aibgm-pick">' + (on ? '✓ 선택됨' : '선택') + '</span>' +
+      '</div>';
+    }).join('');
+  }
+  function renderBgmUi() {
+    if (!root) return;
+    if (bgmTab !== AI_BGM_TAB) bgmTab = 'default';
+    Array.prototype.forEach.call(root.querySelectorAll('[data-bgm-tab]'), function (b) {
+      var on = b.getAttribute('data-bgm-tab') === bgmTab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-bgm-pane]'), function (p) {
+      p.hidden = p.getAttribute('data-bgm-pane') !== bgmTab;
+    });
+    var sel = el('lfBgm');
+    if (sel) {
+      /* 기본 목록(BGM_OPTIONS)은 그대로 — AI 곡이 선택돼 있을 때만 맨 아래에 '선택됨' 항목 하나를 덧붙여
+         <select> 값이 AI id와 어긋나지 않게 한다. startRender의 el('lfBgm').value 도 그대로 유효. */
+      var html = BGM_OPTIONS.map(function (b) {
+        return '<option value="' + esc(b.id) + '">' + esc(b.label) + '</option>';
+      }).join('');
+      var curAi = aiBgmById(S.bgm);
+      if (curAi) html += '<option value="' + esc(curAi.id) + '">🎵 AI 생성 BGM · ' + esc(curAi.title) + ' (선택됨)</option>';
+      sel.innerHTML = html;
+      sel.value = S.bgm;
+    }
+    renderAiBgmList();
+    var hint = el('lfBgmHint');
+    if (hint) {
+      hint.textContent = bgmTab === AI_BGM_TAB
+        ? 'music 명령으로 만든 오리지널 BGM(저작권 0)만 따로 모은 탭입니다. ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
+        : '720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다. AI 생성 곡은 「AI 생성 BGM」 탭에 따로 있습니다.';
+    }
+  }
+
   var DEFAULT_TTS_STYLE = '30대 후반 한국인 남성이 인생의 큰 실패를 겪고 난 뒤, 깊은 중저음 목소리에 참았던 슬픔과 허탈함, 씁쓸함이 짙게 묻어나는 톤으로 담담하게 독백하듯 말하세요';
 
   var SFX_OPTIONS = [
@@ -1020,11 +1104,21 @@
             '<div class="lf-hint">확정 TTS 프리셋이 off 일 때만 쓰입니다 — 기본 Algenib · 1.1배속. 프리셋을 고르면 그 목소리·연기 지침이 이 화자를 대신합니다.</div></div>' +
           '<div class="lf-field"><label>해상도 · 프레임 · BGM</label>' +
             '<div class="lf-row"><select class="lf-select" id="lfRes"><option value="720p">1280×720 (기본)</option><option value="1080p">1920×1080</option></select>' +
-            '<select class="lf-select" id="lfFps"><option value="20">20fps (기본)</option><option value="30">30fps</option></select>' +
-            '<select class="lf-select" id="lfBgm">' + BGM_OPTIONS.map(function (b) {
-              return '<option value="' + b.id + '">' + b.label + '</option>';
-            }).join('') + '</select></div>' +
-            '<div class="lf-hint">720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다.</div></div>' +
+            '<select class="lf-select" id="lfFps"><option value="20">20fps (기본)</option><option value="30">30fps</option></select></div>' +
+            '<div class="lf-bgm-tabs" id="lfBgmTabs" role="tablist" aria-label="BGM 분류">' +
+              '<button type="button" class="lf-bgm-tab" data-bgm-tab="default" role="tab" aria-selected="false">🎻 기본 BGM <b>' + BGM_OPTIONS.filter(function (b) { return b.id !== 'none'; }).length + '</b></button>' +
+              '<button type="button" class="lf-bgm-tab" data-bgm-tab="ai_music" role="tab" aria-selected="false">🎵 AI 생성 BGM <b>' + AI_BGM_OPTIONS.length + '</b></button>' +
+            '</div>' +
+            '<div class="lf-bgm-pane" data-bgm-pane="default">' +
+              '<select class="lf-select" id="lfBgm">' + BGM_OPTIONS.map(function (b) {
+                return '<option value="' + b.id + '">' + b.label + '</option>';
+              }).join('') + '</select>' +
+            '</div>' +
+            '<div class="lf-bgm-pane" data-bgm-pane="ai_music" hidden>' +
+              '<div class="lf-aibgm-list" id="lfAiBgmList"></div>' +
+              '<audio id="lfAiBgmAudio" preload="none"></audio>' +
+            '</div>' +
+            '<div class="lf-hint" id="lfBgmHint">720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다. AI 생성 곡은 「AI 생성 BGM」 탭에 따로 있습니다.</div></div>' +
           '<div class="lf-field"><label>⚡ 인코딩 속도 (태블릿)</label>' +
             '<div class="lf-row"><select class="lf-select" id="lfEncode">' +
               '<option value="hw">⚡ hw 고속 — 하드웨어 1080p (기본)</option>' +
@@ -1066,6 +1160,13 @@
     document.body.appendChild(root);
     bind();
     hydrate();
+    var aiAudioEl = el('lfAiBgmAudio');
+    if (aiAudioEl) {
+      aiAudioEl.addEventListener('ended', function () { aiBgmPlaying = null; renderAiBgmList(); });
+      aiAudioEl.addEventListener('error', function () {
+        if (aiBgmPlaying) { aiBgmPlaying = null; renderAiBgmList(); }
+      });
+    }
   }
 
   function el(id) { return root.querySelector('#' + id); }
@@ -1081,7 +1182,9 @@
     el('lfVoice').value = S.voice;
     if (el('lfTtsPreset')) el('lfTtsPreset').value = S.ttsPreset || DEFAULT_TTS_PRESET;
     syncTtsPresetUi();
-    el('lfBgm').value = S.bgm;
+    /* 저장된 BGM이 AI 생성 곡이면 그 탭을 열고, 기본 곡이면 기본 BGM 탭을 연다 */
+    bgmTab = isAiBgm(S.bgm) ? AI_BGM_TAB : 'default';
+    renderBgmUi();
     el('lfSub').checked = !!S.subtitle;
     if (el('lfNum')) el('lfNum').checked = S.highlightNumbers !== false;
     el('lfSide').value = S.charSide;
@@ -1548,7 +1651,7 @@
     if (el('lfReuseBase')) S.reuseBase = !!el('lfReuseBase').checked;
     S.voice = el('lfVoice').value;
     if (el('lfTtsPreset')) S.ttsPreset = el('lfTtsPreset').value || DEFAULT_TTS_PRESET;
-    S.bgm = el('lfBgm').value;
+    if (el('lfBgm').value) S.bgm = el('lfBgm').value;
     S.subtitle = el('lfSub').checked;
     if (el('lfNum')) {
       S.highlightNumbers = el('lfNum').checked;
@@ -1716,6 +1819,42 @@
         }
         if (act === 'bulkDelChar') { bulkDeleteSelectedChars(); return; }
       }
+      /* 🎵 BGM 분류 탭 · AI 생성 BGM 미리듣기/선택 */
+      var aiPlayBtn = ev.target.closest('[data-bgm-play]');
+      if (aiPlayBtn) {
+        var pid = aiPlayBtn.getAttribute('data-bgm-play');
+        var trk = aiBgmById(pid);
+        var au = el('lfAiBgmAudio');
+        if (!trk || !au) return;
+        if (aiBgmPlaying === pid) { stopAiBgmPreview(); renderAiBgmList(); return; }
+        stopAiBgmPreview();
+        aiBgmPlaying = pid;
+        try { au.src = bgmFileUrl(trk); au.currentTime = 0; } catch (e) { /* ignore */ }
+        var pr = au.play();
+        if (pr && pr.catch) pr.catch(function () { aiBgmPlaying = null; renderAiBgmList(); toast('미리듣기를 재생하지 못했습니다.'); });
+        renderAiBgmList();
+        return;
+      }
+      var bgmTabBtn = ev.target.closest('[data-bgm-tab]');
+      if (bgmTabBtn) {
+        var btg = bgmTabBtn.getAttribute('data-bgm-tab');
+        if ((btg !== 'default' && btg !== AI_BGM_TAB) || btg === bgmTab) return;
+        stopAiBgmPreview();
+        bgmTab = btg;
+        renderBgmUi();
+        return;
+      }
+      var aiPick = ev.target.closest('[data-bgm-pick]');
+      if (aiPick) {
+        var aid = aiPick.getAttribute('data-bgm-pick');
+        var apick = aiBgmById(aid);
+        if (!apick) return;
+        S.bgm = aid;
+        save();
+        renderBgmUi();
+        toast('AI 생성 BGM 선택: ' + apick.title);
+        return;
+      }
       var cdel = ev.target.closest('[data-chardel]');
       if (cdel) { deleteCharPreset(cdel.getAttribute('data-chardel')); return; }
       if (ev.target.closest('[data-charcheck],[data-charlabel]')) return;
@@ -1791,7 +1930,7 @@
       }
       if (t.id === 'lfTtsPreset') { S.ttsPreset = t.value || DEFAULT_TTS_PRESET; syncTtsPresetUi(); save(); }
       if (t.id === 'lfVoice') { S.voice = t.value; save(); }
-      if (t.id === 'lfBgm') { S.bgm = t.value; save(); }
+      if (t.id === 'lfBgm') { if (t.value) S.bgm = t.value; save(); renderBgmUi(); }
       if (t.id === 'lfSub') { S.subtitle = t.checked; save(); }
       if (t.id === 'lfSide') { S.charSide = t.value; save(); }
       if (t.id === 'lfScale') { S.charScale = Number(t.value); save(); }
@@ -1821,6 +1960,7 @@
 
   function close() {
     if (!root) return;
+    stopAiBgmPreview();
     root.hidden = true;
     document.body.style.overflow = '';
     clearTimeout(S.polling);
