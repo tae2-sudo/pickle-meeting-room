@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.34 (2026-12-22) 🖼️ EP15 이나락 합성 헤어 2종 캐릭터 프리셋 추가 — wojak_inarak_40s_v1(46세 덮은 머리) · wojak_inarak_40s_v2(46세 짧은 7:3 · EP15 확정) · 태블릿 8788 프리셋 79종과 1:1(assets/wojak/presets77/*.webp)
    · v3.12.33 (2026-12-22) 🧹 파츠 덮어씌우기 삭제 — 캐릭터 클릭 시 머리 파츠 합성 미리보기·머리 스타일 선택·파츠별 올리기·8788 파츠 프리셋 업로더 제거 · 오른쪽 큰 미리보기는 캐릭터 원본 이미지만 표시
    · v3.12.32 (2026-12-21) 🕵️ 케이스 404(@case404kr) 채널 프리셋 추가 — 확정 TTS 프리셋 case404_main(Rasalgethi 1.0x · 미스터리·미제사건 실화 다큐 톤) · 선택 시 job channel c404
    · v3.12.31 (2026-12-21) 🔑 태블릿 토큰 자동 연결 — 토큰을 비워 두면 tablet-bridge(presets_list·presets_delete·preset_thumb·presets_save·admin_file)가 서버의 태블릿 토큰으로 8788 프리셋 목록·삭제·썸네일·저장을 중계한다(브라우저에 토큰 비노출) · 토큰을 넣으면 기존처럼 직접 호출
@@ -31,8 +32,8 @@
   function asset(name) {
     return new URL('assets/wojak/' + name + '.png', location.href).href;
   }
-  /* 태블릿 8788 프리셋 77종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
-     토큰 없이 열어도 77종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
+  /* 태블릿 8788 프리셋 79종의 경량 썸네일(높이 560px WebP, assets/wojak/presets77/) —
+     토큰 없이 열어도 79종 얼굴이 다 뜨도록 저장소에 함께 커밋한다. */
   function charThumb(name) {
     return new URL('assets/wojak/presets77/' + name + '.webp', location.href).href;
   }
@@ -163,6 +164,9 @@
     { id: 'wife_v2', label: '아내 · 무인매장(새)', group: 'support', preset: 'wife_v2', scale: 0.78, bottom: 1.02, thumb: charThumb('wife_v2'), exprs: ["still"] },
     { id: 'wj_20s_delivery__delivery', label: '20대 배달 · 배달', group: 'support', preset: 'wj_20s_delivery__delivery', scale: 1.19, bottom: 1.24, thumb: charThumb('wj_20s_delivery__delivery'), exprs: [] },
     { id: 'wj_50s_taxi__taxi', label: '50대 택시 · 택시', group: 'support', preset: 'wj_50s_taxi__taxi', scale: 1.19, bottom: 1.24, thumb: charThumb('wj_50s_taxi__taxi'), exprs: ["exhausted"] },
+    /* ── EP15 이나락 합성 헤어 2종 (2026-12-22 루나비서 요청 · 태희님 지시) — 태블릿 8788 프리셋 79종과 1:1 */
+    { id: 'wojak_inarak_40s_v1', label: '이나락 · 46세 덮은 머리 (v1)', group: 'lead', preset: 'wojak_inarak_40s_v1', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_inarak_40s_v1'), exprs: [] },
+    { id: 'wojak_inarak_40s_v2', label: '이나락 · 46세 짧은 7:3 (v2 · EP15 확정)', group: 'lead', preset: 'wojak_inarak_40s_v2', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_inarak_40s_v2'), exprs: [] },
   ];
   function presetById(id) {
     for (var k = 0; k < CHAR_PRESETS.length; k++) {
