@@ -34,6 +34,21 @@
       "instrumental": true,
       "createdAt": "2026-12-22",
       "note": "다크 하이브리드 시네마틱 트레일러 · 합창 · BRAAAM · 95 BPM · 1:28. 오프닝/반전 클라이맥스용. 1탄보다 다이내믹이 세서 기본 볼륨을 0.13 → 0.11로 살짝 낮춤."
+    },
+    {
+      "id": "ai_music_case404_calm_underscore",
+      "file": "case404_calm_underscore_bgm.mp3",
+      "title": "Calm Investigation Underscore",
+      "label": "AI 생성 BGM · Calm Investigation Underscore (잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로)",
+      "mood": "내레이션 본편용",
+      "seconds": 150,
+      "volume": 0.14,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-22",
+      "note": "잔잔한 다크 앰비언트 수사 언더스코어 · 펠트 피아노 + 나직한 첼로 + 미세한 시계 펄스 · 68 BPM · 2:30. 내레이션 본편용. 중역대가 비어 있는 잔잔한 곡이라 기본 볼륨을 0.13 → 0.14로 살짝 여유 있게."
     }
   ]
 }

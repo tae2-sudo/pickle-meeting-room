@@ -123,7 +123,8 @@
 /* v173: 🎵 롱폼 제작실 「AI 생성 BGM (Music)」 탭 신설 — 기본 BGM(브금대통령)과 분리 · ai_music_case404_epic_suspense(웅장한 다크 시네마틱 서스펜스 119초) · ▶ 미리듣기/선택 · render/bgm/ai_music/ (v3.12.37) */
 /* v175: 🎨 정통 밈 워잭 신규 18종 v3 — 마지 원본 화풍(굵은 그림판 선·민무늬 흰 귀)으로 17종 재제작 · 20~30대 이마 주름 0줄 · 애즈펌 앞머리 보강 · v2 애즈펌 별도 프리셋(wojak_lead_asper_glasses_cardigan_v2) 보존 · presets77 webp 18장 갱신/추가 (v3.12.39) */
 /* v174: 🎵 AI 생성 BGM 2번 곡 추가 — ai_music_case404_trailer_choir(Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스 · 88초) · 기본 볼륨 0.11 (v3.12.38) */
-const CACHE = 'pickle-meeting-room-v175';
+/* v176: 🎵 AI 생성 BGM 3번 곡 추가 — ai_music_case404_calm_underscore(Calm Investigation Underscore · 잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로 · 2:30 · 내레이션 본편용) · 기본 볼륨 0.14 (v3.12.40) */
+const CACHE = 'pickle-meeting-room-v176';
 const ASSETS = [
   './',
   './index.html',
@@ -132,12 +133,12 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.39',
+  './config.js?v=3.12.40',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.1',
   './app.js?v=3.12.32',
-  './longform.js?v=3.12.39',
+  './longform.js?v=3.12.40',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',

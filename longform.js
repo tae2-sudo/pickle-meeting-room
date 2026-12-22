@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.40 (2026-12-22) 🎵 AI 생성 BGM 3번 곡 추가 — ai_music_case404_calm_underscore(Calm Investigation Underscore · 잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로 · 2:30 · 내레이션 본편용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 3」
    · v3.12.39 (2026-12-22) 🎨 정통 밈 워잭 신규 18종 v3 — 마지 원본 화풍 그대로 17종 재제작(20~30대 10종 이마 주름 0줄 · 40~60대 7종 연령별 주름 · 70대 할머니 원본 유지) · 애즈펌은 이마 주름 제거 + 앞머리 보강 · v2 애즈펌은 별도 프리셋 wojak_lead_asper_glasses_cardigan_v2로 보존(태블릿 98종과 1:1) · assets/wojak/presets77/*.webp 17장 갱신 + 1장 추가
    · v3.12.38 (2026-12-22) 🎵 AI 생성 BGM 2번 곡 추가 — ai_music_case404_trailer_choir(Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스 · 88초 · 오프닝/반전 클라이맥스용 · 기본 볼륨 0.11) · 탭 카운트 「AI 생성 BGM 2」
    · v3.12.37 (2026-12-22) 🎵 「AI 생성 BGM (Music)」 탭 신설 — 기본 BGM(브금대통령)과 분리된 별도 탭 · AI_BGM_OPTIONS 목록(▶ 미리듣기 · 선택) · 첫 곡 ai_music_case404_epic_suspense(웅장한 다크 시네마틱 서스펜스 · 119초) · render/bgm/ai_music/ + manifest.json · 렌더 job의 bgm.track 도 같은 id
@@ -584,7 +585,11 @@
     { id: 'ai_music_case404_trailer_choir', source: 'ai_music', category: 'ai_music',
       title: 'Trailer Choir & BRAAAM', label: 'Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스',
       mood: '오프닝/반전 클라이맥스용', seconds: 88, createdAt: '2026-12-22',
-      file: 'render/bgm/ai_music/case404_trailer_choir_bgm.mp3' }
+      file: 'render/bgm/ai_music/case404_trailer_choir_bgm.mp3' },
+    { id: 'ai_music_case404_calm_underscore', source: 'ai_music', category: 'ai_music',
+      title: 'Calm Investigation Underscore', label: 'Calm Investigation Underscore · 잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로',
+      mood: '내레이션 본편용', seconds: 150, createdAt: '2026-12-22',
+      file: 'render/bgm/ai_music/case404_calm_underscore_bgm.mp3' }
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id
