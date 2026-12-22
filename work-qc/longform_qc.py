@@ -8,9 +8,11 @@ job.json 만 읽고, 완성 MP4 는 오디오만 뽑아 무료 Groq Whisper 로 
 
 사용법
   # 1) 렌더 전 검수 — 숫자 미변환 · 자막↔나레이션 자릿수 불일치 · 자막 2줄/폭 초과
+  #    + 화면 자막 한글 숫자(사억·십팔만 원·아흔 대·열 달·천 원 …) 자동 차단(FAIL, v2.2.1)
   python3 longform_qc.py precheck --job longform_job.json
   python3 longform_qc.py precheck --job job.json --fix job.qc.json   # 숫자 변환본 저장
   python3 longform_qc.py precheck --job job.json --json --out report.json
+  python3 longform_qc.py precheck --job job.json --allow-hangul-numbers  # 한글 숫자 검사 예외(기본 차단)
 
   # 2) 렌더 후 검수 — 5~10분 오디오를 청크로 나눠 역전사 → 장면별 대본·핵심 숫자 대조
   python3 longform_qc.py postcheck --mp4 out.mp4 --job longform_job.json
@@ -72,9 +74,19 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 QC_DIR = Path(__file__).resolve().parent
 
+# ── 2.2.1 (2026-12-22) ────────────────────────────────────────────────────
+#   ① 화면 자막 한글 숫자 자동 차단 — precheck FAIL.
+#      화면 자막 텍스트(scenes[].text / subtitle / sub_text)에 `사억`·`십팔만 원`·`오 퍼센트`·
+#      `아흔 대`·`열 달`·`천 원` 같은 한글로 풀어 쓴 숫자가 남아 있으면 오류(`hangul_number`)로
+#      판정해 렌더를 차단한다. tts_text·say·narration 은 TTS 입력문(한글 독음)이라 검사하지 않는다.
+#      아라비아 숫자(4억 8천만 원·18만 원·90대·5%·3할·46살 등)와 일반 단어
+#      (사람·만약·원래·오래·천천히·백지·십자가·하나도·팔짱·일부·사정 등)는 오탐하지 않는다.
+#      예외: `--allow-hangul-numbers` 또는 job "allow_hangul_numbers": true (기본 차단).
+#      같은 검사기가 render_longform.py v1.9.4 에도 들어간다(프리셋 여부와 무관하게 항상 실행).
+#
 # ── 2.2.0 (2026-12-18) ────────────────────────────────────────────────────
 #   ① 무음 컷(대사 없는 연출용 무음 비트)을 `empty` 오류로 막지 않는다.
 #      엔진 오토트림도 무음 컷은 건너뛴다(render_longform v1.9.1) — QC 가 반대로 막으면
@@ -699,6 +711,328 @@ def extract_numbers(text: str) -> list[dict]:
             continue
         out.append(f)
         last_end = f["start"] + len(f["raw"])
+    return out
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 3-2. 화면 자막 한글 숫자 검출 (v2.2.1 · 2026-12-22)
+#   · 화면에 그려지는 자막 문자열(scenes[].text / subtitle / sub_text)만 검사한다.
+#   · tts_text·say·narration 은 TTS 입력문(한글 독음)이라 정상이므로 검사하지 않는다.
+#   · 아라비아 숫자(4억 8천만 원 · 18만 원 · 420만 원 · 90대 · 5% · 3할 · 10달 등)와
+#     일반 한국어 단어(사람·만약·원래·오래·천천히·백지·십자가·하나도·팔짱·일부·사정 등)는
+#     오탐하지 않는다.
+#   ⚠ 이 검사기는 render_longform.py 에도 같은 코드가 들어간다 — 한쪽을 고치면 다른 쪽도 같이 고칠 것.
+# ════════════════════════════════════════════════════════════════════════
+SCREEN_TEXT_KEYS = ("text", "subtitle", "sub_text")
+
+_HD = "영일이삼사오육칠팔구"
+_H_SMALL = rf"(?:[{_HD}]?천)?(?:[{_HD}]?백)?(?:[{_HD}]?십)?[{_HD}]?"
+# 한자어 수사 문법(천·백·십·만·억·조 순서를 지키는 정규형)만 인정한다.
+_SINO_FULL = re.compile(
+    rf"^(?:(?:{_H_SMALL})?조)?(?:(?:{_H_SMALL})?억)?(?:(?:{_H_SMALL})?만)?(?:{_H_SMALL})?$"
+)
+_NTT = r"(?:스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔|열)"
+_NTO = r"(?:하나|다섯|여섯|일곱|여덟|아홉|둘|셋|넷|한|두|세|네)"
+_NATIVE_FULL = re.compile(rf"^(?:{_NTT}{_NTO}?|{_NTO})$")
+# 2음절 이상이지만 일반 단어와 동형인 수사 — 단위가 붙을 때만 숫자로 본다.
+#   이만(이만 가자) · 오만(오만하다) · 천만(천만에요) · 만일(if) · 천사(angel) · 구천(underworld) ·
+#   천이(transition) · 구조/백조/사조/일조/이조/육조/십조 (X조 = 조 단위 수사와 충돌)
+_WEAK_SINO = {
+    "이만", "오만", "천만", "만일", "천사", "구천", "천이",
+    "구조", "백조", "사조", "일조", "이조", "육조", "삼조", "오조", "칠조", "팔조", "십조",
+    "조사", "조이", "만사",
+}
+# 수사 문법으로는 걸리지만 실제로는 일반 단어인 토큰 — 통째로 건너뛴다
+_HANGUL_NUM_SKIP_PREFIX = ("구조대", "조사대", "백사장")
+
+# 수사 뒤에 붙는 조사·어미 (한글 수사 뒤에서만 허용)
+_PARTICLES = [
+    "에게서", "에서", "에게", "께서", "까지", "부터", "처럼", "보다", "마다", "조차",
+    "마저", "밖에", "만큼", "이나", "이라도", "이나마", "대로", "으로", "이요",
+    "이", "가", "은", "는", "을", "를", "에", "께", "로", "과", "와", "도", "만",
+    "의", "쯤", "씩", "뿐", "이란", "이야", "야", "아",
+]
+_ENDINGS = [
+    "입니다만", "이었습니다", "이었어요", "이었는데", "이었으면", "이었지만", "이었지요",
+    "이었고", "이었다", "이었지", "이에요", "입니다", "입니까", "입니까만", "이지만",
+    "이면서", "이겠지만", "이겠지", "이겠지요", "이겠다고", "이겠는걸", "이라고",
+    "이라는", "이라도", "이라서", "이라니요", "이라니", "이라면", "이라며", "이라던데",
+    "이라니까", "이라는걸", "이라서요", "이랬다", "이래요", "이라요", "이래", "이던",
+    "이든지", "이든", "일까요", "일까", "일텐데", "일거다", "일거예요", "일지도", "일지",
+    "이네요", "이네", "이군요", "이군", "이죠", "이지요", "이지", "이면", "이고요",
+    "이고", "인데요", "인데", "인걸요", "인걸", "인가요", "인가", "인지요", "인지",
+    "이요", "이야", "이다", "이란다", "이란걸", "이란", "일세", "일세요", "이었소",
+]
+# 고유어 수사 뒤에는 짧은 어미도 온다 (하나면·스물이면 등)
+_ENDINGS_ONLY_NATIVE = [
+    "면", "고", "지", "서", "니", "다", "요", "네", "군", "까", "죠", "야", "거든",
+    "거든요", "잖아", "잖아요", "는데", "니까", "더니", "면서", "길래", "다면",
+    "다가는", "라도", "라서", "라니", "라면", "라고", "라는", "래요", "래", "거예요",
+    "거다", "걸", "텐데",
+]
+_SUFFIXES_SINO = sorted(set(_PARTICLES + _ENDINGS), key=len, reverse=True)
+_SUFFIXES_NATIVE = sorted(set(_PARTICLES + _ENDINGS + _ENDINGS_ONLY_NATIVE), key=len, reverse=True)
+_SUFFIX_RE_SINO = re.compile("^(?:" + "|".join(map(re.escape, _SUFFIXES_SINO)) + ")?$")
+_SUFFIX_RE_NATIVE = re.compile("^(?:" + "|".join(map(re.escape, _SUFFIXES_NATIVE)) + ")?$")
+
+# 단위 사전 — 긴 것부터
+_UNITS = sorted(set([
+    "제곱미터", "킬로미터", "킬로그램", "밀리미터", "센티미터", "밀리리터", "평방미터",
+    "퍼센트", "개월", "개비", "마리", "사람", "시간", "주년", "켤레", "봉지", "상자",
+    "송이", "조각", "그루", "걸음", "발짝", "마디", "방울", "모금", "그릇", "접시",
+    "차례", "바퀴", "세트", "박스", "줄기", "군데", "킬로", "리터", "그램", "헥타르",
+    "마력", "달러", "유로", "위안", "년째", "달째", "년간", "달간", "개월간", "년도",
+    "학년", "년", "달", "월", "일", "주", "시", "분", "초", "명", "개", "대", "석",
+    "살", "세", "권", "장", "잔", "병", "번", "배", "층", "곳", "가지", "벌", "채",
+    "알", "통", "쪽", "줄", "끼", "판", "캔", "팩", "해", "원", "엔", "푼", "평", "할",
+    "미터", "톤", "도", "등", "위", "호", "회", "점", "차", "간", "째", "프로",
+]), key=len, reverse=True)
+
+_DERIV = ["", "짜리", "뿐", "씩", "쯤", "째", "간", "치", "어치", "가량", "당", "내",
+          "씩이나", "이나마", "대로", "이나", "만큼", "밖에"]
+
+
+def _mk_unit_suffixes(base):
+    out = set()
+    for d in _DERIV:
+        out.add(d)
+        for b in base:
+            out.add(d + b)
+    out.discard("")
+    return sorted(out, key=len, reverse=True)
+
+
+_UNIT_SUFFIX_SINO = _mk_unit_suffixes(_PARTICLES + _ENDINGS)
+_UNIT_SUFFIX_NATIVE = _mk_unit_suffixes(_PARTICLES + _ENDINGS + _ENDINGS_ONLY_NATIVE)
+_UNIT_SUFFIX_RE_SINO = re.compile("^(?:" + "|".join(map(re.escape, _UNIT_SUFFIX_SINO)) + ")?$")
+_UNIT_SUFFIX_RE_NATIVE = re.compile("^(?:" + "|".join(map(re.escape, _UNIT_SUFFIX_NATIVE)) + ")?$")
+
+# 한 음절 수사 뒤에 띄어 쓴 단위가 와야 숫자로 인정하는 단위들
+#   (사는·오는·이번·이 분·이 일·세월·세대·사원·구원 같은 단어 오탐 방지)
+_SINO_UNITS = {
+    "원", "년", "개월", "월", "일", "주", "주년", "분", "초", "시간", "명", "개", "마리",
+    "대", "석", "살", "달", "해", "시", "퍼센트", "할", "미터", "킬로", "킬로미터",
+    "킬로그램", "리터", "그램", "톤", "평", "도", "배", "등", "위", "호", "층", "회",
+    "푼", "제곱미터", "헥타르", "마력", "달러", "엔", "유로", "위안", "프로", "점",
+}
+# '이'는 지시관형사(이 분·이 일·이 시간·이 층·이 해)와 겹쳐 단위를 더 좁힌다
+_SINO_I_UNITS = {
+    "년", "개월", "원", "달러", "엔", "유로", "퍼센트", "할", "미터", "킬로미터",
+    "킬로그램", "리터", "그램", "톤", "초", "평", "제곱미터", "헥타르", "마력",
+}
+_NATIVE_UNITS = {
+    "명", "사람", "분", "개", "마리", "대", "석", "살", "달", "해", "시간", "시", "원",
+    "푼", "평", "끼", "잔", "병", "권", "장", "바퀴", "켤레", "벌", "봉지", "상자",
+    "조각", "알", "송이", "그루", "포기", "채", "척", "걸음", "발짝", "마디", "층",
+    "곳", "군데", "세트", "박스", "팩", "통", "캔", "방울", "모금", "차례", "판",
+    "접시", "그릇", "줄기", "점",
+}
+# 십/백/천/억/조 에 바로 붙는 단위(천원·백년 등). '만원'(만원=full)은 제외.
+_SINGLE_MULT_ATTACH_UNITS = {"원", "년", "달러", "엔", "유로", "퍼센트", "할"}
+_ALL_UNITS_SET = set(_UNITS)
+
+
+def _unit_at_start(word: str, unit_set: set, suffix_re) -> str | None:
+    for u in _UNITS:
+        if u in unit_set and word.startswith(u):
+            rest = word[len(u):]
+            if suffix_re.fullmatch(rest):
+                return u
+            return None
+    return None
+
+
+def _next_word_unit(word: str, unit_set: set) -> str | None:
+    if unit_set is _NATIVE_UNITS:
+        suf = _UNIT_SUFFIX_RE_NATIVE
+    else:
+        suf = _UNIT_SUFFIX_RE_SINO
+    return _unit_at_start(word, unit_set, suf)
+
+
+def _sino_tail_ok(tail: str) -> bool:
+    if not tail:
+        return True
+    if _SUFFIX_RE_SINO.fullmatch(tail):
+        return True
+    return bool(_unit_at_start(tail, _ALL_UNITS_SET, _UNIT_SUFFIX_RE_SINO))
+
+
+def _native_tail_ok(tail: str) -> bool:
+    if not tail:
+        return True
+    if _SUFFIX_RE_NATIVE.fullmatch(tail):
+        return True
+    return bool(_unit_at_start(tail, _ALL_UNITS_SET, _UNIT_SUFFIX_RE_NATIVE))
+
+
+def _classify_hangul_num(core: str):
+    if not core:
+        return None
+    if _SINO_FULL.fullmatch(core):
+        if len(core) == 1:
+            return "sino", "single"
+        if core in _WEAK_SINO:
+            return "sino", "weak"
+        return "sino", "strong"
+    if _NATIVE_FULL.fullmatch(core):
+        if len(core) == 1:
+            return "native", "single"
+        return "native", "strong"
+    return None
+
+
+_HANGUL_RUN = re.compile(r"[가-힣]+")
+
+
+def find_hangul_numbers(text: str) -> list[dict]:
+    """화면 자막 텍스트에서 한글로 풀어 쓴 숫자 표현을 찾는다.
+
+    반환: [{"raw","core","tail","kind","unit","start","end","context"}]
+      · raw     — 걸린 낱말(예: '십팔만', '마흔여섯에')
+      · core    — 수사 부분(예: '십팔만', '마흔여섯')
+      · unit    — 이어지는 단위(예: '원', '대', '달', '퍼센트')
+    """
+    if not text:
+        return []
+    hits: list[dict] = []
+    runs = list(_HANGUL_RUN.finditer(text))
+    for idx, rm in enumerate(runs):
+        s, e = rm.span()
+        word = rm.group(0)
+        if word.startswith(_HANGUL_NUM_SKIP_PREFIX):
+            continue
+        # 아라비아 숫자에 붙은 한글은 숫자 표기의 일부(예: 4억·8천만·18만·90대·46살·22년·5%)
+        if s > 0 and text[s - 1].isdigit():
+            continue
+        before = text[:s].rstrip()
+        if before and before[-1].isdigit() and word[0] in "만억천백십조원":
+            continue        # '1,000 만 원'처럼 띄어 쓴 아라비아 숫자 + 단위
+        prev_word = ""
+        if idx > 0 and text[runs[idx - 1].end():s].strip() == "":
+            prev_word = runs[idx - 1].group(0)
+        next_word = ""
+        if idx + 1 < len(runs) and text[e:runs[idx + 1].start()].strip() == "":
+            next_word = runs[idx + 1].group(0)
+
+        chosen = None
+        # 긴 수사부터 후보로 보고, 꼬리가 조사·어미·단위로 설명되는 첫 후보를 고른다.
+        for k in range(len(word), 0, -1):
+            core, tail = word[:k], word[k:]
+            cls = _classify_hangul_num(core)
+            if not cls:
+                continue
+            kind, strength = cls
+            if strength == "single":
+                # 한 음절 수사는 뒤에 단위 토큰이 따로 와야 숫자로 본다
+                #   (사는·오는·이번·일이·세월·세대·사원·구원·천사·만원 등 오탐 방지)
+                if tail:
+                    if kind == "sino" and core in ("십", "백", "천", "억", "조"):
+                        unit = _unit_at_start(tail, _SINGLE_MULT_ATTACH_UNITS,
+                                              _UNIT_SUFFIX_RE_SINO) or ""
+                        if unit:
+                            chosen = dict(core=core, tail=tail, kind=kind,
+                                          strength=strength, unit=unit, raw=word)
+                            break
+                    continue
+                if not next_word:
+                    continue
+                if kind == "sino":
+                    uset = _SINO_I_UNITS if core == "이" else _SINO_UNITS
+                    unit = _next_word_unit(next_word, uset)
+                else:
+                    unit = _next_word_unit(next_word, _NATIVE_UNITS)
+                if not unit:
+                    continue
+                chosen = dict(core=core, tail=tail, kind=kind, strength=strength,
+                              unit=unit, raw=word)
+                break
+            if strength == "weak":
+                # 동형어(이만·오만·천만·만일·천사·구천·구조 등) — 단위가 붙을 때만 숫자
+                if tail:
+                    unit = _unit_at_start(tail, _ALL_UNITS_SET, _UNIT_SUFFIX_RE_SINO) or ""
+                    if not unit:
+                        continue
+                else:
+                    unit = (_next_word_unit(next_word, _SINO_UNITS) or "") if next_word else ""
+                    if not unit:
+                        continue
+                chosen = dict(core=core, tail=tail, kind=kind, strength=strength,
+                              unit=unit, raw=word)
+                break
+            # 2음절 이상 수사
+            if kind == "sino":
+                if not _sino_tail_ok(tail):
+                    continue
+                unit = ""
+                if tail:
+                    unit = _unit_at_start(tail, _ALL_UNITS_SET, _UNIT_SUFFIX_RE_SINO) or ""
+                elif next_word:
+                    unit = _next_word_unit(next_word, _SINO_UNITS) or ""
+                chosen = dict(core=core, tail=tail, kind=kind, strength=strength,
+                              unit=unit, raw=word)
+                break
+            else:
+                if core == "하나":
+                    # 하나도·하나로·하나의·하나씩·하나뿐·하나같이 같은 관용 표현은 오탐 제외
+                    if tail not in ("", "면", "이면", "가", "이는", "는", "를", "을", "에",
+                                    "이에요", "예요", "입니다", "이었습니다", "이고",
+                                    "이지만", "이라고", "이라서", "이라도"):
+                        continue
+                if not _native_tail_ok(tail):
+                    continue
+                unit = ""
+                if tail:
+                    unit = _unit_at_start(tail, _ALL_UNITS_SET, _UNIT_SUFFIX_RE_NATIVE) or ""
+                elif next_word:
+                    unit = _next_word_unit(next_word, _NATIVE_UNITS) or ""
+                chosen = dict(core=core, tail=tail, kind=kind, strength=strength,
+                              unit=unit, raw=word)
+                break
+        if chosen:
+            a, b = max(0, s - 12), min(len(text), e + 12)
+            hits.append({
+                "raw": chosen["raw"], "core": chosen["core"], "tail": chosen["tail"],
+                "kind": chosen["kind"], "unit": chosen["unit"],
+                "start": s, "end": e, "context": text[a:b],
+            })
+    return hits
+
+
+def screen_texts_of(scene: dict) -> list[tuple[str, str]]:
+    """장면에서 화면에 그려지는 자막 문자열만 (필드명, 문자열) 목록으로 — tts_text 등 음성은 제외."""
+    out: list[tuple[str, str]] = []
+    seen = set()
+    if not isinstance(scene, dict):
+        return out
+    for k in SCREEN_TEXT_KEYS:
+        v = scene.get(k)
+        if isinstance(v, str) and v.strip():
+            t = v.strip()
+            if t not in seen:
+                seen.add(t)
+                out.append((k, t))
+    return out
+
+
+def hangul_number_issues(job: dict) -> list[dict]:
+    """job 장면들의 화면 자막(text·subtitle·sub_text)에서 한글 숫자를 찾아 오류 항목 목록으로 돌려준다."""
+    out: list[dict] = []
+    scenes = job.get("scenes") or []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        for fld, txt in screen_texts_of(sc):
+            for h in find_hangul_numbers(txt):
+                out.append({
+                    "type": "hangul_number", "field": sid, "text_field": fld,
+                    "phrase": h["core"], "raw": h["raw"], "unit": h.get("unit", ""),
+                    "context": h.get("context", ""), "subtitle": txt,
+                    "message": (f"{i + 1}번 장면 화면 자막({fld})에 한글 숫자 "
+                                f"'{h['core']}' — 아라비아 숫자로 표기하세요 "
+                                "(tts_text 한글 독음은 그대로 가능)"),
+                })
     return out
 
 
@@ -2707,7 +3041,8 @@ def selftest_v2(check) -> None:
 
 
 def precheck(job: dict, strict: bool = False, images: bool = True,
-             audio: bool = True, mp4: str | None = None) -> dict:
+             audio: bool = True, mp4: str | None = None,
+             allow_hangul_numbers: bool = False) -> dict:
     errors, warns, info = [], [], []
     scenes = job.get("scenes") or []
     res = str(job.get("resolution") or "1080p")
@@ -2721,10 +3056,13 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
     subtitle_on = job.get("subtitle", True) is not False
     auto_num = job.get("auto_tts_numbers") is not False
     job_voice = str(job.get("voice") or "").strip()
+    allow_hangul = bool(allow_hangul_numbers or job.get("allow_hangul_numbers") is True)
 
     rows = []                   # 장면별 검수 결과
     seen_text = {}
     digit_scenes, num_scenes, long_scenes = [], [], []
+    hangul_scenes: list[int] = []
+    hangul_hits = 0
     two_line_scenes: list[int] = []
     fix_needed = 0
 
@@ -2793,6 +3131,22 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
             row["errors" if it["severity"] == "error" else "warnings"] += 1
         if any(True for it in compare_numbers(text, narr) if it["severity"] == "error"):
             num_scenes.append(i + 1)
+
+        # ── 화면 자막 한글 숫자 (v2.2.1 · 2026-12-22) — FAIL 로 렌더 차단
+        #    tts_text(한글 독음)는 정상이므로 보지 않는다. 화면에 그려지는 text·subtitle·sub_text 만.
+        if subtitle_on and not allow_hangul:
+            for _fld, _stx in screen_texts_of(sc):
+                for _hh in find_hangul_numbers(_stx):
+                    errors.append({
+                        "type": "hangul_number", "field": sid, "text_field": _fld,
+                        "phrase": _hh["core"], "raw": _hh["raw"], "unit": _hh.get("unit", ""),
+                        "context": _hh.get("context", ""), "subtitle": _stx,
+                        "message": (f"{i + 1}번 장면 화면 자막({_fld})에 한글 숫자 '{_hh['core']}'"
+                                    " — 아라비아 숫자로 표기하세요 (tts_text 한글 독음은 그대로 가능)"),
+                    })
+                    row["errors"] += 1
+                    hangul_hits += 1
+                    hangul_scenes.append(i + 1)
 
         # ── 자막 줄·폭 (지침서 ⑥: 화면 자막은 무조건 2줄 이내 · 3줄은 FAIL)
         if subtitle_on and text.strip():
@@ -2882,6 +3236,11 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
         warns.append({"type": "fps", "message": f"fps {fps} — 엔진이 30으로 대체"})
     if not auto_num:
         info.append("auto_tts_numbers=false — 엔진이 숫자를 한글로 바꾸지 않음(tts_text 로 직접 지정 필요)")
+    if allow_hangul:
+        info.append("화면 자막 한글 숫자 검사 예외(allow_hangul_numbers / --allow-hangul-numbers) — 건너뜀")
+    elif hangul_hits:
+        info.append(f"화면 자막 한글 숫자 {hangul_hits}건 ({len(set(hangul_scenes))}컷) — "
+                    "아라비아 숫자로 표기해야 합니다(tts_text 는 한글 독음 유지)")
 
     # ── v2.0.0 강제 규칙 5개 (엑스의 고백 2편 기준 고정)
     v2 = enforce_v2(job, images=images, audio=audio, mp4=mp4)
@@ -2914,6 +3273,7 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
         "kind": "precheck",
         "verdict": verdict,
         "source": job.get("_source", ""),
+        "allow_hangul_numbers": allow_hangul,
         "guide": guide_snapshot(),
         "job": {"title": job.get("title", ""), "resolution": f"{W}x{H}", "fps": fps,
                 "scenes": len(scenes), "subtitle": subtitle_on, "auto_tts_numbers": auto_num,
@@ -2922,8 +3282,10 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
             "errors": len(errors), "warnings": len(warns),
             "tts_digits": len([e for e in errors + warns if e["type"] == "tts_digit"]),
             "num_mismatch": len([e for e in errors + warns if e["type"] == "num_mismatch"]),
+            "hangul_numbers": hangul_hits,
             "sub_issues": len([e for e in errors + warns if e["type"] in ("sub_len", "sub_width")]),
             "digit_scenes": sorted(set(digit_scenes)),
+            "hangul_scenes": sorted(set(hangul_scenes)),
             "num_scenes": sorted(set(num_scenes)),
             "line_scenes": sorted(set(long_scenes)),
             "two_line_scenes": sorted(set(two_line_scenes)),
@@ -2996,12 +3358,18 @@ def print_precheck(rep: dict, verbose: bool = True) -> None:
     print(f"  장면 {jb['scenes']}개 · {jb['resolution']}@{jb['fps']} · 자막 {jb.get('sub_style', '?')} · "
           f"오류 {c['errors']}건 · 경고 {c['warnings']}건")
     print(f"  TTS 미변환 숫자 {c['tts_digits']}건 · 자막↔나레이션 숫자 불일치 {c['num_mismatch']}건 · "
+          f"화면 자막 한글 숫자 {c.get('hangul_numbers', 0)}건 · "
           f"자막 줄/폭 {c['sub_issues']}건 · 최대 {c.get('max_sub_lines', 0)}줄"
           + (f" · 2줄 {len(c.get('two_line_scenes') or [])}컷" if c.get("two_line_scenes") else ""))
+    if c.get("hangul_numbers"):
+        _hs = c.get("hangul_scenes") or []
+        print(f"  화면 자막 한글 숫자 {c['hangul_numbers']}건 ({len(_hs)}컷: "
+              f"{', '.join(str(x) for x in _hs[:20])}{'…' if len(_hs) > 20 else ''}) — FAIL")
     rv = rep.get("rules_v2") or {}
     if rv:
         print("  지침서 규칙: " + " · ".join(f"{k}={v}" for k, v in rv.items()))
     shown = 0
+    max_show = 60 if any(e.get("type") == "hangul_number" for e in rep["errors"]) else 25
     for e in rep["errors"]:
         if e["type"] == "tts_digit":
             print(f"  ❌ [{e['field']}] {e['message']}")
@@ -3013,13 +3381,17 @@ def print_precheck(rep: dict, verbose: bool = True) -> None:
             print(f"  ❌ [{e['field']}] 자막 '{e['raw']}'({_fmt_num(e['value'])}{e['unit'] or ''}) ↔ "
                   f"나레이션 '{e.get('narration_raw', '')}'({_fmt_num(e.get('narration_value') or 0)}) — {e['why']}")
             print(f"     자막: {e['subtitle'][:100]}")
+        elif e["type"] == "hangul_number":
+            print(f"  ❌ [{e['field']}] {e['message']}")
+            if e.get("context"):
+                print(f"     구절: …{e['context']}…")
         else:
             print(f"  ❌ [{e.get('field', '-')}] {e.get('message', '')}")
             if e.get("chunk"):
                 print(f"     '{e['chunk']}'")
         shown += 1
-        if shown >= 25:
-            print(f"  … 오류 {max(0, len(rep['errors']) - 25)}건 더 (--json 으로 전체 확인)")
+        if shown >= max_show:
+            print(f"  … 오류 {max(0, len(rep['errors']) - max_show)}건 더 (--json 으로 전체 확인)")
             break
     warn_kinds = {}
     for w in rep["warnings"]:
@@ -4041,6 +4413,46 @@ def selftest() -> int:
     miss = compare_numbers("한 달 만에 3,420원", "한 달 만에 3,420원")
     check(not miss, "같은 문장 정규화 후 차이 0")
 
+    print("── 화면 자막 한글 숫자 차단 (v2.2.1) ──")
+    flag_cases = [
+        "사억", "팔천만 원", "사백이십만 원", "십팔만 원", "천육백만 원", "이백만 원",
+        "삼천오백만 원", "오천만 원", "사천만 원", "천삼백 원", "삼십만 원", "육천만 원",
+        "백팔십", "오 퍼센트", "삼 할", "사 할", "오 년", "열 달", "아홉 달", "아흔 대",
+        "아흔 석", "오십 미터", "마흔여섯", "스물두 해", "영 원", "팔백 원", "천 원",
+        "천오백 원", "천이백 원", "마흔여섯에 스물두 해", "알바 하나면 됩니다", "알바 세 명",
+    ]
+    for txt_t in flag_cases:
+        _hh = find_hangul_numbers(txt_t)
+        check(bool(_hh), f"한글 숫자 검출 {txt_t!r}",
+              ",".join(h["core"] for h in _hh))
+    ok_cases = [
+        "사람이 많다", "만약 비가 오면", "원래대로", "오래 걸렸다", "천천히", "백지",
+        "십자가", "하나도 없다", "팔짱", "일부", "사정", "4억 8천만 원", "18만 원",
+        "420만 원", "90대 모니터", "5%입니다", "3할 비쌌다", "46살에 22년 다닌 회사",
+        "10달 전", "9달째", "천사가 웃는다", "천만에요", "만에 셔터를 내렸다",
+    ]
+    for txt_t in ok_cases:
+        _hh = find_hangul_numbers(txt_t)
+        check(not _hh, f"한글 숫자 오탐 없음 {txt_t!r}",
+              "" if not _hh else str([h["core"] for h in _hh]))
+    hj = normalize_job({"resolution": "720p", "fps": 20, "title": "한글 숫자 시험",
+                        "sub_style": "underline", "speaker_color": RULE_SPEAKER_COLOR,
+                        "highlight_numbers": True,
+                        "scenes": [{"id": "S01", "text": "보증금 십팔만 원이었습니다.",
+                                    "tts_text": "보증금 십팔만 원이었습니다."},
+                                   {"id": "S02", "text": "견적서엔 18만 원이었습니다.",
+                                    "tts_text": "견적서엔 십팔만 원이었습니다."}]})
+    rep_hj = precheck(hj, images=False, audio=False)
+    htypes = [e["type"] for e in rep_hj["errors"]]
+    check(rep_hj["verdict"] == "FAIL" and htypes.count("hangul_number") >= 1,
+          "화면 자막 한글 숫자 → precheck FAIL",
+          f"{rep_hj['counts'].get('hangul_numbers')}건")
+    check(not any(e["type"] == "hangul_number" and e["field"] == "S02" for e in rep_hj["errors"]),
+          "tts_text 한글 독음은 정상 · 18만 원 자막은 통과")
+    rep_hj2 = precheck(hj, images=False, audio=False, allow_hangul_numbers=True)
+    check(not any(e["type"] == "hangul_number" for e in rep_hj2["errors"]),
+          "allow_hangul_numbers → 한글 숫자 차단 해제")
+
     print(f"\n{'✅ selftest PASS' if bad == 0 else f'❌ selftest FAIL — {bad}건'}")
     return 0 if bad == 0 else 1
 
@@ -4062,6 +4474,8 @@ def main() -> int:
     p2.add_argument("--fix", nargs="?", const="__auto__", default=None,
                     help="음성 숫자 변환본 저장 경로(생략 시 <job>.qc.json)")
     p2.add_argument("--strict", action="store_true", help="경고도 FAIL로")
+    p2.add_argument("--allow-hangul-numbers", action="store_true",
+                    help="화면 자막 한글 숫자 검사 예외(기본은 FAIL로 차단)")
     p2.add_argument("--no-images", action="store_true", help="이미지 채도·피부 검사 생략")
     p2.add_argument("--no-audio", action="store_true", help="오디오 트림·총 길이 검사 생략")
     p2.add_argument("--mp4", help="렌더된 MP4 — 총 길이 검산에 사용(선택)")
@@ -4107,7 +4521,8 @@ def main() -> int:
             print(f"입력 오류: {e}", file=sys.stderr)
             return 3
         rep = precheck(job, strict=a.strict, images=not a.no_images,
-                       audio=not a.no_audio, mp4=a.mp4)
+                       audio=not a.no_audio, mp4=a.mp4,
+                       allow_hangul_numbers=a.allow_hangul_numbers)
         if a.json:
             print(json.dumps(rep, ensure_ascii=False, indent=2))
         else:
