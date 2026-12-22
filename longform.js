@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.39 (2026-12-22) 🎨 정통 밈 워잭 신규 18종 v3 — 마지 원본 화풍 그대로 17종 재제작(20~30대 10종 이마 주름 0줄 · 40~60대 7종 연령별 주름 · 70대 할머니 원본 유지) · 애즈펌은 이마 주름 제거 + 앞머리 보강 · v2 애즈펌은 별도 프리셋 wojak_lead_asper_glasses_cardigan_v2로 보존(태블릿 98종과 1:1) · assets/wojak/presets77/*.webp 17장 갱신 + 1장 추가
    · v3.12.38 (2026-12-22) 🎵 AI 생성 BGM 2번 곡 추가 — ai_music_case404_trailer_choir(Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스 · 88초 · 오프닝/반전 클라이맥스용 · 기본 볼륨 0.11) · 탭 카운트 「AI 생성 BGM 2」
    · v3.12.37 (2026-12-22) 🎵 「AI 생성 BGM (Music)」 탭 신설 — 기본 BGM(브금대통령)과 분리된 별도 탭 · AI_BGM_OPTIONS 목록(▶ 미리듣기 · 선택) · 첫 곡 ai_music_case404_epic_suspense(웅장한 다크 시네마틱 서스펜스 · 119초) · render/bgm/ai_music/ + manifest.json · 렌더 job의 bgm.track 도 같은 id
    · v3.12.36 (2026-12-22) 🎨 정통 밈 워잭 신규 18종 v2 — 어제 정통 워잭·합격 70대 할머니와 같은 굵은 그림판 선(8~10px)으로 17종 재제작(할머니 쪽머리 원본 유지) · assets/wojak/presets77/*.webp 17장 갱신
@@ -171,7 +172,7 @@
     /* ── EP15 이나락 합성 헤어 2종 (2026-12-22 루나비서 요청 · 태희님 지시) — 태블릿 8788 프리셋 79종과 1:1 */
     { id: 'wojak_inarak_40s_v1', label: '이나락 · 46세 덮은 머리 (v1)', group: 'lead', preset: 'wojak_inarak_40s_v1', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_inarak_40s_v1'), exprs: [] },
     { id: 'wojak_inarak_40s_v2', label: '이나락 · 46세 짧은 7:3 (v2 · EP15 확정)', group: 'lead', preset: 'wojak_inarak_40s_v2', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_inarak_40s_v2'), exprs: [] },
-    /* ── 정통 밈 워잭 신규 주연 6 + 조연 12 = 18종 (2026-12-22 태쁘님 지시 · 마지 22종과 헤어·의상 겹침 0) — 태블릿 8788 프리셋 97종과 1:1
+    /* ── 정통 밈 워잭 신규 주연 6 + 조연 12 = 18종 (2026-12-22 태쁘님 지시 · 마지 22종과 헤어·의상 겹침 0) — 태블릿 8788 프리셋 97종과 1:1 (+ v3.12.39 v2 애즈펌 보존 = 98종)
        표정 없음(기본 1장씩) · 조연도 주연과 같은 대두 버스트(864×1152) · group: lead 6 / support 12 */
     { id: 'wojak_lead_twoblock_varsity', label: '정통 워잭 주연 · 투블럭 야구점퍼', group: 'lead', preset: 'wojak_lead_twoblock_varsity', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_twoblock_varsity'), exprs: [] },
     { id: 'wojak_lead_wavebob_trench', label: '정통 워잭 주연 · 웨이브 단발 트렌치', group: 'lead', preset: 'wojak_lead_wavebob_trench', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_wavebob_trench'), exprs: [] },
@@ -179,6 +180,7 @@
     { id: 'wojak_lead_ponytail_shirt', label: '정통 워잭 주연 · 포니테일 오피스 셔츠', group: 'lead', preset: 'wojak_lead_ponytail_shirt', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_ponytail_shirt'), exprs: [] },
     { id: 'wojak_lead_pixie_leather', label: '정통 워잭 주연 · 픽시 숏컷 레더', group: 'lead', preset: 'wojak_lead_pixie_leather', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_pixie_leather'), exprs: [] },
     { id: 'wojak_lead_asper_glasses_cardigan', label: '정통 워잭 주연 · 애즈펌 안경 가디건', group: 'lead', preset: 'wojak_lead_asper_glasses_cardigan', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_asper_glasses_cardigan'), exprs: [] },
+    { id: 'wojak_lead_asper_glasses_cardigan_v2', label: '정통 워잭 주연 · 애즈펌 안경 가디건 v2', group: 'lead', preset: 'wojak_lead_asper_glasses_cardigan_v2', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_lead_asper_glasses_cardigan_v2'), exprs: [] },
     { id: 'wojak_sub_ceo_50s_polo', label: '정통 워잭 조연 · 50대 사장님 골프룩', group: 'support', preset: 'wojak_sub_ceo_50s_polo', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_ceo_50s_polo'), exprs: [] },
     { id: 'wojak_sub_mother_50s_floral', label: '정통 워잭 조연 · 50대 어머니 꽃무늬', group: 'support', preset: 'wojak_sub_mother_50s_floral', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_mother_50s_floral'), exprs: [] },
     { id: 'wojak_sub_father_50s_check', label: '정통 워잭 조연 · 50대 아버지 체크남방', group: 'support', preset: 'wojak_sub_father_50s_check', scale: 0.62, bottom: 1.02, thumb: charThumb('wojak_sub_father_50s_check'), exprs: [] },

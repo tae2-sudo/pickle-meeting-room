@@ -121,8 +121,9 @@
 /* v150: 🧩 롱폼 제작실 UI·소품 15종 4차(스미싱문자·알바해고카톡·로맨스스캠·이체한도초과팝업·동네카페저격글·항공권결항·소득세추징·노동부진정접수증·임대차계약서·카드명세서리볼빙·폐업안내문·아파트도난공고·도어캠녹화UI·포털자동완성·증언인용카드) · 실사운드 20종(ATM지폐·블렌더·병부딪힘·버스정류장차임·고양이·천장선풍기·카트바퀴·서랍·급한노크·수돗물·인터폰·와인코르크·라이터·성냥·지하철차임·타이어공기·화장실잠금·호루라기·토스터·난방기) 추가 (v3.12.16) */
 /* v149: 🧩 롱폼 제작실 UI·소품 15종 3차(토스잔고1420·배달75분지연·부동산반지하매물·카톡단톡갈등·부재중12통·전기요금단전예고·병원진료비영수증·정비견적480만·사직서·차용증지불각서·법원지급명령정본·CCTV열람불가공고·라이브도배채팅·적자엑셀장부·증거자료봉인카드) · 실사운드 20종(엘리베이터버튼·에스컬레이터·시동실패·오토바이통과·얼음유리잔·캐리어바퀴·스테이플러·테이프·먼천둥·비둘기날갯짓·기침·금속타격·오답버저·가게종·셔터·우산·밥솥·의자바퀴·재채기·차창) 추가 (v3.12.15) */
 /* v173: 🎵 롱폼 제작실 「AI 생성 BGM (Music)」 탭 신설 — 기본 BGM(브금대통령)과 분리 · ai_music_case404_epic_suspense(웅장한 다크 시네마틱 서스펜스 119초) · ▶ 미리듣기/선택 · render/bgm/ai_music/ (v3.12.37) */
+/* v175: 🎨 정통 밈 워잭 신규 18종 v3 — 마지 원본 화풍(굵은 그림판 선·민무늬 흰 귀)으로 17종 재제작 · 20~30대 이마 주름 0줄 · 애즈펌 앞머리 보강 · v2 애즈펌 별도 프리셋(wojak_lead_asper_glasses_cardigan_v2) 보존 · presets77 webp 18장 갱신/추가 (v3.12.39) */
 /* v174: 🎵 AI 생성 BGM 2번 곡 추가 — ai_music_case404_trailer_choir(Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스 · 88초) · 기본 볼륨 0.11 (v3.12.38) */
-const CACHE = 'pickle-meeting-room-v174';
+const CACHE = 'pickle-meeting-room-v175';
 const ASSETS = [
   './',
   './index.html',
@@ -131,12 +132,12 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.38',
+  './config.js?v=3.12.39',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.1',
   './app.js?v=3.12.32',
-  './longform.js?v=3.12.38',
+  './longform.js?v=3.12.39',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',
