@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.42 (2026-12-22) 🎵 AI 생성 BGM 6번 곡 추가(풀세트 완성) — ai_music_case404_plot_twist(Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발 · 0:34 · 반전 대사 타이밍용 · 기본 볼륨 0.12) · 탭 카운트 「AI 생성 BGM 6」
    · v3.12.41 (2026-12-22) 🎵 AI 생성 BGM 4·5번 곡 추가 — ai_music_case404_tension_riser(Tension Riser Build · 하이라이트 빌드업 · 심박 펄스 · 16분음표 현악 · 1:43 · 기본 볼륨 0.12) · ai_music_case404_dark_eerie(Dark Eerie Cold Case · 다크 · 으스스 · 현장/냉기 앰비언스 · 1:55 · 기본 볼륨 0.13) · 탭 카운트 「AI 생성 BGM 5」
    · v3.12.40 (2026-12-22) 🎵 AI 생성 BGM 3번 곡 추가 — ai_music_case404_calm_underscore(Calm Investigation Underscore · 잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로 · 2:30 · 내레이션 본편용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 3」
    · v3.12.39 (2026-12-22) 🎨 정통 밈 워잭 신규 18종 v3 — 마지 원본 화풍 그대로 17종 재제작(20~30대 10종 이마 주름 0줄 · 40~60대 7종 연령별 주름 · 70대 할머니 원본 유지) · 애즈펌은 이마 주름 제거 + 앞머리 보강 · v2 애즈펌은 별도 프리셋 wojak_lead_asper_glasses_cardigan_v2로 보존(태블릿 98종과 1:1) · assets/wojak/presets77/*.webp 17장 갱신 + 1장 추가
@@ -598,7 +599,11 @@
     { id: 'ai_music_case404_dark_eerie', source: 'ai_music', category: 'ai_music',
       title: 'Dark Eerie Cold Case', label: 'Dark Eerie Cold Case · 다크 · 으스스 · 현장/냉기 앰비언스',
       mood: '사건 현장/미제 으스스 구간용', seconds: 115, createdAt: '2026-12-22',
-      file: 'render/bgm/ai_music/case404_dark_eerie_bgm.mp3' }
+      file: 'render/bgm/ai_music/case404_dark_eerie_bgm.mp3' },
+    { id: 'ai_music_case404_plot_twist', source: 'ai_music', category: 'ai_music',
+      title: 'Plot Twist Reveal', label: 'Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발',
+      mood: '반전·쇼크 리빌 포인트용', seconds: 34, createdAt: '2026-12-22',
+      file: 'render/bgm/ai_music/case404_plot_twist_cut.mp3' }
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id

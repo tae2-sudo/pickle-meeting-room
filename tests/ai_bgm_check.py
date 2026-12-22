@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""🎵 롱폼 제작실 「AI 생성 BGM」 탭·곡 등록 점검 (v3.12.41).
+"""🎵 롱폼 제작실 「AI 생성 BGM」 탭·곡 등록 점검 (v3.12.42).
 
 실행: python3 tests/ai_bgm_check.py   (ffmpeg 불필요 · 순수 파이썬 검사)
   · render/bgm/ai_music/manifest.json — category/source=ai_music · label='AI 생성 BGM' · 파일 존재
