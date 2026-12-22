@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.1 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.3 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,27 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.3 (2026-12-22) — 『엑스의 고백』 전용 엔딩 아웃트로 자동 병합 (위아래 2칸 · 8초)
+    · 『엑스의 고백』 채널 롱폼이면 본편 뒤에 xgoback_ending_2slot.mp4 를 자동으로 붙인다.
+      자동 대상: channel jp/xgoback 또는 preset xgoback/xgoback_wattasi 일 때만.
+      다른 채널(c404·mystery·kr·sk·gt·shortkkatte·rescenews 등)에는 절대 붙이지 않는다.
+      job "outro" 로 명시 지정: true/on/auto=붙임 · false/off/none=안 붙임 · 파일 경로=그 파일.
+      preview_sample(샘플 4장면) 렌더에는 붙이지 않는다.
+    · postcheck 는 아웃트로를 붙이기 전 본편만으로 판정한다(아웃트로 음성이 '대본에 없는
+      음성'으로 잡히지 않게). 판정 뒤 본편·longform_nosub.mp4 에 붙이고, 그 다음 540p 검수본을 만든다.
+    · 본편은 재인코딩하지 않는다 — 아웃트로 8초만 본편 규격(해상도·fps·yuv420p·H.264 프로파일·
+      AAC 48k 스테레오)에 맞춰 다시 인코딩한 뒤 concat demuxer(-c copy)로 잇는다.
+      결과 길이가 기대치(본편+아웃트로)와 어긋나면 filter_complex concat 전체 재인코딩으로 대체한다.
+    · 아웃트로 파일: engine/assets/outro/xgoback_ending_2slot.mp4 (또는 ../assets/outro/ ·
+      engine/templates/ 같은 이름). 없으면 아웃트로 없이 기존대로 렌더한다.
+
+v1.9.2 (2026-12-21) — 무자막 마스터 longform_nosub.mp4 자동 저장 (기본 ON · 옵션 없음)
+    · 모든 렌더에서 자막 번인만 뺀 <OUT_DIR>/longform_nosub.mp4 를 완성본과 함께 저장한다.
+      장면 클립은 자막 없는 조각(subburn:false)을 항상 함께 캐시·재사용하고(처음 만드는 장면은
+      자막본과 한 프레임 루프에서 동시 인코딩), 완성본과 같은 오디오 그래프·-shortest·라우드니스
+      정규화로 합성한다 → 해상도·프레임 수·길이·컷·립싱크·UI·오디오가 완성본과 같고 자막만 없다.
+      base_cache/reuse_base 경로에서도 같은 무자막 클립으로 무자막본을 만든다.
 
 v1.9.1 (2026-12-18) — 무음 컷 오토트림 예외 + 입 패치 카메라 추종 보정
     · 무음 컷(대사 없는 연출용 무음 비트)은 끝무음 트림(−40dBFS·말끝 0.18초)에서 제외한다.
@@ -110,7 +131,7 @@ job.json 주요 필드
     end_tail_s  2.0(기본) — 마지막 장면 뒤 여운. 마지막 화면을 유지하며 BGM 만 흐르고 0.8초 페이드아웃
     min_scene_s 2.0(기본) — 장면 최소 길이(초). v1.9.0 부터 job 으로 낮출 수 있다(인서트 0.6~1.2초 컷용)
     cache_dir   "~/longform_cache" — 장면별 TTS·무음 영상 조각 캐시(LRU 300장면/2GB)
-출력: <OUT_DIR>/longform_final.mp4, <OUT_DIR>/thumb.png
+출력: <OUT_DIR>/longform_final.mp4, <OUT_DIR>/thumb.png, <OUT_DIR>/longform_nosub.mp4 (자막 번인만 뺀 무자막 마스터)
 
 장면 캐시 (2026-12-05 v2)
     장면마다 ① TTS wav ② 오디오 없는 장면 mp4 조각 ③ 썸네일을 해시 디렉터리에 남긴다.
@@ -826,8 +847,246 @@ def make_preview540(mp4: Path, out_dir: Path) -> Optional[Path]:
     return None
 
 
-def postprocess_output(mp4: Path, out_dir: Path, job: dict) -> dict:
-    """최종 MP4 후처리 — ① 라우드니스 정규화 ② postcheck ③ 검수용 540p(통과 후에만).
+# ════════════════════════════════════════════════════════════════════════════
+# v1.9.3 (2026-12-22) — 『엑스의 고백』 전용 엔딩 아웃트로 자동 병합
+# ════════════════════════════════════════════════════════════════════════════
+OUTRO_FILE = "xgoback_ending_2slot.mp4"
+OUTRO_DIRS = [HERE / "assets" / "outro", HERE.parent / "assets" / "outro", HERE / "templates"]
+# 자동 병합 대상 — 『엑스의 고백』(channel jp/xgoback · preset xgoback*)
+XGOBACK_OUTRO_CHANNELS = ("jp", "xgoback")
+XGOBACK_TTS_PRESETS = ("xgoback_main", "xgoback_save", "blend_baeksutal")
+# 다른 채널 키 — 자동 병합하지 않는다(케이스 404·미제사건·숏까뜨·방구석테레비·shortkkatte).
+OTHER_OUTRO_CHANNELS = ("c404", "case404", "case_404", "mystery", "sk", "gt",
+                        "shortkkatte", "shortkatte")
+
+
+def _fps_float(fps: str) -> float:
+    try:
+        if "/" in str(fps):
+            a, b = str(fps).split("/", 1)
+            return float(a) / float(b) if float(b) else 0.0
+        return float(fps)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def resolve_outro(job: dict) -> Tuple[Optional[Path], str]:
+    """붙일 엔딩 아웃트로 파일과 그 사유 (v1.9.3).
+
+    우선순위
+      1) job["outro"] 명시 — true/on/auto=붙임 · false/off/none=안 붙임 · 파일경로=그 파일
+      2) 자동 — 『엑스의 고백』 편일 때만 붙인다.
+         · channel 이 jp/xgoback (웹 제작실의 『엑스의 고백』 채널 키)
+         · preset 이 xgoback/xgoback_wattasi (엔진 고정 프리셋)
+         · channel 이 비어 있거나 기본값(kr·rescenews)이면서 tts_preset 이
+           xgoback_main/xgoback_save/blend_baeksutal (직접 실행 job — 엔진 기본값이
+           channel=kr 로 들어오는 경우가 있어 확정 TTS 프리셋으로 판별)
+         다른 채널(c404·mystery·sk·gt·shortkkatte·case404)은 절대 붙이지 않는다.
+    """
+    raw = job.get("outro", job.get("ending_outro"))
+    ch = str(job.get("channel") or "").strip().lower()
+    preset = str(job.get("preset") or "").strip().lower()
+    tts_preset = str(job.get("tts_preset") or "").strip().lower()
+
+    def _asset(name_or_path: str) -> Optional[Path]:
+        s = str(name_or_path or "").strip()
+        if not s:
+            return None
+        for c in [Path(s).expanduser()] + [d / s for d in OUTRO_DIRS]:
+            try:
+                if c.exists() and c.stat().st_size > 10000:
+                    return c
+            except OSError:
+                pass
+        return None
+
+    if isinstance(raw, bool):
+        if not raw:
+            return None, "job.outro=false (명시 해제)"
+        p = _asset(OUTRO_FILE)
+        return (p, "job.outro=true") if p else (None, f"아웃트로 파일 없음({OUTRO_FILE})")
+    if raw is not None and not isinstance(raw, (dict, list)):
+        s = str(raw).strip()
+        sl = s.lower()
+        if sl in ("false", "0", "off", "none", "no", "n", "skip", "안붙임"):
+            return None, f"job.outro={s} (명시 해제)"
+        if sl in ("true", "1", "on", "yes", "y", "auto", "xgoback"):
+            p = _asset(OUTRO_FILE)
+            return (p, f"job.outro={s}") if p else (None, f"아웃트로 파일 없음({OUTRO_FILE})")
+        p = _asset(s)
+        if p:
+            return p, f"job.outro 경로={p}"
+        return None, f"job.outro='{s}' 파일을 찾지 못해 붙이지 않음"
+
+    # ── 자동 판정 — 『엑스의 고백』 편일 때만 ──
+    if ch in OTHER_OUTRO_CHANNELS:
+        return None, f"channel={ch} (『엑스의 고백』 아님 → 아웃트로 없음)"
+    if ch in XGOBACK_OUTRO_CHANNELS:
+        why = f"channel={ch} (『엑스의 고백』)"
+    elif preset in ("xgoback", "xgoback_wattasi"):
+        why = f"preset={preset} (『엑스의 고백』)"
+    elif tts_preset in XGOBACK_TTS_PRESETS and ch in ("", "kr", "rescenews"):
+        why = f"tts_preset={tts_preset} (『엑스의 고백』 확정 TTS · channel={ch or '-'} 기본값)"
+    else:
+        return None, f"channel={ch or '-'} preset={preset or '-'} (『엑스의 고백』 아님 → 아웃트로 없음)"
+    p = _asset(OUTRO_FILE)
+    if not p:
+        return None, f"{why} 이지만 아웃트로 파일이 없습니다({OUTRO_FILE})"
+    return p, why
+
+
+def _probe_json(path: Path, args: List[str]) -> dict:
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", *args, "-of", "json", str(path)],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            return json.loads(r.stdout or "{}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _media_info(path: Path) -> dict:
+    """아웃트로 병합에 필요한 규격 — 해상도·fps·프로파일·길이·오디오 유무/샘플레이트/채널."""
+    v = ((_probe_json(path, ["-select_streams", "v:0", "-show_entries",
+                             "stream=width,height,r_frame_rate,avg_frame_rate,pix_fmt,profile"])
+          .get("streams") or [{}])[0]) or {}
+    a = ((_probe_json(path, ["-select_streams", "a:0", "-show_entries",
+                             "stream=sample_rate,channels"])
+          .get("streams") or [{}])[0]) or {}
+    fm = _probe_json(path, ["-show_entries", "format=duration"]).get("format") or {}
+    try:
+        dur = float(fm.get("duration") or 0.0)
+    except (TypeError, ValueError):
+        dur = 0.0
+    try:
+        a_rate = int(a.get("sample_rate") or 48000)
+    except (TypeError, ValueError):
+        a_rate = 48000
+    try:
+        a_ch = int(a.get("channels") or 2)
+    except (TypeError, ValueError):
+        a_ch = 2
+    return {"w": int(v.get("width") or 0), "h": int(v.get("height") or 0),
+            "fps": str(v.get("r_frame_rate") or v.get("avg_frame_rate") or "0/1"),
+            "pix_fmt": str(v.get("pix_fmt") or "yuv420p"),
+            "profile": str(v.get("profile") or ""), "dur": dur,
+            "has_audio": bool(a.get("channels")), "a_rate": a_rate, "a_ch": a_ch}
+
+
+def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
+    """본편 mp4 뒤에 엔딩 아웃트로를 이어 붙인다 (v1.9.3 · 2026-12-22).
+
+    본편은 재인코딩하지 않는다 — 아웃트로 8초만 본편 규격(해상도·fps·yuv420p·H.264
+    프로파일·오디오 샘플레이트/채널)에 맞춰 다시 인코딩한 뒤 concat demuxer(-c copy)로 잇는다.
+    이어붙인 길이가 기대치(본편+아웃트로)와 어긋나면 filter_complex concat 전체 재인코딩으로
+    대체한다. 어느 쪽도 실패하면 본편을 건드리지 않고 False 를 돌려준다.
+    """
+    try:
+        if not mp4.exists() or not outro.exists() or mp4.stat().st_size < 10000:
+            return False
+        mi = _media_info(mp4)
+        oi = _media_info(outro)
+        W, H = (mi["w"] or 1280), (mi["h"] or 720)
+        fps_s = mi["fps"] if _fps_float(mi["fps"]) > 0 else "20/1"
+        base_dur, outro_dur = float(mi["dur"]), float(oi["dur"])
+        if base_dur <= 0 or outro_dur <= 0:
+            log(f"[outro] ⚠ 길이 확인 실패 (본편 {base_dur:.2f}s · 아웃트로 {outro_dur:.2f}s) — 붙이지 않음")
+            return False
+        has_audio = bool(mi["has_audio"] and oi["has_audio"])
+        a_rate, a_ch = mi["a_rate"], (1 if mi["a_ch"] == 1 else 2)
+        layout = "mono" if a_ch == 1 else "stereo"
+        work.mkdir(parents=True, exist_ok=True)
+
+        # ① 아웃트로를 본편 규격에 맞춰 짧게 재인코딩(8초)
+        matched = work / "outro_matched.mp4"
+        vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
+              f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps={fps_s},setsar=1,format=yuv420p")
+        prof = mi["profile"].strip().lower()
+        venc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+        if prof in ("main", "baseline", "constrained baseline"):
+            venc = ["-c:v", "libx264", "-profile:v", "baseline" if prof.startswith("base") else "main",
+                    "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(outro), "-vf", vf, *venc]
+        cmd += (["-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+                if has_audio else ["-an"])
+        cmd += ["-movflags", "+faststart", str(matched)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not matched.exists() or matched.stat().st_size < 10000:
+            log(f"[outro] ⚠ 아웃트로 규격 맞춤 실패(rc={r.returncode}) — {(r.stderr or '').strip()[-200:]}")
+            return False
+
+        # ② concat demuxer + -c copy — 본편은 그대로 복사하고 아웃트로만 새로 붙는다
+        expect = base_dur + outro_dur
+        lst = work / "outro_concat.txt"
+        lst.write_text("".join(f"file '{Path(p).resolve()}'\n" for p in (mp4, matched)), encoding="utf-8")
+        out = mp4.with_name(mp4.stem + ".with_outro.mp4")
+        if out.exists():
+            try:
+                out.unlink()
+            except OSError:
+                pass
+        rc = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+             "-c", "copy", "-movflags", "+faststart", str(out)],
+            capture_output=True, text=True, timeout=900)
+        ok_copy = False
+        if rc.returncode == 0 and out.exists() and out.stat().st_size > mp4.stat().st_size:
+            new_dur = float(_media_info(out)["dur"])
+            if abs(new_dur - expect) <= 0.6:
+                ok_copy = True
+            else:
+                log(f"[outro] concat copy 길이 불일치 ({new_dur:.2f}s ≠ {expect:.2f}s) — 전체 재인코딩으로 대체")
+        else:
+            log(f"[outro] concat copy 실패(rc={rc.returncode}): {(rc.stderr or '').strip()[-200:]}")
+
+        ok = ok_copy
+        # ③ 최후 수단 — filter_complex concat 전체 재인코딩(본편까지 다시 인코딩)
+        if not ok:
+            fc = (f"[0:v]fps={fps_s},scale={W}:{H},setsar=1,format=yuv420p[v0];"
+                  f"[1:v]{vf}[v1];[v0][v1]concat=n=2:v=1:a=0[v]")
+            if has_audio:
+                fc += (";[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=" + layout + "[a0];"
+                       "[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=" + layout + "[a1];"
+                       "[a0][a1]concat=n=2:v=0:a=1[a]")
+            cmd2 = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4), "-i", str(outro),
+                    "-filter_complex", fc, "-map", "[v]"]
+            if has_audio:
+                cmd2 += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+            else:
+                cmd2 += ["-an"]
+            cmd2 += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                     "-movflags", "+faststart", str(out)]
+            r2 = subprocess.run(cmd2, capture_output=True, text=True, timeout=3600)
+            if r2.returncode == 0 and out.exists() and out.stat().st_size > 10000:
+                new_dur = float(_media_info(out)["dur"])
+                if abs(new_dur - expect) <= 0.8:
+                    ok = True
+                else:
+                    log(f"[outro] 재인코딩 concat 길이 불일치 ({new_dur:.2f}s ≠ {expect:.2f}s)")
+            if not ok:
+                log(f"[outro] ⚠ 아웃트로 병합 실패 — 본편을 그대로 둡니다 ({(r2.stderr or '').strip()[-200:]})")
+        if not ok:
+            try:
+                if out.exists():
+                    out.unlink()
+            except OSError:
+                pass
+            return False
+
+        out.replace(mp4)
+        final_dur = float(_media_info(mp4)["dur"])
+        log(f"[outro] ✅ 엔딩 아웃트로 병합 완료 — {base_dur:.2f}s + {outro_dur:.2f}s = {final_dur:.2f}s "
+            f"({outro.name} · {'전체 재인코딩' if not ok_copy else 'concat copy'})")
+        return True
+    except Exception as e:  # noqa: BLE001 — 아웃트로 실패 때문에 본편 렌더를 잃지 않는다
+        log(f"[outro] ⚠ 아웃트로 병합 오류: {type(e).__name__}: {e} — 본편 유지")
+        return False
+
+
+def postprocess_output(mp4: Path, out_dir: Path, job: dict,
+                       outro: Optional[Path] = None) -> dict:
+    """최종 MP4 후처리 — ① 라우드니스 정규화 ② postcheck ②-b 아웃트로(v1.9.3) ③ 검수용 540p(통과 후에만).
 
     2026-12-14 지침서 강제 — postcheck 가 FAIL 이면 완성본으로 내보내지 않고(exit 2),
     검수용 540p 도 만들지 않는다. PASS/WARN 직후에만 960×540·48kHz 스테레오 검수본을 만든다.
@@ -862,7 +1121,16 @@ def postprocess_output(mp4: Path, out_dir: Path, job: dict) -> dict:
         log("[qc] ⚠ postcheck 미실행(auto_trim/qc/skip_qc 미지정) — 판정 없음")
     rep["qc_verdict"] = verdict or "SKIP"
 
-    # ③ 검수용 540p — postcheck PASS/WARN 직후에만
+    # ②-b 엔딩 아웃트로 (v1.9.3) — postcheck 판정 뒤·540p 검수본 전에 붙인다.
+    #     postcheck 는 아웃트로 없는 본편만 보고 판정하므로, 아웃트로 음성("다음 고백도
+    #     이어집니다" 등)이 '대본에 없는 음성'으로 잡혀 FAIL 나는 일이 없다.
+    if verdict == "FAIL":
+        if outro is not None:
+            log("[outro] postcheck FAIL — 아웃트로를 붙이지 않습니다")
+    elif outro is not None:
+        rep["outro"] = bool(append_outro(mp4, Path(outro), out_dir / "_src"))
+
+    # ③ 검수용 540p — postcheck PASS/WARN 직후에만(아웃트로가 붙은 최종본에서 뽑는다)
     if job.get("preview540", True) is not False:
         if verdict == "FAIL":
             log("[preview] postcheck FAIL — 검수용 540p 를 만들지 않습니다(완성본으로 내보내지 않음)")
@@ -3242,6 +3510,7 @@ def render(job: dict, out_dir: Path) -> int:
         + (" (mediacodec ok)" if ENCODE_SPEED == "hw" and hw_encoder_ok() else ""))
     # ⚡ 자막만 빠르게 교체 — base_cache: 자막 뺀 장면 클립을 캐시 / reuse_base: 있으면 자막 패스만
     base_mode = bool(job.get("base_cache")) or bool(job.get("reuse_base"))
+    _subs_on = bool(job.get("subtitle", True))   # 2026-12-21 무자막 마스터: 자막 번인을 굽는 렌더인지
     if base_mode:
         log("[base] 자막을 뺀 장면 클립을 캐시합니다"
             + (" · reuse_base: 캐시가 있으면 장면·TTS를 건너뛰고 자막만 다시 입힙니다"
@@ -3745,6 +4014,9 @@ def render(job: dict, out_dir: Path) -> int:
     #   재렌더는 조각을 그대로 이어 붙이고(-c copy) 소리만 다시 섞으므로 수 초 만에 끝난다.
     scene_hits = 0
     video_parts: List[Path] = []
+    # ── 무자막 마스터(2026-12-21) — 자막 번인 전 장면 클립을 모아 longform_nosub.mp4 로 저장한다
+    nosub_parts: List[Path] = []
+    nosub_complete = True
     want_retry_img = job.get("retry_missing_images") is True
     rng = random.Random(20261204)
     thumbs: List[Optional[Path]] = []
@@ -3819,6 +4091,32 @@ def render(job: dict, out_dir: Path) -> int:
             d.line([(0, y), (W, y)], fill=(int(18 + 16 * k), int(24 + 20 * k), int(36 + 26 * k)))
         return base
 
+    def _valid_scene_hit(m, i: int, sc: dict):
+        """IMG_FP_PATCH — 이미지가 바뀐 장면은 캐시를 버린다(옛 클립 재사용 금지). 자막본·무자막본 공용."""
+        if not m:
+            return None
+        _fp_now = _img_fp(sc.get("image"))
+        _fp_old = str(m.get("imgfp") or "")
+        _stale = False
+        if _fp_now and _fp_old and _fp_now != _fp_old:
+            _stale = True
+        elif _fp_now and not _fp_old:      # 이 패치 이전에 저장된 캐시
+            try:
+                _clip = Path(m.get("dir") or "") / "scene.mp4"
+                _ip = _img_path(sc.get("image"))
+                if _clip.exists() and _ip and _ip.exists() and \
+                        _ip.stat().st_mtime > _clip.stat().st_mtime + 1.0:
+                    _stale = True
+            except Exception:  # noqa: BLE001
+                pass
+        if _stale:
+            log(f"[cache] scene {i+1} 이미지 변경 감지 → 캐시 무효화(다시 그립니다)")
+            return None
+        if m.get("img_missing") and want_retry_img:
+            log(f"[cache] scene {i+1} 배경 재생성 요청 → 다시 그립니다")
+            return None
+        return m
+
     scene_started = time.time()
     for i, sc in enumerate(scenes):
         dur = durations[i]
@@ -3892,6 +4190,8 @@ def render(job: dict, out_dir: Path) -> int:
         if sc_role or _cam_spec or _stamp_specs or _part_specs or _ui_specs or _wattasi_theme_on or _split_spec:
             vkey_payload["wfx"] = (getattr(WFX, "CACHE_SIG", getattr(WFX, "VERSION", ""))
                                    if WFX is not None else "")
+        # ── 무자막 마스터(2026-12-21) — 자막 번인 전 장면 클립 키(subburn:false, base_mode 키와 같은 규칙)
+        ns_key_payload = dict(vkey_payload) if not base_mode else None
         if base_mode:
             vkey_payload["subburn"] = False
         else:
@@ -3899,37 +4199,34 @@ def render(job: dict, out_dir: Path) -> int:
                                  "nsub": len(chunks),
                                  "hl": hl_numbers, "sub_scale": sub_scale, "font": font_name})
         vkey = _hash_obj(vkey_payload)
-        hit = cache_get(croot, "scene", vkey)
+        _will_burn = _subs_on and bool(chunks) and not base_mode
+        if base_mode or not _will_burn:
+            ns_vkey = vkey                 # 이 장면 클립에는 자막이 없다(자막 끔·빈 대사·base_mode)
+        else:
+            ns_key_payload["subburn"] = False
+            ns_vkey = _hash_obj(ns_key_payload)
         # IMG_FP_PATCH — 이미지가 바뀐 장면은 캐시를 버린다(옛 클립 재사용 금지)
-        if hit:
-            _fp_now = _img_fp(sc.get("image"))
-            _fp_old = str(hit.get("imgfp") or "")
-            _stale = False
-            if _fp_now and _fp_old and _fp_now != _fp_old:
-                _stale = True
-            elif _fp_now and not _fp_old:      # 이 패치 이전에 저장된 캐시
-                try:
-                    _clip = Path(hit.get("dir") or "") / "scene.mp4"
-                    _ip = _img_path(sc.get("image"))
-                    if _clip.exists() and _ip and _ip.exists() and \
-                            _ip.stat().st_mtime > _clip.stat().st_mtime + 1.0:
-                        _stale = True
-                except Exception:  # noqa: BLE001
-                    pass
-            if _stale:
-                log(f"[cache] scene {i+1} 이미지 변경 감지 → 캐시 무효화(다시 그립니다)")
-                hit = None
-        if hit and hit.get("img_missing") and want_retry_img:
-            log(f"[cache] scene {i+1} 배경 재생성 요청 → 다시 그립니다")
-            hit = None
+        hit = _valid_scene_hit(cache_get(croot, "scene", vkey), i, sc)
+        nhit = hit if ns_vkey == vkey else _valid_scene_hit(cache_get(croot, "scene", ns_vkey), i, sc)
         sdir = croot / "scene" / vkey
-        if hit:
+        nsdir = sdir if ns_vkey == vkey else croot / "scene" / ns_vkey
+        if hit and nhit:
             video_parts.append(sdir / "scene.mp4")
             thumbs.append((sdir / "thumb.png") if (sdir / "thumb.png").exists() else None)
+            nosub_parts.append(nsdir / "scene.mp4")
             scene_hits += 1
             frames_done += nframes + tailf
             log(f"[cache] scene {i+1}/{len(scenes)} 영상 재사용 ({dur:.2f}s{'+여운' if tailf else ''})")
             continue
+        # 자막본·무자막본 중 캐시에 없는 쪽만 인코딩한다(있는 쪽은 캐시 클립을 그대로 쓴다)
+        #   ns_vkey == vkey(_shared) 면 자막이 안 굽히는 장면 클립 하나가 자막본·무자막본을 겹쳐 쓴다.
+        _shared = (ns_vkey == vkey)
+        need_sub = (not hit) and ((not base_mode) or _shared)
+        need_nosub = (not nhit) and (not _shared)
+        if hit and need_nosub and not base_mode:
+            log(f"[nosub] scene {i+1} 자막본은 캐시 재사용 — 무자막 클립만 새로 만듭니다")
+        elif nhit and need_sub:
+            log(f"[nosub] scene {i+1} 무자막 클립은 캐시 재사용 — 자막본만 새로 만듭니다")
 
         bg_src = scene_src(sc, i)
         rms_data = rms_curve(scene_wavs[i], fps) if scene_wavs[i] else []
@@ -3966,15 +4263,119 @@ def render(job: dict, out_dir: Path) -> int:
                 log(f"[overlay] scene {i+1} {prep['kind']} {prep['w']}x{prep['h']} at ({prep['x']},{prep['y']})"
                     f" {spec.get('pos') or spec.get('position') or 'top_right'}")
         sdir.mkdir(parents=True, exist_ok=True)
+        if nsdir != sdir:
+            nsdir.mkdir(parents=True, exist_ok=True)
+        _enc_base = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                     "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-an"] + _enc_vargs()
         tmp_mp4 = sdir / "scene.tmp.mp4"
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-               "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-an"] + _enc_vargs() + \
-              ["-movflags", "+faststart", str(tmp_mp4)]
+        proc = None
+        rc = 0
+        if need_sub:
+            cmd = _enc_base + ["-movflags", "+faststart", str(tmp_mp4)]
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        # ── 무자막본(2026-12-21) — 자막 굽기 직전 프레임을 자막 없는 장면 클립으로 따로 인코딩
+        tmp_ns_mp4 = nsdir / "scene.tmp.mp4"
+        nosub_proc = None
+        rc_ns = 0
+        if need_nosub:
+            cmd_ns = _enc_base + ["-movflags", "+faststart", str(tmp_ns_mp4)]
+            nosub_proc = subprocess.Popen(cmd_ns, stdin=subprocess.PIPE)
         log(f"[longform] scene {i+1}/{len(scenes)} pct={int(100*frames_done/frames_total)} "
-            f"frames={nframes + tailf}{' (여운 포함)' if tailf else ''} (render)")
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+            f"frames={nframes + tailf}{' (여운 포함)' if tailf else ''} (render)"
+            + (" · 자막+무자막 동시" if (need_sub and need_nosub) else " · 무자막만" if need_nosub else ""))
         thumb_at = max(1, int(nframes * 0.4))
         held_frame = None
+        held_nosub = None
+        _ov_dual_cache = None
+
+        def _paint_frame(frame, f, t, blink, mouth):
+            """자막을 굽기 전까지의 한 프레임 — 캐릭터·파츠·오버레이·UI·카드·스탬프·카메라 후처리.
+
+            원래 프레임 루프 안에 있던 코드를 그대로 옮겼다(동작 동일). 엔딩 여운 프레임에서
+            자막본(자막이 구워진 바탕)과 무자막본(자막 없는 바탕)을 각각 그릴 때 두 번 불린다.
+            """
+            # 표정 → 입/눈 프레임 — 캐릭터마다 따로 고른다.
+            #   리깅 파츠(base/mouth_*/eyes_closed)가 있으면 립싱크·눈깜빡임,
+            #   그 외 이름(rage·cry·despair…)은 그 표정을 장면 내내 유지한다.
+            def _sprite_for(p: dict) -> Image.Image:
+                cs = p["cs"]
+                spr = cs["sprites"]
+                e = p["expr"]
+                if e and e not in RIG_KEYS:
+                    return spr.get(e) or spr["base"]
+                if blink and "eyes_closed" in cs.get("rig", set()):
+                    return spr["eyes_closed"]
+                if mouth == "open" and "mouth_open" in cs.get("rig", set()):
+                    return spr["mouth_open"]
+                if mouth == "half" and "mouth_half" in cs.get("rig", set()):
+                    return spr["mouth_half"]
+                return spr["base"]
+
+            # 몸통 고정 — 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
+            for p in placements:
+                frame = paste_char(frame, _sprite_for(p), (p["x"], p["bottom"]), 0.0, 0.0)
+            # 고정좌표 표정 파츠 레이어 (2026-12-16 v1.8.0) — 같은 좌표에서 변형끼리 교체
+            if _parts_follow_cam and parts_prep:
+                # 2026-12-18 — 배경(kenburns)과 **같은 카메라 창**을 쓰고(WFX.camera_view),
+                #   파츠 좌표(x_ratio=프레임 기준)를 기준판 좌표로 옮겨(sx·sy) 변환한다.
+                #   팬(left/right/pan) 컷에서 패치만 제자리에 남던 이탈을 고쳤다.
+                _sx = _bg_base_size[0] / float(W)
+                _sy = _bg_base_size[1] / float(H)
+                if hasattr(WFX, "camera_view"):
+                    _v = WFX.camera_view(t, dur, kb, _cam_spec, _bg_base_size[0], _bg_base_size[1], W, H)
+                    _ckw, _ckh = _v["kw"], _v["kh"]
+                    _ccx, _ccy = _v["cx"], _v["cy"]
+                else:
+                    _cz, _cfx, _cfy = WFX.camera_zoom_focus(t, dur, kb, _cam_spec)
+                    _ccx, _ccy, _ccw, _cch = WFX.camera_base_window(_bg_base_size[0], _bg_base_size[1],
+                                                                   _cz, _cfx, _cfy)
+                    _ckw, _ckh = W / _ccw, H / _cch
+                    _sx = _sy = 1.0
+                for _pt in parts_prep:
+                    for _pim, _px, _py in _part_frames_at_cam(_pt, t, _ckw, _ckh, _ccx, _ccy,
+                                                             _sx, _sy, W, H):
+                        if _pim is not None:
+                            frame.paste(_pim, (_px, _py), _pim)
+            else:
+                for _pt in parts_prep:
+                    for _pim, _px, _py in WFX.part_frames_at(_pt, t):
+                        if _pim is not None:
+                            frame.paste(_pim, (_px, _py), _pim)
+            # 장면 위 오버레이 — 배경·캐릭터 위, 카드·자막 아래
+            for ov in ovs:
+                _ock = id(ov)
+                _ocv = _ov_dual_cache.get(_ock) if _ov_dual_cache is not None else None
+                if _ocv is not None and _ocv[0] == f:
+                    img_ov = _ocv[1]    # 꼬리 프레임 이중 그리기 — 영상 오버레이 디코더를 두 번 읽지 않는다
+                else:
+                    img_ov = ov["frame"](f, t)
+                    if _ov_dual_cache is not None:
+                        _ov_dual_cache[_ock] = (f, img_ov)
+                if img_ov is not None:
+                    if WFX is not None:
+                        img_ov, _ox, _oy = WFX.overlay_anim(ov, img_ov, t, W, H)
+                    else:
+                        _ox, _oy = ov["x"], ov["y"]
+                    frame.paste(img_ov, (_ox, _oy), img_ov)
+            # UI 목업 (폰·영수증·카톡·도표) — 배경·캐릭터 위, 스탬프·카드·자막 아래
+            for _ui in ui_prep:
+                _ur = _ui["frame"](t, dur)
+                if _ur is not None:
+                    frame.paste(_ur[0], (_ur[1], _ur[2]), _ur[0])
+            if card:
+                frame = draw_card(frame, card, font_path, W, H, t)
+            # 큰 숫자 스탬프 팝인 (2026-12-16 v1.8.0)
+            for _st in stamps:
+                _sr = WFX.stamp_frame(_st, t, dur)
+                if _sr is not None:
+                    frame.paste(_sr[0], (_sr[1], _sr[2]), _sr[0])
+
+            # 카메라 워킹 후처리 (v1.9.0) — 휘프 수평 모션블러·쉐이크 프레임 이동.
+            #   배경·캐릭터·카드가 합쳐진 프레임을 움직이고, 자막은 이 뒤에 얹어 안 흔들리게 한다.
+            if _cam_spec is not None and WFX is not None and hasattr(WFX, "camera_post"):
+                frame = WFX.camera_post(frame, t, dur, _cam_spec, W, H, fps)
+            return frame
+
         try:
             for f in range(nframes + tailf):
                 if f >= nframes:
@@ -3991,82 +4392,23 @@ def render(job: dict, out_dir: Path) -> int:
                 prev_mouth, hold = mouth_state(rms, prev_mouth, hold)
                 blink = any(a <= t <= b for a, b in blinks)
 
-                # 표정 → 입/눈 프레임 — 캐릭터마다 따로 고른다.
-                #   리깅 파츠(base/mouth_*/eyes_closed)가 있으면 립싱크·눈깜빡임,
-                #   그 외 이름(rage·cry·despair…)은 그 표정을 장면 내내 유지한다.
-                def _sprite_for(p: dict) -> Image.Image:
-                    cs = p["cs"]
-                    spr = cs["sprites"]
-                    e = p["expr"]
-                    if e and e not in RIG_KEYS:
-                        return spr.get(e) or spr["base"]
-                    if blink and "eyes_closed" in cs.get("rig", set()):
-                        return spr["eyes_closed"]
-                    if prev_mouth == "open" and "mouth_open" in cs.get("rig", set()):
-                        return spr["mouth_open"]
-                    if prev_mouth == "half" and "mouth_half" in cs.get("rig", set()):
-                        return spr["mouth_half"]
-                    return spr["base"]
+                # 엔딩 여운 프레임에서 자막본·무자막본을 함께 만들면, 자막이 구워진 바탕(held_frame)과
+                #   자막 없는 바탕(held_nosub)에서 각각 한 프레임을 그려야 무자막본 꼬리가 완성본과 같아진다.
+                _dual_tail = (f >= nframes) and need_sub and need_nosub and (held_nosub is not None)
+                _ov_dual_cache = {} if _dual_tail else None
+                frame = _paint_frame(frame, f, t, blink, prev_mouth)
 
-                # 몸통 고정 — 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
-                for p in placements:
-                    frame = paste_char(frame, _sprite_for(p), (p["x"], p["bottom"]), 0.0, 0.0)
-                # 고정좌표 표정 파츠 레이어 (2026-12-16 v1.8.0) — 같은 좌표에서 변형끼리 교체
-                if _parts_follow_cam and parts_prep:
-                    # 2026-12-18 — 배경(kenburns)과 **같은 카메라 창**을 쓰고(WFX.camera_view),
-                    #   파츠 좌표(x_ratio=프레임 기준)를 기준판 좌표로 옮겨(sx·sy) 변환한다.
-                    #   팬(left/right/pan) 컷에서 패치만 제자리에 남던 이탈을 고쳤다.
-                    _sx = _bg_base_size[0] / float(W)
-                    _sy = _bg_base_size[1] / float(H)
-                    if hasattr(WFX, "camera_view"):
-                        _v = WFX.camera_view(t, dur, kb, _cam_spec, _bg_base_size[0], _bg_base_size[1], W, H)
-                        _ckw, _ckh = _v["kw"], _v["kh"]
-                        _ccx, _ccy = _v["cx"], _v["cy"]
-                    else:
-                        _cz, _cfx, _cfy = WFX.camera_zoom_focus(t, dur, kb, _cam_spec)
-                        _ccx, _ccy, _ccw, _cch = WFX.camera_base_window(_bg_base_size[0], _bg_base_size[1],
-                                                                       _cz, _cfx, _cfy)
-                        _ckw, _ckh = W / _ccw, H / _cch
-                        _sx = _sy = 1.0
-                    for _pt in parts_prep:
-                        for _pim, _px, _py in _part_frames_at_cam(_pt, t, _ckw, _ckh, _ccx, _ccy,
-                                                                 _sx, _sy, W, H):
-                            if _pim is not None:
-                                frame.paste(_pim, (_px, _py), _pim)
-                else:
-                    for _pt in parts_prep:
-                        for _pim, _px, _py in WFX.part_frames_at(_pt, t):
-                            if _pim is not None:
-                                frame.paste(_pim, (_px, _py), _pim)
-                # 장면 위 오버레이 — 배경·캐릭터 위, 카드·자막 아래
-                for ov in ovs:
-                    img_ov = ov["frame"](f, t)
-                    if img_ov is not None:
-                        if WFX is not None:
-                            img_ov, _ox, _oy = WFX.overlay_anim(ov, img_ov, t, W, H)
-                        else:
-                            _ox, _oy = ov["x"], ov["y"]
-                        frame.paste(img_ov, (_ox, _oy), img_ov)
-                # UI 목업 (폰·영수증·카톡·도표) — 배경·캐릭터 위, 스탬프·카드·자막 아래
-                for _ui in ui_prep:
-                    _ur = _ui["frame"](t, dur)
-                    if _ur is not None:
-                        frame.paste(_ur[0], (_ur[1], _ur[2]), _ur[0])
-                if card:
-                    frame = draw_card(frame, card, font_path, W, H, t)
-                # 큰 숫자 스탬프 팝인 (2026-12-16 v1.8.0)
-                for _st in stamps:
-                    _sr = WFX.stamp_frame(_st, t, dur)
-                    if _sr is not None:
-                        frame.paste(_sr[0], (_sr[1], _sr[2]), _sr[0])
-
-                # 카메라 워킹 후처리 (v1.9.0) — 휘프 수평 모션블러·쉐이크 프레임 이동.
-                #   배경·캐릭터·카드가 합쳐진 프레임을 움직이고, 자막은 이 뒤에 얹어 안 흔들리게 한다.
-                if _cam_spec is not None and WFX is not None and hasattr(WFX, "camera_post"):
-                    frame = WFX.camera_post(frame, t, dur, _cam_spec, W, H, fps)
+                # ── 무자막본(2026-12-21) — 자막을 굽기 **직전** 프레임을 자막 없는 클립으로 보낸다.
+                #    composite_region 이 frame 을 제자리에서 바꾸므로 반드시 자막 합성 전이어야 한다.
+                if need_nosub:
+                    if f == nframes - 1:
+                        held_nosub = frame.copy()
+                    if nosub_proc is not None and nosub_proc.stdin:
+                        _nsf = _paint_frame(held_nosub.copy(), f, t, blink, prev_mouth) if _dual_tail else frame
+                        nosub_proc.stdin.write(_nsf.convert("RGB").tobytes())
 
                 # base_mode 면 자막은 굽지 않는다 — 마지막 자막 패스(자막만 교체)에서 입힌다.
-                if job.get("subtitle", True) and chunks and not base_mode:
+                if job.get("subtitle", True) and chunks and need_sub and not base_mode:
                     idx, acc = 0, 0.0
                     pos = t / dur * cw_tot
                     for c in chunks:
@@ -4084,22 +4426,24 @@ def render(job: dict, out_dir: Path) -> int:
                     if lay and lay[0] is not None:
                         frame = composite_region(frame, lay[0], (lay[1], lay[2]))
 
-                if f == thumb_at:
+                if f == thumb_at and (need_sub or base_mode):
                     frame.convert("RGB").save(sdir / "thumb.png")
                 if f == nframes - 1:
                     held_frame = frame.copy()
-                if proc.stdin:
+                if proc is not None and proc.stdin:
                     proc.stdin.write(frame.convert("RGB").tobytes())
                 frames_done += 1
                 if frames_done % 20 == 0:
                     log(f"[longform] pct={int(100*frames_done/frames_total)} frame={frames_done}/{frames_total}")
         finally:
-            if proc.stdin:
-                try:
-                    proc.stdin.close()
-                except Exception:
-                    pass
-            rc = proc.wait()
+            for _pr in (proc, nosub_proc):
+                if _pr is not None and _pr.stdin:
+                    try:
+                        _pr.stdin.close()
+                    except Exception:
+                        pass
+            rc = proc.wait() if proc is not None else 0
+            rc_ns = nosub_proc.wait() if nosub_proc is not None else 0
             for ov in ovs:
                 op = ov.get("proc")
                 if op is not None:
@@ -4116,18 +4460,37 @@ def render(job: dict, out_dir: Path) -> int:
                         op.wait(timeout=5)
                     except Exception:
                         pass
-        if rc != 0 or not tmp_mp4.exists() or tmp_mp4.stat().st_size < 1000:
-            log(f"[longform] ❌ scene {i+1} 인코딩 실패 rc={rc}")
-            return rc or 3
-        shutil.move(str(tmp_mp4), str(sdir / "scene.mp4"))
-        cache_put(croot, "scene", vkey, {}, {
+        _scene_meta = {
             "seconds": round(dur, 3), "frames": nframes, "fps": fps, "w": W, "h": H,
             "img_missing": bool(str(sc.get("image") or "").startswith("ai:")) and img_fail["n"] > 0,
             "imgfp": _img_fp(sc.get("image")),
             "text": str(sc.get("text") or "")[:200],
-        })
-        video_parts.append(sdir / "scene.mp4")
-        thumbs.append((sdir / "thumb.png") if (sdir / "thumb.png").exists() else None)
+        }
+        if need_sub:
+            if rc != 0 or not tmp_mp4.exists() or tmp_mp4.stat().st_size < 1000:
+                log(f"[longform] ❌ scene {i+1} 인코딩 실패 rc={rc}")
+                return rc or 3
+            shutil.move(str(tmp_mp4), str(sdir / "scene.mp4"))
+            cache_put(croot, "scene", vkey, {}, _scene_meta)
+            video_parts.append(sdir / "scene.mp4")
+            if _shared:
+                nosub_parts.append(sdir / "scene.mp4")      # 자막 없는 공용 클립(base_mode 등)
+            thumbs.append((sdir / "thumb.png") if (sdir / "thumb.png").exists() else None)
+        elif hit:
+            # 자막본은 캐시에서 재사용 — 무자막 클립만 새로 만들었다
+            video_parts.append(sdir / "scene.mp4")
+            thumbs.append((sdir / "thumb.png") if (sdir / "thumb.png").exists() else None)
+        # ── 무자막 장면 클립(2026-12-21) — 캐시 키가 base_mode 와 같은 규칙이라 서로 재사용된다
+        if need_nosub:
+            if rc_ns != 0 or not tmp_ns_mp4.exists() or tmp_ns_mp4.stat().st_size < 1000:
+                nosub_complete = False
+                log(f"[nosub] ⚠ scene {i+1} 무자막 클립 인코딩 실패 rc={rc_ns} — longform_nosub.mp4 를 만들 수 없습니다")
+            else:
+                shutil.move(str(tmp_ns_mp4), str(nsdir / "scene.mp4"))
+                cache_put(croot, "scene", ns_vkey, {}, _scene_meta)
+                nosub_parts.append(nsdir / "scene.mp4")
+        elif nhit:
+            nosub_parts.append(nsdir / "scene.mp4")
         log(f"[cache] scene {i+1}/{len(scenes)} 저장 ({time.time()-scene_started:.0f}s 경과)")
     log(f"[cache] 장면 영상 재사용 {scene_hits}/{len(scenes)}장면 · TTS 재사용 {tts_hits}/{len(scenes)}장면 "
         f"· 디렉터리 {croot}")
@@ -4169,9 +4532,16 @@ def render(job: dict, out_dir: Path) -> int:
     list_txt.write_text("".join(f"file '{p}'\n" for p in video_parts), encoding="utf-8")
     video_total = total + end_tail
 
-    def assemble(copy_video: bool, duck_on: bool) -> int:
+    def assemble(copy_video: bool, duck_on: bool, parts: Optional[List[Path]] = None,
+                 dst: Optional[Path] = None) -> int:
+        # parts/dst 를 주면 무자막 마스터(2026-12-21)처럼 다른 조각 목록을 같은 오디오 그래프로 합성한다.
+        _dst = dst or out_mp4
+        _list = list_txt
+        if parts is not None:
+            _list = work / "concat_nosub_assemble.txt"
+            _list.write_text("".join(f"file '{p}'\n" for p in parts), encoding="utf-8")
         cmd = ["ffmpeg", "-y", "-loglevel", "error",
-               "-f", "concat", "-safe", "0", "-i", str(list_txt)]
+               "-f", "concat", "-safe", "0", "-i", str(_list)]
         idx = 1
         nar_i: Optional[int] = None
         bgm_i: Optional[int] = None
@@ -4240,8 +4610,8 @@ def render(job: dict, out_dir: Path) -> int:
             cmd += ["-c:v", "copy"]
         else:
             cmd += _enc_vargs()
-        cmd += ["-shortest", "-movflags", "+faststart", str(out_mp4)]
-        log(f"[longform] 합성 시작 ({W}x{H}@{fps}, {video_total:.1f}s"
+        cmd += ["-shortest", "-movflags", "+faststart", str(_dst)]
+        log(f"[{'nosub' if dst else 'longform'}] 합성 시작 ({W}x{H}@{fps}, {video_total:.1f}s"
             f"{' +SFX ' + str(len(sfx_items)) if sfx_items else ''}, "
             f"video={'copy' if copy_video else 're-encode'}{' · 덕킹' if duck_on else ''})")
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -4261,13 +4631,65 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[longform] ❌ ffmpeg 실패 rc={rc}")
         return rc or 3
 
-    # ── 자동 후처리 — -14.5 LUFS 정규화 → postcheck → 검수용 540p (2026-12-14 순서 고정)
-    post_rep = postprocess_output(out_mp4, out_dir, job)
+    # ── 엔딩 아웃트로 판정 (v1.9.3) — 『엑스의 고백』 채널일 때만 자동, 샘플 프리뷰는 제외 ──
+    outro_file, outro_reason = resolve_outro(job)
+    if preview:
+        outro_file, outro_reason = None, "preview_sample — 샘플 렌더에는 붙이지 않음"
+    if outro_file is not None:
+        log(f"[outro] 자동 병합 예정 — {outro_file.name} ({outro_reason})")
+    else:
+        log(f"[outro] 없음 — {outro_reason}")
+
+    # ── 자동 후처리 — -14.5 LUFS 정규화 → postcheck → 아웃트로 → 검수용 540p (2026-12-14 순서 고정)
+    post_rep = postprocess_output(out_mp4, out_dir, job, outro=outro_file)
     if str(post_rep.get("qc_verdict") or "") == "FAIL":
         log("[longform] ❌ postcheck FAIL — 완성본으로 내보내지 않습니다(exit 2). "
             "썸네일·검수본·업로드 없음. qc_post.json 의 실패 항목을 고쳐 다시 렌더하세요.")
         return 2
 
+    # ── 무자막 마스터 자동 저장 (2026-12-21 · 기본 ON · 옵션 없음) ─────────────
+    #    완성본과 같은 장면 클립에서 자막 번인만 뺀 longform_nosub.mp4 를 함께 남긴다.
+    #    완성본과 똑같은 오디오 그래프·-shortest·라우드니스 정규화를 거쳐 프레임 수·길이·소리가
+    #    완성본과 같고 자막만 없다 — 자막만 빠르게 고칠 때 원본으로 쓴다.
+    if nosub_complete and len(nosub_parts) == len(scenes):
+        try:
+            nosub_mp4 = out_dir / "longform_nosub.mp4"
+            rc_ns = 1
+            for copy_video, duck_on in variants:
+                rc_ns = assemble(copy_video, duck_on, parts=nosub_parts, dst=nosub_mp4)
+                if rc_ns == 0 and nosub_mp4.exists() and nosub_mp4.stat().st_size >= 10000:
+                    break
+                log(f"[nosub] 합성 재시도 (video={'copy' if copy_video else 're-encode'}, "
+                    f"덕킹={'on' if duck_on else 'off'})")
+            if rc_ns == 0 and nosub_mp4.exists() and nosub_mp4.stat().st_size >= 10000:
+                if job.get("normalize", True) is not False:
+                    _ns_loud = normalize_loudness(nosub_mp4)
+                    for _ in range(2):
+                        try:
+                            cur = float((_ns_loud or {}).get("input_i", "-99"))
+                        except (TypeError, ValueError):
+                            break
+                        if cur <= -90 or abs(cur - LOUDNORM_I) <= 0.4:
+                            break
+                        log(f"[nosub] 정규화 결과 {cur:.2f} LUFS — 목표 {LOUDNORM_I} 에 맞춰 한 번 더")
+                        again = normalize_loudness(nosub_mp4)
+                        if not again:
+                            break
+                        _ns_loud = again
+                else:
+                    log("[nosub] 정규화 건너뜀(normalize=false)")
+                # v1.9.3 — 완성본과 같은 규칙으로 무자막 마스터에도 아웃트로를 붙인다
+                if outro_file is not None:
+                    append_outro(nosub_mp4, Path(outro_file), out_dir / "_src")
+                log(f"[nosub] 무자막 마스터 저장 — longform_nosub.mp4 "
+                    f"({nosub_mp4.stat().st_size / 1048576:.1f}MB)")
+            else:
+                log(f"[nosub] ❌ 무자막본 합성 실패 rc={rc_ns}")
+        except Exception as e:  # noqa: BLE001
+            log(f"[nosub] ⚠ 무자막본 저장 오류: {type(e).__name__}: {e}")
+    else:
+        log(f"[nosub] ⚠ 무자막 장면 클립이 일부 빠져 longform_nosub.mp4 를 만들지 못했습니다 "
+            f"({len(nosub_parts)}/{len(scenes)}장면)")
     # 썸네일 — 전체 길이의 40% 지점 장면 조각에서 가져온다
     acc, pick = 0.0, 0
     for i, d in enumerate(durations):
@@ -4286,7 +4708,7 @@ def render(job: dict, out_dir: Path) -> int:
                         "-i", str(out_mp4), "-frames:v", "1", str(out_dir / "thumb.png")],
                        capture_output=True)
     # 캐시 정리 — 이번 작업에서 쓴 조각은 반드시 남긴다(조립이 끝난 뒤 실행)
-    used_keys = {p.parent.name for p in video_parts}
+    used_keys = {p.parent.name for p in list(video_parts) + list(nosub_parts)}
     used_keys |= {w.parent.name for w in scene_wavs if w and str(w).startswith(str(croot))}
     prune_cache(croot, int(job.get("cache_max_entries") or CACHE_MAX_ENTRIES),
                 int(job.get("cache_max_mb") or CACHE_MAX_MB) * 1024 * 1024, keep=used_keys)
@@ -4298,7 +4720,9 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[longform] ⚠ AI 배경 {img_fail['n']}장을 만들지 못해 그라디언트로 그렸습니다 "
             "(Cloudflare 무료 한도면 내일 09:00 KST 리셋 · 업로드 배경을 쓰면 바로 됩니다)")
     size_mb = out_mp4.stat().st_size / 1048576
-    log(f"[done] longform_final.mp4 ({size_mb:.1f}MB, {video_total:.1f}s, {time.time()-t_start:.0f}s 걸림"
+    log(f"[done] longform_final.mp4 ({size_mb:.1f}MB, {video_total:.1f}s"
+        f"{' + 아웃트로' if (outro_file is not None and not preview) else ''}"
+        f", {time.time()-t_start:.0f}s 걸림"
         f"{f' · SFX {len(sfx_items)}' if sfx_items else ''}{' · PREVIEW' if preview else ''})")
     return 0
 
@@ -4310,7 +4734,7 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.1")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.3")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
@@ -4319,6 +4743,8 @@ def main() -> int:
                     help="(차단됨) 검수 생략 요청 — 무시되고 precheck/postcheck 를 강제 실행")
     ap.add_argument("--no-preview", action="store_true", help="검수용 540p MP4 생략")
     ap.add_argument("--no-normalize", action="store_true", help="-14.5 LUFS 정규화 생략")
+    ap.add_argument("--no-outro", action="store_true", help="엔딩 아웃트로 자동 병합 생략 (v1.9.3)")
+    ap.add_argument("--outro", action="store_true", help="엔딩 아웃트로 강제 병합 — 채널 무관 (v1.9.3)")
     a = ap.parse_args()
 
     job_path = Path(a.job).expanduser()
@@ -4337,6 +4763,10 @@ def main() -> int:
         job["preview540"] = False
     if a.no_normalize:
         job["normalize"] = False
+    if a.no_outro:
+        job["outro"] = False
+    if a.outro:
+        job["outro"] = True
     out = Path(os.environ.get("OUT_DIR") or (HERE / "out")).expanduser()
     return render(job, out)
 
