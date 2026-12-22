@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""🎵 롱폼 제작실 「AI 생성 BGM」 탭·곡 등록 점검 (v3.12.36).
+"""🎵 롱폼 제작실 「AI 생성 BGM」 탭·곡 등록 점검 (v3.12.38).
 
 실행: python3 tests/ai_bgm_check.py   (ffmpeg 불필요 · 순수 파이썬 검사)
   · render/bgm/ai_music/manifest.json — category/source=ai_music · label='AI 생성 BGM' · 파일 존재
@@ -53,6 +53,10 @@ def main() -> int:
     ai_block = re.search(r"var AI_BGM_OPTIONS = \[([\s\S]*?)\n  \];", js)
     check("longform.js AI_BGM_OPTIONS 배열", bool(ai_block))
     block = ai_block.group(1) if ai_block else ""
+    check("longform.js AI_BGM_OPTIONS 곡 수 = manifest 트랙 수",
+          len(re.findall(r"id: 'ai_music_", block)) == len(tracks),
+          f"js={len(re.findall(r'id: \'ai_music_', block))} manifest={len(tracks)}")
+    check("AI 탭 카운트는 AI_BGM_OPTIONS.length 로 표시", "AI_BGM_OPTIONS.length" in js)
 
     for t in tracks:
         tid = t["id"]

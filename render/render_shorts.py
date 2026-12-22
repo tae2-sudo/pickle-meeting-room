@@ -378,6 +378,7 @@ BGM_TRACKS = {
     #    파일은 bgm/ai_music/ 하위 폴더 · 라벨이 'AI 생성 BGM'으로 시작해 브금대통령 출처 표기와 분리된다.
     #    롱폼 제작실 「AI 생성 BGM」 탭 선택 시 job bgm.track 으로 이 id 가 온다.
     "ai_music_case404_epic_suspense": ("ai_music/case404_epic_suspense_bgm.mp3", "AI 생성 BGM - Epic Suspense (케이스 404)", 0.0, 0.13),
+    "ai_music_case404_trailer_choir": ("ai_music/case404_trailer_choir_bgm.mp3", "AI 생성 BGM - Trailer Choir & BRAAAM (케이스 404)", 0.0, 0.11),
 }
 
 # 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.

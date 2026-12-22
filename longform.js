@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.38 (2026-12-22) 🎵 AI 생성 BGM 2번 곡 추가 — ai_music_case404_trailer_choir(Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스 · 88초 · 오프닝/반전 클라이맥스용 · 기본 볼륨 0.11) · 탭 카운트 「AI 생성 BGM 2」
    · v3.12.37 (2026-12-22) 🎵 「AI 생성 BGM (Music)」 탭 신설 — 기본 BGM(브금대통령)과 분리된 별도 탭 · AI_BGM_OPTIONS 목록(▶ 미리듣기 · 선택) · 첫 곡 ai_music_case404_epic_suspense(웅장한 다크 시네마틱 서스펜스 · 119초) · render/bgm/ai_music/ + manifest.json · 렌더 job의 bgm.track 도 같은 id
    · v3.12.36 (2026-12-22) 🎨 정통 밈 워잭 신규 18종 v2 — 어제 정통 워잭·합격 70대 할머니와 같은 굵은 그림판 선(8~10px)으로 17종 재제작(할머니 쪽머리 원본 유지) · assets/wojak/presets77/*.webp 17장 갱신
    · v3.12.35 (2026-12-22) 🎨 정통 밈 워잭 신규 주연 6 + 조연 12 = 18종 캐릭터 프리셋 추가 — 투블럭·웨이브 단발·5:5 가르마·포니테일·픽시 숏컷·애즈펌 / 50대 사장·어머니·아버지·40대 변호사·사기꾼·중개사·70대 할머니·인자한 수위 아저씨 / 젊은 조연 4종 · 태블릿 8788 프리셋 97종과 1:1(assets/wojak/presets77/*.webp) · 표정 없음(기본 1장씩)
@@ -577,7 +578,11 @@
     { id: 'ai_music_case404_epic_suspense', source: 'ai_music', category: 'ai_music',
       title: 'Epic Suspense', label: 'Epic Suspense · 웅장한 다크 시네마틱 서스펜스',
       mood: '미스터리 · 긴장', seconds: 119, createdAt: '2026-12-22',
-      file: 'render/bgm/ai_music/case404_epic_suspense_bgm.mp3' }
+      file: 'render/bgm/ai_music/case404_epic_suspense_bgm.mp3' },
+    { id: 'ai_music_case404_trailer_choir', source: 'ai_music', category: 'ai_music',
+      title: 'Trailer Choir & BRAAAM', label: 'Trailer Choir & BRAAAM · 다크 트레일러 · 합창 · 저음 브라스',
+      mood: '오프닝/반전 클라이맥스용', seconds: 88, createdAt: '2026-12-22',
+      file: 'render/bgm/ai_music/case404_trailer_choir_bgm.mp3' }
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id

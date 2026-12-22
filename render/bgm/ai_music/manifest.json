@@ -19,6 +19,21 @@
       "instrumental": true,
       "createdAt": "2026-12-22",
       "note": "깊은 서브베이스 드론 · 저음 브라스 스웰 · 느린 타악기 클라이맥스 → 차가운 서스펜스로 마무리. 케이스 404용으로 생성."
+    },
+    {
+      "id": "ai_music_case404_trailer_choir",
+      "file": "case404_trailer_choir_bgm.mp3",
+      "title": "Trailer Choir & BRAAAM",
+      "label": "AI 생성 BGM · Trailer Choir & BRAAAM (다크 트레일러 · 합창 · 저음 브라스)",
+      "mood": "오프닝/반전 클라이맥스용",
+      "seconds": 88,
+      "volume": 0.11,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-22",
+      "note": "다크 하이브리드 시네마틱 트레일러 · 합창 · BRAAAM · 95 BPM · 1:28. 오프닝/반전 클라이맥스용. 1탄보다 다이내믹이 세서 기본 볼륨을 0.13 → 0.11로 살짝 낮춤."
     }
   ]
 }
