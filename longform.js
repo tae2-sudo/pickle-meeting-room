@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.33 (2026-12-22) 🧹 파츠 덮어씌우기 삭제 — 캐릭터 클릭 시 머리 파츠 합성 미리보기·머리 스타일 선택·파츠별 올리기·8788 파츠 프리셋 업로더 제거 · 오른쪽 큰 미리보기는 캐릭터 원본 이미지만 표시
    · v3.12.32 (2026-12-21) 🕵️ 케이스 404(@case404kr) 채널 프리셋 추가 — 확정 TTS 프리셋 case404_main(Rasalgethi 1.0x · 미스터리·미제사건 실화 다큐 톤) · 선택 시 job channel c404
    · v3.12.31 (2026-12-21) 🔑 태블릿 토큰 자동 연결 — 토큰을 비워 두면 tablet-bridge(presets_list·presets_delete·preset_thumb·presets_save·admin_file)가 서버의 태블릿 토큰으로 8788 프리셋 목록·삭제·썸네일·저장을 중계한다(브라우저에 토큰 비노출) · 토큰을 넣으면 기존처럼 직접 호출
    · v3.12.30 (2026-12-21) 🗑️ 캐릭터 프리셋 삭제 핫픽스 — 태블릿 토큰이 없거나 태블릿 호출이 실패해도 웹 목록(lf.hiddenChars + PU.presets)에서 무조건 즉시 삭제 · 토큰이 있으면 태블릿 8788 /presets/delete 도 함께 호출
@@ -215,14 +216,9 @@
     for (var i = 0; i < CHAR_PRESETS.length; i++) if (CHAR_PRESETS[i].id === id) return CHAR_PRESETS[i];
     return null;
   }
-  /* 목록에 보일 캐릭터인가 — 숨김 목록에 있으면 false, 8788 프리셋 목록에 연결돼 있으면 태블릿에 실재하는 것만 */
+  /* 목록에 보일 캐릭터인가 — 숨김 목록(localStorage 'lf.hiddenChars')에 있으면 false */
   function charVisible(p) {
-    if (!p || charHiddenHas(p.id)) return false;
-    if (p.preset && PU.connected) {
-      for (var i = 0; i < PU.presets.length; i++) if (PU.presets[i].name === p.preset) return true;
-      return false;
-    }
-    return true;
+    return !!p && !charHiddenHas(p.id);
   }
   function charTabCounts() {
     var n = { lead: 0, support: 0 };
@@ -287,59 +283,6 @@
     return opts;
   }
 
-  /* ── 머리 파츠 (assets/wojak/hair/*.png · 720×760 RGBA) ─────────────────
-     파츠 캔버스는 기준 프레임(base_hero_ref.png)의 원점 (118,0)에서 1:1로 잘린
-     머리 영역이다. 새 주인공 PNG(905×1200)는 그 기준 그림을 축소·회전해 옮긴
-     그림이라, 눈 좌표 2점 대응(캔버스 눈 중심 ↔ 주인공 눈 중심)으로 아래
-     아핀값(s·rot·tx·ty, 스프라이트 픽셀 기준)을 실측했다 → 렌더 엔진이
-     같은 값으로 머리를 얹으면 5벌 모두 눈·이마 위치가 맞는다.
-     rot 은 이미지 좌표(y 아래) 기준이라 양수가 시계방향이다.
-     렌더 엔진에는 그림 크기가 달라져도 통하도록 **폭 비율**로 환산해 보낸다
-     (w = 720×s/905, ax = tx/905, ay = ty/905). */
-  /* 2026-12-10: 제작실 머리 선택은 6종 — 기본(원래 머리) · 8:2 가르마 · 아프로 · 리프 펌 · 바가지 · 내림머리.
-     댄디·리젠트·(옛)바가지·뽀글·대머리 PNG는 assets/wojak/hair/ 에 그대로 두되 목록에서만 뺐다. */
-  var HAIR_STYLES = [
-    { id: 'none', label: '기본', file: '' },
-    { id: 'orig82', label: '8:2 가르마', file: 'hair_7_orig.png' },
-    { id: 'afro', label: '아프로', file: 'hair_8_afro.png' },
-    { id: 'leafperm', label: '리프 펌', file: 'hair_9_leafperm.png' },
-    { id: 'bowlcut', label: '바가지', file: 'hair_10_bowlcut.png' },
-    { id: 'normal', label: '내림머리', file: 'hair_11_normal.png' }
-  ];
-  var HAIR_XF = {
-    default:    { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 },
-    hero_suit:  { s: 0.822681, rot: -1.1480, tx: 28.206, ty: -11.118 },
-    hero_shirt: { s: 0.823688, rot: -1.1800, tx: 27.752, ty: -9.951 },
-    hero_coat:  { s: 0.820623, rot: -1.1684, tx: 29.398, ty: -8.290 },
-    hero_tee:   { s: 0.821018, rot: -1.0180, tx: 29.161, ty: -8.181 },
-    hero_bare:  { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 },
-    /* 라운드티는 hero_bare와 같은 대머리 베이스·좌표라 아핀값을 공유한다. */
-    hero_roundtee: { s: 0.818663, rot: -1.0998, tx: 30.359, ty: -8.515 }
-  };
-  var HAIR_REF_W = 905;   // 위 아핀값을 실측한 주인공 PNG 폭(905×1200)
-  var HAIR_CANVAS_W = 720;
-  function hairUrl(file) {
-    return new URL('assets/wojak/hair/' + file, location.href).href;
-  }
-  function hairStyle(id) {
-    for (var k = 0; k < HAIR_STYLES.length; k++) {
-      if (HAIR_STYLES[k].id === id) return HAIR_STYLES[k];
-    }
-    return HAIR_STYLES[0];
-  }
-  /* 이 캐릭터에 머리 파츠를 얹을 수 있는지 — 주인공 상반신 7벌만 좌표를 실측했다.
-     (포즈 4종·오열·조연은 그림이 달라 머리 좌표가 맞지 않으므로 원래 머리 유지) */
-  function hairSpec(pid) {
-    var hid = S.hairId || 'none';
-    if (hid === 'none') return null;
-    var st = hairStyle(hid);
-    var xf = HAIR_XF[pid];
-    if (!st || !st.file || !xf) return null;
-    var out = { id: hid, src: hairUrl(st.file), rot: xf.rot,
-      w: (HAIR_CANVAS_W * xf.s) / HAIR_REF_W, ax: xf.tx / HAIR_REF_W, ay: xf.ty / HAIR_REF_W };
-    if (st.eraseFile) out.erase_src = hairUrl(st.eraseFile);
-    return out;
-  }
 
   /* ── 배경 프롬프트 — 한국 웹툰 배경 일러스트 ─────────────── */
   var WEBTOON_STYLE = 'Korean webtoon background illustration, clean crisp line art, cel shaded, ' +
@@ -825,7 +768,7 @@
     encodeSpeed: 'hw', baseCache: true, reuseBase: false,
     ttsStyle: DEFAULT_TTS_STYLE, ttsPreset: DEFAULT_TTS_PRESET, bgm: 'the_last_message',
     subtitle: true, charSide: 'right', charScale: 0.62,
-    charMode: 'builtin', charId: 'default', hairId: 'none', customFrames: {},
+    charMode: 'builtin', charId: 'default', customFrames: {},
     highlightNumbers: true, autoTtsNumbers: true,
     scenes: [], job: null, polling: null, version: 3
   };
@@ -867,7 +810,6 @@
         encodeSpeed: S.encodeSpeed || 'hw', baseCache: S.baseCache !== false, reuseBase: !!S.reuseBase,
         bgm: S.bgm, subtitle: S.subtitle, charSide: S.charSide,
         charScale: S.charScale, charMode: S.charMode, charId: S.charId || 'default',
-        hairId: S.hairId || 'none',
         highlightNumbers: S.highlightNumbers !== false, autoTtsNumbers: S.autoTtsNumbers !== false,
         customFrames: S.customFrames,
         scenes: S.scenes.map(function (x) {
@@ -891,7 +833,6 @@
       }
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
       if (!S.charId) S.charId = 'default';
-      if (!S.hairId) S.hairId = 'none';
       if (!S.ttsPreset) S.ttsPreset = DEFAULT_TTS_PRESET;
       if (!d.fps) S.fps = 20;
       if (!d.resolution) S.resolution = '720p';
@@ -1021,57 +962,18 @@
             '<div class="lf-char-picker">' +
               '<div class="lf-char-listwrap"><div class="lf-chars" id="lfChars"></div></div>' +
               '<aside class="lf-char-side" id="lfCharSide">' +
-                '<div class="lf-char-bigimg" id="lfCharBig"><div class="lf-char-stage" id="lfHairPrev">' +
+                '<div class="lf-char-bigimg" id="lfCharBig">' +
                   '<img id="lfPrevBase" alt="선택한 캐릭터 미리보기" />' +
-                  '<img id="lfPrevHair" alt="" />' +
-                '</div></div>' +
+                '</div>' +
                 '<div class="lf-char-bigname" id="lfCharBigName"></div>' +
                 '<div class="lf-char-bigmeta" id="lfCharBigMeta"></div>' +
-                '<div class="lf-hairbox">' +
-                  '<div class="lf-hair-head"><span>머리 스타일</span>' +
-                    '<span class="lf-hair-note" id="lfHairNote"></span></div>' +
-                  '<div class="lf-hair-list" id="lfHairList"></div>' +
-                '</div>' +
               '</aside>' +
             '</div>' +
             '<div class="lf-row" style="margin-top:8px">' +
               '<button type="button" class="lf-btn" data-lf="uploadChar">캐릭터 PNG 올리기</button>' +
               '<button type="button" class="lf-btn" data-lf="resetChar">기본으로</button>' +
             '</div>' +
-            '<div class="lf-hint">캐릭터를 누르면 그 캐릭터로 렌더합니다. 장면 카드마다 다른 캐릭터·배치·화자를 따로 고를 수 있습니다.</div>' +
-            '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:#8b98ab">내 PNG · 파츠별 올리기(눈·입·표정)</summary>' +
-              '<div id="lfParts" style="margin-top:6px;display:grid;gap:6px"></div></details>' +
-            '<details id="lfPU" style="margin-top:6px">' +
-              '<summary style="cursor:pointer;font-size:12px;color:#8b98ab">🧩 8788 프리셋 업로더 — 파츠 PNG를 태블릿에 저장</summary>' +
-              '<div style="margin-top:8px;display:grid;gap:8px">' +
-                '<div class="lf-row" style="gap:6px;align-items:center">' +
-                  '<span class="lf-pill" id="lfPUPill" data-state="none">연결 전</span>' +
-                  '<button type="button" class="lf-btn" data-lf="puConnect">연결</button>' +
-                  '<span style="font-size:11px;color:#5b6779">렌더 서버 주소·태블릿 토큰은 브리지에서 자동</span>' +
-                '</div>' +
-                '<input class="lf-in" id="lfPUToken" type="password" autocomplete="off" placeholder="태블릿 토큰 (비워 두면 자동 연결 · 넣으면 이 브라우저가 기억)" />' +
-                '<div id="lfPUList" style="display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;min-height:36px"></div>' +
-                '<div class="lf-row" style="gap:6px">' +
-                  '<input class="lf-in" id="lfPUName" placeholder="프리셋 ID (예: trucker)" style="flex:1" />' +
-                  '<input class="lf-in" id="lfPULabel" placeholder="표시 이름" style="flex:1" />' +
-                '</div>' +
-                '<div class="lf-row" style="gap:6px">' +
-                  '<input class="lf-in" id="lfPUScale" type="number" step="0.0001" placeholder="scale 0.62" style="flex:1 1 0;min-width:0" />' +
-                  '<input class="lf-in" id="lfPUBottom" type="number" step="0.0001" placeholder="bottom 1.02" style="flex:1 1 0;min-width:0" />' +
-                  '<select class="lf-select" id="lfPUSide" style="flex:0 0 78px"><option value="right">오른쪽</option><option value="left">왼쪽</option></select>' +
-                '</div>' +
-                '<label id="lfPUDrop" style="display:block;border:1.5px dashed #2b3442;border-radius:10px;padding:12px;text-align:center;font-size:12px;color:#8b98ab;cursor:pointer">' +
-                  'PNG · WEBP · JPG — 끌어다 놓거나 눌러서 고르기 (여러 개 가능, 투명 PNG 권장)' +
-                  '<input type="file" id="lfPUFile" accept="image/png,image/webp,image/jpeg" multiple hidden />' +
-                '</label>' +
-                '<div id="lfPUFiles" style="display:grid;gap:6px"></div>' +
-                '<div class="lf-row" style="gap:6px">' +
-                  '<button type="button" class="lf-btn primary" data-lf="puUpload" id="lfPUGo">8788에 저장</button>' +
-                  '<button type="button" class="lf-btn" data-lf="puClear">목록 비우기</button>' +
-                '</div>' +
-                '<div class="lf-hint" id="lfPUMsg">프리셋을 고르면 그 프리셋에 파츠만 더하고, 안 고르면 새 프리셋으로 저장합니다.</div>' +
-              '</div>' +
-            '</details>' +
+            '<div class="lf-hint">캐릭터를 누르면 오른쪽에 그 캐릭터만 크게 보이고, 그 캐릭터로 렌더합니다. 장면 카드마다 다른 캐릭터·배치·화자를 따로 고를 수 있습니다.</div>' +
           '</div>' +
           '<div class="lf-field"><label>캐릭터 위치·크기</label>' +
             '<div class="lf-row"><select class="lf-select" id="lfSide">' +
@@ -1169,106 +1071,9 @@
     charTab = S.charMode === 'custom' ? 'lead' : presetGroup(presetById(savedId));
     if (S.charMode !== 'custom') charTabLast[charTab] = savedId;
     renderChars();
-    renderHair();
-    renderParts();
-    puInit();
     renderScenes();
   }
 
-  /* 머리 스타일 선택기 — 썸네일 + 캐릭터 위 실제 합성 미리보기 */
-  function renderHair() {
-    var box = el('lfHairList');
-    if (!box) return;
-    var cur = S.hairId || 'none';
-    box.innerHTML = HAIR_STYLES.map(function (h) {
-      var on = h.id === cur;
-      var thumb = h.file
-        ? '<img src="' + hairUrl(h.file) + '" alt="" loading="lazy" />'
-        : '<span class="lf-hair-none">머리</span>';
-      return '<button type="button" class="lf-hair' + (on ? ' on' : '') + '" data-hair="' + h.id + '"' +
-        ' aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc(h.label) + '">' +
-        thumb + '<span>' + esc(h.label) + '</span></button>';
-    }).join('');
-    renderHairPreview();
-  }
-
-  var _hairPrevSeq = 0;
-  var _hairFit = null;
-  /* 머리 파츠 합성 오버레이 위치 — 오른쪽 큰 미리보기(#lfPrevBase) 크기에 맞춰 픽셀 스케일 */
-  function sizeHairOverlay() {
-    if (!_hairFit) return;
-    var base = el('lfPrevBase'), hair = el('lfPrevHair');
-    if (!base || !hair) return;
-    var xf = _hairFit.xf;
-    var W = base.clientWidth || 0;
-    if (!W) return;
-    var k = W / (base.naturalWidth || 905);
-    hair.style.width = (720 * k) + 'px';
-    hair.style.height = (760 * k) + 'px';
-    hair.style.transform = 'translate(' + (xf.tx * k) + 'px,' + (xf.ty * k) + 'px) rotate(' +
-      xf.rot + 'deg) scale(' + xf.s + ')';
-  }
-  function renderHairPreview() {
-    var base = el('lfPrevBase');
-    var hair = el('lfPrevHair');
-    var note = el('lfHairNote');
-    if (!base || !hair) return;
-    var seq = ++_hairPrevSeq;
-    var pr = presetById(S.charId || 'default');
-    var custom = S.charMode === 'custom' && S.customFrames && S.customFrames.base;
-    var pid = custom ? 'custom' : pr.id;
-    var xf = HAIR_XF[pid];
-    var st = hairStyle(S.hairId || 'none');
-    var img = custom ? S.customFrames.base : presetThumbOf(pr);
-    if (note) {
-      note.textContent = xf ? '주인공 7벌 전용' : '주인공 상반신 전용';
-    }
-    _hairFit = null;
-    if (!xf || !st.file || custom) {
-      base.src = img;
-      hair.style.display = 'none';
-      return;
-    }
-    if (st.eraseFile) {
-      hair.style.display = 'none';
-      base.src = img;
-      var loadImg = function (u) {
-        return new Promise(function (res, rej) {
-          var img2 = new Image();
-          img2.crossOrigin = 'anonymous';
-          img2.onload = function () { res(img2); };
-          img2.onerror = rej;
-          img2.src = u;
-        });
-      };
-      Promise.all([loadImg(img), loadImg(hairUrl(st.eraseFile)), loadImg(hairUrl(st.file))])
-        .then(function (imgs) {
-          if (seq !== _hairPrevSeq) return;
-          var bImg = imgs[0], mImg = imgs[1], hImg = imgs[2];
-          var cv = document.createElement('canvas');
-          cv.width = bImg.naturalWidth || 905;
-          cv.height = bImg.naturalHeight || 1200;
-          var ctx = cv.getContext('2d');
-          ctx.drawImage(bImg, 0, 0);
-          ctx.save();
-          ctx.translate(xf.tx, xf.ty);
-          ctx.rotate((xf.rot * Math.PI) / 180);
-          ctx.scale(xf.s, xf.s);
-          ctx.globalCompositeOperation = 'destination-out';
-          ctx.drawImage(mImg, 0, 0);
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.drawImage(hImg, 0, 0);
-          ctx.restore();
-          base.src = cv.toDataURL();
-        }).catch(function () {});
-      return;
-    }
-    base.src = img;
-    hair.style.display = '';
-    hair.src = hairUrl(st.file);
-    _hairFit = { xf: xf };
-    sizeHairOverlay();
-  }
 
   function renderCharTabs() {
     var counts = charTabCounts();
@@ -1283,14 +1088,14 @@
     });
   }
 
-  /* 오른쪽 상세 패널 — 선택한 캐릭터 이름·분류·표정 수 + 큰 미리보기(머리 합성 포함) */
+  /* 오른쪽 상세 패널 — 선택한 캐릭터 이름·분류 + 큰 미리보기(캐릭터 원본 이미지만) */
   function renderCharSide() {
-    var nameEl = el('lfCharBigName'), metaEl = el('lfCharBigMeta');
+    var nameEl = el('lfCharBigName'), metaEl = el('lfCharBigMeta'), base = el('lfPrevBase');
     var custom = S.charMode === 'custom' && S.customFrames && S.customFrames.base;
     if (custom) {
       if (nameEl) nameEl.textContent = '내 PNG';
       if (metaEl) metaEl.textContent = '직접 올린 캐릭터';
-      renderHairPreview();
+      if (base) base.src = S.customFrames.base;
       return;
     }
     var pr = presetById(S.charId || 'default');
@@ -1308,7 +1113,7 @@
       if (pr.preset) bits.push('태블릿 프리셋');
       metaEl.textContent = bits.join(' · ');
     }
-    renderHairPreview();
+    if (base) base.src = presetThumbOf(pr);
   }
 
   function renderChars() {
@@ -1341,363 +1146,11 @@
     updateCharBulkUi();
   }
 
-  var PART_LABELS = {
-    base: '기본(눈 뜸·입 닫힘)', smile: '웃음', surprise: '놀람', sad: '억울',
-    mouth_half: '입 반열림', mouth_open: '입 열림', eyes_closed: '눈 감음'
-  };
-  function renderParts() {
-    var box = el('lfParts');
-    box.innerHTML = Object.keys(PART_LABELS).map(function (k) {
-      var has = S.customFrames[k] ? '✅ ' : '';
-      return '<label style="font-size:12px;color:#9aa7ba;display:flex;gap:6px;align-items:center">' +
-        '<span style="flex:1">' + has + PART_LABELS[k] + '</span>' +
-        '<input type="file" accept="image/png" data-part="' + k + '" style="font-size:11px;max-width:150px" /></label>';
-    }).join('');
-  }
-
-  /* ── 🧩 8788 프리셋 업로더 ───────────────────────────────────────
-     파츠 PNG를 태블릿 렌더 엔진(~/tablet-render/presets/characters/<id>/)에 저장한다.
-       GET  <render>/presets                     등록된 프리셋 목록
-       POST <render>/presets  {name,frames,…}    저장·등록 (헤더 X-Tablet-Token)
-       GET  <admin>/admin/file?path=…&token=…    기존 preset.json 읽기(다른 프레임 유지)
-     토큰은 이 브라우저 localStorage('parts.token')에만 둔다(공개 페이지에 넣지 않는다).
-     토큰을 비워 두면 tablet-bridge 가 서버의 태블릿 토큰으로 같은 일을 중계한다(자동 연결). */
-  var PU = { token: '', render: '', admin: '', presets: [], target: '', manifest: null,
-    files: [], busy: false, uid: 0, connected: false, wired: false };
-  var PU_KEYS = [
-    ['base', 'base · 기본'], ['base_smile', 'base_smile'], ['mouth_half', 'mouth_half'],
-    ['mouth_open', 'mouth_open'], ['eyes_closed', 'eyes_closed'], ['smile', 'smile'],
-    ['cry', 'cry'], ['teary', 'teary'], ['sad', 'sad'], ['despair', 'despair'],
-    ['bitter', 'bitter'], ['rage', 'rage'], ['angry', 'angry'], ['shock', 'shock'],
-    ['surprised', 'surprised'], ['nervous', 'nervous'], ['fluster', 'fluster'],
-    ['exhausted', 'exhausted'], ['numb', 'numb'], ['insomnia', 'insomnia']
-  ];
-  var PU_RIG = ['mouth_half', 'mouth_open', 'eyes_closed'];
-
-  function puEl(id) { return root ? root.querySelector('#' + id) : null; }
-
-  function puMsg(text, kind) {
-    var m = puEl('lfPUMsg'); if (!m) return;
-    m.textContent = text || '';
-    m.style.color = kind === 'bad' ? '#ff8b8b' : (kind === 'ok' ? '#5ad48a' : '#8b98ab');
-  }
-  function puPill(state, text) {
-    var p = puEl('lfPUPill'); if (!p) return;
-    p.setAttribute('data-state', state);
-    p.textContent = text;
-  }
-  function puInit() {
-    try { PU.token = (localStorage.getItem('parts.token') || '').trim(); } catch (e) { PU.token = ''; }
-    var t = puEl('lfPUToken'); if (t) t.value = PU.token;
-    puWire();
-    puRenderList();
-    puRenderFiles();
-  }
-  function puWire() {
-    if (PU.wired) return;
-    PU.wired = true;
-    var box = puEl('lfPU');
-    if (box) box.addEventListener('toggle', function () { if (box.open && !PU.connected) puConnect(); });
-    var drop = puEl('lfPUDrop');
-    var file = puEl('lfPUFile');
-    if (drop && file) {
-      ['dragenter', 'dragover'].forEach(function (t) {
-        drop.addEventListener(t, function (e) { e.preventDefault(); drop.style.borderColor = '#5b8cff'; });
-      });
-      ['dragleave', 'drop'].forEach(function (t) {
-        drop.addEventListener(t, function (e) { e.preventDefault(); drop.style.borderColor = '#2b3442'; });
-      });
-      drop.addEventListener('drop', function (e) {
-        if (e.dataTransfer && e.dataTransfer.files) puAddFiles(e.dataTransfer.files);
-      });
-      file.addEventListener('change', function () { puAddFiles(file.files); file.value = ''; });
-    }
-    var list = puEl('lfPUFiles');
-    if (list) {
-      list.addEventListener('change', function (ev) {
-        var sel = ev.target.closest('[data-pukey]'); if (!sel) return;
-        var id = Number(sel.getAttribute('data-pukey'));
-        PU.files.forEach(function (f) { if (f.id === id) f.key = sel.value; });
-        puRenderFiles();
-      });
-      list.addEventListener('click', function (ev) {
-        var x = ev.target.closest('[data-pux]'); if (!x) return;
-        var id = Number(x.getAttribute('data-pux'));
-        PU.files = PU.files.filter(function (f) { return f.id !== id; });
-        puRenderFiles();
-      });
-    }
-  }
-
-  function puConnect() {
-    var t = puEl('lfPUToken');
-    if (t) PU.token = (t.value || '').trim();
-    try { localStorage.setItem('parts.token', PU.token); } catch (e) { /* ignore */ }
-    /* 토큰을 비워 두면 브리지(tablet-bridge)가 서버에 있는 태블릿 토큰으로 중계한다 — 자동 연결 */
-    puPill('busy', '연결 중…');
-    var chain = jget(bridge() + '?action=render_status').then(function (r) {
-      var j = (r && r.j) || {};
-      if (j.url) PU.render = j.url;
-      if (!PU.token) return null;
-      return jget(bridge() + '?action=status');
-    }).then(function (r2) {
-      var j2 = (r2 && r2.j) || {};
-      if (j2.url) PU.admin = j2.url;
-      return puList();
-    }).catch(function () { puPill('bad', '브리지 응답 없음'); });
-    return chain;
-  }
-
-  function puList() {
-    if (!puToken()) return puListBridge();
-    if (!PU.render) { puPill('bad', '서버 주소 없음'); return; }
-    return fetch(PU.render + '/presets', { headers: { 'X-Tablet-Token': PU.token }, cache: 'no-store' })
-      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
-      .then(function (x) {
-        if (x.status === 401) { puPill('bad', '토큰 거부(401)'); puMsg('토큰이 맞지 않습니다.', 'bad'); return; }
-        var j = x.j || {};
-        if (!j.ok) { puPill('bad', '목록 실패'); puMsg('프리셋 목록을 못 읽었습니다: ' + (j.error || x.status), 'bad'); return; }
-        PU.presets = j.presets || [];
-        PU.connected = true;
-        /* 숨김(lf.hiddenChars)은 유지한다 — 토큰 없이 지운 프리셋이 태블릿에 남아 있어도 다시 나타나지 않게.
-           이 화면에서 새로 올린 프리셋은 puUpload 성공 시 charUnhide 로 되살린다.
-           태블릿에 없는 프리셋 카드는 charVisible 이 숨긴다. */
-        puPill('ok', '연결됨 · ' + PU.presets.length + '종');
-        puRenderList();
-        renderChars();
-        puMsg('');
-      })
-      .catch(function () { puPill('bad', '연결 실패'); puMsg('태블릿 서버에 못 붙었습니다 — 연결을 한 번 더 눌러 주세요.', 'bad'); });
-  }
-
-  /* 토큰 없이 자동 연결 — tablet-bridge 의 presets_list 가 서버의 태블릿 토큰으로 8788 /presets 를 읽는다 */
-  function puListBridge() {
-    return jget(bridge() + '?action=presets_list').then(function (r) {
-      var j = (r && r.j) || {};
-      if (!j.ok) { puPill('bad', '목록 실패'); puMsg('프리셋 목록을 못 읽었습니다: ' + (j.error || 'bridge'), 'bad'); return; }
-      PU.presets = j.presets || [];
-      PU.connected = true;
-      puPill('ok', '자동 연결 · ' + PU.presets.length + '종');
-      puRenderList();
-      renderChars();
-      puMsg('');
-    }).catch(function () { puPill('bad', '연결 실패'); puMsg('태블릿 브리지에 못 붙었습니다 — 연결을 한 번 더 눌러 주세요.', 'bad'); });
-  }
-
-  function puRenderList() {
-    var box = puEl('lfPUList'); if (!box) return;
-    if (!PU.presets.length) {
-      box.innerHTML = '<span style="font-size:12px;color:#5b6779">연결하면 등록된 프리셋이 여기 나옵니다.</span>';
-      return;
-    }
-    box.innerHTML = '<button type="button" data-pu="" title="새 프리셋으로 저장"' +
-      ' style="flex:none;display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:8px;cursor:pointer;' +
-      'border:1px dashed ' + (PU.target ? '#2b3442' : '#5b8cff') + ';background:transparent;color:' +
-      (PU.target ? '#9aa7ba' : '#9fb8ff') + ';font-size:12px;white-space:nowrap">＋ 새 프리셋</button>' +
-      PU.presets.map(function (p) {
-      var on = PU.target === p.name;
-      var thumbSrc = p.thumb ? (puToken()
-        ? PU.render + p.thumb + '?token=' + encodeURIComponent(PU.token)
-        : bridge() + '?action=preset_thumb&name=' + encodeURIComponent(p.name)) : '';
-      var thumb = thumbSrc
-        ? '<img src="' + esc(thumbSrc) + '" alt="" loading="lazy" ' +
-          'style="width:22px;height:28px;object-fit:contain;border-radius:4px;background:#0e131a;flex:none" />'
-        : '';
-      return '<span style="flex:none;display:inline-flex;align-items:stretch;gap:2px">' +
-        '<button type="button" data-pu="' + esc(p.name) + '" title="' + esc(p.label || p.name) + ' · 프레임 ' + (p.frames || 0) + '개"' +
-        ' style="flex:none;display:flex;align-items:center;gap:6px;padding:3px 8px 3px 3px;border-radius:8px;cursor:pointer;' +
-        'border:1px solid ' + (on ? '#5b8cff' : '#2b3442') + ';background:' + (on ? 'rgba(91,140,255,.16)' : '#151b24') + ';color:#cdd7e5;font-size:12px;white-space:nowrap">' +
-        thumb + '<span>' + esc(p.name) + '</span><span style="color:#5b6779">' + (p.frames || 0) + '</span></button>' +
-        '<button type="button" data-pudel="' + esc(p.name) + '" title="' + esc(p.name) + ' 프리셋 삭제" aria-label="' + esc(p.name) + ' 프리셋 삭제"' +
-        ' style="flex:none;padding:3px 6px;border-radius:8px;border:1px solid #3a2630;background:#1c1218;color:#ff9a9a;font-size:12px;cursor:pointer">🗑️</button></span>';
-    }).join('');
-  }
-
-  function puSelect(name) {
-    PU.target = name || '';
-    PU.manifest = null;
-    if (!name) {
-      puEl('lfPUName').value = '';
-      puEl('lfPULabel').value = '';
-      puEl('lfPUScale').value = '';
-      puEl('lfPUBottom').value = '';
-      puRenderList(); puRenderFiles();
-      puMsg('새 프리셋으로 저장합니다 (base 파츠가 필요합니다).');
-      return;
-    }
-    var p = null;
-    for (var i = 0; i < PU.presets.length; i++) if (PU.presets[i].name === name) p = PU.presets[i];
-    if (!p) p = { name: name };
-    puEl('lfPUName').value = p.name;
-    puEl('lfPULabel').value = p.label || p.name;
-    puEl('lfPUScale').value = p.scale != null ? p.scale : '';
-    puEl('lfPUBottom').value = p.bottom_ratio != null ? p.bottom_ratio : '';
-    if (p.side) puEl('lfPUSide').value = p.side;
-    puRenderList();
-    puRenderFiles();
-    puReadManifest(p);
-  }
-
-  function puReadManifest(p) {
-    PU.manifest = null;
-    puMsg('기존 프리셋 서랍(preset.json) 읽는 중…');
-    var mpath = (p.dir || '') + '/preset.json';
-    var req;
-    if (puToken()) {
-      if (!S_ADMIN_READY()) { puMsg('관리 서버 주소가 없어 기존 프레임을 못 읽습니다 — 새 프리셋으로만 저장할 수 있습니다.', 'bad'); return; }
-      var url = PU.admin + '/admin/file?path=' + encodeURIComponent(mpath) +
-        '&token=' + encodeURIComponent(PU.token);
-      req = fetch(url, { cache: 'no-store' })
-        .then(function (r) { return r.ok ? r.json() : null; });
-    } else {
-      req = jget(bridge() + '?action=admin_file&path=' + encodeURIComponent(mpath))
-        .then(function (x) { return (x && x.j) || null; });
-    }
-    req.then(function (j) {
-        if (!j || !j.ok || !j.b64) throw new Error('read');
-        var bin = atob(j.b64), bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        PU.manifest = JSON.parse(new TextDecoder('utf-8').decode(bytes));
-        var keys = Object.keys(PU.manifest.frames || {});
-        puMsg('기존 프레임 ' + keys.length + '개 유지: ' + keys.join(', '));
-        puRenderFiles();
-      })
-      .catch(function () { puMsg('preset.json 을 못 읽었습니다 — 이 프리셋엔 덮어쓰기를 막습니다. 새 프리셋으로 저장하세요.', 'bad'); });
-  }
-  function S_ADMIN_READY() { return !!PU.admin; }
-
-  function puGuessKey(name) {
-    var n = String(name || '').toLowerCase().replace(/\.[a-z0-9]+$/, '');
-    var order = PU_KEYS.map(function (k) { return k[0]; }).sort(function (a, b) { return b.length - a.length; });
-    for (var i = 0; i < order.length; i++) {
-      var k = order[i];
-      if (n === k || n.indexOf('_' + k) >= 0 || n.indexOf(k + '_') === 0 || n.indexOf(' ' + k) >= 0) return k;
-    }
-    return '';
-  }
-
-  function puAddFiles(list) {
-    var arr = Array.prototype.slice.call(list || []);
-    if (!arr.length) return;
-    if (!PU.connected) { puMsg('먼저 연결을 눌러 주세요.', 'bad'); return; }
-    var first = !PU.files.some(function (f) { return f.key === 'base'; });
-    arr.forEach(function (f) {
-      if (!/^image\//.test(f.type || '') && !/\.(png|webp|jpe?g)$/i.test(f.name || '')) return;
-      var key = puGuessKey(f.name) || (first ? 'base' : '');
-      PU.files.push({ id: ++PU.uid, file: f, key: key, size: f.size || 0, name: f.name || 'image',
-        url: URL.createObjectURL(f) });
-    });
-    puRenderFiles();
-  }
-
-  function puRenderFiles() {
-    var box = puEl('lfPUFiles'); if (!box) return;
-    if (!PU.files.length) { box.innerHTML = ''; return; }
-    box.innerHTML = PU.files.map(function (f) {
-      var exist = PU.manifest && PU.manifest.frames && PU.manifest.frames[f.key];
-      var dup = f.key && PU.files.filter(function (x) { return x.key === f.key; }).length > 1;
-      return '<div style="display:flex;gap:6px;align-items:center;font-size:12px">' +
-        '<img src="' + f.url + '" alt="" style="width:26px;height:34px;object-fit:contain;background:#0e131a;border-radius:4px;flex:none" />' +
-        '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9aa7ba">' +
-          esc(f.name) + ' · ' + Math.round(f.size / 1024) + 'KB' +
-          (exist ? ' <b style="color:#ffb86b">덮어쓰기</b>' : '') +
-          (dup ? ' <b style="color:#ff8b8b">키 중복</b>' : '') + '</span>' +
-        '<select class="lf-select" data-pukey="' + f.id + '" style="width:118px">' +
-          PU_KEYS.map(function (k) {
-            return '<option value="' + k[0] + '"' + (f.key === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>';
-          }).join('') + '</select>' +
-        '<button type="button" class="lf-mini" data-pux="' + f.id + '">✕</button></div>';
-    }).join('');
-  }
-
-  function puUpload() {
-    if (PU.busy) return;
-    if (!PU.connected) { puMsg('먼저 연결을 눌러 주세요.', 'bad'); return; }
-    var name = (puEl('lfPUName').value || '').trim();
-    var label = (puEl('lfPULabel').value || '').trim() || name;
-    if (!name) { puMsg('프리셋 ID를 넣으세요.', 'bad'); return; }
-    if (!/^[A-Za-z0-9가-힣][A-Za-z0-9_.가-힣-]{0,40}$/.test(name)) { puMsg('프리셋 ID는 영문·숫자·한글·_·- 40자까지입니다.', 'bad'); return; }
-    if (!PU.files.length) { puMsg('올릴 파츠 파일을 고르세요.', 'bad'); return; }
-    var merge = !!(PU.target && PU.manifest && name === PU.target);
-    var keys = PU.files.map(function (f) { return f.key; });
-    if (keys.indexOf('base') < 0 && !(merge && PU.manifest.frames && PU.manifest.frames.base)) {
-      puMsg('base 파츠가 필요합니다.', 'bad'); return;
-    }
-    if (keys.filter(function (k, i) { return k && keys.indexOf(k) !== i; }).length) { puMsg('같은 키가 두 번 있습니다.', 'bad'); return; }
-    if (keys.some(function (k) { return !k; })) { puMsg('파츠 키를 고르지 않은 파일이 있습니다.', 'bad'); return; }
-    if (PU.target && name === PU.target && !PU.manifest) {
-      puMsg('기존 preset.json 을 못 읽어 덮어쓰기를 막았습니다 — 다른 이름을 쓰면 새 프리셋으로 저장합니다.', 'bad'); return;
-    }
-
-    var btn = puEl('lfPUGo');
-    PU.busy = true;
-    if (btn) { btn.disabled = true; btn.textContent = '올리는 중…'; }
-    puMsg('파츠를 읽는 중…');
-
-    var frames = {};
-    if (merge && PU.manifest && PU.manifest.frames) {
-      Object.keys(PU.manifest.frames).forEach(function (k) { frames[k] = PU.manifest.frames[k]; });
-    }
-    var chain = Promise.resolve();
-    PU.files.forEach(function (f) {
-      chain = chain.then(function () {
-        return new Promise(function (res, rej) {
-          var fr = new FileReader();
-          fr.onload = function () { frames[f.key] = fr.result; res(); };
-          fr.onerror = function () { rej(fr.error || new Error('read')); };
-          fr.readAsDataURL(f.file);
-        });
-      });
-    });
-    chain.then(function () {
-      var body = {
-        name: name, label: label,
-        scale: puEl('lfPUScale').value ? Number(puEl('lfPUScale').value) : null,
-        side: puEl('lfPUSide').value,
-        bottom_ratio: puEl('lfPUBottom').value ? Number(puEl('lfPUBottom').value) : null,
-        frames: frames
-      };
-      var payload = JSON.stringify(body);
-      if (payload.length > 7.4 * 1024 * 1024) throw new Error('큰 파일입니다 — 8MB를 넘습니다. 나눠 올리세요.');
-      if (!puToken()) {
-        /* 토큰 없이 자동 연결 — 브리지가 서버의 태블릿 토큰으로 8788 /presets 에 저장한다 */
-        return jpost(bridge() + '?action=presets_save', body).then(function (x) {
-          var j = (x && x.j) || {};
-          return { status: j.ok ? 200 : 0, j: j };
-        });
-      }
-      return fetch(PU.render + '/presets', {
-        method: 'POST',
-        headers: { 'X-Tablet-Token': PU.token, 'Content-Type': 'application/json' },
-        body: payload
-      }).then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); });
-    }).then(function (x) {
-      PU.busy = false;
-      if (btn) { btn.disabled = false; btn.textContent = '8788에 저장'; }
-      if (x.status === 401) { puMsg('토큰이 맞지 않습니다 (401).', 'bad'); return; }
-      if (!x.j || !x.j.ok) { puMsg('저장 실패: ' + ((x.j && (x.j.message || x.j.error)) || x.status), 'bad'); return; }
-      var j = x.j;
-      PU.files = [];
-      puRenderFiles();
-      PU.target = j.name;
-      puMsg('✅ ' + j.name + ' 저장 완료 — 프레임 ' + j.frames + '개 · ' + Math.round((j.bytes || 0) / 1024) + 'KB' +
-        ((j.expressions && j.expressions.length) ? ' · 표정 ' + j.expressions.join(', ') : ''), 'ok');
-      toast(j.name + ' 프리셋을 태블릿에 저장했습니다.');
-      CHAR_PRESETS.forEach(function (cp) { if (cp.preset === j.name || cp.id === j.name) charUnhide(cp.id); });
-      return puList().then(function () {
-        for (var i = 0; i < PU.presets.length; i++) {
-          if (PU.presets[i].name === j.name) { PU.target = j.name; puSelect(j.name); break; }
-        }
-      });
-    }).catch(function (e) {
-      PU.busy = false;
-      if (btn) { btn.disabled = false; btn.textContent = '8788에 저장'; }
-      puMsg('저장 실패: ' + (e && e.message ? e.message : String(e)), 'bad');
-    });
-  }
+  /* ── 🗑️ 캐릭터 프리셋 삭제 보조 상태 (태블릿 토큰·렌더 서버 주소) */
+  var PU = { token: '', render: '' };
 
   /* ── 🗑️ 캐릭터 프리셋 삭제 (개별 버튼 · 체크박스 일괄) ─────────────────
-     웹 목록(lf.hiddenChars + PU.presets + 화면)에서는 태블릿 토큰·태블릿 응답과 관계없이
+     웹 목록(lf.hiddenChars + 화면)에서는 태블릿 토큰·태블릿 응답과 관계없이
      무조건 즉시 삭제(숨김)한다. 토큰이 연결돼 있으면 태블릿 8788 POST /presets/delete 도
      함께 호출하고, 토큰이 없거나 호출이 실패하면 웹 목록만 지우고 그 사실을 알린다. */
   function puToken() {
@@ -1746,22 +1199,14 @@
   }
   function charApplyDeleted(ids) {
     ids.forEach(function (id) {
-      var p = charPresetOf(id);
       charHide(id);
       delete charSel[id];
-      if (p) {
-        for (var i = PU.presets.length - 1; i >= 0; i--) {
-          if (PU.presets[i].name === p.preset || PU.presets[i].name === p.id) PU.presets.splice(i, 1);
-        }
-      }
     });
     renderChars(); renderScenes(); save();
-    puRenderList();
   }
   function charDeleteError(e) {
     if (e && e.message === 'TOKEN') {
-      puMsg('삭제하려면 태블릿 토큰이 필요합니다 — 🧩 8788 프리셋 업로더에 토큰을 넣어 주세요.', 'bad');
-      toast('태블릿 토큰이 필요합니다 — 🧩 8788 프리셋 업로더에서 연결해 주세요.');
+      toast('태블릿 토큰이 거부돼 태블릿에서는 삭제하지 못했습니다.');
       return;
     }
     toast('삭제 실패: ' + (e && e.message ? e.message : e));
@@ -1990,8 +1435,6 @@
       if (pid === 'custom') c.frames = Object.assign({}, S.customFrames);
       else if (pr.preset) c.preset = pr.preset;
       else c.frames = presetFrames(pid);
-      var hs = pid === 'custom' ? null : hairSpec(pid);
-      if (hs) c.hair = hs;
       return c;
     }
     var mainPid = S.charMode === 'custom' ? 'custom' : (S.charId || 'default');
@@ -2160,9 +1603,6 @@
 
   /* ── 이벤트 ────────────────────────────────────────────── */
   function bind() {
-    var prevBase = el('lfPrevBase');
-    if (prevBase) prevBase.addEventListener('load', sizeHairOverlay);
-    window.addEventListener('resize', sizeHairOverlay);
     root.addEventListener('click', function (ev) {
       var b = ev.target.closest('[data-lf]');
       if (b) {
@@ -2248,31 +1688,10 @@
           renderChars(); save(); toast('기본 백수탈 캐릭터로 돌렸습니다.');
           return;
         }
-        if (act === 'puConnect') { puConnect(); return; }
-        if (act === 'puUpload') { puUpload(); return; }
-        if (act === 'puClear') { PU.files = []; puRenderFiles(); puMsg(''); return; }
         if (act === 'bulkDelChar') { bulkDeleteSelectedChars(); return; }
       }
       var cdel = ev.target.closest('[data-chardel]');
       if (cdel) { deleteCharPreset(cdel.getAttribute('data-chardel')); return; }
-      var pud = ev.target.closest('[data-pudel]');
-      if (pud) {
-        var pn = pud.getAttribute('data-pudel');
-        var cp = null;
-        for (var ci = 0; ci < CHAR_PRESETS.length; ci++) if (CHAR_PRESETS[ci].preset === pn) { cp = CHAR_PRESETS[ci]; break; }
-        if (cp) { deleteCharPreset(cp.id); return; }
-        if (!window.confirm('‘' + pn + '’ 프리셋을 태블릿에서 삭제할까요?')) return;
-        charDeleteApi([pn]).then(function (j) {
-          if ((j.deleted || []).indexOf(pn) >= 0 || (j.not_found || []).indexOf(pn) >= 0) {
-            puList(); renderChars();
-            toast('‘' + pn + '’ 프리셋을 삭제했습니다.');
-          } else {
-            var f0 = (j.failed || [])[0];
-            toast('삭제 실패: ' + (f0 ? f0.error : '알 수 없음'));
-          }
-        }).catch(charDeleteError);
-        return;
-      }
       if (ev.target.closest('[data-charcheck],[data-charlabel]')) return;
       var tb = ev.target.closest('[data-chartab]');
       if (tb) {
@@ -2295,17 +1714,6 @@
         renderChars();
         return;
       }
-      var hr = ev.target.closest('[data-hair]');
-      if (hr) {
-        var hid = hr.getAttribute('data-hair');
-        S.hairId = hid;
-        renderHair(); save();
-        var hst = hairStyle(hid);
-        toast(hid === 'none' ? '원래 머리로 돌렸습니다.' : hst.label + ' 머리로 바꿨습니다.');
-        return;
-      }
-      var puc = ev.target.closest('[data-pu]');
-      if (puc) { puSelect(puc.getAttribute('data-pu')); return; }
       var ch = ev.target.closest('[data-char]');
       if (ch) {
         var c = ch.getAttribute('data-char');
@@ -2371,17 +1779,6 @@
           save();
         }
       }
-      if (t.getAttribute && t.getAttribute('data-part')) {
-        var key = t.getAttribute('data-part');
-        var file = t.files && t.files[0];
-        if (!file) return;
-        fileToDataURL(file, 900, 1400).then(function (url) {
-          S.charMode = 'custom';
-          S.customFrames[key] = url;
-          renderParts(); renderChars(); save();
-          toast(PART_LABELS[key] + ' 파츠를 넣었습니다.');
-        });
-      }
     });
   }
 
@@ -2392,9 +1789,6 @@
     hydrate();
     root.hidden = false;
     document.body.style.overflow = 'hidden';
-    /* hidden 상태에서 hydrate 되면 미리보기 img 크기(clientWidth)가 0이라 머리 합성 위치가 잡히지 않는다 — 표시 후 다시 계산 */
-    renderHairPreview();
-    if (window.requestAnimationFrame) window.requestAnimationFrame(function () { sizeHairOverlay(); });
     try { history.replaceState(null, '', location.pathname + '?view=longform'); } catch (e) { /* ignore */ }
     tabletStatus();
   }
