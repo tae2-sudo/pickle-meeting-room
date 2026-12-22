@@ -134,7 +134,7 @@
     <div class="grid">
       <div>
         <label for="serverUrl">복제 서버 주소</label>
-        <input type="text" id="serverUrl" value="http://localhost:7862/tts" spellcheck="false">
+        <input type="text" id="serverUrl" value="https://controller-stadium-george-use.trycloudflare.com/tts" spellcheck="false">
       </div>
       <div>
         <label for="maxLen">청크 최대 글자 수</label>
@@ -443,7 +443,7 @@ function measureDuration(blob) {
 async function generateOne(chunk, signal) {
   const text = chunk.text.trim();
   if (!text) throw new Error("문장이 비어 있습니다.");
-  const serverUrl = serverUrlEl.value.trim() || "http://localhost:7862/tts";
+  const serverUrl = serverUrlEl.value.trim() || "https://controller-stadium-george-use.trycloudflare.com/tts";
   chunk.state = "working";
   chunk.message = "생성 중…";
   updateChunkUI(chunk);
