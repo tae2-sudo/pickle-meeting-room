@@ -1,0 +1,71 @@
+{
+  "_comment": "『엑스의 고백』 스타일 바이블 작성 예시 — 복사해서 그 편 값으로 바꾸세요. location_refs 의 경로는 저장소에 실제로 있는 예시 파일(../../xgoback/assets/ep02/bg/*.jpg)이므로, 실제 편에서는 그 편의 고정 기준 배경 경로로 바꿉니다.",
+  "episode": "EP15",
+  "title": "나락PC방, 프랜차이즈 피시방 창업의 고백",
+  "business_type": "PC방",
+  "era": "2026 대한민국 현대",
+  "bg_tone": "dark_slate",
+  "bg_tone_reason": "PC방은 밤 시간대 네온·모니터 빛이 주광인 실내 공간이고, 창업→폐업으로 추락하는 이야기라 밝은 파스텔 베이지가 아니라 차분한 회청색·슬레이트 다크 톤이 맞습니다.",
+  "location_refs": {
+    "hall": {
+      "path": "../../xgoback/assets/ep02/bg/BG01.jpg",
+      "notes": "PC방 홀 — 게이밍 PC 열, 블랙 베젤 커브드 모니터, 게이밍 의자, 블루/화이트 LED. 예시 파일(실제 편에서는 고정 기준 배경으로 교체)."
+    },
+    "counter": {
+      "path": "../../xgoback/assets/ep02/bg/BG05.jpg",
+      "notes": "카운터·주방 쪽 — 키오스크, 선불기, 간이 주방. 예시 파일."
+    },
+    "exterior": {
+      "path": "../../xgoback/assets/ep02/bg/BG10.jpg",
+      "notes": "건물 외관 — 2026년 한국 상가 간판(나락PC방), 유리 전면. 80년대 구멍가게 외관 금지. 예시 파일."
+    }
+  },
+  "modern_props": {
+    "checklist": [
+      "얇은 블랙 베젤 커브드 게이밍 모니터",
+      "기계식 키보드와 게이밍 마우스",
+      "메시 등받이 게이밍 의자",
+      "강화유리 본체와 은은한 블루/화이트 LED",
+      "키오스크·선불기·무인 카운터",
+      "2026년 한국 PC방 간판과 유리 전면"
+    ],
+    "forbidden_keywords": [
+      "구형 PC",
+      "브라운관",
+      "베이지 모니터",
+      "80년대 구멍가게",
+      "80년대 간판",
+      "회색 사무실 컴퓨터",
+      "삐삐"
+    ]
+  },
+  "stamp_beats": [
+    { "cut": "S19", "text": "4억 8,000만 원" },
+    { "cut": "S33", "text": "50m 앞 대형 PC방" },
+    { "cut": "S53", "text": "통장 잔고 30만 원" },
+    { "cut": "S60", "text": "빚 4억 2,400만 원" }
+  ],
+  "emotion_plan": {
+    "S01": "tired",
+    "S02": "despair",
+    "S12": "hope",
+    "S19": "shock",
+    "S29": "tired",
+    "S39": "panic",
+    "S54": "despair",
+    "S60": "cry"
+  },
+  "subtitle": {
+    "resolution": "720p",
+    "sub_scale": 1.19,
+    "max_lines": 1
+  },
+  "bgm": {
+    "mood": "dark",
+    "opening_track": "ai_music_case404_calm_underscore",
+    "ending_track": "ai_music_case404_ending_piano",
+    "switch_cut": "S53",
+    "prev_episode_opening_track": "24-comedy-quirky.mp3",
+    "mood_match_reason": "폐업·빚 추락물이라 다크 톤의 잔잔한 수사 언더스코어로 시작하고, S53 통장 잔고 30만 원 반전부터 엔딩 피아노로 여운을 남깁니다."
+  }
+}

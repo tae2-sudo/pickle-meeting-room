@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tae2-sudo.github.io/pickle-meeting-room/render/xgoback_qc/style_bible.schema.json",
+  "title": "『엑스의 고백』 에피소드 스타일 바이블 (컷 생성 전 필수)",
+  "description": "편마다 컷 이미지를 만들기 전에 채우는 스타일 기준표. validate_style_bible.py 가 형식과 실물(기준 이미지 파일)을 검증한다.",
+  "type": "object",
+  "required": [
+    "episode",
+    "business_type",
+    "era",
+    "bg_tone",
+    "bg_tone_reason",
+    "location_refs",
+    "modern_props",
+    "stamp_beats",
+    "bgm"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "episode": {
+      "type": "string",
+      "minLength": 1,
+      "description": "편 번호. 예: \"EP15\""
+    },
+    "title": {
+      "type": "string",
+      "description": "편 제목(선택). 예: \"나락PC방, 프랜차이즈 피시방 창업의 고백\""
+    },
+    "business_type": {
+      "type": "string",
+      "minLength": 1,
+      "description": "업종(한국어 또는 영문 코드). 예: \"PC방\", \"pc_bang\", \"택시\", \"무인 사진관\", \"분식집\""
+    },
+    "era": {
+      "type": "string",
+      "minLength": 1,
+      "default": "2026 대한민국 현대",
+      "description": "시대·배경. 기본값 \"2026 대한민국 현대\" — 과거 회상이 있어도 현대 사양 체크리스트는 이 시대 기준."
+    },
+    "bg_tone": {
+      "type": "string",
+      "enum": ["bright_pastel", "warm_daylight", "dark_slate", "night_neon", "muted_real", "sepia_retro"],
+      "description": "배경 톤. 업종과 이야기 정서에 맞게 편마다 고른다. 무조건 고정 베이지(bright_pastel) 금지."
+    },
+    "bg_tone_reason": {
+      "type": "string",
+      "minLength": 5,
+      "description": "이 업종·이야기에 이 bg_tone 을 고른 근거(업종 특성·조명·시간대·감정선)."
+    },
+    "location_refs": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "주요 공간(예: hall, counter, exterior)의 기준 이미지. 컷 생성 전에 실물 파일이 있어야 한다.",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "notes": { "type": "string" },
+              "exists": { "type": "boolean" }
+            },
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
+    "modern_props": {
+      "type": "object",
+      "description": "업종별 현대 한국 실제 사양 체크리스트와 구형/고물 묘사 금지 키워드.",
+      "required": ["checklist", "forbidden_keywords"],
+      "additionalProperties": true,
+      "properties": {
+        "checklist": {
+          "type": "array",
+          "minItems": 3,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "컷 이미지 프롬프트에 넣을 현대 사양. 예: \"얇은 블랙 베젤 커브드 게이밍 모니터\", \"기계식 키보드\", \"강화유리 RGB 본체\""
+        },
+        "forbidden_keywords": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "그림·프롬프트에서 금지할 구형/고물 묘사 키워드. 예: \"구형 PC\", \"브라운관\", \"베이지 모니터\", \"80년대 간판\""
+        }
+      }
+    },
+    "stamp_beats": {
+      "type": "array",
+      "minItems": 3,
+      "description": "본편 핵심 충격 지점의 큰 숫자 스탬프(와따씨식 stamps) 목록 — 최소 3개 권장. 각 항목은 job 장면에 실제 stamps 로 들어가야 한다.",
+      "items": {
+        "type": "object",
+        "required": ["cut", "text"],
+        "additionalProperties": true,
+        "properties": {
+          "cut": { "type": "string", "minLength": 1, "description": "장면 id. 예: \"S19\"" },
+          "text": { "type": "string", "minLength": 1, "description": "스탬프 문구. 예: \"4억 8,000만 원\"" },
+          "at": { "type": "number", "description": "장면 시작 기준 등장 시각(초). 기본 0.15" }
+        }
+      }
+    },
+    "emotion_plan": {
+      "type": "object",
+      "description": "컷별 표정 계획(선택). job 장면의 `emotion` 태그와 맞으면 check_emotions.py 가 대조한다.",
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["hope", "relief", "neutral", "sweat", "shock", "anger", "tired", "despair", "cry",
+                 "smirk", "proud", "panic", "awe", "sad", "determined", "confused", "nervous",
+                 "happy", "surprised", "resentful"]
+      }
+    },
+    "subtitle": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "resolution": { "type": "string", "enum": ["720p", "1080p"], "default": "720p" },
+        "sub_scale": { "type": "number", "exclusiveMinimum": 0, "default": 1.19 },
+        "max_lines": { "type": "integer", "const": 1, "description": "자막은 동시 2줄이 아닌 순차 1줄 큐로." }
+      }
+    },
+    "bgm": {
+      "type": "object",
+      "description": "편 BGM 계획. 분위기 풀에서 랜덤 선택(pick_bgm.py). 직전 편과 같은 오프닝 곡은 권고 수준 경고, 다크 톤에 comedy/quirky 곡은 FAIL.",
+      "required": ["opening_track", "ending_track", "switch_cut", "prev_episode_opening_track", "mood_match_reason"],
+      "additionalProperties": true,
+      "properties": {
+        "mood": {
+          "type": "string",
+          "enum": ["dark", "tense", "emotional", "comic", "bright", "calm"],
+          "description": "분위기(선택). 없으면 bg_tone 에서 유추(dark_slate→dark, night_neon→tense …)."
+        },
+        "opening_track": {
+          "type": "string",
+          "minLength": 1,
+          "description": "오프닝~전반부 곡. 예: \"ai_music_case404_calm_underscore\" 또는 \"18-the-last-message.mp3\""
+        },
+        "ending_track": {
+          "type": "string",
+          "minLength": 1,
+          "description": "switch_cut 이후 마무리~엔딩 곡."
+        },
+        "switch_cut": {
+          "description": "BGM 2단계 전환 컷. 예: \"S53\" 또는 {\"cut\":\"S53\",\"at_s\":198.3}",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "integer", "minimum": 1 },
+            { "type": "object", "required": ["cut"], "properties": { "cut": { "type": "string" }, "at_s": { "type": "number" } } }
+          ]
+        },
+        "prev_episode_opening_track": {
+          "type": "string",
+          "description": "직전 편 오프닝 곡(다음 편에서 같은 곡 반복을 피하려고 기록). 첫 편이면 빈 문자열."
+        },
+        "mood_match_reason": {
+          "type": "string",
+          "minLength": 5,
+          "description": "이 업종·이야기 분위기에 이 곡들을 고른 이유."
+        }
+      }
+    }
+  }
+}
