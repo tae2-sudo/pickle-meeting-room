@@ -44,9 +44,12 @@ TONE_TO_MOOD = {
 DARK_TONES = ("dark_slate", "night_neon", "muted_real")
 COMIC_FAMILIES = ("comic", "quirk")
 
-# 저장소에 파일이 있는 기존 브금대통령 트랙 (10곡) — family 는 트랙 이름 성격
+# 2026-12-23: lucky7(13-lucky7.mp3)은 Content ID 저작권 주장(EP11·EP12)으로 활성 풀에서 영구 제외.
+#   예전 기록/외부 입력이 lucky7을 참조해도 추천 풀에 다시 들어오지 않는다.
+BANNED_TRACKS = ("lucky7", "13-lucky7", "13-lucky7.mp3")
+
+# 저장소에 파일이 있는 기존 브금대통령 트랙 (9곡) — family 는 트랙 이름 성격
 LEGACY_TRACKS = {
-    "lucky7": {"file": "13-lucky7.mp3", "title": "브금대통령 - Lucky 7", "family": "bright", "tags": ["bright", "upbeat", "trendy"]},
     "modern_times": {"file": "14-modern-times.mp3", "title": "브금대통령 - Modern Times", "family": "calm", "tags": ["calm", "bright"]},
     "sunrise": {"file": "16-sunrise.mp3", "title": "브금대통령 - Sunrise", "family": "emotional", "tags": ["emotional", "bright", "hope"]},
     "ready_to_eat": {"file": "17-ready-to-eat.mp3", "title": "브금대통령 - Ready To Eat", "family": "comic", "tags": ["comic", "light", "food"]},
@@ -121,7 +124,7 @@ POOLS = {
     },
     "comic": {
         "opening": [
-            "beautiful_chaos", "nice_try", "little_steps", "ready_to_eat", "lucky7",
+            "beautiful_chaos", "nice_try", "little_steps", "ready_to_eat",
         ],
         "ending": [
             "sunrise", "starry_winter_night_3", "ai_music_case404_ending_piano",
@@ -129,7 +132,7 @@ POOLS = {
         "switch": ["ai_music_case404_plot_twist"],
     },
     "bright": {
-        "opening": ["lucky7", "modern_times", "sunrise"],
+        "opening": ["modern_times", "sunrise"],
         "ending": ["sunrise", "starry_winter_night_3", "ai_music_case404_ending_piano"],
         "switch": ["ai_music_case404_tension_riser"],
     },
@@ -156,6 +159,12 @@ MOOD_REASONS = {
 
 
 # ── 트랙 정규화·분류 ────────────────────────────────────────────────────────
+def is_banned_track(track: str) -> bool:
+    """Content ID 저작권 주장으로 사용 중지된 트랙인가(파일명·id·부분 표기 모두)."""
+    k = _norm_track(track)
+    return bool(k) and any(k == b or b in k for b in BANNED_TRACKS)
+
+
 def _norm_track(track: str) -> str:
     """'24-comedy-quirky.mp3' · 'ai_music/case404_dark_eerie_bgm.mp3' → 비교용 소문자 토큰."""
     t = str(track or "").strip().lower()
@@ -198,6 +207,8 @@ def load_track_pool(bgm_dir: Path | None = None) -> dict:
     base = Path(bgm_dir) if bgm_dir else BGM_DIR
     pool: dict[str, dict] = {}
     for tid, meta in LEGACY_TRACKS.items():
+        if is_banned_track(tid) or is_banned_track(meta["file"]):
+            continue
         f = base / meta["file"]
         pool[tid] = {
             "id": tid,
@@ -302,7 +313,7 @@ def suggest_mood(bg_tone: str, business_type: str = "", mood: str | None = None)
 
 
 def _valid(pool: dict, ids: list[str]) -> list[str]:
-    return [i for i in ids if i in pool and pool[i].get("exists", True)]
+    return [i for i in ids if i in pool and pool[i].get("exists", True) and not is_banned_track(i)]
 
 
 def pick_bgm(bg_tone: str = "dark_slate", *,

@@ -4774,7 +4774,6 @@
               '<option value="calm"' + (defBgm === 'calm' ? ' selected' : '') + '>🌙 잔잔 (정보·설명)</option>' +
             '</optgroup>' +
             '<optgroup label="브금대통령">' +
-              '<option value="lucky7"' + (defBgm === 'lucky7' ? ' selected' : '') + '>🎵 Lucky 7 (경쾌·어그로)</option>' +
               '<option value="modern_times"' + (defBgm === 'modern_times' ? ' selected' : '') + '>🎵 Modern Times (리듬·정보)</option>' +
               '<option value="sunrise"' + (defBgm === 'sunrise' ? ' selected' : '') + '>🎵 Sunrise (감동·피아노)</option>' +
               '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +

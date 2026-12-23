@@ -46,7 +46,7 @@ print("[job] channel=%s" % job.get("channel"))
 print("[tts] dummy")
 print("[audio] duration=6.00s")
 print("[source] tablet server OK (123456 bytes, q=720)")
-print("[bgm] selected lucky7")
+print("[bgm] selected 브금대통령 - Modern Times (start=4.0s, vol=0.14)")
 sys.stdout.flush()
 time.sleep(0.6)
 for f in (30, 60, 90):

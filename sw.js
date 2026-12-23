@@ -128,7 +128,8 @@
 /* v178: 🎵 AI 생성 BGM 6번 곡 추가(풀세트 완성) — ai_music_case404_plot_twist(Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발 · 0:34 · 반전 대사 타이밍용 · 기본 볼륨 0.12) (v3.12.42) */
 /* v180: ✨ 얄쌍 워잭 v2 시리즈 신규 16종 추가(wojak_slim_* · 주연 6 + 조연 6 + 젊은 조연 4) — v2 애즈펌 기준 원본 화풍 · 20~30대 이마 주름 0줄 · 태블릿 8788 프리셋 98→114종과 1:1 · presets77 webp 16장 추가 (v3.12.44) */
 /* v179: 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) (v3.12.43) */
-const CACHE = 'pickle-meeting-room-v180';
+/* v181: 🧹 공용 BGM 풀에서 lucky7(Content ID 저작권 주장) 제거 — 자동 선곡·설명란 출처·롱폼 추천 풀에서 제외, 요청 시 modern_times 치환 (v3.12.45) */
+const CACHE = 'pickle-meeting-room-v181';
 const ASSETS = [
   './',
   './index.html',
@@ -137,11 +138,11 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.44',
+  './config.js?v=3.12.45',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
-  './shorts-bgm-credit.js?v=3.3.1',
-  './app.js?v=3.12.32',
+  './shorts-bgm-credit.js?v=3.3.2',
+  './app.js?v=3.12.45',
   './longform.js?v=3.12.44',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',

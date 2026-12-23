@@ -90,7 +90,7 @@
 - **붙는 문구(공식 표기 형식)**
   ```
   🎵 Music provided by 브금대통령
-  🎵 Track : Lucky 7
+  🎵 Track : Modern Times
   🎵 https://bgmpresident.com
   ```
 - **언제 붙나** — BGM 선택값이 `<optgroup label="브금대통령">` 소속 곡이면(기존 7곡 + 앞으로 추가되는 `31-…` 곡까지)

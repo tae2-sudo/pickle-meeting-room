@@ -4,8 +4,15 @@
     var groupLabel = '브금대통령';
     var siteUrl = 'https://bgmpresident.com';
 
+    // 2026-12-23: lucky7 은 Content ID 저작권 주장(EP11·EP12)으로 활성 풀에서 제거 — 상세 설명은 render_shorts.py 참조.
+    var BANNED_TRACKS = {
+        "lucky7": "modern_times",
+        "13-lucky7": "modern_times",
+        "13-lucky7.mp3": "modern_times",
+        "브금대통령 - lucky 7": "modern_times"
+    };
+
     var DEFAULT_TRACKS = {
-        "lucky7": { name: "Lucky 7", credit: true },
         "modern_times": { name: "Modern Times", credit: true },
         "sunrise": { name: "Sunrise", credit: true },
         "ready_to_eat": { name: "Ready To Eat", credit: true },
@@ -15,13 +22,13 @@
     };
 
     var BGM_MOODS = {
-        "tension": ["singularity", "lucky7"],
+        "tension": ["singularity"],
         "comic": ["beautiful_chaos", "nice_try", "little_steps"],
         "emotional": ["the_last_message", "sunrise", "starry_winter_night_3"],
-        "trendy": ["lucky7"],
+        "trendy": ["modern_times"],
         "calm": ["modern_times", "starry_winter_night_3"],
         "food": ["ready_to_eat", "little_steps"],
-        "news": ["singularity", "lucky7", "modern_times"],
+        "news": ["singularity", "modern_times"],
         "default": ["modern_times", "starry_winter_night_3", "the_last_message"]
     };
 
@@ -99,7 +106,7 @@
         if (txt.indexOf("황당") !== -1 || txt.indexOf("어이없") !== -1 || txt.indexOf("실수") !== -1 || txt.indexOf("엉뚱") !== -1 || txt.indexOf("코믹") !== -1 || txt.indexOf("웃음") !== -1) {
             return "comic";
         }
-        if (isSkChannel(channel) || txt.indexOf("논란") !== -1 || txt.indexOf("충격") !== -1 || txt.indexOf("반전") !== -1 || txt.indexOf("폭로") !== -1 || txt.indexOf("결국") !== -1 || txt.indexOf("실제") !== -1) {
+        if (isSkChannel(channel) || (channel || "").toString().trim().toLowerCase() === "rescenews" || txt.indexOf("논란") !== -1 || txt.indexOf("충격") !== -1 || txt.indexOf("반전") !== -1 || txt.indexOf("폭로") !== -1 || txt.indexOf("결국") !== -1 || txt.indexOf("실제") !== -1) {
             return "news";
         }
         if (txt.indexOf("긴장") !== -1 || txt.indexOf("위험") !== -1 || txt.indexOf("사고") !== -1 || txt.indexOf("경고") !== -1 || txt.indexOf("수사") !== -1) {
@@ -112,6 +119,9 @@
         var opt = (bgmOpt || "auto").toString().trim().toLowerCase();
         if (opt === "none" || opt === "off" || opt === "mute") {
             return null;
+        }
+        if (BANNED_TRACKS[opt]) {
+            opt = BANNED_TRACKS[opt];
         }
         if (DEFAULT_TRACKS[opt]) {
             return opt;
@@ -231,6 +241,18 @@
             }
         }
 
+        if (BANNED_TRACKS[bgmOpt]) {
+            var subKey = BANNED_TRACKS[bgmOpt];
+            var subTrack = mergedTracks[subKey] || DEFAULT_TRACKS[subKey];
+            if (subTrack) {
+                return {
+                    key: subKey,
+                    name: subTrack.name,
+                    credit: !!subTrack.credit
+                };
+            }
+        }
+
         if (mergedTracks[bgmOpt]) {
             var t = mergedTracks[bgmOpt];
             return {
@@ -310,6 +332,8 @@
         groupLabel: groupLabel,
         siteUrl: siteUrl,
         DEFAULT_TRACKS: DEFAULT_TRACKS,
+        BGM_MOODS: BGM_MOODS,
+        BANNED_TRACKS: BANNED_TRACKS,
         tracksFromOptions: tracksFromOptions,
         isBgmPresidentLabel: isBgmPresidentLabel,
         trackNameFromLabel: trackNameFromLabel,

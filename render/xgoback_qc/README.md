@@ -104,8 +104,8 @@ python3 render/xgoback_qc/pick_bgm.py --list                                    
 | **dark** (`dark_slate`·`muted_real`) | 폐업·빚·현실 추락 썰 | `ai_music_case404_calm_underscore` · `ai_music_case404_dark_eerie` · `ai_music_case404_epic_suspense` · `the_last_message` · `starry_winter_night_3` | `ai_music_case404_ending_piano` · `the_last_message` · `sunrise` · `starry_winter_night_3` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | comedy/quirky 계열 |
 | **tense** (`night_neon`) | 미스터리·긴장·반전 | `ai_music_case404_dark_eerie` · `ai_music_case404_epic_suspense` · `ai_music_case404_trailer_choir` · `singularity` · `ai_music_case404_calm_underscore` | `ai_music_case404_ending_piano` · `the_last_message` · `starry_winter_night_3` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | comedy/quirky 계열 |
 | **emotional** (`warm_daylight`·`sepia_retro`) | 상실·그리움·따뜻한 여운 | `ai_music_case404_calm_underscore` · `sunrise` · `the_last_message` · `starry_winter_night_3` · `modern_times` | `ai_music_case404_ending_piano` · `sunrise` · `the_last_message` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | — |
-| **comic** (`bright_pastel` + 웃긴 사연) | 어이없는 실수·웃긴 에피소드 | `beautiful_chaos` · `nice_try` · `little_steps` · `ready_to_eat` · `lucky7` | `sunrise` · `starry_winter_night_3` · `ai_music_case404_ending_piano` | `ai_music_case404_plot_twist` | — |
-| **bright** (`bright_pastel`) | 밝고 트렌디한 사연 | `lucky7` · `modern_times` · `sunrise` | `sunrise` · `starry_winter_night_3` · `ai_music_case404_ending_piano` | `ai_music_case404_tension_riser` | — |
+| **comic** (`bright_pastel` + 웃긴 사연) | 어이없는 실수·웃긴 에피소드 | `beautiful_chaos` · `nice_try` · `little_steps` · `ready_to_eat` | `sunrise` · `starry_winter_night_3` · `ai_music_case404_ending_piano` | `ai_music_case404_plot_twist` | — |
+| **bright** (`bright_pastel`) | 밝고 트렌디한 사연 | `modern_times` · `sunrise` | `sunrise` · `starry_winter_night_3` · `ai_music_case404_ending_piano` | `ai_music_case404_tension_riser` | — |
 | **calm** (`muted_real` 잔잔한 일상) | 담담한 일상·회고 | `ai_music_case404_calm_underscore` · `modern_times` · `starry_winter_night_3` · `little_steps` | `ai_music_case404_ending_piano` · `the_last_message` · `starry_winter_night_3` | `ai_music_case404_plot_twist` | — |
 
 ### 오늘 추가된 AI 생성 BGM 7곡 (`render/bgm/ai_music/manifest.json`)
@@ -120,7 +120,7 @@ python3 render/xgoback_qc/pick_bgm.py --list                                    
 | `ai_music_case404_plot_twist` | `ai_music/case404_plot_twist_cut.mp3` | Plot Twist Reveal — 반전·쇼크 리빌 34초 큐 | 0:34 | 0.12 |
 | `ai_music_case404_ending_piano` | `ai_music/case404_ending_piano_bgm.mp3` | Ending Memorial Piano — 엔딩 여운·추모 피아노 · 62 BPM | 1:47 | 0.14 |
 
-기존 브금대통령 트랙(저장소 `render/bgm/` 에 실제 존재): `lucky7`(13) · `modern_times`(14) · `sunrise`(16) · `ready_to_eat`(17) ·
+기존 브금대통령 트랙(저장소 `render/bgm/` 에 실제 존재): `modern_times`(14) · `sunrise`(16) · `ready_to_eat`(17) ·
 `the_last_message`(18) · `beautiful_chaos`(19) · `singularity`(20) · `nice_try`(31) · `starry_winter_night_3`(32) · `little_steps`(33).
 태블릿 옛 폴더에만 남은 21~30번 곡(`21-tension-suspense` … `30-calm-soft-piano`, 특히 `24-comedy-quirky.mp3`)은 저장소에서 제거돼
 랜덤 추천 풀에는 넣지 않지만, `validate_style_bible.py` 는 예전 편 기록(`prev_episode_opening_track: "24-comedy-quirky.mp3"` 등)을 알아본다.

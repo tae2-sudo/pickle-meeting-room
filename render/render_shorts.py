@@ -390,9 +390,19 @@ CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 �
 #   2026-12-21 사용자 지시로 외부 무료 음원(저작권 차단 위험) 10곡과 매핑을 전부 삭제했다.
 #   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
+# 2026-12-23: Content ID 저작권 주장(EP11 fqPlD84BMYo·EP12 xBOTU146kNw — BGM President / We Are Era Music AB)으로
+#   lucky7(13-lucky7.mp3)을 활성 선택 풀에서 영구 제거했다. 기존/외부 잡이 명시적으로 요청해도 다시 쓰이지 않도록
+#   안전한 대체 곡으로 자동 치환한다(로그 출력).
+BGM_BANNED_SUBSTITUTE = "modern_times"
+BGM_BANNED_KEYS = {
+    "lucky7": BGM_BANNED_SUBSTITUTE,
+    "13-lucky7": BGM_BANNED_SUBSTITUTE,
+    "13-lucky7.mp3": BGM_BANNED_SUBSTITUTE,
+    "브금대통령 - lucky 7": BGM_BANNED_SUBSTITUTE,
+}
+
 BGM_TRACKS = {
-    # 브금대통령 (기존 + 2026-12-01 추가)
-    "lucky7": ("13-lucky7.mp3", "브금대통령 - Lucky 7", 4.0, 0.14),
+    # 브금대통령 (기존 + 2026-12-01 추가) — lucky7 은 2026-12-23 제거
     "modern_times": ("14-modern-times.mp3", "브금대통령 - Modern Times", 4.0, 0.14),
     "sunrise": ("16-sunrise.mp3", "브금대통령 - Sunrise", 8.0, 0.14),
     "ready_to_eat": ("17-ready-to-eat.mp3", "브금대통령 - Ready To Eat", 4.0, 0.14),
@@ -416,15 +426,16 @@ BGM_TRACKS = {
     "ai_music_case404_ending_piano": ("ai_music/case404_ending_piano_bgm.mp3", "AI 생성 BGM - Ending Memorial Piano (케이스 404)", 0.0, 0.14),
 }
 
-# 분위기 → 곡 후보. UI 에서 분위기(lucky7·tension 등)만 골라도 되게 한다.
+# 분위기 → 곡 후보. UI 에서 분위기(tension 등)만 골라도 되게 한다.
+#   2026-12-23: lucky7 제거 — tension·trendy·news 후보를 비차단 곡으로 대체.
 BGM_MOODS = {
-    "tension": ["singularity", "lucky7"],
+    "tension": ["singularity"],
     "comic": ["beautiful_chaos", "nice_try", "little_steps"],
     "emotional": ["the_last_message", "sunrise", "starry_winter_night_3"],
-    "trendy": ["lucky7"],
+    "trendy": ["modern_times"],
     "calm": ["modern_times", "starry_winter_night_3"],
     "food": ["ready_to_eat", "little_steps"],
-    "news": ["singularity", "lucky7", "modern_times"],
+    "news": ["singularity", "modern_times"],
     "default": ["modern_times", "starry_winter_night_3", "the_last_message"],
 }
 
@@ -453,6 +464,10 @@ def pick_bgm(bgm_opt: str, channel: str, script: str) -> tuple[Path, str, float,
     opt = (bgm_opt or "auto").strip().lower()
     if opt == "none":
         return None
+    if opt in BGM_BANNED_KEYS:
+        sub = BGM_BANNED_KEYS[opt]
+        print(f"[bgm] '{opt}'은(는) 저작권 주장으로 사용 중지된 곡입니다 — '{sub}'로 자동 치환합니다")
+        opt = sub
     if opt in BGM_TRACKS:
         key = opt
     else:
@@ -463,7 +478,7 @@ def pick_bgm(bgm_opt: str, channel: str, script: str) -> tuple[Path, str, float,
     p = BGM_DIR / fn
     if not p.exists():
         print(f"[bgm] {fn} 파일이 없어 기본 곡으로 대체합니다", file=sys.stderr)
-        for alt in ("modern_times", "lucky7"):
+        for alt in ("modern_times", "the_last_message"):
             ap = BGM_DIR / BGM_TRACKS[alt][0]
             if ap.exists():
                 fn, label, start_s, vol = BGM_TRACKS[alt]

@@ -294,6 +294,10 @@ def _validate_bgm(data: dict, rep: Report, pool: dict, strict_prev: bool):
     for key, tr in (("opening_track", opening), ("ending_track", ending)):
         if not tr:
             continue
+        if PB.is_banned_track(tr):
+            rep.add("FAIL", "BGM_BANNED_TRACK", f"bgm.{key}",
+                    f"'{tr}' 은(는) Content ID 저작권 주장으로 사용 중지된 곡입니다 — pick_bgm.py 로 다른 곡을 골라 교체하세요.")
+            continue
         cls = PB.classify_track(tr, pool)
         if not cls["known"]:
             rep.add("WARN", "BGM_TRACK_UNKNOWN", f"bgm.{key}",

@@ -74,15 +74,22 @@ def main() -> int:
         check(f"[{tid}] longform.js file 경로 일치", f"render/bgm/{rel}" in block)
         check(f"[{tid}] longform.js source=ai_music", "source: 'ai_music'" in block)
 
-    # 기존 기본 곡은 그대로 (삭제·변경 없음)
-    for legacy in ("lucky7", "modern_times", "sunrise", "ready_to_eat", "the_last_message",
-                   "beautiful_chaos", "singularity", "nice_try", "starry_winter_night_3", "little_steps"):
+    # 기존 기본 곡은 그대로 (lucky7 만 2026-12-23 저작권 주장으로 제거)
+    for legacy in ("modern_times", "sunrise", "ready_to_eat", "the_last_message",
+                   "beautiful_chaos", "singularity", "nice_try", "starry_winter_night_3", "little_steps",
+                   "cutie_trombone", "bum_bum"):
         check(f"render_shorts BGM_TRACKS 기본 곡 유지: {legacy}", legacy in RS.BGM_TRACKS)
-    check("기본 BGM_TRACKS 10곡 수 유지", len([k for k in RS.BGM_TRACKS if not k.startswith("ai_music_")]) == 10)
+    check("lucky7 은 BGM_TRACKS 에서 제거됨", "lucky7" not in RS.BGM_TRACKS)
+    check("기본 BGM_TRACKS 11곡 수 유지", len([k for k in RS.BGM_TRACKS if not k.startswith("ai_music_")]) == 11)
 
     # 픽 로직 — 자동 선곡(BGM_MOODS)에 AI 곡이 섞이지 않는다 · 명시 선택은 찾아진다
     pooled = {k for keys in RS.BGM_MOODS.values() for k in keys}
     check("BGM_MOODS 자동 선곡에 AI 곡 없음", not any(k.startswith("ai_music_") for k in pooled))
+    check("BGM_MOODS·BGM_TRACKS 에 lucky7 없음", "lucky7" not in pooled and "lucky7" not in RS.BGM_TRACKS)
+    picked_lucky = RS.pick_bgm("lucky7", "kr", "긴장감 폭발")
+    check("pick_bgm('lucky7') 은 안전한 대체 곡(modern_times)으로 치환",
+          bool(picked_lucky) and picked_lucky[0].name == "14-modern-times.mp3",
+          str(picked_lucky[0].name if picked_lucky else None))
     for t in tracks:
         picked = RS.pick_bgm(t["id"], "jp", "테스트")
         check(f"pick_bgm('{t['id']}') → AI 파일", bool(picked) and picked[0].name == t["file"])
