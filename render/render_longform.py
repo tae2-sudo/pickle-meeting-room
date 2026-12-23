@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.5 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.6 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,19 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.6 (2026-12-23) — 엔진 버그 일괄 수정 + 자동 검수·자동 교정 루프
+    · 무음 컷 wav 누락 시 concat_wavs 가 장면 길이(seconds)만큼 무음을 넣어 오디오 밀림 제거.
+    · 『엑스의 고백』(channel jp/xgoback · preset/tts_preset xgoback*/blend_baeksutal)은
+      auto_trim·qc 미지정이어도 precheck·postcheck 2단 QC 강제(skip_qc 무시·경고).
+    · 2026-12-23 자막 규칙: 밑줄 자막은 2줄 스택 대신 실제 폰트 폭 기준 1줄 cue 자동 분할·순차 표시.
+    · 아웃트로 엣지: 아웃트로 무오디오 시에도 본편 오디오 보존(anullsrc), kr/rescenews 오발동 축소,
+      병합 후 TP ≤ -2.0 dBFS 자동 교정(고정 게인 + alimiter, 최대 2회).
+    · 표정 자동 매핑 + 불가 표정 precheck FAIL(보유 표정 목록 출력).
+    · postcheck FAIL 시 아웃트로·540p 차단 + 구조화된 qc_report.json + 1장 요약 qc_summary.html.
+    · h264_mediacodec 런타임 실패 시 libx264 1회 자동 재시도.
+    · TTS 전용 한글 숫자 독음 자동 변환(tts_ko_numerals.py) — 화면 자막은 그대로.
+    · postcheck 뒤 Gemini 2차 청취 판정(audio_qa_gemini) — 의심 컷·숫자 컷만 선별 검사.
 
 v1.9.5 (2026-12-23) — 표정 컷 립싱크·눈깜빡임 정지 버그 수정 (표정별 리깅 파츠)
     · 표정 이름(`despair`·`panic`·`bitter`·`shock` … RIG_KEYS 밖)이 지정된 컷이 정적 PNG만
@@ -191,6 +204,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+VERSION = "1.9.6"           # 2026-12-23 — 엔진 버그 일괄 수정 + 자동 검수·교정 루프
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -244,6 +258,12 @@ except Exception as _e:  # noqa: BLE001 — 프리셋 모듈이 없어도 기존
 
     def _tts_preset_default() -> str:  # type: ignore
         return "xgoback_main"
+
+try:  # TTS 전용 한글 숫자 독음 변환 (2026-12-23 v1.9.6) — 화면 자막은 건드리지 않는다
+    from tts_ko_numerals import numerals_to_tts_stats as _ko_numerals_stats  # type: ignore
+except Exception as _e_kn:  # noqa: BLE001
+    print(f"[warn] tts_ko_numerals import 실패: {_e_kn}", flush=True)
+    _ko_numerals_stats = None
 
 UA = "Mozilla/5.0 (Linux; Android 13; tablet-render)"
 
@@ -329,6 +349,7 @@ PRESET_MANIFEST = "preset.json"
 #   qc     : libx264 ultrafast crf26 + 캔버스 절반(720p→640x360 · 1080p→960x540) 검수용
 ENCODE_SPEED = "normal"
 _HW_OK = None            # None=아직 확인 전, True/False=확인 결과
+_HW_RUNTIME_FAIL = False  # v1.9.6 — h264_mediacodec 런타임 실패 시 True → libx264 로 1회 재시도
 _ENC_ALIAS = {"": "normal", "default": "normal", "medium": "normal", "orig": "normal",
               "preview": "qc", "draft": "qc", "quick": "qc",
               "fast-hw": "hw", "gpu": "hw", "hardware": "hw",
@@ -371,7 +392,7 @@ def _enc_vargs() -> List[str]:
     """
     if ENCODE_SPEED == "qc":
         return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p"]
-    if ENCODE_SPEED == "hw" and hw_encoder_ok():
+    if ENCODE_SPEED == "hw" and not _HW_RUNTIME_FAIL and hw_encoder_ok():
         return ["-c:v", "h264_mediacodec", "-profile:v", "main", "-g", "30",
                 "-b:v", "8M", "-maxrate", "8M", "-bufsize", "8M", "-pix_fmt", "nv12"]
     if ENCODE_SPEED in ("hw", "fast"):
@@ -412,6 +433,385 @@ SCENE_TEXT_KEYS = ("text", "subtitle", "tts_text", "say", "narration", "tts")
 LOUDNORM_I = -14.5
 LOUDNORM_TP = -2.0
 LOUDNORM_LRA = 11.0
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.9.6 (2026-12-23) — 자동 검수·교정 루프 · 표정 매핑 · 자막 1줄 분할 공용
+# ════════════════════════════════════════════════════════════════════════════
+QCCTX: Dict[str, object] = {}      # 이번 렌더의 QC 리포트 재료(qc_report.json · qc_summary.html)
+
+# 표정 의미 기반 안전 매핑 — 요청한 표정이 프리셋에 없으면 가장 가까운 보유 표정으로
+# 자동 매핑한다(2026-12-23). 매핑 후보조차 없으면 precheck FAIL 로 차단한다.
+EXPRESSION_SAFE_MAP: Dict[str, List[str]] = {
+    "cry": ["wail", "despair", "sad"],
+    "crying": ["wail", "despair", "sad"],
+    "nervous": ["dread", "panic", "exhausted"],
+    "anxious": ["dread", "panic", "nervous"],
+    "worried": ["dread", "exhausted", "nervous"],
+    "insomnia": ["exhausted", "hollow", "numb"],
+    "sad": ["despair", "bitter", "hollow", "numb"],
+    "depressed": ["despair", "hollow", "numb"],
+    "angry": ["rage", "bitter"],
+    "mad": ["rage"],
+    "smile": ["base_smile", "smile"],
+    "happy": ["base_smile", "smile"],
+    "shocked": ["shock", "panic"],
+    "surprised": ["shock", "panic"],
+    "tired": ["exhausted", "numb"],
+    "blank": ["numb", "hollow"],
+    "confused": ["dread", "numb"],
+    "scared": ["dread", "panic"],
+    "fear": ["dread", "panic"],
+    "hopeless": ["despair", "hollow", "numb"],
+    "shame": ["despair", "bitter", "numb"],
+    "ashamed": ["despair", "bitter", "numb"],
+    "calm": ["base_neutral", "numb"],
+    "neutral": ["base_neutral"],
+    "serious": ["bitter", "base_neutral"],
+    "confident": ["base_smile", "base_neutral"],
+    "resentful": ["bitter", "rage"],
+    "gloomy": ["despair", "hollow", "numb"],
+    "helpless": ["despair", "hollow", "numb"],
+}
+XGOBACK_STYLE_CHANNELS = ("jp", "xgoback")
+XGOBACK_STYLE_PRESETS = ("xgoback", "xgoback_wattasi")
+XGOBACK_STYLE_TTS = ("xgoback_main", "xgoback_save", "blend_baeksutal")
+
+
+def is_xgoback_job(job: dict) -> bool:
+    """『엑스의 고백』 편인가 — 채널 jp/xgoback · preset xgoback* · 확정 TTS xgoback*/blend_baeksutal."""
+    ch = str(job.get("channel") or "").strip().lower()
+    pre = str(job.get("preset") or "").strip().lower()
+    tp = str(job.get("tts_preset") or "").strip().lower()
+    return ch in XGOBACK_STYLE_CHANNELS or pre in XGOBACK_STYLE_PRESETS or tp in XGOBACK_STYLE_TTS
+
+
+def tts_numerals(text: str) -> Tuple[str, int]:
+    """TTS 입력 전용 아라비아 숫자 → 한글 독음(tts_ko_numerals.py). 화면 자막은 건드리지 않는다."""
+    if _ko_numerals_stats is not None:
+        return _ko_numerals_stats(text)
+    conv = ko_num_to_tts(text)
+    return conv, (1 if conv != text else 0)
+
+
+def _note_tts_num(count: int, raw: str = "", converted: str = "") -> None:
+    """TTS 독음 변환 건수를 QCCTX 에 누적한다(qc_report.json·qc_summary.html 참고 정보)."""
+    if count <= 0:
+        return
+    try:
+        cur = int(QCCTX.get("tts_numerals_count") or 0) + int(count)
+        QCCTX["tts_numerals_count"] = cur
+        samples = QCCTX.setdefault("tts_numerals_samples", [])
+        if isinstance(samples, list) and len(samples) < 12:
+            samples.append({"before": str(raw)[:80], "after": str(converted)[:80]})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ── 밑줄 자막 1줄 cue 자동 분할 (2026-12-23 자막 규칙) — 실제 폰트 폭 기준 ──
+_NUMBER_WORD_RE = re.compile(r"^(?:\d[\d,]*(?:\.\d+)?[십백천만억조]*|[영일이삼사오육칠팔구십백천만억조]+)$")
+_CUE_UNIT_STARTS = ("퍼센트", "개월", "시간", "마리", "프로", "%", "할", "원", "대", "석", "명", "살",
+                    "세", "해", "달", "년", "개", "번", "초", "분", "미터", "배", "층", "곳", "잔", "권")
+
+
+def _looks_number_word(w: str) -> bool:
+    w = re.sub(r"[.,!?\"'()\[\]]", "", w or "")
+    return bool(w and _NUMBER_WORD_RE.match(w))
+
+
+def _bad_cue_break(prev_w: str, next_w: str) -> bool:
+    """숫자와 단위(원·명·대…) 또는 숫자와 숫자를 줄바꿈으로 떼면 안 된다."""
+    if not prev_w or not next_w:
+        return False
+    nxt = next_w.lstrip("(['\"")
+    if _looks_number_word(prev_w) and any(nxt.startswith(u) for u in _CUE_UNIT_STARTS):
+        return True
+    if _looks_number_word(prev_w) and _looks_number_word(next_w):
+        return True
+    return False
+
+
+def _split_oversized_words(words: List[str], font, max_w: float) -> List[str]:
+    out: List[str] = []
+    for w in words:
+        if font.getlength(w) <= max_w:
+            out.append(w)
+            continue
+        buf = ""
+        for ch in w:
+            if not buf or font.getlength(buf + ch) <= max_w:
+                buf += ch
+            else:
+                out.append(buf)
+                buf = ch
+        if buf:
+            out.append(buf)
+    return out
+
+
+def _split_single_line_cues(text: str, font, max_w: float) -> List[str]:
+    """폭을 넘는 문장을 실제 폰트 폭 기준 1줄 cue 여러 개로 나눈다(2줄 스택 금지 · 2026-12-23).
+
+    subtitle_splitter.split_single_line 과 같은 DP 방식 — 문장부호 뒤 호흡을 살리고
+    숫자+단위 사이는 끊지 않는다. 모든 cue 폭 ≤ max_w(한 단어가 더 길면 글자 단위로 자른다).
+    """
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        return []
+    max_w = float(max_w)
+    if font.getlength(text) <= max_w:
+        return [text]
+    words = _split_oversized_words(text.split(" "), font, max_w)
+    n = len(words)
+    if n <= 1:
+        return words
+    W = [[0.0] * (n + 1) for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n + 1):
+            W[i][j] = float(font.getlength(" ".join(words[i:j])))
+    # 단순 탐욕 줄 수부터 시작
+    k, cur = 1, ""
+    for w in words:
+        test = (cur + " " + w).strip()
+        if not cur or font.getlength(test) <= max_w:
+            cur = test
+        else:
+            k += 1
+            cur = w
+    while k <= n:
+        INF = float("inf")
+        dp = [[INF] * (k + 1) for _ in range(n + 1)]
+        back = [[-1] * (k + 1) for _ in range(n + 1)]
+        dp[0][0] = 0.0
+        for j in range(1, n + 1):
+            for l in range(1, min(k, j) + 1):
+                for i in range(l - 1, j):
+                    if dp[i][l - 1] == INF:
+                        continue
+                    wd = W[i][j]
+                    overflow = 0.0 if (j - i == 1 and wd > max_w) else (0.0 if wd <= max_w else 1e12 + wd)
+                    slack = max(0.0, max_w - wd)
+                    cost = slack * slack + overflow
+                    if j < n and not words[j - 1].endswith((".", "!", "?", "…", ",", "요")):
+                        cost += (0.18 * max_w) ** 2
+                    if j < n and _bad_cue_break(words[j - 1], words[j]):
+                        cost += (0.65 * max_w) ** 2
+                    total_c = dp[i][l - 1] + cost
+                    if total_c < dp[j][l]:
+                        dp[j][l] = total_c
+                        back[j][l] = i
+        if dp[n][k] < INF:
+            cuts = []
+            j, l = n, k
+            while l > 0:
+                i = back[j][l]
+                cuts.append((i, j))
+                j, l = i, l - 1
+            cuts.reverse()
+            return [" ".join(words[i:j]) for i, j in cuts]
+        k += 1
+    return words
+
+
+def _underline_metrics(w: int, h: int, sub_scale: float, font_path: Path):
+    """밑줄 자막 글자 크기·안전폭·폰트 — underline_subtitle_layer 와 같은 규칙."""
+    UL = _underline_mod()
+    px = max(24, int(h * 0.062 * (sub_scale or 1.0)))
+    max_w = int(w * 0.78)
+    if UL is None:
+        return _font(font_path, px), px, max_w
+    _ul_set_font(UL, font_path)
+    return UL.font(px), px, max_w
+
+
+def _auto_cues_for(text: str, font_path: Path, w: int, h: int, sub_scale: float) -> List[str]:
+    """밑줄 자막용 1줄 cue 목록 — 폭을 넘으면 자동 분할한다(2026-12-23)."""
+    txt = re.sub(r"\s+", " ", text or "").strip()
+    if not txt:
+        return []
+    font, _px, max_w = _underline_metrics(w, h, sub_scale, font_path)
+    return _split_single_line_cues(txt, font, max_w)
+
+
+def _auto_cue_weights(chunks: List[str], font_path: Path, w: int, h: int, sub_scale: float) -> List[float]:
+    """자동 분할 cue 의 표시 시간 가중치 — 실제 폰트 폭 비례."""
+    font, _px, _mw = _underline_metrics(w, h, sub_scale, font_path)
+    return [max(1.0, float(font.getlength(c))) for c in chunks]
+
+
+# ── 표정 매핑 헬퍼 (precheck·렌더 공용) ────────────────────────────────────
+def _expr_is_valid_key(key: str) -> bool:
+    if key in RIG_KEYS:
+        return False
+    if any(key.endswith("_" + rk) for rk in EXPR_RIG_SUFFIXES):
+        return False
+    return True
+
+
+def expr_keys_of_preset(preset_name: str) -> Optional[List[str]]:
+    """프리셋이 실제로 가진 표정 키 목록(리깅·표정별 리깅 접미사 제외). 없으면 None."""
+    p = load_preset(preset_name) if preset_name else None
+    if not p:
+        return None
+    return sorted(k for k in (p.get("frames") or {}) if _expr_is_valid_key(k))
+
+
+def map_expression(expr: str, expr_keys) -> Tuple[str, str]:
+    """요청 표정 → (실제로 쓸 표정, 'exact'|'mapped'|'missing')."""
+    expr = str(expr or "base").strip() or "base"
+    if expr == "base" or expr in (expr_keys or ()):
+        return expr, "exact"
+    for cand in EXPRESSION_SAFE_MAP.get(expr.lower(), []):
+        if cand in (expr_keys or ()):
+            return cand, "mapped"
+    return "base", "missing"
+
+
+def _job_char_preset_names(job: dict) -> Dict[str, str]:
+    """캐릭터 id → 프리셋 이름 (job.characters / job.character)."""
+    out: Dict[str, str] = {}
+    chars = job.get("characters") if isinstance(job.get("characters"), dict) else {}
+    for cid, spec in chars.items():
+        if isinstance(spec, dict):
+            out[str(cid)] = str(spec.get("preset") or "")
+        elif isinstance(spec, str):
+            out[str(cid)] = spec
+    ch0 = job.get("character") if isinstance(job.get("character"), dict) else {}
+    if ch0.get("preset"):
+        out["default"] = str(ch0.get("preset"))
+    return out
+
+
+def expression_issues(job: dict) -> dict:
+    """장면 표정 요청 ↔ 프리셋 보유 표정 — 자동 매핑 내역과 매핑 불가(차단) 목록.
+
+    반환 {"mappings":[{scene,id,char,requested,mapped}], "missing":[{scene,id,char,requested,available}]}
+    """
+    mappings: List[dict] = []
+    missing: List[dict] = []
+    presets = _job_char_preset_names(job)
+    keys_cache: Dict[str, Optional[List[str]]] = {}
+
+    def _keys_for(cid: str, item: dict) -> Optional[List[str]]:
+        pname = str(item.get("preset") or presets.get(cid) or "")
+        if cid == "default" and not pname and "default" not in presets:
+            pname = presets.get("default") or ""
+        if pname not in keys_cache:
+            keys_cache[pname] = expr_keys_of_preset(pname) if pname else None
+        return keys_cache[pname]
+
+    scenes = job.get("scenes") or []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        raw_list = sc.get("characters")
+        items: List[dict] = []
+        if isinstance(raw_list, list) and raw_list:
+            for it in raw_list:
+                if isinstance(it, str):
+                    items.append({"id": it})
+                elif isinstance(it, dict):
+                    items.append(dict(it))
+        elif sc.get("char") == "none":
+            items = []
+        elif sc.get("char") or sc.get("char2"):
+            items.append({"id": str(sc.get("char") or "default")})
+            if sc.get("char2"):
+                items.append({"id": str(sc.get("char2"))})
+        else:
+            items.append({"id": "default"})
+        exprs_map = sc.get("expressions") if isinstance(sc.get("expressions"), dict) else {}
+        for it in items:
+            cid = str(it.get("id") or it.get("char") or it.get("preset") or "default")
+            expr = str(it.get("expression") or exprs_map.get(cid) or "")
+            if not expr and len(items) == 1:
+                expr = str(sc.get("expression") or "base")
+            expr = expr or "base"
+            keys = _keys_for(cid, it)
+            if keys is None:
+                continue          # 프리셋을 못 찾으면 판단 보류(렌더 때 경고)
+            use, how = map_expression(expr, keys)
+            if how == "mapped":
+                mappings.append({"scene": i + 1, "id": sid, "char": cid,
+                                 "requested": expr, "mapped": use})
+            elif how == "missing":
+                avail = sorted(k for k in keys if k != "base")
+                missing.append({"scene": i + 1, "id": sid, "char": cid,
+                                "requested": expr, "available": avail})
+    return {"mappings": mappings, "missing": missing}
+
+
+# ── 라우드니스/TP 자동 교정 (Auto-Heal) ────────────────────────────────────
+def autoheal_loudness(mp4: Path, tag: str = "", max_tries: int = 2) -> dict:
+    """-14.5 ±0.4 LUFS · TP ≤ -2.0 dBFS 를 벗어나면 고정 게인 + alimiter 로 재보정(최대 2회).
+
+    영상은 copy, 오디오만 AAC 192k 재인코딩 — 가볍고 깔끔하다. 결과를 dict 로 돌려준다.
+    """
+    out: Dict[str, object] = {"tag": tag, "ok": False, "attempts": 0, "before": None, "after": None, "steps": []}
+    if not mp4.exists() or not _has_audio(mp4):
+        return out
+    cur = measure_loudness(mp4)
+    out["before"] = cur
+    if not cur.get("input_i"):
+        out["note"] = "측정 실패"
+        return out
+    try:
+        limit = round(10 ** ((-2.4) / 20.0), 4)     # 샘플피크 -2.4 dBFS → AAC 뒤 TP ≈ -2.0 이하
+    except Exception:  # noqa: BLE001
+        limit = 0.76
+    for attempt in range(1, max_tries + 1):
+        try:
+            i_val = float(cur.get("input_i", "nan"))
+            tp_val = float(cur.get("input_tp", "nan"))
+        except (TypeError, ValueError):
+            break
+        i_ok = abs(i_val - LOUDNORM_I) <= 0.4
+        tp_ok = tp_val <= LOUDNORM_TP + 0.001
+        if i_ok and tp_ok:
+            out["ok"] = True
+            break
+        gain = (LOUDNORM_I - i_val) if not i_ok else 0.0
+        gain = max(-12.0, min(12.0, gain))
+        af = f"volume={gain:+.2f}dB,alimiter=limit={limit}:attack=5:release=50:level=false"
+        tmp = mp4.with_name(mp4.stem + ".heal.mp4")
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
+                 "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", af,
+                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                 "-movflags", "+faststart", str(tmp)],
+                capture_output=True, text=True, timeout=1200)
+        except Exception as e:  # noqa: BLE001
+            out["steps"].append({"attempt": attempt, "error": f"{type(e).__name__}: {e}"})
+            break
+        if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 10000:
+            tmp.replace(mp4)
+            cur = measure_loudness(mp4)
+            out["attempts"] = attempt
+            out["after"] = cur
+            out["steps"].append({"attempt": attempt, "gain_db": round(gain, 2),
+                                 "i": cur.get("input_i"), "tp": cur.get("input_tp")})
+            log(f"[audio] Auto-Heal {tag or mp4.name} #{attempt} — gain {gain:+.2f}dB · "
+                f"I={cur.get('input_i', '?')} LUFS · TP={cur.get('input_tp', '?')} dBTP")
+        else:
+            out["steps"].append({"attempt": attempt, "rc": r.returncode,
+                                 "err": (r.stderr or "").strip()[-200:]})
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            break
+    if not out["ok"]:
+        try:
+            i_val = float((out.get("after") or cur).get("input_i", "nan"))
+            tp_val = float((out.get("after") or cur).get("input_tp", "nan"))
+            out["ok"] = abs(i_val - LOUDNORM_I) <= 0.4 and tp_val <= LOUDNORM_TP + 0.001
+        except Exception:  # noqa: BLE001
+            pass
+    out["after"] = out["after"] or cur
+    return out
+
 
 
 def normalize_characters(job: dict) -> dict:
@@ -752,7 +1152,7 @@ _UNITS = sorted(set([
     "차례", "바퀴", "세트", "박스", "줄기", "군데", "킬로", "리터", "그램", "헥타르",
     "마력", "달러", "유로", "위안", "년째", "달째", "년간", "달간", "개월간", "년도",
     "학년", "년", "달", "월", "일", "주", "시", "분", "초", "명", "개", "대", "석",
-    "살", "세", "권", "장", "잔", "병", "번", "배", "층", "곳", "가지", "벌", "채",
+    "살", "세", "권", "장", "잔", "병", "번", "번째", "컷", "편", "배", "층", "곳", "가지", "벌", "채",
     "알", "통", "쪽", "줄", "끼", "판", "캔", "팩", "해", "원", "엔", "푼", "평", "할",
     "미터", "톤", "도", "등", "위", "호", "회", "점", "차", "간", "째", "프로",
 ]), key=len, reverse=True)
@@ -783,6 +1183,7 @@ _SINO_UNITS = {
     "대", "석", "살", "달", "해", "시", "퍼센트", "할", "미터", "킬로", "킬로미터",
     "킬로그램", "리터", "그램", "톤", "평", "도", "배", "등", "위", "호", "층", "회",
     "푼", "제곱미터", "헥타르", "마력", "달러", "엔", "유로", "위안", "프로", "점",
+    "번", "번째", "편", "컷",   # 2026-12-23 v1.9.6 — '세 번' 미탐 보강
 }
 # '이'는 지시관형사(이 분·이 일·이 시간·이 층·이 해)와 겹쳐 단위를 더 좁힌다
 _SINO_I_UNITS = {
@@ -795,6 +1196,7 @@ _NATIVE_UNITS = {
     "조각", "알", "송이", "그루", "포기", "채", "척", "걸음", "발짝", "마디", "층",
     "곳", "군데", "세트", "박스", "팩", "통", "캔", "방울", "모금", "차례", "판",
     "접시", "그릇", "줄기", "점",
+    "번", "번째", "편", "컷",   # 2026-12-23 v1.9.6 — '세 번' 미탐 보강
 }
 # 십/백/천/억/조 에 바로 붙는 단위(천원·백년 등). '만원'(만원=full)은 제외.
 _SINGLE_MULT_ATTACH_UNITS = {"원", "년", "달러", "엔", "유로", "퍼센트", "할"}
@@ -981,6 +1383,16 @@ def screen_texts_of(scene: dict) -> list[tuple[str, str]]:
             if t not in seen:
                 seen.add(t)
                 out.append((k, t))
+    # v1.9.6 (2026-12-23) — 순차 1줄 자막 큐 sub_cues 도 화면 자막이다(검사 대상에 포함)
+    sc_cues = scene.get("sub_cues")
+    if isinstance(sc_cues, str):
+        sc_cues = [sc_cues]
+    if isinstance(sc_cues, (list, tuple)):
+        for ci, c in enumerate(sc_cues, 1):
+            t = str(c or "").strip()
+            if t and t not in seen:
+                seen.add(t)
+                out.append((f"sub_cues[{ci}]", t))
     return out
 
 
@@ -1060,6 +1472,11 @@ def qc_precheck(job: dict) -> bool:
         pass
     verdict = str((rep or {}).get("verdict") or "")
     log(f"[qc] precheck verdict={verdict or '?'}")
+    try:
+        QCCTX["precheck"] = rep
+        QCCTX["precheck_verdict"] = verdict or "?"
+    except Exception:  # noqa: BLE001
+        pass
     return verdict != "FAIL"
 
 
@@ -1106,6 +1523,11 @@ def qc_postcheck(mp4: Path, job: dict, out_dir: Path) -> Optional[str]:
     except Exception:  # noqa: BLE001
         pass
     verdict = str((rep or {}).get("verdict") or "?")
+    try:
+        QCCTX["postcheck"] = rep
+        QCCTX["postcheck_verdict"] = verdict
+    except Exception:  # noqa: BLE001
+        pass
     log(f"[qc] postcheck verdict={verdict} → {out_dir / 'qc_post.json'}")
     return verdict
 
@@ -1232,8 +1654,9 @@ OUTRO_DIRS = [HERE / "assets" / "outro", HERE.parent / "assets" / "outro", HERE 
 XGOBACK_OUTRO_CHANNELS = ("jp", "xgoback")
 XGOBACK_TTS_PRESETS = ("xgoback_main", "xgoback_save", "blend_baeksutal")
 # 다른 채널 키 — 자동 병합하지 않는다(케이스 404·미제사건·숏까뜨·방구석테레비·shortkkatte).
+# 2026-12-23 v1.9.6 — kr/rescenews 를 명시한 롱폼에도 『엑스의 고백』 엔딩이 붙지 않도록 좁힘.
 OTHER_OUTRO_CHANNELS = ("c404", "case404", "case_404", "mystery", "sk", "gt",
-                        "shortkkatte", "shortkatte")
+                        "shortkkatte", "shortkatte", "kr", "rescenews")
 
 
 def _fps_float(fps: str) -> float:
@@ -1301,8 +1724,8 @@ def resolve_outro(job: dict) -> Tuple[Optional[Path], str]:
         why = f"channel={ch} (『엑스의 고백』)"
     elif preset in ("xgoback", "xgoback_wattasi"):
         why = f"preset={preset} (『엑스의 고백』)"
-    elif tts_preset in XGOBACK_TTS_PRESETS and ch in ("", "kr", "rescenews"):
-        why = f"tts_preset={tts_preset} (『엑스의 고백』 확정 TTS · channel={ch or '-'} 기본값)"
+    elif tts_preset in XGOBACK_TTS_PRESETS and ch == "":
+        why = f"tts_preset={tts_preset} (『엑스의 고백』 확정 TTS · channel 미지정)"
     else:
         return None, f"channel={ch or '-'} preset={preset or '-'} (『엑스의 고백』 아님 → 아웃트로 없음)"
     p = _asset(OUTRO_FILE)
@@ -1369,7 +1792,14 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
         if base_dur <= 0 or outro_dur <= 0:
             log(f"[outro] ⚠ 길이 확인 실패 (본편 {base_dur:.2f}s · 아웃트로 {outro_dur:.2f}s) — 붙이지 않음")
             return False
-        has_audio = bool(mi["has_audio"] and oi["has_audio"])
+        # v1.9.6 (2026-12-23) — 오디오 유무는 본편/아웃트로를 따로 본다.
+        #   본편에 오디오가 있는데 아웃트로에 없다고 본편 오디오까지 버리지 않는다.
+        #   아웃트로에만 오디오가 없으면 anullsrc 로 무음 트랙을 채워 concat 한다.
+        main_has_audio = bool(mi["has_audio"])
+        outro_has_audio = bool(oi["has_audio"])
+        has_audio = bool(main_has_audio or outro_has_audio)
+        outro_silent = has_audio and not outro_has_audio
+        main_silent = has_audio and not main_has_audio
         a_rate, a_ch = mi["a_rate"], (1 if mi["a_ch"] == 1 else 2)
         layout = "mono" if a_ch == 1 else "stereo"
         work.mkdir(parents=True, exist_ok=True)
@@ -1383,9 +1813,18 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
         if prof in ("main", "baseline", "constrained baseline"):
             venc = ["-c:v", "libx264", "-profile:v", "baseline" if prof.startswith("base") else "main",
                     "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(outro), "-vf", vf, *venc]
-        cmd += (["-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
-                if has_audio else ["-an"])
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(outro)]
+        if outro_silent:
+            # 아웃트로에 오디오가 없다 — 길이만 같은 무음 트랙을 붙여 준다(본편 오디오 보존)
+            cmd += ["-f", "lavfi", "-i", f"anullsrc=r={a_rate}:cl={'mono' if a_ch == 1 else 'stereo'}"]
+        cmd += ["-vf", vf, *venc]
+        if has_audio and not outro_silent:
+            cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+        elif outro_silent:
+            cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+        else:
+            cmd += ["-an"]
         cmd += ["-movflags", "+faststart", str(matched)]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if r.returncode != 0 or not matched.exists() or matched.stat().st_size < 10000:
@@ -1422,9 +1861,15 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
             fc = (f"[0:v]fps={fps_s},scale={W}:{H},setsar=1,format=yuv420p[v0];"
                   f"[1:v]{vf}[v1];[v0][v1]concat=n=2:v=1:a=0[v]")
             if has_audio:
-                fc += (";[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=" + layout + "[a0];"
-                       "[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=" + layout + "[a1];"
-                       "[a0][a1]concat=n=2:v=0:a=1[a]")
+                if main_silent:
+                    fc += (f";anullsrc=r=48000:cl={layout},atrim=0:{base_dur:.3f},asetpts=N/SR/TB[a0];")
+                else:
+                    fc += (";[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=" + layout + "[a0];")
+                if outro_silent:
+                    fc += (f";anullsrc=r=48000:cl={layout},atrim=0:{outro_dur:.3f},asetpts=N/SR/TB[a1];")
+                else:
+                    fc += ("[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=" + layout + "[a1];")
+                fc += "[a0][a1]concat=n=2:v=0:a=1[a]"
             cmd2 = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4), "-i", str(outro),
                     "-filter_complex", fc, "-map", "[v]"]
             if has_audio:
@@ -1460,15 +1905,188 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
         return False
 
 
+def _failed_scene_rows(post_rep: dict) -> list:
+    """postcheck 리포트에서 실패한 장면 ID·원인을 구조화한다(qc_report.json 용)."""
+    out: list = []
+    srep = post_rep.get("sentences") or {}
+    for m in srep.get("missing") or []:
+        out.append({"scene": m.get("scene"), "id": str(m.get("id") or ""),
+                    "reason": "문장 미확인(Whisper)", "text": m.get("text") or "",
+                    "heard": m.get("heard") or "", "ratio": m.get("ratio")})
+    nrep = post_rep.get("numbers") or {}
+    for m in nrep.get("missing") or []:
+        out.append({"scene": m.get("scene"), "id": str(m.get("id") or ""),
+                    "reason": "숫자 누락/오독", "expected": m.get("raw") or "",
+                    "heard": m.get("heard") or ""})
+    for x in nrep.get("extra") or []:
+        if x.get("expected_guess"):
+            out.append({"scene": x.get("scene"), "id": str(x.get("id") or ""),
+                        "reason": "숫자 불일치 의심", "expected": x.get("expected_guess"),
+                        "heard": x.get("heard") or ""})
+    for r in post_rep.get("scenes") or []:
+        if r.get("sentences") and r.get("matched") == 0:
+            out.append({"scene": r.get("index"), "id": str(r.get("id") or ""),
+                        "reason": "음성이 확인되지 않은 장면(무음/누락)"})
+    gqa = post_rep.get("gemini_audio_qa") or {}
+    for it in gqa.get("issues") or []:
+        out.append({"scene": it.get("scene"), "id": str(it.get("id") or ""),
+                    "reason": f"Gemini 2차 청취: {it.get('reason') or it.get('type') or '문제'}",
+                    "expected": it.get("expected") or "", "heard": it.get("heard") or ""})
+    # 같은 (scene, id, reason) 중복 정리
+    seen, uniq = set(), []
+    for r in out:
+        k = (r.get("scene"), r.get("id"), r.get("reason"))
+        if k in seen:
+            continue
+        seen.add(k)
+        uniq.append(r)
+    return uniq
+
+
+def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
+                    extra: Optional[dict] = None) -> dict:
+    """이번 렌더의 qc_report.json 재료 — pre/postcheck·표정 매핑·자막 분할·숫자·라우드니스·립싱크."""
+    pre = QCCTX.get("precheck") or {}
+    post = post_rep if post_rep is not None else (QCCTX.get("postcheck") or {})
+    pre_verdict = str(QCCTX.get("precheck_verdict") or (pre or {}).get("verdict") or "SKIP")
+    post_verdict = str(QCCTX.get("postcheck_verdict") or (post or {}).get("verdict") or "SKIP")
+    failed = _failed_scene_rows(post) if post else []
+    # 종합 판정 — FAIL 이 하나라도 있으면 FAIL, 아니면 WARN 이 있으면 WARN
+    verdicts = [pre_verdict, post_verdict]
+    if "FAIL" in verdicts:
+        qc_verdict = "FAIL"
+    elif "WARN" in verdicts or failed:
+        qc_verdict = "WARN"
+    elif all(v in ("PASS", "SKIP") for v in verdicts) and (pre or post):
+        qc_verdict = "PASS"
+    else:
+        qc_verdict = "SKIP"
+    report = {
+        "tool": "render_longform",
+        "version": VERSION,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime()),
+        "title": job.get("title", ""),
+        "channel": job.get("channel", ""),
+        "preset": job.get("preset", ""),
+        "scenes": len(job.get("scenes") or []),
+        "qc_verdict": qc_verdict,
+        "precheck": {"verdict": pre_verdict,
+                     "counts": (pre or {}).get("counts", {}),
+                     "errors": (pre or {}).get("errors", []),
+                     "warnings": (pre or {}).get("warnings", [])},
+        "postcheck": {"verdict": post_verdict,
+                      "failures": (post or {}).get("failures", []),
+                      "warnings": (post or {}).get("warnings", []),
+                      "sentences": {k: v for k, v in ((post or {}).get("sentences") or {}).items()
+                                    if k != "missing"},
+                      "numbers": {k: v for k, v in ((post or {}).get("numbers") or {}).items()
+                                  if k not in ("missing", "extra")},
+                      "gemini_audio_qa": (post or {}).get("gemini_audio_qa") or {}},
+        "failed_scenes": failed,
+        "expression_map": QCCTX.get("expression_map") or [],
+        "expr_rig": QCCTX.get("expr_rig") or {},
+        "subtitle_split": QCCTX.get("subtitle_split") or [],
+        "hangul_number": {"count": ((pre or {}).get("counts") or {}).get("hangul_numbers", 0),
+                          "scenes": ((pre or {}).get("counts") or {}).get("hangul_scenes", [])},
+        "number_highlight_warnings": [w for w in ((pre or {}).get("warnings") or [])
+                                      if w.get("type") in ("number_not_yellow", "number_hl")],
+        "font_px": QCCTX.get("font_px") or {},
+        "tts_numerals": {"count": int(QCCTX.get("tts_numerals_count") or 0),
+                         "samples": QCCTX.get("tts_numerals_samples") or []},
+        "loudness": extra.get("loudness") if extra else None,
+        "auto_heal": extra.get("auto_heal") if extra else [],
+        "outro": extra.get("outro") if extra else None,
+        "preview540": extra.get("preview540") if extra else None,
+    }
+    return report
+
+
+def _html_escape(x) -> str:
+    return (str(x if x is not None else "").replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;"))
+
+
+def render_qc_summary_html(report: dict) -> str:
+    """사람이 한눈에 보는 1장 QC 요약(HTML) — pre/postcheck·표정 매핑·자막 분할·숫자·LUFS/TP·리깅."""
+    r = report
+    vd = r.get("qc_verdict") or "?"
+    color = {"PASS": "#1b7f3b", "WARN": "#a66a00", "FAIL": "#b22222"}.get(vd, "#444")
+    lo = r.get("loudness") or {}
+    heals = r.get("auto_heal") or []
+    heal_last = (heals[-1] or {}) if heals else {}
+    after = heal_last.get("after") or heal_last.get("before") or lo or {}
+    i_val = after.get("input_i", "?")
+    tp_val = after.get("input_tp", "?")
+    rows = []
+    def row(k, v):
+        rows.append(f"<tr><th>{_html_escape(k)}</th><td>{v}</td></tr>")
+    pre = r.get("precheck") or {}
+    post = r.get("postcheck") or {}
+    gqa = post.get("gemini_audio_qa") or {}
+    row("종합 판정", f"<b style='color:{color};font-size:20px'>{_html_escape(vd)}</b> "
+                    f"<small>{_html_escape(r.get('title'))} · {r.get('scenes')}컷 · {_html_escape(r.get('generated_at'))}</small>")
+    row("precheck", f"{_html_escape(pre.get('verdict'))} · 오류 {len(pre.get('errors') or [])} · 경고 {len(pre.get('warnings') or [])}")
+    row("postcheck", f"{_html_escape(post.get('verdict'))} · 실패 {len(post.get('failures') or [])} · 경고 {len(post.get('warnings') or [])}")
+    row("라우드니스/TP", f"I={_html_escape(i_val)} LUFS · TP={_html_escape(tp_val)} dBFS "
+                         f"(Auto-Heal {sum(1 for h in heals if h.get('attempts'))}회 보정)")
+    row("표정 자동 매핑", ", ".join(f"{m.get('id')}: {m.get('requested')}→{m.get('mapped')}"
+                                 for m in (r.get("expression_map") or [])) or "없음")
+    expr_rig = r.get("expr_rig") or {}
+    row("표정 리깅(expr_rig)", ", ".join(f"{k}:{v}" for k, v in expr_rig.items()) or "없음")
+    splits = r.get("subtitle_split") or []
+    row("자막 1줄 자동 분할", "; ".join(f"{s.get('id')}: {len(s.get('cues') or [])}큐" for s in splits[:20]) or "없음")
+    row("한글 숫자 게이트", f"위반 {r.get('hangul_number', {}).get('count', 0)}건")
+    row("노란 단위 경고", f"{len(r.get('number_highlight_warnings') or [])}건")
+    row("TTS 숫자 독음 변환", f"{r.get('tts_numerals', {}).get('count', 0)}건")
+    row("Gemini 2차 청취", (f"{_html_escape(gqa.get('status') or ('검사 ' + str(gqa.get('checked', 0)) + '컷'))}"
+                          f" · 문제 {len(gqa.get('issues') or [])}건 · {_html_escape(gqa.get('note') or '')}"))
+    failed = r.get("failed_scenes") or []
+    if failed:
+        fl = "".join(f"<li><b>{_html_escape(f.get('id'))}</b> ({_html_escape(f.get('reason'))}) "
+                     f"{_html_escape(f.get('expected') or f.get('text') or '')} "
+                     f"{'↔ ' + _html_escape(f.get('heard')) if f.get('heard') else ''}</li>" for f in failed[:30])
+        row("실패 장면", f"<ul style='margin:0;padding-left:18px'>{fl}</ul>")
+    gqa_items = gqa.get("issues") or []
+    if gqa_items:
+        row("Gemini가 들은 내용", "<br>".join(
+            f"{_html_escape(g.get('id'))}: {_html_escape(g.get('heard'))}" for g in gqa_items[:20]))
+    return ("<!doctype html><html lang='ko'><head><meta charset='utf-8'>"
+            "<title>QC 요약</title><style>"
+            "body{font-family:-apple-system,'Noto Sans KR',sans-serif;max-width:900px;margin:24px auto;padding:0 16px}"
+            "h1{font-size:22px}table{border-collapse:collapse;width:100%}"
+            "th,td{border:1px solid #ddd;padding:8px 10px;text-align:left;vertical-align:top}"
+            "th{background:#f5f5f5;width:170px;white-space:nowrap}"
+            "</style></head><body><h1>🎬 QC 요약 — " + _html_escape(r.get("title")) + "</h1>"
+            "<table>" + "".join(rows) + "</table></body></html>")
+
+
+def write_qc_reports(out_dir: Path, job: dict, post_rep: Optional[dict] = None,
+                     extra: Optional[dict] = None) -> dict:
+    """out_dir/qc_report.json + qc_summary.html 를 저장한다(실패해도 렌더는 계속)."""
+    try:
+        report = build_qc_report(job, out_dir, post_rep, extra)
+        (out_dir / "qc_report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out_dir / "qc_summary.html").write_text(
+            render_qc_summary_html(report), encoding="utf-8")
+        log(f"[qc] 리포트 저장 — qc_report.json · qc_summary.html (verdict={report.get('qc_verdict')})")
+        return report
+    except Exception as e:  # noqa: BLE001
+        log(f"[warn] QC 리포트 저장 실패: {type(e).__name__}: {e}")
+        return {}
+
+
 def postprocess_output(mp4: Path, out_dir: Path, job: dict,
                        outro: Optional[Path] = None) -> dict:
-    """최종 MP4 후처리 — ① 라우드니스 정규화 ② postcheck ②-b 아웃트로(v1.9.3) ③ 검수용 540p(통과 후에만).
+    """최종 MP4 후처리 — ① 라우드니스 정규화(+Auto-Heal) ② postcheck ②-b 아웃트로 ②-c TP 재교정
+    ③ 검수용 540p(통과 후에만) ④ qc_report.json · qc_summary.html 저장.
 
     2026-12-14 지침서 강제 — postcheck 가 FAIL 이면 완성본으로 내보내지 않고(exit 2),
-    검수용 540p 도 만들지 않는다. PASS/WARN 직후에만 960×540·48kHz 스테레오 검수본을 만든다.
-    (v1.8.0 병합 시 보리 원본에서 순서·차단이 풀려 있어 태블릿 v1.7.0 규칙을 되살렸다 — 2026-12-17)
+    검수용 540p 도 만들지 않는다. 2026-12-23 v1.9.6 — 『엑스의 고백』은 precheck/postcheck 강제,
+    라우드니스/TP는 고정 게인+alimiter로 최대 2회 자동 교정(Auto-Heal)한다.
     """
     rep: Dict[str, object] = {}
+    xgb = is_xgoback_job(job)
     if job.get("normalize", True) is not False:
         rep["loudness"] = normalize_loudness(mp4)
         # 2026-12-12: 첫 패스가 -25 LUFS 대에서 2.5dB 모자라게 끝나는 사례가 있어
@@ -1485,26 +2103,40 @@ def postprocess_output(mp4: Path, out_dir: Path, job: dict,
             if not again:
                 break
             rep["loudness"] = again
+        # Auto-Heal — -14.5 ±0.4 LUFS · TP ≤ -2.0 dBFS (고정 게인 + alimiter, 최대 2회)
+        heal = autoheal_loudness(mp4, tag="본편")
+        rep["auto_heal"] = [heal]
+        if heal.get("after"):
+            rep["loudness"] = heal.get("after")
     else:
         log("[audio] 정규화 건너뜀(normalize=false)")
 
-    # ② postcheck — 이 판정이 완성본을 내보낼지 정한다(2026-12-14)
+    # ② postcheck — 이 판정이 완성본을 내보낼지 정한다(2026-12-14 · 2026-12-23 강제 확대)
     verdict: Optional[str] = None
-    if auto_trim_on(job) or job.get("qc") is True or job.get("skip_qc") is True:
+    if auto_trim_on(job) or job.get("qc") is True or job.get("skip_qc") is True or xgb:
         verdict = qc_postcheck(mp4, job, out_dir)
+        if verdict is None:
+            # 검사 도구가 없거나 실행이 터졌다 — 조용히 통과시키지 않는다(2026-12-23)
+            verdict = "FAIL"
+            log("[qc] ❌ postcheck 판정 불가(longform_qc 없음/오류) — FAIL 로 처리합니다")
         rep["qc_post"] = verdict
     else:
-        log("[qc] ⚠ postcheck 미실행(auto_trim/qc/skip_qc 미지정) — 판정 없음")
+        log("[qc] ⚠ postcheck 미실행(auto_trim/qc 미지정 · 『엑스의 고백』 아님) — 판정 없음")
     rep["qc_verdict"] = verdict or "SKIP"
 
     # ②-b 엔딩 아웃트로 (v1.9.3) — postcheck 판정 뒤·540p 검수본 전에 붙인다.
-    #     postcheck 는 아웃트로 없는 본편만 보고 판정하므로, 아웃트로 음성("다음 고백도
-    #     이어집니다" 등)이 '대본에 없는 음성'으로 잡혀 FAIL 나는 일이 없다.
     if verdict == "FAIL":
         if outro is not None:
             log("[outro] postcheck FAIL — 아웃트로를 붙이지 않습니다")
     elif outro is not None:
-        rep["outro"] = bool(append_outro(mp4, Path(outro), out_dir / "_src"))
+        appended = bool(append_outro(mp4, Path(outro), out_dir / "_src"))
+        rep["outro"] = appended
+        if appended and job.get("normalize", True) is not False:
+            # ②-c 아웃트로 병합 후 TP/라우드니스가 기준을 벗어나면 고정 게인+alimiter 로 교정
+            heal2 = autoheal_loudness(mp4, tag="아웃트로 병합 후")
+            rep.setdefault("auto_heal", []).append(heal2)
+            if heal2.get("after"):
+                rep["loudness"] = heal2.get("after")
 
     # ③ 검수용 540p — postcheck PASS/WARN 직후에만(아웃트로가 붙은 최종본에서 뽑는다)
     if job.get("preview540", True) is not False:
@@ -1514,6 +2146,9 @@ def postprocess_output(mp4: Path, out_dir: Path, job: dict,
             rep["preview540"] = str(make_preview540(mp4, out_dir) or "")
     else:
         log("[preview] 540p 검수본 생략(--no-preview)")
+
+    # ④ qc_report.json + 1장 요약 qc_summary.html — FAIL 이어도 반드시 남긴다
+    rep["report"] = write_qc_reports(out_dir, job, None, rep)
     return rep
 
 
@@ -2245,7 +2880,12 @@ def underline_subtitle_layer(text: str, font_path: Path, w: int, h: int,
     rstyle = _role_caption_style(role, theme, speaker, speaker_color, spk_overrides)
     try:
         fnt = UL.font(px)
-        lines = split_lines(text, fnt, max_w, 2)
+        # 2026-12-23 v1.9.6 자막 규칙 — 동시 2줄 스택 금지.
+        #   폭을 넘는 문장은 상위(장면 루프·base_mode)에서 실제 폰트 폭 기준 1줄 cue 로
+        #   자동 분할해 순차 표시한다. 여기서는 한 번에 한 줄만 그린다
+        #   (한 단어가 아주 길면 build_block 이 글자를 줄여 max_w 안에 맞춘다).
+        _one = re.sub(r"\s+", " ", (text or "").strip())
+        lines = [_one] if _one else []
         if not lines:
             return None
         accent = None
@@ -2889,11 +3529,20 @@ def _wav_slice(src: Path, dst: Path, start: float, end: float) -> bool:
 
 
 def _batch_text(sc: dict, auto_num: bool) -> str:
-    """일괄 합성에 넣을 한 컷의 읽을 말 — 자막(text)은 그대로 두고 음성만 한글 발음으로 바꾼다."""
+    """일괄 합성에 넣을 한 컷의 읽을 말 — 자막(text)은 그대로 두고 음성만 한글 발음으로 바꾼다.
+
+    v1.9.6 — TTS 전용 tts_ko_numerals 로 고유어 수사(한 개·두 명·세 번·스무 살)·유월/시월·소수까지 읽는다.
+    """
     raw = str(sc.get("text") or "")
     if sc.get("tts_text"):
-        return str(sc.get("tts_text"))
-    return ko_num_to_tts(raw) if auto_num else raw
+        conv, n = tts_numerals(str(sc.get("tts_text")))
+        _note_tts_num(n, str(sc.get("tts_text")), conv)
+        return conv
+    conv, n = tts_numerals(raw)
+    if auto_num:
+        _note_tts_num(n, raw, conv)
+        return conv
+    return raw
 
 
 def batch_groups(scenes: List[dict], audio_specs: List, max_chars: float = 1200) -> List[List[int]]:
@@ -3392,20 +4041,56 @@ def append_silence(wav_path: Path, seconds: float) -> bool:
         return False
 
 
-def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
+def concat_wavs(paths: List[Optional[Path]], out: Path,
+                scenes: Optional[List[dict]] = None, min_scene: float = 2.0) -> List[float]:
     """장면별 WAV 를 순서대로 이어 붙이고 장면별 길이(초)를 돌려준다.
 
     각 장면 앞에는 SCENE_LEAD 만큼의 무음을 먼저 넣는다 — 장면이 바뀐 지점에서
     파형이 정확히 0으로 평평하게 있다가 목소리가 코사인 램프로 열린다.
     돌려주는 길이는 **앞 무음까지 포함한 실제 장면 길이**라서, 렌더 쪽
     `d = aud_len + SCENE_TAIL` 이 오디오 타임라인과 1샘플도 어긋나지 않는다.
+
+    v1.9.6 (2026-12-23) — wav 가 없는 무음 컷(연출용 무음 비트)도 영상과 같은 길이
+    (max(min_scene, round(scene.seconds,2))) 만큼의 무음을 narration 에 넣는다.
+    예전에는 lens 0.0 으로 건너뛰어 그 장면 초만큼 이후 음성이 통째로 밀렸다(EP14 S16 재발 경로).
     """
     lens: List[float] = []
     frames_all = b""
     params = None
+    # 기준 WAV 파라미터를 먼저 찾는다 — 무음 컷 패딩은 wav 가 하나도 없을 때도 필요하다
     for p in paths:
+        if p:
+            try:
+                with wave.open(str(p), "rb") as wf:
+                    params = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+    if params is None:
+        params = (1, 2, 24000)          # TTS 기본 규격(모노 16bit 24kHz)
+
+    def _silent_dur(i: int) -> float:
+        base = 4.5
+        if scenes is not None and i < len(scenes) and isinstance(scenes[i], dict):
+            try:
+                base = float(scenes[i].get("seconds") or 0) or 4.5
+            except (TypeError, ValueError):
+                base = 4.5
+        return max(min_scene, round(base, 2)) if min_scene else round(base, 2)
+
+    def _pad_silence(i: int, why: str) -> None:
+        nonlocal frames_all
+        ch0, sw0, rate0 = params
+        bpf0 = max(1, ch0) * max(1, sw0)
+        dur = _silent_dur(i)
+        n_sil = int(round(rate0 * dur))
+        frames_all += b"\x00" * (n_sil * bpf0)
+        lens.append(max(0.0, dur - SCENE_TAIL))     # 렌더 d = a + SCENE_TAIL = dur (비디오와 일치)
+        log(f"[audio] scene {i + 1} 무음 패딩 {dur:.2f}s — {why}")
+
+    for i, p in enumerate(paths):
         if not p:
-            lens.append(0.0)
+            _pad_silence(i, "wav 없음(무음 컷)")
             continue
         try:
             with wave.open(str(p), "rb") as wf:
@@ -3420,8 +4105,8 @@ def concat_wavs(paths: List[Optional[Path]], out: Path) -> List[float]:
                 frames_all += lead + data + tail  # 장면 앞 무음(SCENE_LEAD) + 장면 사이 여유(SCENE_TAIL)
         except Exception as e:  # noqa: BLE001
             log(f"[warn] WAV 읽기 실패 {p.name}: {e}")
-            lens.append(0.0)
-    if params and frames_all:
+            _pad_silence(i, "wav 읽기 실패 → 무음 패딩")
+    if frames_all:
         with wave.open(str(out), "wb") as wf:
             wf.setnchannels(params[0])
             wf.setsampwidth(params[1])
@@ -3762,7 +4447,8 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
             tail = int(meta.get("tail") or 0)
             dur = float(meta.get("dur") or 0) or 1.0
             speaker = str(meta.get("speaker") or "")
-            cw_tot = sum(max(1, len(c)) for c in chunks) or 1
+            _w = meta.get("weights") or [float(max(1, len(c))) for c in chunks]
+            cw_tot = sum(_w) or 1.0
             layers: Dict[int, tuple] = {}
             for f in range(nf + tail):
                 buf = dec.stdout.read(frame_size) if dec.stdout else b""
@@ -3773,8 +4459,8 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
                     t = (nf - 1) / fps if f >= nf else f / fps
                     idx, acc = 0, 0.0
                     pos = t / dur * cw_tot
-                    for c in chunks:
-                        acc += max(1, len(c))
+                    for _wc in _w:
+                        acc += _wc
                         if pos <= acc:
                             break
                         idx += 1
@@ -3817,6 +4503,7 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
 # ──────────────────────────── 본체 ────────────────────────────
 def render(job: dict, out_dir: Path) -> int:
     t_start = time.time()
+    QCCTX.clear()                     # v1.9.6 — 이번 렌더의 QC 리포트 재료 초기화
     # 지침서 스냅샷 버전·검사 항목을 로그 맨 앞에 남긴다(2026-12-14)
     _log_guide_banner()
     # ── 프리셋 적용은 해상도·fps 를 읽기 **전**에 (2026-12-11 v1.7.0)
@@ -3862,20 +4549,52 @@ def render(job: dict, out_dir: Path) -> int:
                 "화면 자막은 아라비아 숫자로 표기하세요(tts_text 한글 독음은 그대로 가능). "
                 "불가피한 예외만 --allow-hangul-numbers")
             log("[longform] ❌ precheck 화면 자막 한글 숫자 FAIL — 렌더를 중단합니다")
+            QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": len(_hangul), "hangul_numbers": len(_hangul)},
+                                 "errors": _hangul, "warnings": []}
+            QCCTX["precheck_verdict"] = "FAIL"
+            write_qc_reports(out_dir, job, None, {})
             return 2
+
+    # ── v1.9.6 (2026-12-23) 표정 자동 매핑 · 매핑 불가 하드 차단 ──
+    #    cry/nervous/insomnia 처럼 프리셋에 없는 표정은 의미 기반 안전 매핑표로 가장 가까운
+    #    보유 표정으로 자동 매핑한다. 후보조차 없으면 조용히 base 로 넘기지 않고 렌더를 막는다.
+    _expr_plan = expression_issues(job)
+    if _expr_plan["mappings"]:
+        QCCTX["expression_map"] = _expr_plan["mappings"]
+        for _m in _expr_plan["mappings"]:
+            log(f"[expr] [{_m['id']}] 캐릭터 '{_m['char']}' 표정 '{_m['requested']}' 없음 → "
+                f"'{_m['mapped']}' 자동 매핑")
+    if _expr_plan["missing"]:
+        for _m in _expr_plan["missing"]:
+            log(f"[qc] ❌ [{_m['id']}] 캐릭터 '{_m['char']}' 에 표정 '{_m['requested']}' 이 없고 자동 매핑 후보도 없습니다 "
+                f"— 보유 표정: {', '.join(_m['available']) or '없음'}")
+        log("[longform] ❌ 표정 매핑 불가(precheck FAIL) — 렌더를 중단합니다. 프리셋이 가진 표정으로 바꾸세요")
+        QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": len(_expr_plan["missing"])},
+                             "errors": [{"type": "expression_missing", **m, "message":
+                                         f"{m['id']} 표정 '{m['requested']}' 없음 — 보유: {', '.join(m['available']) or '없음'}"}
+                                        for m in _expr_plan["missing"]], "warnings": []}
+        QCCTX["precheck_verdict"] = "FAIL"
+        write_qc_reports(out_dir, job, None, {})
+        return 2
 
     # ── 렌더 전 자동 검수(precheck) — FAIL 이면 무거운 작업 전에 즉시 중단 (2026-12-11)
     #    2026-12-13 사용자 지시 — --skip-qc / job skip_qc 로 검사를 건너뛸 수 없다.
+    #    2026-12-23 v1.9.6 — 『엑스의 고백』(channel jp/xgoback · preset/tts_preset xgoback*)은
+    #      auto_trim·qc 미지정이어도 precheck·postcheck 2단 QC 를 강제한다.
+    _xgb_job = is_xgoback_job(job)
+    _qc_force = _xgb_job or auto_trim_on(job) or job.get("qc") is True
     if job.get("skip_qc") is True:
-        log("[qc] ⚠ --skip-qc 차단됨: 강제 검수 실행")
-    if job.get("skip_qc") is True or auto_trim_on(job) or job.get("qc") is True:
+        log("[qc] ⚠ skip_qc=true 요청 — 무시하고 2단 QC 를 강제 실행합니다")
+        _qc_force = True
+    if _qc_force:
         if not qc_precheck(job):
             log("[longform] ❌ longform_qc precheck FAIL — 렌더를 중단합니다 "
                 "(검수 우회는 막혀 있습니다. 대본을 고친 뒤 다시 실행하세요)")
+            write_qc_reports(out_dir, job, None, {})
             return 2
     else:
-        log("[qc] 프리셋/auto_trim 이 아니라 precheck 생략 — 기존 렌더 동작 유지"
-            "(QC 는 --preset xgoback 또는 job qc:true 일 때)")
+        log("[qc] 프리셋/auto_trim 아님 · 『엑스의 고백』 아님 — precheck 생략"
+            "(QC 는 --preset xgoback · channel jp/xgoback 또는 job qc:true 일 때)")
 
     # ── 샘플 프리뷰 — 본편 전에 4장면만 20~30초로 뽑아 BGM·발음·배치를 확인한다
     preview = bool(job.get("preview_sample") or job.get("preview"))
@@ -3933,6 +4652,9 @@ def render(job: dict, out_dir: Path) -> int:
     sub_scale = float(job.get("sub_scale") or 1.0)
     # 자막 속 숫자·금액·단위는 기본으로 노란색(#FFE033) — 롱폼 기본값(2026-12-05)
     hl_numbers = job.get("highlight_numbers", True) is not False
+    QCCTX["font_px"] = {"resolution": f"{W}x{H}", "sub_scale": sub_scale,
+                        "underline_px": max(24, int(H * 0.062 * sub_scale)),
+                        "underline_max_w": int(W * 0.78)}
     # ── 와따씨식 자막 역할 색 (2026-12-16 v1.8.0) — sub_theme wattasi 또는 caption_roles
     caption_theme = WFX.build_caption_theme(job) if WFX is not None else None
     _wattasi_theme_on = bool(caption_theme)
@@ -4102,6 +4824,15 @@ def render(job: dict, out_dir: Path) -> int:
             return 2
         charsets["default"] = cs
     default_cs = charsets.get("default") or next(iter(charsets.values()))
+    try:   # v1.9.6 — 표정 리깅 적용 현황을 QC 리포트에 남긴다
+        _rig_rows = {}
+        for _cid, _cs in charsets.items():
+            _er = _cs.get("expr_rig") or {}
+            _rig_rows[str(_cid)] = (f"{len(_er)}표정/" + ",".join(f"{k}:{len(v)}" for k, v in sorted(_er.items()))
+                                    if _er else "0(정적)")
+        QCCTX["expr_rig"] = _rig_rows
+    except Exception:  # noqa: BLE001
+        pass
 
     _SCALED: Dict[str, dict] = {}
 
@@ -4126,7 +4857,7 @@ def render(job: dict, out_dir: Path) -> int:
         _SCALED[key] = out
         return out
 
-    def _scene_placements(sc: dict) -> List[dict]:
+    def _scene_placements(sc: dict, idx: int = -1) -> List[dict]:
         """장면 하나의 캐릭터 배치 목록 — 한 명/투샷/없음 모두 여기서 정한다.
 
         받는 형태:
@@ -4177,9 +4908,19 @@ def render(job: dict, out_dir: Path) -> int:
                 expr = str(sc.get("expression") or "base")
             expr = expr or "base"
             if expr not in cs.get("expr_keys", set()) and expr != "base":
-                log(f"[warn] 캐릭터 '{cid}' 에 표정 '{expr}' 이 없어 base 로 그립니다 "
-                    f"(가진 표정: {','.join(sorted(cs.get('expr_keys') or [])[:12]) or '없음'})")
-                expr = "base"
+                _keys = cs.get("expr_keys") or set()
+                _use, _how = map_expression(expr, _keys)
+                if _how == "mapped":
+                    log(f"[expr] 캐릭터 '{cid}' 표정 '{expr}' 없음 → '{_use}' 자동 매핑 "
+                        f"(가진 표정: {','.join(sorted(k for k in _keys if k != 'base')[:14]) or '없음'})")
+                    QCCTX.setdefault("expression_map", []).append(
+                        {"scene": idx + 1, "id": str(sc.get("id") or f"scene {idx + 1}"),
+                         "char": cid, "requested": expr, "mapped": _use})
+                    expr = _use
+                else:
+                    log(f"[expr] ❌ 캐릭터 '{cid}' 에 표정 '{expr}' 이 없고 자동 매핑 후보도 없습니다 "
+                        f"— 보유 표정: {', '.join(sorted(k for k in _keys if k != 'base')) or '없음'}")
+                    expr = "base"
             # 장면에서 크기만 바꿔 쓰기 ("characters":[{"id":"c2","scale":1.28}])
             if it.get("scale") not in (None, ""):
                 try:
@@ -4290,10 +5031,16 @@ def render(job: dict, out_dir: Path) -> int:
             raw_text = str(sc.get("text") or "")
             if sc.get("tts_text"):
                 tts_src = str(sc.get("tts_text"))
+                _conv, _nc = tts_numerals(tts_src)   # 남은 아라비아 숫자만 안전 변환(이중 변환 없음)
+                if _nc:
+                    tts_src = _conv
+                    num_converted += 1
+                    _note_tts_num(_nc, str(sc.get("tts_text")), _conv)
             elif auto_num:
-                tts_src = ko_num_to_tts(raw_text)
+                tts_src, _nc = tts_numerals(raw_text)   # v1.9.6 — TTS 전용 독음 변환기
                 if tts_src != raw_text:
                     num_converted += 1
+                    _note_tts_num(_nc, raw_text, tts_src)
             else:
                 tts_src = raw_text
             # 장면별 화자 분리 — scenes[].voice / tts_style / speed 가 있으면 그 장면만 바꿔 합성한다.
@@ -4388,8 +5135,13 @@ def render(job: dict, out_dir: Path) -> int:
     # ── 끝 무음 자동 트림 — xgoback 프리셋/--auto-trim 이면 말끝 0.18초만 남긴다 (2026-12-11)
     if auto_trim_on(job):
         scene_wavs = trim_scene_wavs(scene_wavs, work, scenes)
+    # 장면 최소 길이 — v1.9.0 부터 job `min_scene_s` 로 낮출 수 있다(인서트 0.6~1.2초 컷용 · 기본 2.0 그대로)
+    try:
+        _min_scene = max(0.4, min(10.0, float(job.get("min_scene_s"))))
+    except (TypeError, ValueError):
+        _min_scene = 2.0
     narration = work / "narration.wav"
-    aud_lens = concat_wavs(scene_wavs, narration)
+    aud_lens = concat_wavs(scene_wavs, narration, scenes, _min_scene)
     # 엔딩 여운 — 마지막 장면 뒤에 end_tail 초만큼 화면을 더 붙이므로 소리도 같은 길이로 늘려 둔다.
     try:
         end_tail = max(0.0, min(8.0, float(job.get("end_tail_s", END_TAIL_S))))
@@ -4403,11 +5155,6 @@ def render(job: dict, out_dir: Path) -> int:
 
     durations: List[float] = []
     frame_counts: List[int] = []
-    # 장면 최소 길이 — v1.9.0 부터 job `min_scene_s` 로 낮출 수 있다(인서트 0.6~1.2초 컷용 · 기본 2.0 그대로)
-    try:
-        _min_scene = max(0.4, min(10.0, float(job.get("min_scene_s"))))
-    except (TypeError, ValueError):
-        _min_scene = 2.0
     if _min_scene != 2.0:
         log(f"[longform] min_scene_s={_min_scene:g} — 장면 하한 적용(기본 2.0)")
     for i, sc in enumerate(scenes):
@@ -4605,12 +5352,23 @@ def render(job: dict, out_dir: Path) -> int:
         # 밑줄 자막은 한 컷 = 한 줄 — 문장부호로 1초짜리 조각을 만들지 않는다(2026-12-10).
         #   폭이 넘치면 subtitle_layer 가 두 줄로 쌓아 준다.
         _txt = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
-        # 2026-12-22 (EP15 v2) — 장면별 순차 1줄 자막 큐 `sub_cues` 지원(밑줄 자막 2줄 방지).
+        # 2026-12-22 (EP15 v2) — 장면별 수동 순차 1줄 자막 큐 `sub_cues` 우선 존중
+        # 2026-12-23 v1.9.6 자막 규칙 — 수동 큐가 없으면 밑줄 자막은 실제 폰트 폭 기준
+        #   1줄 cue 로 자동 분할해 순차 표시한다(2줄/3줄 스택 금지).
         _cues = _sub_cues_of(sc)
+        _cues_auto = False
         if _cues:
             chunks = _cues
+        elif sc_style == "underline":
+            chunks = _auto_cues_for(_txt, font_path, W, H, sub_scale) if _txt else []
+            _cues_auto = len(chunks) > 1
         else:
-            chunks = ([_txt] if _txt else []) if sc_style == "underline" else sub_chunks(_txt)
+            chunks = sub_chunks(_txt)
+        if _cues_auto:
+            log(f"[sub] scene {i+1} 1줄 자동 분할 {len(chunks)}큐 — " + " / ".join(chunks))
+            QCCTX.setdefault("subtitle_split", []).append(
+                {"scene": i + 1, "id": str(sc.get("id") or f"scene {i + 1}"),
+                 "text": _txt, "cues": chunks})
         speaker = str(sc.get("speaker") or "")
         # 자막 역할 — sub_role/caption_role 우선, 와따씨 테마면 화자 유무로 자동 분기
         _raw_role = sc.get("sub_role") or sc.get("caption_role") or sc.get("role")
@@ -4622,7 +5380,7 @@ def render(job: dict, out_dir: Path) -> int:
             _theme_use = WFX.default_caption_theme()
         if sc_role and sc_style != "underline":
             sc_role = None
-        placements = _scene_placements(sc)
+        placements = _scene_placements(sc, i)
         ov_specs = overlay_specs(sc)
         card = sc.get("card") or {}
         # 와따씨 확장 스펙 (2026-12-16 v1.8.0) — 캐시 키에 포함할 해시용
@@ -4715,7 +5473,10 @@ def render(job: dict, out_dir: Path) -> int:
         bg_src = scene_src(sc, i)
         rms_data = rms_curve(scene_wavs[i], fps) if scene_wavs[i] else []
         blinks = blink_times(dur, rng)
-        cw_tot = sum(max(1, len(c)) for c in chunks) or 1
+        # cue 표시 시간 가중치 — 자동 분할 cue 는 실제 폰트 폭 비례, 수동/박스 cue 는 글자 수 비례
+        _cue_w = (_auto_cue_weights(chunks, font_path, W, H, sub_scale) if _cues_auto
+                  else [float(max(1, len(c))) for c in chunks])
+        cw_tot = sum(_cue_w) or 1.0
         prev_mouth, hold = "closed", 0
         # 켄번즈 기준판 — 장면당 한 번만 cover-fit 한다(예전엔 프레임마다 전체 리사이즈)
         bg_prepared = fit_cover_prepared(bg_src, W, H)
@@ -4904,8 +5665,8 @@ def render(job: dict, out_dir: Path) -> int:
                 if job.get("subtitle", True) and chunks and need_sub and not base_mode:
                     idx, acc = 0, 0.0
                     pos = t / dur * cw_tot
-                    for c in chunks:
-                        acc += max(1, len(c))
+                    for _w_c in _cue_w:
+                        acc += _w_c
                         if pos <= acc:
                             break
                         idx += 1
@@ -4997,7 +5758,18 @@ def render(job: dict, out_dir: Path) -> int:
             _sty_i = norm_sub_style(sc.get("sub_style") or SUB_STYLE)
             _txt_i = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
             _cues_i = _sub_cues_of(sc)
-            _ch_i = _cues_i if _cues_i else (([_txt_i] if _txt_i else []) if _sty_i == "underline" else sub_chunks(str(sc.get("text") or "")))
+            _auto_i = False
+            if _cues_i:
+                _ch_i = _cues_i
+            elif _sty_i == "underline":
+                _ch_i = _auto_cues_for(_txt_i, font_path, W, H, sub_scale) if _txt_i else []
+                _auto_i = len(_ch_i) > 1
+                if _auto_i:
+                    QCCTX.setdefault("subtitle_split", []).append(
+                        {"scene": i + 1, "id": str(sc.get("id") or f"scene {i + 1}"),
+                         "text": _txt_i, "cues": _ch_i})
+            else:
+                _ch_i = sub_chunks(str(sc.get("text") or ""))
             _spk_i = str(sc.get("speaker") or "")
             _role_i = WFX.norm_role(sc.get("sub_role") or sc.get("caption_role") or sc.get("role")) if WFX is not None else None
             if not _role_i and caption_theme is not None:
@@ -5006,6 +5778,7 @@ def render(job: dict, out_dir: Path) -> int:
                 _role_i = None
             metas.append({"frames": frame_counts[i], "tail": tailf_i, "dur": durations[i],
                           "chunks": _ch_i,
+                          "weights": (_auto_cue_weights(_ch_i, font_path, W, H, sub_scale) if _auto_i else None),
                           "speaker": _spk_i,
                           "style": _sty_i,
                           "role": _role_i,
@@ -5247,27 +6020,38 @@ def main() -> int:
     if not job_path.exists():
         print(f"job.json 이 없습니다: {job_path}", file=sys.stderr)
         return 2
-    job = json.loads(job_path.read_text(encoding="utf-8"))
-    if a.preset:
-        job["preset"] = a.preset
-    if a.auto_trim:
-        job["auto_trim"] = True
-    if a.skip_qc:
-        # 2026-12-13 사용자 지시 — 우회 차단. 이 값은 이제 '강제 검수' 요청으로만 쓰인다.
-        job["skip_qc"] = True
-    if a.allow_hangul_numbers:
-        # v1.9.4 — 화면 자막 한글 숫자 차단의 명시적 예외(기본은 차단)
-        job["allow_hangul_numbers"] = True
-    if a.no_preview:
-        job["preview540"] = False
-    if a.no_normalize:
-        job["normalize"] = False
-    if a.no_outro:
-        job["outro"] = False
-    if a.outro:
-        job["outro"] = True
+    def _load_job() -> dict:
+        j = json.loads(job_path.read_text(encoding="utf-8"))
+        if a.preset:
+            j["preset"] = a.preset
+        if a.auto_trim:
+            j["auto_trim"] = True
+        if a.skip_qc:
+            # 2026-12-13 사용자 지시 — 우회 차단. 이 값은 이제 '강제 검수' 요청으로만 쓰인다.
+            j["skip_qc"] = True
+        if a.allow_hangul_numbers:
+            # v1.9.4 — 화면 자막 한글 숫자 차단의 명시적 예외(기본은 차단)
+            j["allow_hangul_numbers"] = True
+        if a.no_preview:
+            j["preview540"] = False
+        if a.no_normalize:
+            j["normalize"] = False
+        if a.no_outro:
+            j["outro"] = False
+        if a.outro:
+            j["outro"] = True
+        return j
+
+    job = _load_job()
     out = Path(os.environ.get("OUT_DIR") or (HERE / "out")).expanduser()
-    return render(job, out)
+    rc = render(job, out)
+    # v1.9.6 — h264_mediacodec 런타임 실패면 libx264 로 1회 자동 재시도(장면 캐시는 재사용돼 빠르다)
+    global _HW_RUNTIME_FAIL
+    if rc not in (0, 2) and ENCODE_SPEED == "hw" and not _HW_RUNTIME_FAIL and hw_encoder_ok():
+        _HW_RUNTIME_FAIL = True
+        log("[enc] ⚠ h264_mediacodec 런타임 실패 → libx264 로 1회 자동 재시도합니다")
+        rc = render(_load_job(), out)
+    return rc
 
 
 if __name__ == "__main__":

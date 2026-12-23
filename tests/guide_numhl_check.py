@@ -92,6 +92,21 @@ def main() -> int:
         got = hl(text)
         check(f"정상 강조 유지 {text[:24]!r}", got == want, f"got {got} · want {want}")
 
+    # 4b) 2026-12-23 — 단위 토큰 '도·시·주·할·달' 보강 (180도·2시·2주·3할·46달 전체 노랑)
+    for text, want in {
+        "180도 회전했다": ["180도"],
+        "오후 2시에 만났다": ["2시"],
+        "2주 만에 끝났다": ["2주"],
+        "3할 비쌌다": ["3할"],
+        "46달 동안 모았다": ["46달"],
+        "2시간 걸렸다": ["2시간"],
+        "10주년 기념": ["10주년"],
+    }.items():
+        got = hl(text)
+        check(f"단위 토큰 강조 {text!r}", got == want, f"got {got} · want {want}")
+    for neg in ("도시", "주소", "달리기", "도로", "시간", "달러", "주일"):
+        check(f"단위 오탐 없음 {neg!r}", hl(neg) == [], str(hl(neg)))
+
     # 5) 모듈 계약 — segments() 파란 불변식
     check("segments() 조각 이어붙이면 원문",
           "".join(p for p, _ in G.segments(s02)) == s02)

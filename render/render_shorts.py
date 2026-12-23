@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub Actions 풀자동 쇼츠 렌더러 v2.
+"""GitHub Actions 풀자동 쇼츠 렌더러 v2.1 (2026-12-23 — 오디오 체인 통일·TTS 숫자 독음·mediacodec 폴백).
 - 일반 채널(kr/jp/rescenews):
   1080x1920, 상단 320 / 미디어 1240 / 하단 360
   하단 자막은 '중앙 영상 아래 검은 띠'(1560~1920) 안 중앙(중심 y=1730) — 초기 업로드 영상과 동일
@@ -45,6 +45,13 @@ except Exception as _th_exc:  # pragma: no cover
 # 🎬 컷 전환·모션 엔진(MoneyPrinterTurbo 이식 shorts_tx)은 2026-12-04 사용자 지시로 전면 폐기.
 #    컷은 원본 타임스탬프 그대로 연속 재생하고 전환·줌패닝을 쓰지 않는다.
 TX = None
+
+SHORTS_VERSION = "2.1.0"
+try:  # v2.1 (2026-12-23) — TTS 입력 전용 한글 숫자 독음 변환(화면 자막은 건드리지 않는다)
+    from tts_ko_numerals import numerals_to_tts_stats as _tts_numerals_stats  # type: ignore
+except Exception as _e_kn:  # noqa: BLE001
+    print(f"[warn] tts_ko_numerals import 실패: {_e_kn}", file=sys.stderr)
+    _tts_numerals_stats = None
 
 try:  # ✒️ 밑줄 자막(@껄그룹 스틸블루) — job["sub_style"]="밑줄 자막" 일 때 자막만 교체
     import underline_subtitles as UL
@@ -212,6 +219,16 @@ FPS = 30
 #   qc     : 검수용 540x960 ultrafast crf26 — 8.3s→1.3s, 자막·컷 흐름 확인용
 ENCODE_SPEED = "normal"
 _HW_OK = None            # None=아직 확인 전, True/False=확인 결과
+_HW_RUNTIME_FAIL = False  # v2.1 — h264_mediacodec 런타임 실패 시 libx264 로 1회 재시도
+SHORTS_FIXED_GAIN_DB = 3.0
+SHORTS_ALIMIT_LIMIT = "0.89"
+
+
+def _fixed_gain_chain(gain_db: float | None = None, limit: str | None = None) -> str:
+    """확정 오디오 체인 후단 — 단일패스 동적 loudnorm 대신 고정 게인 + alimiter (2026-12-23)."""
+    g = SHORTS_FIXED_GAIN_DB if gain_db is None else gain_db
+    lim = SHORTS_ALIMIT_LIMIT if limit is None else limit
+    return f"volume={g:+.2f}dB,alimiter=limit={lim}:attack=5:release=50:level=false"
 _SPEED_ALIAS = {"": "normal", "default": "normal", "medium": "normal", "orig": "normal",
                 "preview": "qc", "draft": "qc", "quick": "qc",
                 "fast-hw": "hw", "gpu": "hw", "hardware": "hw",
@@ -260,7 +277,7 @@ def _enc_vargs() -> list[str]:
         # 검수용: 540x960 초고속(자막·컷 흐름 확인). 20초 클립 인코딩 약 1.3초
         return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                 "-pix_fmt", "yuv420p", "-s", "540x960"]
-    if ENCODE_SPEED == "hw" and hw_encoder_ok():
+    if ENCODE_SPEED == "hw" and not _HW_RUNTIME_FAIL and hw_encoder_ok():
         # 하드웨어: 퀄컴 MediaCodec. main 프로파일이 high 보다 훨씬 빠르다(7.0s→2.9s)
         return ["-c:v", "h264_mediacodec", "-profile:v", "main", "-g", "30",
                 "-b:v", "8M", "-maxrate", "8M", "-bufsize", "8M", "-pix_fmt", "nv12"]
@@ -334,6 +351,10 @@ WHITE = (255, 255, 255)
 # 숏까뜨 v4: 하단 400px 띠 · 1줄 y=1592 / 2줄 y=1560·1668 · 74px(≤11자)·68px(≤14자)·60px · 검은 테두리 5px
 SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B = 1592, 1560, 1668
 SUB_MAX_CHARS = 14
+# 2026-12-23 v2.1 — gemini-2.5-flash-preview-tts 유지(2027-01-30 종료 예정).
+#   gemini-3.8-flash-tts 는 API 응답은 정상이나 실측상 스타일 프롬프트를 지시로 따르지 않고
+#   낭독(긴 스타일 969자 → 지시문 낭독, 짧은 스타일 → 같은 문장 2회 반복)해서 기본값 전환 보류.
+#   전환 시 style 전달 방식(systemInstruction 등)을 먼저 검증해야 한다.
 TTS_MODEL = "gemini-2.5-flash-preview-tts"
 # 한 편에 말하는 컷이 여러 개여도 같은 화자면 TTS는 1회만 부른다(2026-12-05 사용자 확정).
 #   이 키로 묶인 컷들은 대본을 통으로 합성한 뒤 무음 구간으로 경계를 나눈다.
@@ -358,7 +379,7 @@ CLOUD_TTS_RATE = 24000          # WAV 24kHz 16bit mono (Gemini TTS 와 같은 �
 CLOUD_TTS_MAX_BYTES = 4200      # Cloud TTS 요청 본문 5000바이트 제한 — 문장 단위로 나눠 보낸다
 CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 대부분 깎아낸다)
 
-# ── BGM 10곡 (브금대통령) + 🎵 AI 생성 BGM (category=ai_music) ─────────────
+# ── BGM 12곡 (브금대통령) ────────────────────────────────────
 #   2026-12-21 사용자 지시로 외부 무료 음원(저작권 차단 위험) 10곡과 매핑을 전부 삭제했다.
 #   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
@@ -374,6 +395,8 @@ BGM_TRACKS = {
     "nice_try": ("31-nice-try.mp3", "브금대통령 - Nice Try", 4.0, 0.13),
     "starry_winter_night_3": ("32-starry-winter-night-3.mp3", "브금대통령 - Starry Winter Night 3", 4.0, 0.13),
     "little_steps": ("33-little-steps.mp3", "브금대통령 - Little Steps", 4.0, 0.13),
+    "cutie_trombone": ("134-cutie-trombone.mp3", "브금대통령 - Cutie Trombone", 4.0, 0.13),
+    "bum_bum": ("135-bum-bum.mp3", "브금대통령 - Bum Bum", 4.0, 0.13),
     # 🎵 AI 생성 BGM (category/source = ai_music · `music` 명령으로 만든 오리지널 곡 · 저작권 0)
     #    파일은 bgm/ai_music/ 하위 폴더 · 라벨이 'AI 생성 BGM'으로 시작해 브금대통령 출처 표기와 분리된다.
     #    롱폼 제작실 「AI 생성 BGM」 탭 선택 시 job bgm.track 으로 이 id 가 온다.
@@ -412,7 +435,7 @@ def detect_mood_key(channel: str, script: str) -> str:
         return "food"
     if any(k in txt for k in ("황당", "어이없", "실수", "엉뚱", "코믹", "웃음")):
         return "comic"
-    if is_sk_channel(channel) or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
+    if is_sk_channel(channel) or channel == "rescenews" or any(k in txt for k in ("논란", "충격", "반전", "폭로", "결국", "실제")):
         return "news"
     if any(k in txt for k in ("긴장", "위험", "사고", "경고", "수사")):
         return "tension"
@@ -683,6 +706,15 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     gemini_speed: Gemini 로 대체 합성했을 때 사후 atempo 배속(피치 유지).
     temperature: Gemini generationConfig.temperature (블렌드 음색 지침: 1.0).
     """
+    # v2.1 (2026-12-23) — TTS 입력 직전에만 아라비아 숫자 → 한글 독음 변환(자막은 호출자가 원문 유지)
+    if _tts_numerals_stats is not None and script:
+        try:
+            _conv_script, _nconv = _tts_numerals_stats(script)
+            if _nconv:
+                print(f"[tts] 아라비아 숫자 → 한글 독음 변환 {_nconv}건 (TTS 입력 전용)")
+                script = _conv_script
+        except Exception as _e_num:  # noqa: BLE001
+            print(f"[warn] tts_ko_numerals 변환 실패 — 원문 유지: {_e_num}", file=sys.stderr)
     cloud_voice = resolve_cloud_tts_voice(voice)
     if cloud_voice:
         try:
@@ -694,7 +726,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
             fallback = cloud_voice.rsplit("-", 1)[-1]
             print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
             voice = fallback
-    # Gemini TTS 무료 키 9개 풀(1~4 · 6~10)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
+    # Gemini TTS 무료 키 풀(1~10)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
     # 401/403(키 오류)면 곧바로 다음 키로 넘어간다. 2026-12-05 정식 풀: 4번 다음은 6번(5번 없음).
     # GEMINI_TTS_KEYS 에 쉼표로 구분해 넣어도 된다(태블릿·다른 비서가 한 줄로 넘길 때).
     keys = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
@@ -712,7 +744,7 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     ]
     keys = [k for k in keys if k]
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY(1~4·6~10) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
+        raise RuntimeError("GEMINI_TTS_KEY(1~10) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
 
     if style:
         pass  # 호출자가 준 감정·톤 지시문을 그대로 쓴다(롱폼 Algenib 슬픔·중저음 등)
@@ -1469,7 +1501,7 @@ def build_orig_audio(plan: list[dict], sources: list[Path], base_vol: float, out
         if has_audio_stream(src):
             cmd = [
                 "ffmpeg", "-y", "-ss", f"{seg['ss']:.3f}", "-t", f"{seg['dt']:.3f}", "-i", str(src),
-                "-vn", "-af", f"aresample=48000,aformat=channel_layouts=stereo,volume={vol:.3f}",
+                "-vn", "-af", f"aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={vol:.3f}",
                 "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", str(part),
             ]
         else:
@@ -1820,7 +1852,7 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
 
     def _cut_wav(src_wav: Path, st: float, en: float, dst: Path) -> None:
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{st:.3f}", "-to", f"{en:.3f}",
-                        "-i", str(src_wav), "-af", "aresample=48000,aformat=channel_layouts=stereo",
+                        "-i", str(src_wav), "-af", "aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo",
                         "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", str(dst)], check=True)
 
     # 도입·마무리도 '한 편 1회 통호출' 원칙(2026-12-05) — 두 문단을 한 번에 읽혀 무음 경계로 나눈다.
@@ -2011,24 +2043,24 @@ def run_sk_render(job: dict, work: Path, fancy: bool = False, layout: str = "cla
             vol_expr = f"if(gt(t,{main_dur:.3f}),0.12,1.0)"
         else:
             vol_expr = "1.0"
-        fc.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
+        fc.append(f"[0:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
         audio_parts.append("[srca]")
     else:
         fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[sila]")
         audio_parts.append("[sila]")
 
     if intro_idx is not None:
-        fc.append(f"[{intro_idx}:a]aresample=48000,aformat=channel_layouts=stereo[inta]")
+        fc.append(f"[{intro_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[inta]")
         audio_parts.append("[inta]")
     if outro_idx is not None:
         delay_ms = int((intro_dur + main_dur) * 1000)
-        fc.append(f"[{outro_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
+        fc.append(f"[{outro_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
         audio_parts.append("[outa]")
     if bgm_idx is not None:
-        fc.append(f"[{bgm_idx}:a]aresample=48000,volume={bgm_pick[3]}[bgma]")
+        fc.append(f"[{bgm_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bgm_pick[3]}[bgma]")
         audio_parts.append("[bgma]")
 
-    fc.append(f"{''.join(audio_parts)}amix=inputs={len(audio_parts)}:duration=first:normalize=0,loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+    fc.append(f"{''.join(audio_parts)}amix=inputs={len(audio_parts)}:duration=first:normalize=0," + _fixed_gain_chain() + "[aout]")
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     out_thumb = OUT_DIR / "thumb.png"
@@ -2066,17 +2098,17 @@ def _sk_audio_graph(fc: list[str], src_has_audio: bool, intro_idx: int | None, i
             vol_expr = f"if(gt(t,{main_dur:.3f}),0.12,1.0)"
         else:
             vol_expr = "1.0"
-        fc.append(f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
+        fc.append(f"[0:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume='{vol_expr}':eval=frame[srca]")
         voice_parts.append("[srca]")
     else:
         fc.append(f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}[sila]")
         voice_parts.append("[sila]")
     if intro_idx is not None:
-        fc.append(f"[{intro_idx}:a]aresample=48000,aformat=channel_layouts=stereo[inta]")
+        fc.append(f"[{intro_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[inta]")
         voice_parts.append("[inta]")
     if outro_idx is not None:
         delay_ms = int((intro_dur + main_dur) * 1000)
-        fc.append(f"[{outro_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
+        fc.append(f"[{outro_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={delay_ms}|{delay_ms}[outa]")
         voice_parts.append("[outa]")
 
     fc.append(f"{''.join(voice_parts)}amix=inputs={len(voice_parts)}:duration=longest"
@@ -2084,14 +2116,13 @@ def _sk_audio_graph(fc: list[str], src_has_audio: bool, intro_idx: int | None, i
     mix_parts: list[str] = []
     if bgm_idx is not None:
         fc.append("[voiceraw]asplit=2[voice][key]")
-        fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_pick[3]}[bgmr]")
+        fc.append(f"[{bgm_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bgm_pick[3]}[bgmr]")
         fc.append("[bgmr][key]sidechaincompress=threshold=0.02:ratio=7:attack=15:release=320:makeup=1[bgmd]")
         mix_parts += ["[voice]", "[bgmd]"]
     else:
         fc.append("[voiceraw]anull[voice]")
         mix_parts.append("[voice]")
-    fc.append(f"{''.join(mix_parts)}amix=inputs={len(mix_parts)}:duration=first:normalize=0,"
-              f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
+    fc.append(f"{''.join(mix_parts)}amix=inputs={len(mix_parts)}:duration=first:normalize=0," + _fixed_gain_chain() + "[aout]")
     return "[aout]"
 
 
@@ -2554,23 +2585,22 @@ def _fancy_audio_graph(voice_i: int, bgm_i: int | None, bgm_vol: float,
     fc: list[str] = []
     parts: list[str] = []
     if bgm_i is not None:
-        fc.append(f"[{voice_i}:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[voice][key]")
-        fc.append(f"[{bgm_i}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_vol}[bgmr]")
+        fc.append(f"[{voice_i}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[voice][key]")
+        fc.append(f"[{bgm_i}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bgm_vol}[bgmr]")
         # 내레이션(키)이 들어오면 BGM을 부드럽게 눌렀다가, 끝나면 천천히 복구
         fc.append("[bgmr][key]sidechaincompress=threshold=0.02:ratio=7:attack=15:release=320:makeup=1[bgmd]")
         parts += ["[voice]", "[bgmd]"]
     else:
-        fc.append(f"[{voice_i}:a]aresample=48000,aformat=channel_layouts=stereo[voice]")
+        fc.append(f"[{voice_i}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[voice]")
         parts.append("[voice]")
     if orig_i is not None:
         # 컷별 볼륨은 뽑을 때 이미 입혔다 — 여기서는 이어 붙인 원본 소리를 그대로 섞는다
-        fc.append(f"[{orig_i}:a]aresample=48000,aformat=channel_layouts=stereo[orig]")
+        fc.append(f"[{orig_i}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[orig]")
         parts.append("[orig]")
     if sfx_i is not None:
-        fc.append(f"[{sfx_i}:a]aresample=48000,aformat=channel_layouts=stereo[sfxp]")
+        fc.append(f"[{sfx_i}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[sfxp]")
         parts.append("[sfxp]")
-    fc.append(f"{''.join(parts)}amix=inputs={len(parts)}:duration=first:normalize=0,"
-              f"loudnorm=I=-14.5:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]")
+    fc.append(f"{''.join(parts)}amix=inputs={len(parts)}:duration=first:normalize=0," + _fixed_gain_chain() + "[aout]")
     return fc, "[aout]"
 
 
@@ -2660,7 +2690,7 @@ def _render_main_themed(job: dict, work: Path, tts_wav: Path, dur: float, source
         prev = nxt
     if outro_idx is not None:
         prev = _overlay_outro(fc, prev, outro_idx, outro[1])
-    afc, aout = _fancy_audio_graph(1, None, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
+    afc, aout = _fancy_audio_graph(1, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
                                    total_dur, orig_idx)
     fc += afc
 
@@ -2834,7 +2864,7 @@ def _render_main_3tier(job: dict, work: Path, tts_wav: Path, dur: float, sources
                                   outro_idx, outro[1] if outro else 0,
                                   top_fade=0.0 if _is_preset_parts(parts) else 0.30,
                                   ul_idx=ul_idx, ul_y=TH.TIER_SUB_TOP)
-    afc, aout = _fancy_audio_graph(1, None, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
+    afc, aout = _fancy_audio_graph(1, bgm_idx, bgm_pick[3] if bgm_pick else 0.13,
                                    total_dur, orig_idx)
     fc += afc
 
@@ -3567,8 +3597,8 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
                 mixed = work / f"tl_mix_{e['i']:02d}.wav"
                 subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(aout), "-i", str(bed),
                                 "-filter_complex",
-                                "[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[v1][vk];"
-                                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={gain:.2f}dB[b0];"
+                                "[0:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[v1][vk];"
+                                f"[1:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={gain:.2f}dB[b0];"
                                 "[b0][vk]sidechaincompress=threshold=0.09:ratio=2:attack=20:release=300[bd];"
                                 "[v1][bd]amix=inputs=2:duration=first:normalize=0[a]",
                                 "-map", "[a]", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000",
@@ -3849,24 +3879,24 @@ def run_timeline_render(job: dict, work: Path) -> tuple[Path, Path]:
     # 자동 덕킹: 나레이션·인터뷰 육성이 나올 때 BGM 을 눌러 준다
     #   (2026-12-04 폐기) 합성 효과음(sfx) 자동 트랙 제거 — 나레이션 + BGM + (지정 효과음)만 섞는다.
     if bgm_idx is None and sfx_idx is None:
-        fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,"
-                  "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+        fc.append("[1:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                  + _fixed_gain_chain() + "[aout]")
     else:
         mix_ins = []
         if bgm_idx is not None:
-            fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo][vk]")
-            fc.append(f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+            fc.append("[1:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[vo][vk]")
+            fc.append(f"[{bgm_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,"
                       f"volume={bgm_pick[3]:.3f}[bgm0]")
             fc.append("[bgm0][vk]sidechaincompress=threshold=0.035:ratio=9:attack=6:release=280[bgmd]")
             mix_ins += ["[vo]", "[bgmd]"]
         else:
-            fc.append("[1:a]aresample=48000,aformat=channel_layouts=stereo[vo]")
+            fc.append("[1:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[vo]")
             mix_ins.append("[vo]")
         if sfx_idx is not None:
-            fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfxp]")
+            fc.append(f"[{sfx_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[sfxp]")
             mix_ins.append("[sfxp]")
         fc.append(f"{''.join(mix_ins)}amix=inputs={len(mix_ins)}:duration=first:normalize=0,"
-                  "loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+                  + _fixed_gain_chain() + "[aout]")
 
     out_mp4 = OUT_DIR / "shorts_final.mp4"
     if os.environ.get("SHORTS_DEBUG_FILTER"):
@@ -4204,13 +4234,14 @@ def main() -> None:
         fc.append(f"[{bgm_idx}:a]volume={bgm_pick[3]}[bgm]")
         mix.append("[bgm]")
     if orig_idx is not None:
-        fc.append(f"[{orig_idx}:a]aresample=48000,aformat=channel_layouts=stereo[orig]")
+        fc.append(f"[{orig_idx}:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo[orig]")
         mix.append("[orig]")
     if len(mix) > 1:
         fc.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:dropout_transition=2,"
-                  f"loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+                  + _fixed_gain_chain() + "[aout]")
     else:
-        fc.append("[1:a]loudnorm=I=-14.5:TP=-1.5:LRA=11[aout]")
+        fc.append("[1:a]aresample=48000:resampler=soxr,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                  + _fixed_gain_chain() + "[aout]")
     audio_map = "[aout]"
     if orig_wav is not None:
         print(f"[orig] 원본 소리 {int(orig_vol * 100)}% 믹싱")
@@ -4234,7 +4265,99 @@ def main() -> None:
     print(f"[done] {out_mp4} ({out_mp4.stat().st_size} bytes), {out_thumb}")
 
 
+def _measure_loudness_norm(path: Path) -> dict:
+    """loudnorm 1패스 JSON에서 input_i(통합 라우드니스)·input_tp(트루피크)를 읽는다."""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0",
+                            "-af", "loudnorm=I=-14.5:TP=-2.0:LRA=11:print_format=json",
+                            "-f", "null", "-"], capture_output=True, text=True, timeout=900)
+        txt = r.stderr or ""
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    for key in ("input_i", "input_lra", "input_tp", "input_thresh"):
+        m = re.search(rf'"{key}"\s*:\s*"?(-?\d+(?:\.\d+)?)"?', txt)
+        if m:
+            out[key] = m.group(1)
+    return out
+
+
+def _autofix_out_loudness(mp4: Path, max_tries: int = 2) -> dict:
+    """출력 쇼츠 라우드니스 자동 보정 — -14.5 ±0.4 LUFS · TP ≤ -2.0 dBFS (고정 게인 + alimiter, 최대 2회)."""
+    res: dict = {"ok": False, "attempts": 0}
+    if not mp4.exists():
+        return res
+    cur = _measure_loudness_norm(mp4)
+    if not cur.get("input_i"):
+        return res
+    for attempt in range(1, max_tries + 1):
+        try:
+            i_val = float(cur.get("input_i", "nan"))
+            tp_val = float(cur.get("input_tp", "nan"))
+        except (TypeError, ValueError):
+            break
+        if abs(i_val - (-14.5)) <= 0.4 and tp_val <= -2.0 + 0.001:
+            res["ok"] = True
+            break
+        gain = (-14.5 - i_val) if abs(i_val - (-14.5)) > 0.4 else 0.0
+        gain = max(-12.0, min(12.0, gain))
+        af = f"volume={gain:+.2f}dB,alimiter=limit=0.76:attack=5:release=50:level=false"
+        tmp = mp4.with_name(mp4.stem + ".heal.mp4")
+        try:
+            r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
+                                "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", af,
+                                "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                                "-movflags", "+faststart", str(tmp)],
+                               capture_output=True, text=True, timeout=600)
+        except Exception:  # noqa: BLE001
+            break
+        if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 10000:
+            tmp.replace(mp4)
+            cur = _measure_loudness_norm(mp4)
+            res["attempts"] = attempt
+            res["i"] = cur.get("input_i")
+            res["tp"] = cur.get("input_tp")
+            print(f"[audio] Auto-Heal #{attempt} — gain {gain:+.2f}dB · I={res['i']} LUFS · TP={res['tp']} dBTP")
+        else:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            break
+    if not res["ok"]:
+        try:
+            res["ok"] = (abs(float(cur.get("input_i", "nan")) + 14.5) <= 0.4
+                         and float(cur.get("input_tp", "nan")) <= -2.0 + 0.001)
+        except (TypeError, ValueError):
+            pass
+    res.setdefault("i", cur.get("input_i"))
+    res.setdefault("tp", cur.get("input_tp"))
+    return res
+
+
+def _run_main_with_hw_fallback() -> None:
+    """main() 실행 + h264_mediacodec 런타임 실패 시 libx264 1회 재시도 + 출력 라우드니스 자동 보정."""
+    global ENCODE_SPEED, _HW_RUNTIME_FAIL
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:  # noqa: BLE001
+        if ENCODE_SPEED == "hw" and not _HW_RUNTIME_FAIL and hw_encoder_ok():
+            _HW_RUNTIME_FAIL = True
+            ENCODE_SPEED = "fast"
+            print("[enc] ⚠ h264_mediacodec 런타임 실패 → libx264 로 1회 자동 재시도", file=sys.stderr)
+            main()
+        else:
+            raise
+    try:
+        _autofix_out_loudness(OUT_DIR / "shorts_final.mp4")
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] 출력 라우드니스 자동 보정 실패(무시): {e}", file=sys.stderr)
+
+
 if __name__ == "__main__":
-    main()
+    _run_main_with_hw_fallback()
 
 

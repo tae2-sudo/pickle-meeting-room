@@ -18,6 +18,8 @@ GitHub Actions 대신 **태블릿이 직접** FFmpeg 로 쇼츠를 렌더한다.
        롱폼은 speed 가 TTS 말하기 속도라 인코딩 프리셋은 encode_speed 로 따로 받는다.
     POST /admin/cleanup         오래된 작업 폴더 정리(토큰 필요)
     POST /admin/cancel          실행 중 작업 취소(토큰 필요)
+    DELETE /presets/<name>      캐릭터 프리셋 삭제 — presets/.trash/characters/ 로 이동(토큰 필요)
+    POST /presets/delete        캐릭터 프리셋 일괄 삭제 {names:[…]} (토큰 필요)
     POST /report                새 터널 주소를 우리 서버(tablet-bridge)에 자동 보고(토큰 필요)
 
 환경변수 (start-render.sh 가 env.sh 를 읽어 넘긴다)
@@ -61,7 +63,10 @@ from pathlib import Path
 
 SERVICE = "tablet-render"
 # 2026-12-17 v1.9.0 — 롱폼 와따씨 확장(v1.8.0)·카메라 워킹(v1.9.0) 필드 통과 + build_job cfg NameError 수정
-VERSION = "1.9.0"
+# 2026-12-23 v1.10.0 — 롱폼 2단 QC 강제(qc/auto_trim/outro/sub_cues/id 화이트리스트),
+#   kr/rescenews tts_preset 기본값 오발동 축소, qc_verdict·요약 노출, /health 200 로그 노이즈 제거,
+#   server.log 로테이션, list_presets base 프레임 폴백.
+VERSION = "1.10.0"
 
 # ⚡ 인코딩 속도 프리셋 (2026-12-07) — /render 페이로드의 speed 로 고른다
 ENCODE_SPEEDS = {
@@ -108,6 +113,63 @@ def human_mb(n: int | float | None) -> str:
     if v >= 1024 * 1024 * 1024:
         return f"{v / 1073741824:.1f}GB"
     return f"{v / 1048576:.0f}MB"
+
+
+def _read_qc_meta(job_dir: Path) -> dict:
+    """out/qc_report.json → 서버 응답에 노출할 QC 요약(2026-12-23 v1.10.0)."""
+    p = job_dir / "out" / "qc_report.json"
+    if not p.exists():
+        return {}
+    try:
+        r = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+    gqa = ((r.get("postcheck") or {}).get("gemini_audio_qa") or {})
+    lo = r.get("loudness") or {}
+    return {
+        "qc_verdict": r.get("qc_verdict"),
+        "qc_failed_scenes": [{"id": f.get("id"), "reason": f.get("reason")}
+                             for f in (r.get("failed_scenes") or [])[:10]],
+        "qc_summary": {
+            "precheck": (r.get("precheck") or {}).get("verdict"),
+            "postcheck": (r.get("postcheck") or {}).get("verdict"),
+            "auto_heal": len([h for h in (r.get("auto_heal") or []) if h.get("attempts")]),
+            "loudness_i": lo.get("input_i"), "loudness_tp": lo.get("input_tp"),
+            "expression_map": len(r.get("expression_map") or []),
+            "subtitle_split": len(r.get("subtitle_split") or []),
+            "tts_numerals": (r.get("tts_numerals") or {}).get("count", 0),
+            "gemini_audio_qa": gqa.get("status") or "SKIP",
+            "report": f"/jobs/{job_dir.name}/qc_report.json",
+            "summary": f"/jobs/{job_dir.name}/qc_summary.html",
+        },
+    }
+
+
+def _rotate_log_if_big(max_bytes: int = 2 * 1024 * 1024, keep_bytes: int = 256 * 1024) -> bool:
+    """logs/server.log 가 2MB 를 넘으면 최근 256KB 만 server.log.1 로 남기고 비운다(copytruncate).
+
+    start-render.sh 가 server.log 를 O_APPEND(>>) 로 열어 두므로 truncate 뒤에도 이어서 쓰인다.
+    """
+    try:
+        lg = HERE / "logs" / "server.log"
+        if not lg.exists() or lg.stat().st_size <= max_bytes:
+            return False
+        with open(lg, "rb") as f:
+            f.seek(-keep_bytes, os.SEEK_END)
+            tail = f.read()
+        (lg.parent / "server.log.1").write_bytes(tail)
+        with open(lg, "r+b") as f:
+            f.truncate(0)
+        print(f"[log] server.log 로테이션 — 최근 {len(tail) // 1024}KB → server.log.1", flush=True)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _log_rotate_loop() -> None:
+    while True:
+        time.sleep(1800)
+        _rotate_log_if_big()
 
 
 # ─────────────── 프로세스 그룹 · 고아 ffmpeg 가드 (2026-12-07) ───────────────
@@ -430,6 +492,7 @@ class Store:
                     extra["preview"] = bool(json.loads(prev_json.read_text(encoding="utf-8")).get("preview"))
                 except Exception:  # noqa: BLE001
                     extra["preview"] = True
+            extra.update(_read_qc_meta(d))
             self.update(
                 job_id, status="done", progress=100, stage="완료", rc=rc,
                 size=out_mp4.stat().st_size, has_output=True,
@@ -438,8 +501,9 @@ class Store:
             self.cleanup(keep_this=job_id)
         else:
             tail = self.log_tail(d, 12)
+            _qcm = _read_qc_meta(d)
             self.update(job_id, status="error", rc=rc, progress=self.meta.get(job_id, {}).get("progress", 0),
-                        error=self._guess_error(tail) or f"렌더 실패 (exit {rc})")
+                        error=self._guess_error(tail) or f"렌더 실패 (exit {rc})", **_qcm)
 
     def _kill(self, proc: subprocess.Popen) -> None:
         """잡 하나(프로세스 그룹 전체)를 SIGTERM → SIGKILL 로 확실히 끝낸다."""
@@ -654,6 +718,8 @@ class Store:
             out["queue_position"] = max(1, self.q.qsize()) if not self.q.empty() else 1
         out["output_url"] = f"/output/{job_id}.mp4"
         out["thumb_url"] = f"/thumb/{job_id}.png"
+        if "qc_verdict" not in out:
+            out.update(_read_qc_meta(d))
         return out
 
     def cleanup(self, keep_this: str | None = None) -> int:
@@ -682,7 +748,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # ── 공통 ──
     def log_message(self, fmt, *args):  # noqa: A003 — 기본 로그는 한 줄로 짧게
-        sys.stderr.write("[http] %s %s\n" % (self.address_string(), fmt % args))
+        try:
+            line = fmt % args
+        except Exception:  # noqa: BLE001
+            line = str(fmt)
+        # 2026-12-23 v1.10.0 — /health 200 폴링은 server.log 를 도배하므로 남기지 않는다
+        if "/health" in line and " 200 " in line:
+            return
+        sys.stderr.write("[http] %s %s\n" % (self.address_string(), line))
 
     @property
     def store(self) -> Store:
@@ -696,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin") or "*"
         return {
             "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS",
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, HEAD, OPTIONS",
             "Access-Control-Allow-Headers": "content-type, x-tablet-token, authorization, range",
             "Access-Control-Expose-Headers": "content-length, content-range, accept-ranges",
             "Access-Control-Max-Age": "86400",
@@ -753,6 +826,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):  # noqa: N802
         self.do_GET()
 
+    def do_DELETE(self):  # noqa: N802
+        self._parse()
+        p = self.path_only
+        try:
+            m = re.match(r"^/presets/([^/]{1,64})$", p)
+            if m:
+                if not self._auth():
+                    return self.json(401, {"ok": False, "error": "unauthorized"})
+                try:
+                    r = delete_preset(m.group(1))
+                except ValueError as e:
+                    return self.json(400, {"ok": False, "error": "bad_preset", "message": str(e)})
+                if not r.get("deleted"):
+                    return self.json(404, {"ok": False, "error": "preset_not_found", "name": r.get("name")})
+                return self.json(200, {"ok": True, **r})
+            return self.json(404, {"ok": False, "error": "not_found", "path": p})
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            return self.json(500, {"ok": False, "error": "internal", "detail": f"{type(e).__name__}: {e}"[:300]})
+
     def do_GET(self):  # noqa: N802
         self._parse()
         p = self.path_only
@@ -794,7 +887,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(401, {"ok": False, "error": "unauthorized"})
                 items = sorted(self.store.meta.values(), key=lambda m: m.get("created_at") or "", reverse=True)[:20]
                 return self.json(200, {"ok": True, "jobs": [
-                    {k: m.get(k) for k in ("job_id", "status", "channel", "title", "created_at", "size", "progress")}
+                    {k: m.get(k) for k in ("job_id", "status", "channel", "title", "created_at", "size",
+                                           "progress", "qc_verdict", "qc_failed_scenes", "qc_summary")}
                     for m in items
                 ]})
             if p == "/presets":
@@ -810,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not d:
                     return self.json(404, {"ok": False, "error": "preset_not_found"})
                 _, frames = _preset_frames(d.name, d)
-                base = frames.get("base")
+                base = frames.get("base") or next(iter(frames.values()), None)   # v1.10.0 — base 누락 프리셋 폴백
                 if not base:
                     return self.json(404, {"ok": False, "error": "no_base_frame"})
                 bp = Path(base)
@@ -896,7 +990,8 @@ class Handler(BaseHTTPRequestHandler):
             if (eng.parent / "assets" / "wojak").is_dir() else 0,
         }
         feats = ["render", "range", "status", "thumb", "speed-presets", "subs-recut",
-                 "process-group-kill", "orphan-guard"]
+                 "process-group-kill", "orphan-guard", "preset-delete",
+                 "longform-qc-gate", "longform-subcues", "qc-report"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
@@ -928,8 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
             free = shutil.disk_usage(str(self.store.jobs)).free
         except Exception:
             free = 0
-        keys = sum(1 for k in ("GEMINI_TTS_KEY", "GEMINI_TTS_KEY_2", "GEMINI_TTS_KEY_3",
-                               "GEMINI_TTS_KEY_4", "GEMINI_TTS_KEY_5")
+        keys = sum(1 for k in (["GEMINI_TTS_KEY"] + ["GEMINI_TTS_KEY_%d" % i for i in range(2, 11)])
                    if (os.environ.get(k) or "").strip())
         m = self.store.meta
         return {
@@ -987,6 +1081,15 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.json(400, {"ok": False, "error": "bad_preset", "message": str(e)})
                 return self.json(200, {"ok": True, **saved})
+            if p == "/presets/delete":
+                if not self._auth():
+                    return self.json(401, {"ok": False, "error": "unauthorized"})
+                names = body.get("names")
+                if names is None and body.get("name") is not None:
+                    names = [body.get("name")]
+                if not isinstance(names, list) or not any(str(x or "").strip() for x in names):
+                    return self.json(400, {"ok": False, "error": "bad_request", "message": "names 배열이 필요합니다."})
+                return self.json(200, {"ok": True, **delete_presets(names)})
             if p == "/render":
                 formed = str(body.get("mode") or "").strip().lower() == "longform"
                 return self._handle_render(body, kind=KIND_LONGFORM if formed else KIND_SHORTS)
@@ -1223,7 +1326,7 @@ def list_presets() -> list:
                 continue
             exprs = sorted(k for k in frames if k not in ("base",) + _RIG)
             thumb = None
-            base = frames.get("base")
+            base = frames.get("base") or next(iter(frames.values()), None)   # v1.10.0 — base 누락 폴백
             if base:
                 p = Path(base)
                 if not p.is_absolute():
@@ -1301,6 +1404,75 @@ def save_preset(body: dict) -> dict:
     (d / PRESET_MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"name": name, "frames": len(saved), "expressions": sorted(k for k in saved if k not in ("base",) + _RIG),
             "bytes": total, "dir": str(d)}
+
+
+def preset_trash_root() -> Path:
+    here = Path(__file__).resolve().parent
+    return here / "presets" / ".trash" / "characters"
+
+
+def _preset_safe_name(name: str) -> str | None:
+    """삭제 대상 이름 검증 — 경로 탈출(/, \\, 선행 점, ..)을 막는다."""
+    n = str(name or "").strip()
+    if not n or n in (".", "..") or len(n) > 64:
+        return None
+    if not re.match(r"^[A-Za-z0-9가-힣][A-Za-z0-9_.가-힣-]{0,63}$", n):
+        return None
+    return n
+
+
+def delete_preset(name: str) -> dict:
+    """캐릭터 프리셋 삭제 — 되돌릴 수 있게 presets/.trash/characters/<name>__<시각> 로 옮긴다."""
+    n = _preset_safe_name(name)
+    if not n:
+        raise ValueError("프리셋 이름이 잘못되었습니다.")
+    root = preset_root().resolve()
+    d = _preset_dir(n)
+    if not d:
+        return {"name": n, "deleted": False, "not_found": True}
+    d = d.resolve()
+    if d == root or d.parent != root:
+        return {"name": n, "deleted": False, "not_found": True}
+    trash = preset_trash_root()
+    trash.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = trash / f"{n}__{stamp}"
+    i = 2
+    while dest.exists():
+        dest = trash / f"{n}__{stamp}-{i}"
+        i += 1
+    shutil.move(str(d), str(dest))
+    return {"name": n, "deleted": True, "trash": str(dest)}
+
+
+def delete_presets(names) -> dict:
+    """여러 캐릭터 프리셋 일괄 삭제 — 없는 이름은 not_found, 잘못된 이름은 failed 로 돌려준다."""
+    deleted: list = []
+    not_found: list = []
+    failed: list = []
+    seen = set()
+    todo: list = []
+    if isinstance(names, list):
+        for raw in names[:200]:
+            nm = str(raw or "").strip()
+            if not nm or nm in seen:
+                continue
+            seen.add(nm)
+            todo.append(nm)
+    for nm in todo:
+        try:
+            r = delete_preset(nm)
+        except ValueError as e:
+            failed.append({"name": nm, "error": str(e)})
+            continue
+        except Exception as e:  # noqa: BLE001
+            failed.append({"name": nm, "error": f"{type(e).__name__}: {e}"[:120]})
+            continue
+        if r.get("deleted"):
+            deleted.append(nm)
+        else:
+            not_found.append(nm)
+    return {"deleted": deleted, "not_found": not_found, "failed": failed, "count": len(deleted)}
 
 
 def _clean_scene_characters(raw) -> list:
@@ -1392,6 +1564,16 @@ def _clean_wfx_scene(sc: dict) -> dict:
         out["split"] = sp
     if sc.get("parts_follow_camera") is True:
         out["parts_follow_camera"] = True
+    # 2026-12-23 v1.10.0 — 장면 id · 순차 1줄 자막 큐 sub_cues 통과(예전엔 웹 경로에서 소실)
+    if str(sc.get("id") or "").strip():
+        out["id"] = _cap(sc.get("id"), 40)
+    sc_cues = sc.get("sub_cues")
+    if isinstance(sc_cues, str):
+        sc_cues = [c for c in sc_cues.splitlines() if c.strip()]
+    if isinstance(sc_cues, list):
+        _cues = [_cap(c, 300) for c in sc_cues if str(c or "").strip()][:12]
+        if _cues:
+            out["sub_cues"] = _cues
     return out
 
 
@@ -1420,7 +1602,10 @@ def build_longform_job(body: dict) -> dict:
               "highlight_numbers", "auto_tts_numbers", "retry_missing_images", "end_tail_s",
               "sub_style", "subtitle_style", "tts_preset", "tts_engine", "tts_batch",
               # v1.8.0~v1.9.0 와따씨 확장·카메라 워킹 (2026-12-17) — 설정 JSON 그대로 통과
-              "preset", "sub_theme", "speaker_colors", "caption_roles", "min_scene_s"):
+              "preset", "sub_theme", "speaker_colors", "caption_roles", "min_scene_s",
+              # 2026-12-23 v1.10.0 — QC 2단 게이트·아웃트로·트림·예외 옵션 통과
+              "qc", "auto_trim", "outro", "ending_outro", "skip_qc", "allow_hangul_numbers",
+              "preview540", "normalize", "scene_gap"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -1438,6 +1623,7 @@ def build_longform_job(body: dict) -> dict:
         if len(image) > 6_000_000:
             raise ValueError(f"{i+1}번 장면 이미지가 너무 큽니다.")
         clean.append({
+            "id": _cap(sc.get("id") or "", 40),
             "text": _cap(sc.get("text") or "", 900),
             # 나레이션 전용 문구(숫자 한글 수사 교정본 등) — 없으면 text 로 합성한다.
             "tts_text": _cap(sc.get("tts_text") or "", 900),
@@ -1476,6 +1662,17 @@ def build_longform_job(body: dict) -> dict:
         raise ValueError("장면(scenes)이 비어 있습니다.")
 
     res = str(cfg.get("resolution") or "720p").lower()
+    # 2026-12-23 v1.10.0 — 기본 tts_preset 은 『엑스의 고백』(channel jp/xgoback · preset xgoback*)일 때만.
+    #   kr/rescenews 등 다른 롱폼에 xgoback_main 이 기본으로 박혀 엔딩 아웃트로가 오발동하던 문제 수정.
+    _ch0 = str(cfg.get("channel") or "rescenews").strip().lower()
+    _pre0 = str(cfg.get("preset") or "").strip().lower()
+    _tp0 = str(cfg.get("tts_preset") or "").strip()
+    if _tp0:
+        _tts_preset = _cap(_tp0, 40)
+    elif _ch0 in ("jp", "xgoback") or _pre0 in ("xgoback", "xgoback_wattasi"):
+        _tts_preset = DEFAULT_LONGFORM_TTS_PRESET
+    else:
+        _tts_preset = ""
     try:
         fps = int(cfg.get("fps") or 20)
     except (TypeError, ValueError):
@@ -1509,10 +1706,49 @@ def build_longform_job(body: dict) -> dict:
         # ── 와따씨 확장·카메라 워킹 (v1.8.0~v1.9.0, 2026-12-17) ──
         "preset": _cap(cfg.get("preset") or "", 24),
         "sub_theme": _cap(cfg.get("sub_theme") or "", 24),
-        "tts_preset": _cap(str(cfg.get("tts_preset") or DEFAULT_LONGFORM_TTS_PRESET), 40),
+        "tts_preset": _tts_preset,
         "tts_engine": _cap(str(cfg.get("tts_engine") or ""), 20),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
+    # ── 2026-12-23 v1.10.0 — 2단 QC 강제 게이트 (『엑스의 고백』은 qc 미지정이어도 켠다) ──
+    _ch_l = str(job.get("channel") or "").strip().lower()
+    _pre_l = str(job.get("preset") or "").strip().lower()
+    _tp_l = str(job.get("tts_preset") or "").strip().lower()
+    _is_xgb = (_ch_l in ("jp", "xgoback") or _pre_l in ("xgoback", "xgoback_wattasi")
+               or _tp_l in ("xgoback_main", "xgoback_save", "blend_baeksutal"))
+    if cfg.get("qc") is not None:
+        job["qc"] = _truthy(cfg.get("qc"))
+    elif _is_xgb:
+        job["qc"] = True
+    if cfg.get("auto_trim") is not None:
+        job["auto_trim"] = _truthy(cfg.get("auto_trim"))
+    elif _is_xgb:
+        job["auto_trim"] = True
+    if cfg.get("skip_qc") is not None:
+        job["skip_qc"] = _truthy(cfg.get("skip_qc"))
+    if cfg.get("allow_hangul_numbers") is not None:
+        job["allow_hangul_numbers"] = _truthy(cfg.get("allow_hangul_numbers"))
+    if cfg.get("preview540") is not None:
+        job["preview540"] = _truthy(cfg.get("preview540"))
+    if cfg.get("normalize") is not None:
+        job["normalize"] = _truthy(cfg.get("normalize"))
+    if cfg.get("scene_gap") not in (None, ""):
+        job["scene_gap"] = _num_or(cfg.get("scene_gap"), 0.45, 0.0, 1.5)
+    _outro = cfg.get("outro", cfg.get("ending_outro"))
+    if _outro not in (None, ""):
+        if isinstance(_outro, bool):
+            job["outro"] = _outro
+        else:
+            _ol = str(_outro).strip().lower()
+            if _ol in ("true", "1", "on", "yes", "auto"):
+                job["outro"] = True
+            elif _ol in ("false", "0", "off", "none", "no"):
+                job["outro"] = False
+            else:
+                job["outro"] = _cap(_outro, 200)
+    if not _is_xgb:
+        # 『엑스의 고백』이 아니면 tts_preset 미지정 시 빈 값 — kr/rescenews 롱폼에 xgoback 아웃트로 오발동 방지
+        pass
     # 자막 역할 색·인서트 규격 — 빈 값은 뺀다(엔진 기본값 유지)
     if not job["preset"] or job["preset"].lower() not in ("xgoback", "xgoback_wattasi"):
         job.pop("preset", None)
@@ -1526,9 +1762,11 @@ def build_longform_job(body: dict) -> dict:
         job["caption_roles"] = cr
     if cfg.get("min_scene_s") not in (None, ""):
         job["min_scene_s"] = _num_or(cfg.get("min_scene_s"), 2.0, 0.4, 10.0)
-    # 확정 TTS 프리셋 — 빈 tts_engine 은 뺀다(엔진이 auto 로 판단).
+    # 확정 TTS 프리셋 — 빈 tts_engine/tts_preset 은 뺀다(엔진이 auto 로 판단).
     if not job["tts_engine"]:
         job.pop("tts_engine", None)
+    if not job.get("tts_preset"):
+        job.pop("tts_preset", None)
     if cfg.get("tts_batch") is not None:
         job["tts_batch"] = cfg.get("tts_batch") is not False and str(cfg.get("tts_batch")).lower() not in ("0", "false", "off", "no")
     # 샘플 4장면 프리뷰 — 본편 전에 20~30초로 결을 확인한다 (본문·설정 JSON 둘 다 인정)
@@ -1730,6 +1968,8 @@ def main() -> None:
     if public_url and bridge and token:
         threading.Thread(target=reporter_loop, args=(bridge, public_url, token), daemon=True).start()
 
+    _rotate_log_if_big()
+    threading.Thread(target=_log_rotate_loop, name="log-rotate", daemon=True).start()
     print(f"[{SERVICE}] v{VERSION} listening on http://{args.host}:{args.port} "
           f"(engine={engine}, jobs={jobs}, token={'yes' if token else 'NO'})", flush=True)
     try:
