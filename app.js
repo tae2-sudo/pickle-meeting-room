@@ -4712,6 +4712,22 @@
       ? rnd.bottomCredit
       : ((r.sourceVideo && r.sourceVideo.channel) ? ('출처: ' + r.sourceVideo.channel) : '');
     var defBgm = rnd.bgm || 'auto';
+    /* 2026-12-24: 외부 저작권 BGM(브금대통령 등) 삭제 → 옛 키가 저장값·외부 잡에서 와도 AI 곡을 고른 것처럼 보이게 치환 */
+    var SS_BGM_ALIASES = {
+      lucky7: 'ai_music_xgs_02_bright_hook', '13-lucky7': 'ai_music_xgs_02_bright_hook',
+      modern_times: 'ai_music_xgb_06_modern_daily', sunrise: 'ai_music_xgb_07_aftermath_dawn',
+      ready_to_eat: 'ai_music_xgs_02_bright_hook', the_last_message: 'ai_music_xgb_02_decline_fade',
+      beautiful_chaos: 'ai_music_xgs_03_quirky_twist', singularity: 'ai_music_xgs_01_news_pulse',
+      nice_try: 'ai_music_xgs_03_quirky_twist', starry_winter_night_3: 'ai_music_xgb_10_dawn_home',
+      little_steps: 'ai_music_xgs_03_quirky_twist', cutie_trombone: 'ai_music_xgs_03_quirky_twist',
+      bum_bum: 'ai_music_xgs_03_quirky_twist', tension_suspense: 'ai_music_xgb_03_tension_crack',
+      suspense_tense: 'ai_music_xgb_03_tension_crack', comedy_cartoon: 'ai_music_xgs_03_quirky_twist',
+      comedy_quirky: 'ai_music_xgs_03_quirky_twist', emotional_piano: 'ai_music_xgb_04_calm_recall',
+      emotional_epic: 'ai_music_xgb_07_aftermath_dawn', trendy_upbeat_pop: 'ai_music_xgs_02_bright_hook',
+      trendy_fashion_house: 'ai_music_xgs_02_bright_hook', calm_white_clouds: 'ai_music_xgb_04_calm_recall',
+      calm_soft_piano: 'ai_music_xgb_04_calm_recall'
+    };
+    if (SS_BGM_ALIASES[defBgm]) defBgm = SS_BGM_ALIASES[defBgm];
     var defDesign = rnd.theme || 'classic';
     var driveChips = '';
     if (dl.open) {
@@ -4773,16 +4789,27 @@
               '<option value="trendy"' + (defBgm === 'trendy' ? ' selected' : '') + '>💃 트렌디 (연예·이슈)</option>' +
               '<option value="calm"' + (defBgm === 'calm' ? ' selected' : '') + '>🌙 잔잔 (정보·설명)</option>' +
             '</optgroup>' +
-            '<optgroup label="브금대통령">' +
-              '<option value="modern_times"' + (defBgm === 'modern_times' ? ' selected' : '') + '>🎵 Modern Times (리듬·정보)</option>' +
-              '<option value="sunrise"' + (defBgm === 'sunrise' ? ' selected' : '') + '>🎵 Sunrise (감동·피아노)</option>' +
-              '<option value="ready_to_eat"' + (defBgm === 'ready_to_eat' ? ' selected' : '') + '>🎵 Ready To Eat (밝음·일상)</option>' +
-              '<option value="the_last_message"' + (defBgm === 'the_last_message' ? ' selected' : '') + '>🎻 The Last Message (웅장·영화)</option>' +
-              '<option value="beautiful_chaos"' + (defBgm === 'beautiful_chaos' ? ' selected' : '') + '>😂 Beautiful Chaos (코믹·예능)</option>' +
-              '<option value="singularity"' + (defBgm === 'singularity' ? ' selected' : '') + '>🛸 Singularity (미스터리·다큐)</option>' +
-              '<option value="nice_try"' + (defBgm === 'nice_try' ? ' selected' : '') + '>🎵 Nice Try (코믹·예능)</option>' +
-              '<option value="starry_winter_night_3"' + (defBgm === 'starry_winter_night_3' ? ' selected' : '') + '>🎵 Starry Winter Night 3 (감성)</option>' +
-              '<option value="little_steps"' + (defBgm === 'little_steps' ? ' selected' : '') + '>🎵 Little Steps (귀여움)</option>' +
+            '<optgroup label="🎵 AI 생성 BGM (저작권 0)">' +
+              '<option value="ai_music_xgb_01_bright_open"' + (defBgm === 'ai_music_xgb_01_bright_open' ? ' selected' : '') + '>🎵 Bright Open (희망·창업 오프닝)</option>' +
+              '<option value="ai_music_xgb_02_decline_fade"' + (defBgm === 'ai_music_xgb_02_decline_fade' ? ' selected' : '') + '>🎻 Decline Fade (어둡·현실 피아노)</option>' +
+              '<option value="ai_music_xgb_03_tension_crack"' + (defBgm === 'ai_music_xgb_03_tension_crack' ? ' selected' : '') + '>😱 Tension Crack (긴장·의심)</option>' +
+              '<option value="ai_music_xgb_04_calm_recall"' + (defBgm === 'ai_music_xgb_04_calm_recall' ? ' selected' : '') + '>🌙 Calm Recall (회고·잔잔)</option>' +
+              '<option value="ai_music_xgb_05_reveal_pulse"' + (defBgm === 'ai_music_xgb_05_reveal_pulse' ? ' selected' : '') + '>🛸 Reveal Pulse (숫자·폭로 펄스)</option>' +
+              '<option value="ai_music_xgb_06_modern_daily"' + (defBgm === 'ai_music_xgb_06_modern_daily' ? ' selected' : '') + '>🎵 Modern Daily (리듬·일상)</option>' +
+              '<option value="ai_music_xgb_07_aftermath_dawn"' + (defBgm === 'ai_music_xgb_07_aftermath_dawn' ? ' selected' : '') + '>🌅 Aftermath Dawn (여운·엔딩)</option>' +
+              '<option value="ai_music_xgb_08_dark_betrayal"' + (defBgm === 'ai_music_xgb_08_dark_betrayal' ? ' selected' : '') + '>🥀 Dark Betrayal (배신·압류)</option>' +
+              '<option value="ai_music_xgb_09_hollow_ruin"' + (defBgm === 'ai_music_xgb_09_hollow_ruin' ? ' selected' : '') + '>🕳️ Hollow Ruin (폐업·나락)</option>' +
+              '<option value="ai_music_xgb_10_dawn_home"' + (defBgm === 'ai_music_xgb_10_dawn_home' ? ' selected' : '') + '>🏠 Dawn Home (새벽·가족)</option>' +
+              '<option value="ai_music_xgb_11_contract_trap"' + (defBgm === 'ai_music_xgb_11_contract_trap' ? ' selected' : '') + '>📄 Contract Trap (계약 함정)</option>' +
+              '<option value="ai_music_xgb_12_night_office"' + (defBgm === 'ai_music_xgb_12_night_office' ? ' selected' : '') + '>🌃 Night Office (야근·장부)</option>' +
+              '<option value="ai_music_xgb_13_empty_store"' + (defBgm === 'ai_music_xgb_13_empty_store' ? ' selected' : '') + '>🍂 Empty Store (빈 가게)</option>' +
+              '<option value="ai_music_xgb_14_rumor_whisper"' + (defBgm === 'ai_music_xgb_14_rumor_whisper' ? ' selected' : '') + '>👂 Rumor Whisper (소문·수군)</option>' +
+              '<option value="ai_music_xgb_15_debt_call"' + (defBgm === 'ai_music_xgb_15_debt_call' ? ' selected' : '') + '>📞 Debt Call (독촉·이자)</option>' +
+              '<option value="ai_music_xgb_16_fake_friend"' + (defBgm === 'ai_music_xgb_16_fake_friend' ? ' selected' : '') + '>🎭 Fake Friend (가식·동업)</option>' +
+              '<option value="ai_music_xgb_17_rainy_window"' + (defBgm === 'ai_music_xgb_17_rainy_window' ? ' selected' : '') + '>🌧️ Rainy Window (비 오는 날)</option>' +
+              '<option value="ai_music_xgs_01_news_pulse"' + (defBgm === 'ai_music_xgs_01_news_pulse' ? ' selected' : '') + '>📰 News Pulse (뉴스·이슈)</option>' +
+              '<option value="ai_music_xgs_02_bright_hook"' + (defBgm === 'ai_music_xgs_02_bright_hook' ? ' selected' : '') + '>⚡ Bright Hook (경쾌 오프닝)</option>' +
+              '<option value="ai_music_xgs_03_quirky_twist"' + (defBgm === 'ai_music_xgs_03_quirky_twist' ? ' selected' : '') + '>🤪 Quirky Twist (황당·코믹)</option>' +
             '</optgroup>' +
             '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
           '</select>' +

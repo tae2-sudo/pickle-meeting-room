@@ -6,8 +6,8 @@
   · 특정 1곡을 고정/강제하지 않는다.
   · 이야기 분위기(tone/mood)에 맞는 후보 풀에서 **랜덤하게** 오프닝·엔딩·전환 곡을 고른다.
   · 직전 편과 같은 오프닝 곡은 후보에서 먼저 제외한다(풀이 1곡뿐일 때만 허용).
-  · 곡 목록의 원본은 `render/bgm/ai_music/manifest.json`(AI 생성 7곡) 과
-    `render/bgm/` 의 기존 브금대통령 트랙(저장소에 들어 있는 10곡)이다.
+  · 곡 목록의 원본은 `render/bgm/ai_music/manifest.json` — 2026-12-24 외부 저작권 BGM 전면 삭제 후
+    AI 생성 오리지널 27곡(『엑스의 고백』 전용 20곡 + 케이스 404 7곡)만 추천한다.
 
 CLI:
   python3 render/xgoback_qc/pick_bgm.py --tone dark_slate --prev-opening 24-comedy-quirky.mp3
@@ -44,22 +44,31 @@ TONE_TO_MOOD = {
 DARK_TONES = ("dark_slate", "night_neon", "muted_real")
 COMIC_FAMILIES = ("comic", "quirk")
 
-# 2026-12-23: lucky7(13-lucky7.mp3)은 Content ID 저작권 주장(EP11·EP12)으로 활성 풀에서 영구 제외.
-#   예전 기록/외부 입력이 lucky7을 참조해도 추천 풀에 다시 들어오지 않는다.
-BANNED_TRACKS = ("lucky7", "13-lucky7", "13-lucky7.mp3")
+# 2026-12-24: 외부 저작권 BGM 90곡(브금대통령 11 · YouTube Audio Library 39 · CC0 40)을 태블릿·저장소에서
+#   전부 삭제했다(태쁘님 승인 · Content ID 0% AI BGM 20곡으로 전면 교체). 아래 옛 키·파일명은 style_bible 에
+#   남아 있으면 FAIL 로 막는다 — pick_bgm.py 로 AI 곡을 골라 교체할 것.
+#   (lucky7 은 2026-12-23 Content ID 저작권 주장 EP11·EP12 로 먼저 제외됐던 곡)
+BANNED_TRACKS = (
+    # lucky7
+    "lucky7", "13-lucky7", "lucky 7",
+    # 브금대통령 11곡
+    "modern_times", "14-modern-times", "sunrise", "16-sunrise", "ready_to_eat", "17-ready-to-eat",
+    "the_last_message", "18-the-last-message", "beautiful_chaos", "19-beautiful-chaos",
+    "singularity", "20-singularity", "nice_try", "31-nice-try",
+    "starry_winter_night_3", "32-starry-winter-night-3", "little_steps", "33-little-steps",
+    "cutie_trombone", "134-cutie-trombone", "bum_bum", "135-bum-bum",
+    # 옛 Pixabay 10곡
+    "tension_suspense", "21-tension-suspense", "suspense_tense", "22-suspense-tense",
+    "comedy_cartoon", "23-comedy-cartoon", "comedy_quirky", "24-comedy-quirky",
+    "emotional_piano", "25-emotional-piano", "emotional_epic", "26-emotional-epic",
+    "trendy_upbeat_pop", "27-trendy-upbeat-pop", "trendy_fashion_house", "28-trendy-fashion-house",
+    "calm_white_clouds", "29-calm-white-clouds", "calm_soft_piano", "30-calm-soft-piano",
+)
+# BANNED_TRACKS 는 짧은 키라 부분 일치(`b in k`)로도 잡지만, 새 AI 곡 이름에 우연히 겹치지 않도록
+# 아래 AI 곡 id 와는 겹침이 없는지 selftest 에서 확인한다.
 
-# 저장소에 파일이 있는 기존 브금대통령 트랙 (9곡) — family 는 트랙 이름 성격
-LEGACY_TRACKS = {
-    "modern_times": {"file": "14-modern-times.mp3", "title": "브금대통령 - Modern Times", "family": "calm", "tags": ["calm", "bright"]},
-    "sunrise": {"file": "16-sunrise.mp3", "title": "브금대통령 - Sunrise", "family": "emotional", "tags": ["emotional", "bright", "hope"]},
-    "ready_to_eat": {"file": "17-ready-to-eat.mp3", "title": "브금대통령 - Ready To Eat", "family": "comic", "tags": ["comic", "light", "food"]},
-    "the_last_message": {"file": "18-the-last-message.mp3", "title": "브금대통령 - The Last Message", "family": "emotional", "tags": ["emotional", "dark", "calm"]},
-    "beautiful_chaos": {"file": "19-beautiful-chaos.mp3", "title": "브금대통령 - Beautiful Chaos", "family": "comic", "tags": ["comic", "quirk"]},
-    "singularity": {"file": "20-singularity.mp3", "title": "브금대통령 - Singularity", "family": "tense", "tags": ["tense", "mystery", "dark"]},
-    "nice_try": {"file": "31-nice-try.mp3", "title": "브금대통령 - Nice Try", "family": "comic", "tags": ["comic", "quirk"]},
-    "starry_winter_night_3": {"file": "32-starry-winter-night-3.mp3", "title": "브금대통령 - Starry Winter Night 3", "family": "calm", "tags": ["calm", "emotional"]},
-    "little_steps": {"file": "33-little-steps.mp3", "title": "브금대통령 - Little Steps", "family": "calm", "tags": ["calm", "light", "comic"]},
-}
+# 2026-12-24 — 외부 저작권(브금대통령) 트랙 9곡을 저장소에서 삭제했다. 추천 풀은 AI 생성 곡(manifest)만 쓴다.
+LEGACY_TRACKS = {}
 
 # 태블릿 옛 폴더에만 남아 있는 트랙(2026-12-01 저장소에서 제거됨) — 인식/분류용.
 # 랜덤 추천 풀에는 넣지 않는다(저장소에 파일이 없어 재현이 안 됨).
@@ -78,6 +87,27 @@ TABLET_ONLY_TRACKS = {
 
 # AI 생성 BGM(7곡)의 성격 — manifest.json 의 note/mood 를 요약한 태그
 AI_TRACK_TAGS = {
+    # 『엑스의 고백』 전용 20곡 (2026-12-24) — manifest 의 family/slot 이 있으면 그 값을 우선한다
+    "ai_music_xgb_01_bright_open": {"family": "bright", "tags": ["bright", "hope", "opening"]},
+    "ai_music_xgb_02_decline_fade": {"family": "calm", "tags": ["calm", "dark", "piano", "opening", "ending"]},
+    "ai_music_xgb_03_tension_crack": {"family": "tense", "tags": ["tense", "suspense", "opening", "switch"]},
+    "ai_music_xgb_04_calm_recall": {"family": "emotional", "tags": ["emotional", "calm", "piano", "ending"]},
+    "ai_music_xgb_05_reveal_pulse": {"family": "tense", "tags": ["tense", "pulse", "switch"]},
+    "ai_music_xgb_06_modern_daily": {"family": "calm", "tags": ["calm", "bright", "daily", "opening"]},
+    "ai_music_xgb_07_aftermath_dawn": {"family": "emotional", "tags": ["emotional", "hope", "ending"]},
+    "ai_music_xgb_08_dark_betrayal": {"family": "tense", "tags": ["tense", "dark", "betrayal", "opening"]},
+    "ai_music_xgb_09_hollow_ruin": {"family": "calm", "tags": ["calm", "dark", "empty", "ending"]},
+    "ai_music_xgb_10_dawn_home": {"family": "emotional", "tags": ["emotional", "calm", "dawn", "ending"]},
+    "ai_music_xgb_11_contract_trap": {"family": "tense", "tags": ["tense", "dark", "opening"]},
+    "ai_music_xgb_12_night_office": {"family": "calm", "tags": ["calm", "night", "opening"]},
+    "ai_music_xgb_13_empty_store": {"family": "calm", "tags": ["calm", "empty", "ending"]},
+    "ai_music_xgb_14_rumor_whisper": {"family": "tense", "tags": ["tense", "suspense", "opening"]},
+    "ai_music_xgb_15_debt_call": {"family": "tense", "tags": ["tense", "dark", "switch"]},
+    "ai_music_xgb_16_fake_friend": {"family": "emotional", "tags": ["emotional", "bitter", "opening"]},
+    "ai_music_xgb_17_rainy_window": {"family": "calm", "tags": ["calm", "rain", "ending"]},
+    "ai_music_xgs_01_news_pulse": {"family": "tense", "tags": ["tense", "news", "shorts"]},
+    "ai_music_xgs_02_bright_hook": {"family": "bright", "tags": ["bright", "upbeat", "shorts"]},
+    "ai_music_xgs_03_quirky_twist": {"family": "comic", "tags": ["comic", "quirk", "shorts"]},
     "ai_music_case404_epic_suspense": {"family": "tense", "tags": ["tense", "mystery", "dark"]},
     "ai_music_case404_trailer_choir": {"family": "tense", "tags": ["tense", "dark", "opening"]},
     "ai_music_case404_calm_underscore": {"family": "calm", "tags": ["calm", "dark", "underscore", "narration"]},
@@ -88,73 +118,100 @@ AI_TRACK_TAGS = {
 }
 
 # 분위기(mood) → 후보 풀. 모든 id 는 `load_track_pool()` 의 id 로 맞춘다.
+#   2026-12-24: 외부 저작권 BGM 삭제 → AI 생성 오리지널 곡(『엑스의 고백』 20곡 + 케이스 404 7곡)만.
 #   opening: 본편 오프닝~전반부 지속 곡
 #   ending : 후반 반전·마무리~엔딩 곡 (switch_cut 이후)
 #   switch : switch_cut 직전 빌드업/반전에 얹을 수 있는 짧은 큐(선택)
 POOLS = {
     "dark": {
         "opening": [
-            "ai_music_case404_calm_underscore", "ai_music_case404_dark_eerie",
-            "ai_music_case404_epic_suspense", "the_last_message", "starry_winter_night_3",
+            "ai_music_case404_calm_underscore", "ai_music_xgb_02_decline_fade",
+            "ai_music_xgb_08_dark_betrayal", "ai_music_xgb_13_empty_store",
+            "ai_music_xgb_17_rainy_window", "ai_music_xgb_09_hollow_ruin",
+            "ai_music_xgb_04_calm_recall", "ai_music_case404_dark_eerie",
         ],
         "ending": [
-            "ai_music_case404_ending_piano", "the_last_message", "sunrise", "starry_winter_night_3",
+            "ai_music_case404_ending_piano", "ai_music_xgb_04_calm_recall",
+            "ai_music_xgb_10_dawn_home", "ai_music_xgb_07_aftermath_dawn",
+            "ai_music_xgb_09_hollow_ruin", "ai_music_xgb_13_empty_store",
         ],
-        "switch": ["ai_music_case404_tension_riser", "ai_music_case404_plot_twist"],
+        "switch": [
+            "ai_music_xgb_05_reveal_pulse", "ai_music_xgb_03_tension_crack",
+            "ai_music_case404_tension_riser", "ai_music_case404_plot_twist",
+        ],
     },
     "tense": {
         "opening": [
             "ai_music_case404_dark_eerie", "ai_music_case404_epic_suspense",
-            "ai_music_case404_trailer_choir", "singularity", "ai_music_case404_calm_underscore",
+            "ai_music_case404_trailer_choir", "ai_music_xgb_03_tension_crack",
+            "ai_music_xgb_11_contract_trap", "ai_music_xgb_14_rumor_whisper",
+            "ai_music_xgb_15_debt_call", "ai_music_case404_calm_underscore",
+            "ai_music_xgb_08_dark_betrayal",
         ],
         "ending": [
-            "ai_music_case404_ending_piano", "the_last_message", "starry_winter_night_3",
+            "ai_music_case404_ending_piano", "ai_music_xgb_02_decline_fade",
+            "ai_music_xgb_10_dawn_home", "ai_music_xgb_07_aftermath_dawn",
         ],
-        "switch": ["ai_music_case404_tension_riser", "ai_music_case404_plot_twist"],
+        "switch": [
+            "ai_music_case404_tension_riser", "ai_music_case404_plot_twist",
+            "ai_music_xgb_05_reveal_pulse", "ai_music_xgb_03_tension_crack",
+        ],
     },
     "emotional": {
         "opening": [
-            "ai_music_case404_calm_underscore", "sunrise", "the_last_message",
-            "starry_winter_night_3", "modern_times",
+            "ai_music_case404_calm_underscore", "ai_music_xgb_04_calm_recall",
+            "ai_music_xgb_16_fake_friend", "ai_music_xgb_02_decline_fade",
+            "ai_music_xgb_10_dawn_home", "ai_music_xgb_07_aftermath_dawn",
         ],
         "ending": [
-            "ai_music_case404_ending_piano", "sunrise", "the_last_message",
+            "ai_music_case404_ending_piano", "ai_music_xgb_07_aftermath_dawn",
+            "ai_music_xgb_10_dawn_home", "ai_music_xgb_04_calm_recall",
         ],
-        "switch": ["ai_music_case404_tension_riser", "ai_music_case404_plot_twist"],
+        "switch": [
+            "ai_music_case404_tension_riser", "ai_music_case404_plot_twist",
+            "ai_music_xgb_05_reveal_pulse",
+        ],
     },
     "comic": {
-        "opening": [
-            "beautiful_chaos", "nice_try", "little_steps", "ready_to_eat",
-        ],
+        "opening": ["ai_music_xgs_03_quirky_twist", "ai_music_xgs_02_bright_hook"],
         "ending": [
-            "sunrise", "starry_winter_night_3", "ai_music_case404_ending_piano",
+            "ai_music_xgs_02_bright_hook", "ai_music_xgb_07_aftermath_dawn",
+            "ai_music_xgb_10_dawn_home", "ai_music_case404_ending_piano",
         ],
-        "switch": ["ai_music_case404_plot_twist"],
+        "switch": ["ai_music_case404_plot_twist", "ai_music_xgs_03_quirky_twist"],
     },
     "bright": {
-        "opening": ["modern_times", "sunrise"],
-        "ending": ["sunrise", "starry_winter_night_3", "ai_music_case404_ending_piano"],
-        "switch": ["ai_music_case404_tension_riser"],
+        "opening": [
+            "ai_music_xgb_01_bright_open", "ai_music_xgb_06_modern_daily",
+            "ai_music_xgs_02_bright_hook",
+        ],
+        "ending": [
+            "ai_music_xgb_07_aftermath_dawn", "ai_music_xgb_10_dawn_home",
+            "ai_music_xgb_01_bright_open", "ai_music_case404_ending_piano",
+        ],
+        "switch": ["ai_music_xgb_05_reveal_pulse", "ai_music_case404_tension_riser"],
     },
     "calm": {
         "opening": [
-            "ai_music_case404_calm_underscore", "modern_times", "starry_winter_night_3",
-            "little_steps",
+            "ai_music_case404_calm_underscore", "ai_music_xgb_04_calm_recall",
+            "ai_music_xgb_06_modern_daily", "ai_music_xgb_12_night_office",
+            "ai_music_xgb_17_rainy_window", "ai_music_xgb_13_empty_store",
         ],
         "ending": [
-            "ai_music_case404_ending_piano", "the_last_message", "starry_winter_night_3",
+            "ai_music_case404_ending_piano", "ai_music_xgb_02_decline_fade",
+            "ai_music_xgb_10_dawn_home", "ai_music_xgb_07_aftermath_dawn",
         ],
-        "switch": ["ai_music_case404_plot_twist"],
+        "switch": ["ai_music_case404_plot_twist", "ai_music_xgb_05_reveal_pulse"],
     },
 }
 
 MOOD_REASONS = {
-    "dark": "현실 추락·폐업·빚처럼 무거운 결말의 썰 — 잔잔한 언더스코어/어두운 앰비언스로 시작해 엔딩 피아노로 여운을 남깁니다.",
-    "tense": "미스터리·긴장·반전 중심의 사연 — 서스펜스·으스스 앰비언스로 시작해 반전 큐와 엔딩 피아노로 닫습니다.",
-    "emotional": "상실·그리움·따뜻한 여운이 중심인 사연 — 잔잔한 피아노·첼로와 새벽 빛 곡으로 감정선을 따라갑니다.",
-    "comic": "어이없는 실수·웃긴 에피소드가 중심 — 코믹·경쾌한 곡으로 시작해 밝은 마무리 곡으로 닫습니다.",
-    "bright": "트렌디·경쾌한 분위기의 사연 — 밝고 리듬감 있는 곡으로 시작해 산뜻하게 마무리합니다.",
-    "calm": "담담한 일상·잔잔한 회고 — 차분한 언더스코어로 시작해 포근한 마무리 곡으로 닫습니다.",
+    "dark": "현실 추락·폐업·빚처럼 무거운 결말의 썰 — AI 생성 잔잔한 피아노·앰비언스로 시작해 엔딩 피아노로 여운을 남깁니다.",
+    "tense": "미스터리·긴장·반전 중심의 사연 — AI 생성 서스펜스·펄스로 시작해 반전 큐와 엔딩 피아노로 닫습니다.",
+    "emotional": "상실·그리움·따뜻한 여운이 중심인 사연 — AI 생성 잔잔한 피아노·야간 발라드 곡으로 감정선을 따라갑니다.",
+    "comic": "어이없는 실수·웃긴 에피소드가 중심 — AI 생성 코믹·경쾌한 곡으로 시작해 밝은 마무리 곡으로 닫습니다.",
+    "bright": "트렌디·경쾌한 분위기의 사연 — AI 생성 밝고 리듬감 있는 곡으로 시작해 산뜻하게 마무리합니다.",
+    "calm": "담담한 일상·잔잔한 회고 — AI 생성 차분한 언더스코어로 시작해 포근한 마무리 곡으로 닫습니다.",
 }
 
 
@@ -203,7 +260,7 @@ def _canonical_id(track: str, pool: dict) -> str | None:
 
 
 def load_track_pool(bgm_dir: Path | None = None) -> dict:
-    """저장소에 실제 파일이 있는 추천 가능 트랙 풀 (AI 7곡 + 기존 10곡)."""
+    """저장소에 실제 파일이 있는 추천 가능 트랙 풀 (AI 생성 오리지널 27곡 — 2026-12-24 외부 곡 전면 삭제)."""
     base = Path(bgm_dir) if bgm_dir else BGM_DIR
     pool: dict[str, dict] = {}
     for tid, meta in LEGACY_TRACKS.items():
@@ -230,7 +287,11 @@ def load_track_pool(bgm_dir: Path | None = None) -> dict:
             tid = t.get("id") or ""
             if not tid:
                 continue
-            ai = AI_TRACK_TAGS.get(tid, {"family": _family_from_name(tid + " " + t.get("file", "")), "tags": []})
+            ai = AI_TRACK_TAGS.get(tid)
+            if not ai:
+                _fam = t.get("family") or _family_from_name(tid + " " + t.get("file", ""))
+                _tags = [_fam] + ([t.get("slot")] if t.get("slot") else [])
+                ai = {"family": _fam, "tags": _tags}
             f = base / "ai_music" / t.get("file", "")
             pool[tid] = {
                 "id": tid,
@@ -251,15 +312,19 @@ def load_track_pool(bgm_dir: Path | None = None) -> dict:
 
 def _family_from_name(name: str) -> str:
     n = _norm_track(name).replace("-", "_")
-    if any(k in n for k in ("comedy", "quirky", "cartoon", "comic", "nice_try", "beautiful_chaos", "little_steps", "ready_to_eat")):
+    if any(k in n for k in ("comedy", "quirky", "cartoon", "comic", "nice_try", "beautiful_chaos", "little_steps", "ready_to_eat", "quirky_twist")):
         return "comic"
-    if any(k in n for k in ("suspense", "tense", "tension", "eerie", "plot_twist", "trailer_choir", "singularity", "riser")):
+    if any(k in n for k in ("suspense", "tense", "tension", "eerie", "plot_twist", "trailer_choir", "singularity", "riser",
+                            "tension_crack", "reveal_pulse", "dark_betrayal", "contract_trap", "rumor_whisper",
+                            "debt_call", "news_pulse")):
         return "tense"
-    if any(k in n for k in ("ending_piano", "emotional", "last_message", "sunrise", "starry_winter")):
+    if any(k in n for k in ("ending_piano", "emotional", "last_message", "sunrise", "starry_winter",
+                            "calm_recall", "aftermath_dawn", "dawn_home", "fake_friend")):
         return "emotional"
-    if any(k in n for k in ("calm", "underscore", "modern_times")):
+    if any(k in n for k in ("calm", "underscore", "modern_times", "decline_fade", "modern_daily", "hollow_ruin",
+                            "night_office", "empty_store", "rainy_window")):
         return "calm"
-    if any(k in n for k in ("lucky7", "trendy", "upbeat")):
+    if any(k in n for k in ("lucky7", "trendy", "upbeat", "bright_open", "bright_hook", "xgb_01", "xgs_02")):
         return "bright"
     return "neutral"
 

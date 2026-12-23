@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.46 (2026-12-24) 🎼 외부 저작권 BGM 90곡 일괄 삭제 + 『엑스의 고백』 전용 AI BGM 20곡 정식 등록(xgb_01~17 롱폼 · xgs_01~03 쇼츠 · -14.2 LUFS/-1.0 dBTP 리미터 정규화) — 롱폼 기본 BGM ai_music_xgb_02_decline_fade(Decline Fade) · 「AI 생성 BGM」 탭 27곡 · 옛 외부 곡 키는 신규 AI 곡으로 자동 치환
    · v3.12.44 (2026-12-22) ✨ 얄쌍 워잭 v2 시리즈 신규 16종 추가(wojak_slim_* · 주연 6 + 조연 6 + 젊은 조연 4) — v2 애즈펌 기준 원본 화풍 · 평면 검은 옆보기 동공·하이라이트 0 · 여성 짧은 속눈썹 2~3가닥 · 20~30대 이마 주름 0줄 · 합격본 2종 그대로 · 태블릿 8788 프리셋 98→114종과 1:1 · assets/wojak/presets77/wojak_slim_*.webp 16장 추가 · 라벨 「얄쌍 워잭 주연 · …」/「얄쌍 워잭 조연 · …」
    · v3.12.43 (2026-12-22) 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 7」
    · v3.12.42 (2026-12-22) 🎵 AI 생성 BGM 6번 곡 추가(풀세트 완성) — ai_music_case404_plot_twist(Plot Twist Reveal · 극단적 반전·쇼크 리빌 · 정적 후 폭발 · 0:34 · 반전 대사 타이밍용 · 기본 볼륨 0.12) · 탭 카운트 「AI 생성 BGM 6」
@@ -585,13 +586,31 @@
     }
   }
 
-  /* 기본 BGM 은 어두운 썰 톤만 — 신나는·코믹·트렌디 곡은 목록에서 뺐다. */
+  /* 기본 BGM 은 어두운 썰 톤만 — 신나는·코믹·트렌디 곡은 목록에서 뺐다.
+     2026-12-24: 외부 저작권 BGM(브금대통령)을 전부 삭제하고 AI 생성 오리지널 곡으로 교체했다.
+     롱폼 기본 = ai_music_xgb_02_decline_fade (Decline Fade · 단조 로우파이 앰비언트 피아노). */
   var BGM_OPTIONS = [
-    { id: 'the_last_message', label: '어두운 피아노 · The Last Message (기본)' },
-    { id: 'starry_winter_night_3', label: '고요 · Starry Winter Night 3' },
-    { id: 'singularity', label: '무거운 긴장 · Singularity' },
+    { id: 'ai_music_xgb_02_decline_fade', label: '어두운 피아노 · Decline Fade (기본)' },
+    { id: 'ai_music_xgb_10_dawn_home', label: '고요 · Dawn Home' },
+    { id: 'ai_music_xgb_05_reveal_pulse', label: '무거운 긴장 · Reveal Pulse' },
     { id: 'none', label: 'BGM 없음' }
   ];
+  /* 옛 외부 곡 키(저장값·외부 잡) → 신규 AI BGM id 자동 치환 — render_longform.LONGFORM_BGM_LEGACY / render_shorts.BGM_LEGACY_ALIASES 와 같은 규칙 */
+  var LEGACY_BGM_ALIASES = {
+    'lucky7': 'ai_music_xgb_01_bright_open', '13-lucky7': 'ai_music_xgb_01_bright_open',
+    'lucky 7': 'ai_music_xgb_01_bright_open', 'trendy_upbeat_pop': 'ai_music_xgb_01_bright_open',
+    'trendy_fashion_house': 'ai_music_xgb_01_bright_open',
+    'modern_times': 'ai_music_xgb_06_modern_daily', 'sunrise': 'ai_music_xgb_07_aftermath_dawn',
+    'ready_to_eat': 'ai_music_xgs_02_bright_hook', 'the_last_message': 'ai_music_xgb_02_decline_fade',
+    'beautiful_chaos': 'ai_music_xgs_03_quirky_twist', 'singularity': 'ai_music_xgb_05_reveal_pulse',
+    'nice_try': 'ai_music_xgs_03_quirky_twist', 'starry_winter_night_3': 'ai_music_xgb_10_dawn_home',
+    'little_steps': 'ai_music_xgs_03_quirky_twist', 'cutie_trombone': 'ai_music_xgs_03_quirky_twist',
+    'bum_bum': 'ai_music_xgs_03_quirky_twist', 'tension_suspense': 'ai_music_xgb_03_tension_crack',
+    'suspense_tense': 'ai_music_xgb_03_tension_crack', 'comedy_cartoon': 'ai_music_xgs_03_quirky_twist',
+    'comedy_quirky': 'ai_music_xgs_03_quirky_twist', 'emotional_piano': 'ai_music_xgb_04_calm_recall',
+    'emotional_epic': 'ai_music_xgb_07_aftermath_dawn', 'calm_white_clouds': 'ai_music_xgb_04_calm_recall',
+    'calm_soft_piano': 'ai_music_xgb_04_calm_recall'
+  };
 
   /* ── 🎵 AI 생성 BGM (category/source = ai_music) — `music` 명령으로 만든 오리지널 곡(저작권 0)
      기본 BGM(브금대통령)과 섞지 않고 별도 「AI 생성 BGM」 탭에만 따로 모아 보여 주고 고른다.
@@ -627,7 +646,88 @@
     { id: 'ai_music_case404_ending_piano', source: 'ai_music', category: 'ai_music',
       title: 'Ending Memorial Piano', label: 'Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 사건 마무리/아웃트로용',
       mood: '엔딩 여운/추모 마무리용', seconds: 107, createdAt: '2026-12-22',
-      file: 'render/bgm/ai_music/case404_ending_piano_bgm.mp3' }
+      file: 'render/bgm/ai_music/case404_ending_piano_bgm.mp3' },
+    /* ── 🎼 『엑스의 고백』 전용 AI BGM 시리즈 20곡 (2026-12-24 정식 등록 · xgb_01~17 롱폼 · xgs_01~03 쇼츠) ── */
+    { id: 'ai_music_xgb_01_bright_open', source: 'ai_music', category: 'ai_music',
+      title: 'Bright Open', label: 'Bright Open · 희망찬 창업 오프닝 팝 (1막 기대·설렘)',
+      mood: '희망찬 오프닝 팝 · 103 BPM', use: '1막 창업 기대·설렘 — 인트로', seconds: 179, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_01_bright_open.mp3' },
+    { id: 'ai_music_xgb_02_decline_fade', source: 'ai_music', category: 'ai_music',
+      title: 'Decline Fade', label: 'Decline Fade · 단조 로우파이 앰비언트 피아노 (3막 균열·적자·불안 · 롱폼 기본)',
+      mood: '단조 로우파이 앰비언트 피아노 · 80 BPM', use: '3막 균열·적자·불안 — 매출 하락, 의심의 시작', seconds: 180, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_02_decline_fade.mp3' },
+    { id: 'ai_music_xgb_03_tension_crack', source: 'ai_music', category: 'ai_music',
+      title: 'Tension Crack', label: 'Tension Crack · 미니멀 서스펜스 (의심·계약 사기·계산)',
+      mood: '미니멀 서스펜스 · 95 BPM', use: '의심·계약 사기·계산 — 속고 있다는 낌새', seconds: 176, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_03_tension_crack.mp3' },
+    { id: 'ai_music_xgb_04_calm_recall', source: 'ai_music', category: 'ai_music',
+      title: 'Calm Recall', label: 'Calm Recall · 따뜻한 소프트 펠트 피아노 (5막 쓸쓸한 회고·자책)',
+      mood: '따뜻한 소프트 펠트 피아노 · 75 BPM', use: '5막 쓸쓸한 회고·자책 — 담담한 내레이션', seconds: 210, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_04_calm_recall.mp3' },
+    { id: 'ai_music_xgb_05_reveal_pulse', source: 'ai_music', category: 'ai_music',
+      title: 'Reveal Pulse', label: 'Reveal Pulse · 깔끔한 일렉트로닉 펄스 (현실 계산·냉정한 숫자 공개)',
+      mood: '일렉트로닉 펄스 · 108 BPM', use: '현실 계산·냉정한 숫자 공개 — 매출·빚·손익 나열', seconds: 208, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_05_reveal_pulse.mp3' },
+    { id: 'ai_music_xgb_06_modern_daily', source: 'ai_music', category: 'ai_music',
+      title: 'Modern Daily', label: 'Modern Daily · 모던 어쿠스틱/일렉 (2막 분주한 매장·초기 호황)',
+      mood: '모던 어쿠스틱/일렉 · 98 BPM', use: '2막 분주한 매장·초기 호황 — 일상·직장 장면', seconds: 210, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_06_modern_daily.mp3' },
+    { id: 'ai_music_xgb_07_aftermath_dawn', source: 'ai_music', category: 'ai_music',
+      title: 'Aftermath Dawn', label: 'Aftermath Dawn · 어쿠스틱 기타+스트링 패드 (6막 덤덤한 엔딩·여운)',
+      mood: '어쿠스틱 기타 + 스트링 패드 · 84 BPM', use: '6막 덤덤한 엔딩·여운 — 정리 후의 새 출발', seconds: 209, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_07_aftermath_dawn.mp3' },
+    { id: 'ai_music_xgb_08_dark_betrayal', source: 'ai_music', category: 'ai_music',
+      title: 'Dark Betrayal', label: 'Dark Betrayal · 낮은 현악+멜랑콜릭 피아노 (4막 배신·압류)',
+      mood: '다크 앰비언트 · 74 BPM', use: '4막 배신·계약 사기·압류 — 등 돌려지는 순간', seconds: 207, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_08_dark_betrayal.mp3' },
+    { id: 'ai_music_xgb_09_hollow_ruin', source: 'ai_music', category: 'ai_music',
+      title: 'Hollow Ruin', label: 'Hollow Ruin · 차갑고 텅 빈 앰비언트 (최악의 나락·폐업)',
+      mood: '차가운 앰비언트 · 72 BPM', use: '최악의 나락·폐업·텅 빈 통장 — 간판 내리는 날', seconds: 201, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_09_hollow_ruin.mp3' },
+    { id: 'ai_music_xgb_10_dawn_home', source: 'ai_music', category: 'ai_music',
+      title: 'Dawn Home', label: 'Dawn Home · 잔잔한 피아노+기타 야간 발라드 (새벽 귀가·가족)',
+      mood: '피아노+기타 야간 발라드 · 84 BPM', use: '새벽 귀가·가족 생각 — 잠든 아이 얼굴', seconds: 208, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_10_dawn_home.mp3' },
+    { id: 'ai_music_xgb_11_contract_trap', source: 'ai_music', category: 'ai_music',
+      title: 'Contract Trap', label: 'Contract Trap · 미니멀 다크 앤더스코어 (계약서 독소조항·함정)',
+      mood: '미니멀 다크 앤더스코어 · 92 BPM', use: '계약서 독소조항·함정 — 은근한 긴장', seconds: 199, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_11_contract_trap.mp3' },
+    { id: 'ai_music_xgb_12_night_office', source: 'ai_music', category: 'ai_music',
+      title: 'Night Office', label: 'Night Office · 차분한 로우파이 일렉 피아노 (야근·장부 정리)',
+      mood: '로우파이 일렉 피아노 · 82 BPM', use: '야근·장부 정리·계산기 — 고단한 일상', seconds: 197, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_12_night_office.mp3' },
+    { id: 'ai_music_xgb_13_empty_store', source: 'ai_music', category: 'ai_music',
+      title: 'Empty Store', label: 'Empty Store · 펠트 피아노+먹먹한 방 공기 (텅 빈 가게·파리 날리는 오후)',
+      mood: '펠트 피아노 + 먹먹한 방 공기', use: '텅 빈 가게·파리 날리는 오후 — 손님 없는 정적', seconds: 199, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_13_empty_store.mp3' },
+    { id: 'ai_music_xgb_14_rumor_whisper', source: 'ai_music', category: 'ai_music',
+      title: 'Rumor Whisper', label: 'Rumor Whisper · 미니멀 피치카토+서스펜스 패드 (동네 소문·뒷담화)',
+      mood: '미니멀 피치카토+서스펜스 패드 · 86 BPM', use: '동네 소문·뒷담화·불편한 시선', seconds: 200, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_14_rumor_whisper.mp3' },
+    { id: 'ai_music_xgb_15_debt_call', source: 'ai_music', category: 'ai_music',
+      title: 'Debt Call', label: 'Debt Call · 낮은 다크 신스 펄스 (독촉 전화·이자 압박)',
+      mood: '다크 신스 펄스 · 100 BPM', use: '독촉 전화·이자 압박', seconds: 195, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_15_debt_call.mp3' },
+    { id: 'ai_music_xgb_16_fake_friend', source: 'ai_music', category: 'ai_music',
+      title: 'Fake Friend', label: 'Fake Friend · 씁쓸한 단조 일렉 피아노 (가식적 친절·동업자 갈등)',
+      mood: '단조 일렉 피아노 · 88 BPM', use: '가식적 친절·동업자 갈등', seconds: 200, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_16_fake_friend.mp3' },
+    { id: 'ai_music_xgb_17_rainy_window', source: 'ai_music', category: 'ai_music',
+      title: 'Rainy Window', label: 'Rainy Window · 앰비언트 펠트 피아노+빗소리 (장사 안 되는 비 오는 날)',
+      mood: '앰비언트 펠트 피아노+빗소리 · 70 BPM', use: '장사 안 되는 비 오는 날', seconds: 197, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgb_17_rainy_window.mp3' },
+    { id: 'ai_music_xgs_01_news_pulse', source: 'ai_music', category: 'ai_music',
+      title: 'News Pulse', label: 'News Pulse · 뉴스·이슈 펄스 일렉트로닉 (숏폼 이슈·숫자 폭로)',
+      mood: '뉴스·이슈 펄스 일렉트로닉 · 122 BPM', use: '이슈·뉴스 전개, 숫자·사실 폭로 구간', seconds: 117, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgs_01_news_pulse.mp3' },
+    { id: 'ai_music_xgs_02_bright_hook', source: 'ai_music', category: 'ai_music',
+      title: 'Bright Hook', label: 'Bright Hook · 경쾌·어그로 오프닝 팝 (숏폼 도입 훅)',
+      mood: '경쾌 오프닝 팝 · 118 BPM', use: '도입 훅, 밝고 통통 튀는 오프닝', seconds: 118, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgs_02_bright_hook.mp3' },
+    { id: 'ai_music_xgs_03_quirky_twist', source: 'ai_music', category: 'ai_music',
+      title: 'Quirky Twist', label: 'Quirky Twist · 황당·코믹 피치카토 (숏폼 황당 전개·반전 포인트)',
+      mood: '코믹 피치카토 · 112 BPM', use: '황당 전개·반전 포인트·웃음 포인트', seconds: 118, createdAt: '2026-12-23',
+      file: 'render/bgm/ai_music/xgs_03_quirky_twist.mp3' }
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id
@@ -663,7 +763,7 @@
       return '<div class="lf-aibgm' + (on ? ' on' : '') + '" data-bgm-pick="' + esc(b.id) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">' +
         '<button type="button" class="lf-aibgm-play" data-bgm-play="' + esc(b.id) + '" title="미리듣기" aria-label="' + esc(b.title) + ' 미리듣기">' + (playing ? '⏸' : '▶') + '</button>' +
         '<div class="lf-aibgm-info"><div class="lf-aibgm-title">' + esc(b.label) + '</div>' +
-          '<div class="lf-aibgm-meta">' + esc(b.mood) + ' · ' + bgmDuration(b.seconds) + ' · AI 생성(저작권 0)</div></div>' +
+          '<div class="lf-aibgm-meta">' + esc(b.mood) + (b.use ? ' · 추천: ' + esc(b.use) : '') + ' · ' + bgmDuration(b.seconds) + ' · AI 생성(저작권 0)</div></div>' +
         '<span class="lf-aibgm-pick">' + (on ? '✓ 선택됨' : '선택') + '</span>' +
       '</div>';
     }).join('');
@@ -695,7 +795,7 @@
     var hint = el('lfBgmHint');
     if (hint) {
       hint.textContent = bgmTab === AI_BGM_TAB
-        ? 'music 명령으로 만든 오리지널 BGM(저작권 0)만 따로 모은 탭입니다. ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
+        ? 'music 명령으로 만든 오리지널 BGM(저작권 0 · Content ID 0%)만 모은 탭입니다. 『엑스의 고백』 전용 20곡 + 케이스 404 7곡 — ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
         : '720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다. AI 생성 곡은 「AI 생성 BGM」 탭에 따로 있습니다.';
     }
   }
@@ -926,7 +1026,7 @@
     resolution: '720p', fps: 20, voice: 'ko-KR-Chirp3-HD-Algenib', speed: 1.10,
     /* ⚡ 인코딩 프리셋 · 🧩 중단 캐시/자막만 교체 (태블릿 렌더 · 롱폼은 speed 가 TTS 속도라 encode_speed 로 따로 넘긴다) */
     encodeSpeed: 'hw', baseCache: true, reuseBase: false,
-    ttsStyle: DEFAULT_TTS_STYLE, ttsPreset: DEFAULT_TTS_PRESET, bgm: 'the_last_message',
+    ttsStyle: DEFAULT_TTS_STYLE, ttsPreset: DEFAULT_TTS_PRESET, bgm: 'ai_music_xgb_02_decline_fade',
     subtitle: true, charSide: 'right', charScale: 0.62,
     charMode: 'builtin', charId: 'default', customFrames: {},
     highlightNumbers: true, autoTtsNumbers: true,
@@ -988,10 +1088,11 @@
       // v1 저장값 마이그레이션 — 예전 기본값(Enceladus · 밝은 BGM)은 새 기본값으로 올린다
       if (!d.version) {
         if (d.voice === 'ko-KR-Chirp3-HD-Enceladus') d.voice = 'ko-KR-Chirp3-HD-Algenib';
-        if (['calm_soft_piano', 'lucky7', 'comedy_quirky', 'modern_times'].indexOf(d.bgm) >= 0) d.bgm = 'the_last_message';
+        if (['calm_soft_piano', 'lucky7', 'comedy_quirky', 'modern_times'].indexOf(d.bgm) >= 0) d.bgm = 'ai_music_xgb_02_decline_fade';
         d.version = 2;
       }
       Object.keys(d).forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
+      if (LEGACY_BGM_ALIASES[S.bgm]) S.bgm = LEGACY_BGM_ALIASES[S.bgm];   /* 2026-12-24 외부 곡 키 → AI 곡 자동 치환 */
       if (!S.charId) S.charId = 'default';
       if (!S.ttsPreset) S.ttsPreset = DEFAULT_TTS_PRESET;
       if (!d.fps) S.fps = 20;

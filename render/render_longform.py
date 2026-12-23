@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.6 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.9 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,19 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트 (태희님 지시)
+    · 각 컷 오디오(scene_wavs)를 조립·트림 직전에 longform_qc.check_audio_tail_noise(v2.5.0)로
+      원본 그대로 실측한다. 마지막 200ms max|diff| >= 0.80 · 마지막 15ms peak >= 0.85 ·
+      마지막 50ms RMS >= 0.25 이면 치직/클리핑 노이즈로 **무조건 FAIL(exit 2)** — 페이드로
+      숨기지 않고 렌더·Auto-Heal·아웃트로·540p 를 만들지 않는다(qc_report.json 에 원본 수치 기록).
+    · 노이즈가 아닌 일반 하드컷(끝 2ms 평균|a| >= 0.08 또는 |a[-1]| >= 0.08)만
+      work/tailfade_XX.wav 에 18ms 코사인 페이드아웃 사본을 만들어 쓴다(TTS 캐시 원본 불변).
+      페이드 사본도 재실측해 여전히 FAIL 이면 렌더를 중단한다.
+    · 트림 뒤 조립 직전에 한 번 더 실측(post) · postcheck 는 엔진 실측 리포트(_tail_noise_engine)
+      를 받아 qc_post.json · verdict 에 반영한다.
+    · EP16 실측: gemini-3.8-flash-tts 조연 9컷(S02·S09·S10·S13·S33·S35·S41·S50·S56)
+      last10ms_pk 0.909~1.000 · rms50 0.342~0.392 · max_jump 1.805~1.834.
 
 v1.9.6 (2026-12-23) — 엔진 버그 일괄 수정 + 자동 검수·자동 교정 루프
     · 무음 컷 wav 누락 시 concat_wavs 가 장면 길이(seconds)만큼 무음을 넣어 오디오 밀림 제거.
@@ -162,7 +175,7 @@ job.json 주요 필드
     speed       1.10(기본) — Cloud TTS speakingRate, Gemini 대체 시 atempo(피치 유지)
     tts_style   Gemini TTS 감정 지시문(기본: 슬픔·허탈·쓰라린 중저음 독백)
     tts_engine  "gemini" 면 Cloud TTS 를 건너뛰고 Gemini TTS 로만 합성한다(감정 지시문 반영)
-    bgm         {track:"the_last_message"(기본)|"none", volume:0.11, duck:false}
+    bgm         {track:"ai_music_xgb_02_decline_fade"(기본)|"none", volume:0.11, duck:false}
                 duck=false(기본) 면 BGM 을 일정 볼륨으로 amix 한다 — 장면 전환 덕킹 펌핑('띠익') 없음
     subtitle    true, font:"Pretendard-Bold.otf"
     highlight_numbers  true(기본) — 자막 속 숫자·금액·단위를 노란색으로
@@ -204,7 +217,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.9.8"           # 2026-12-23 — 3차 마감: TTS 누수 가드·메타 커버리지 INFO·fps 24 통일·Seed-VC 안전장치
+VERSION = "1.9.9"           # 2026-12-24 — 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -230,12 +243,16 @@ except Exception as _wfx_e:  # noqa: BLE001
 try:  # 쇼츠 엔진의 Cloud TTS·BGM 목록을 그대로 쓴다(중복 구현 금지)
     from render_shorts import (  # type: ignore
         BGM_DIR, BGM_TRACKS, FONT_DIR, probe_duration, split_by_silence, synthesize_tts, tts_api_tag,
+        resolve_bgm_key,
     )
 except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽지 않게
     print(f"[warn] render_shorts import 실패: {e}", flush=True)
     FONT_DIR = HERE / "fonts"
     BGM_DIR = HERE / "bgm"
     BGM_TRACKS = {}
+
+    def resolve_bgm_key(name) -> None:  # type: ignore
+        return None
 
     def probe_duration(p) -> float:  # type: ignore
         return 0.0
@@ -290,7 +307,24 @@ DEFAULT_TTS_STYLE = (
     "참았던 슬픔과 허탈함, 씁쓸함이 짙게 묻어나는 톤으로 담담하게 독백하듯 말하세요"
 )
 # BGM 기본은 어두운 썰 톤 — 신나는/코믹/트렌디 곡은 절대 기본으로 쓰지 않는다.
-DEFAULT_BGM = "the_last_message"
+# 2026-12-24: 외부 저작권 BGM(브금대통령 The Last Message 등) 삭제 → AI 생성 BGM 20곡으로 교체.
+#   롱폼 기본 = Decline Fade (단조 로우파이 앰비언트 피아노 · the_last_message 대체).
+DEFAULT_BGM = "ai_music_xgb_02_decline_fade"
+
+# 롱폼 전용 레거시 키 자동 치환 — 쇼츠 엔진(render_shorts.BGM_LEGACY_ALIASES)과 다른 두 갈래만 여기서 덮어쓴다.
+#   lucky7·trendy_* → Bright Open (롱폼용 희망찬 오프닝), singularity → Reveal Pulse (롱폼용 일렉트로닉 펄스).
+LONGFORM_BGM_LEGACY = {
+    "lucky7": "ai_music_xgb_01_bright_open",
+    "13-lucky7": "ai_music_xgb_01_bright_open",
+    "13-lucky7.mp3": "ai_music_xgb_01_bright_open",
+    "lucky 7": "ai_music_xgb_01_bright_open",
+    "trendy_upbeat_pop": "ai_music_xgb_01_bright_open",
+    "27-trendy-upbeat-pop": "ai_music_xgb_01_bright_open",
+    "trendy_fashion_house": "ai_music_xgb_01_bright_open",
+    "28-trendy-fashion-house": "ai_music_xgb_01_bright_open",
+    "singularity": "ai_music_xgb_05_reveal_pulse",
+    "20-singularity": "ai_music_xgb_05_reveal_pulse",
+}
 # 2026-12-05 — 기본 사양을 720p 로 낮췄다(태블릿 렌더 시간 절반 이하).
 # 2026-12-23 v1.9.8 (3차 마감) — 기본 fps 를 20 → 24 로 통일.
 #   실전 EP15·EP17 job 과 『엑스의 고백』 가이드(1280×720 · 24fps)가 24fps 인데
@@ -1077,6 +1111,122 @@ def trim_scene_wavs(scene_wavs: List[Optional[Path]], work: Path,
     return out
 
 
+# ── v1.9.9 (2026-12-24) 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트 ─────────────
+TAIL_GATE_VERSION = "1.0"
+TAIL_FADE_MS = 18.0          # 브리프 15~20ms — 코사인(raised-cosine) 페이드아웃
+
+
+def tail_noise_gate(scene_wavs: List[Optional[Path]], scenes: List[dict], work: Path,
+                    job: Optional[dict] = None, allow_fade: bool = True) -> Dict[str, object]:
+    """각 컷 오디오 끝부분을 실측해 치직/클리핑이면 무조건 차단하고 일반 하드컷만 페이드한다.
+
+    ① longform_qc.check_audio_tail_noise 로 원본 그대로 실측한다(전처리 전).
+    ② CRITICAL(치직·클리핑) → blocked=True · 무조건 FAIL — 페이드로 숨기지 않는다.
+    ③ 노이즈가 아닌 일반 하드컷만 work/tailfade_XX.wav 에 18ms 코사인 페이드아웃 **사본**을
+       만들어 바꿔 끼운다(원본·TTS 캐시 불변). 사본도 다시 실측해 FAIL 이면 blocked.
+    반환: {"blocked": bool, "paths": [...], "report": qc_report.json 용 tail_noise 요약}.
+    """
+    pairs: List[Tuple[int, str, Path]] = []
+    for i, w in enumerate(scene_wavs):
+        if not w:
+            continue
+        p = Path(w)
+        if not p.exists():
+            continue
+        sc = scenes[i] if i < len(scenes) and isinstance(scenes[i], dict) else {}
+        pairs.append((i, str(sc.get("id") or f"scene {i + 1}"), p))
+    base: Dict[str, object] = {"version": TAIL_GATE_VERSION, "fade_ms": TAIL_FADE_MS,
+                               "stage": "pre_trim"}
+    try:
+        import longform_qc as _lqc
+    except Exception as e:  # noqa: BLE001
+        log(f"[tail-noise] ⚠ longform_qc 없음 — 끝부분 노이즈 게이트를 돌리지 못했습니다({type(e).__name__}: {e})")
+        return {"blocked": False, "paths": scene_wavs,
+                "report": {**base, "status": "SKIP", "errors": [], "warnings": [], "rows": [],
+                           "detected": [], "hard_cuts": [], "counts": {}, "note": "longform_qc 없음"}}
+    if not hasattr(_lqc, "check_audio_tail_noise"):
+        log("[tail-noise] ⚠ longform_qc 에 check_audio_tail_noise 없음(v2.5.0 미만) — 게이트를 건너뜁니다")
+        return {"blocked": False, "paths": scene_wavs,
+                "report": {**base, "status": "SKIP", "errors": [], "warnings": [], "rows": [],
+                           "detected": [], "hard_cuts": [], "counts": {}, "note": "구버전 longform_qc"}}
+    rep = _lqc.check_audio_tail_noise(None, paths=pairs)
+    paths_out = list(scene_wavs)
+    auto_fade: list = []
+    hard_ids = {str(d.get("field")): d for d in (rep.get("hard_cuts") or []) if d.get("field")}
+    if rep.get("status") == "FAIL":
+        for d in rep.get("detected") or []:
+            log(f"[qc] ❌ [{d['field']}] 오디오 끝부분 치직/클리핑 노이즈 — last10ms_pk {d['last10ms_pk']:.3f}"
+                f" · rms50 {d['rms50']:.3f} · max_jump {d['max_jump']:.3f} — " + "; ".join(d.get("reasons") or []))
+    elif hard_ids and allow_fade:
+        for i, sid, p in pairs:
+            if sid not in hard_ids:
+                continue
+            dst = work / f"tailfade_{i:02d}.wav"
+            fd = _lqc.tail_noise_fade_wav(p, dst, fade_ms=TAIL_FADE_MS)
+            if not fd or not fd.get("after"):
+                log(f"[tail-noise] ⚠ [{sid}] 페이드 사본 실패 — 원본 유지")
+                continue
+            after = fd["after"]
+            _keys = ("status", "last10ms_pk", "rms50", "max_jump", "end_abs", "mean_abs_2ms")
+            rec = {"id": sid, "src": str(p), "dst": str(dst), "fade_ms": fd.get("fade_ms"),
+                   "before": {k: (fd.get("before") or {}).get(k) for k in _keys},
+                   "after": {k: after.get(k) for k in _keys}}
+            auto_fade.append(rec)
+            if after.get("status") == "FAIL":
+                rep["errors"].append({"type": "audio_tail_noise", "field": sid, "file": str(p),
+                                      "message": f"{sid} 페이드 사본 재검사도 FAIL — "
+                                                 + "; ".join(after.get("critical") or [])})
+                rep["status"] = "FAIL"
+                log(f"[qc] ❌ [{sid}] {TAIL_FADE_MS:.0f}ms 페이드 후 재검사도 FAIL — "
+                    + "; ".join(after.get("critical") or []))
+                continue
+            paths_out[i] = dst
+            log(f"[tail-noise] [{sid}] 하드컷 → {TAIL_FADE_MS:.0f}ms 코사인 페이드아웃 사본 적용 "
+                f"(end_abs {rec['before']['end_abs']:.3f} → {after['end_abs']:.3f})")
+    # ── 페이드 사본 반영 뒤 재실측(post) — 사본도 끝부분이 깨끗해야 통과한다.
+    post: Optional[dict] = None
+    if rep.get("status") != "FAIL" and pairs:
+        _pairs_out = [(i, sid, Path(paths_out[i])) for i, sid, p in pairs if paths_out[i]]
+        post = _lqc.check_audio_tail_noise(None, paths=_pairs_out)
+        if post.get("status") == "FAIL":
+            for d in post.get("detected") or []:
+                log(f"[qc] ❌ [{d['field']}] 페이드 사본 재실측 FAIL — last10ms_pk {d['last10ms_pk']:.3f}"
+                    f" · rms50 {d['rms50']:.3f} · max_jump {d['max_jump']:.3f} — "
+                    + "; ".join(d.get("reasons") or []))
+            rep.setdefault("errors", []).extend(post.get("errors") or [])
+            rep["status"] = "FAIL"
+    report: Dict[str, object] = {**base, "pre_status": rep.get("status"),
+                                 "status": rep.get("status"),
+                                 "rule_version": rep.get("rule_version"),
+                                 "thresholds": rep.get("thresholds"), "note": rep.get("note"),
+                                 "counts": rep.get("counts"),
+                                 "detected": rep.get("detected") or [],
+                                 "hard_cuts": rep.get("hard_cuts") or [],
+                                 "rows": rep.get("rows") or [],
+                                 "auto_fade": auto_fade,
+                                 "errors": rep.get("errors") or [],
+                                 "warnings": rep.get("warnings") or []}
+    if post is not None:
+        report["post"] = {"status": post.get("status"), "stage": "post_fade",
+                          "counts": post.get("counts"),
+                          "detected": post.get("detected") or [],
+                          "hard_cuts": post.get("hard_cuts") or [],
+                          "rows": post.get("rows") or []}
+        if post.get("status") != "FAIL":
+            report["status"] = post.get("status")
+    blocked = report["status"] == "FAIL"
+    if blocked:
+        _ids = [str(d.get("field")) for d in report["detected"]] or [
+            str(d.get("field")) for d in ((report.get("post") or {}).get("detected") or [])]
+        log(f"[qc] ❌ 오디오 끝부분 치직/클리핑 노이즈 {len(_ids)}컷 "
+            f"({', '.join(_ids[:12])}{'…' if len(_ids) > 12 else ''}) — 무조건 FAIL · 페이드로 숨기지 않음")
+    else:
+        log(f"[tail-noise] 검사 {(report['counts'] or {}).get('checked', 0)}컷 — 치직/클리핑 0컷"
+            + (f" · 하드컷 {len(auto_fade)}컷 {TAIL_FADE_MS:.0f}ms 페이드 적용" if auto_fade else "")
+            + f" → {report['status']}")
+    return {"blocked": blocked, "paths": paths_out, "report": report}
+
+
 # ── QC 게이트 (longform_qc.py) ──────────────────────────────────────────────
 def _log_guide_banner() -> None:
     """노션 `02` 지침서 스냅샷 버전과 검사 항목을 렌더 로그 맨 앞에 찍는다(2026-12-14)."""
@@ -1513,6 +1663,14 @@ def qc_postcheck(mp4: Path, job: dict, out_dir: Path) -> Optional[str]:
         qc_job["scenes"] = [{k: v for k, v in (sc or {}).items() if k != "audio"}
                             for sc in (job.get("scenes") or [])]
         log("[qc] 자동 트림 모드 — postcheck 오디오 길이 검사는 SKIP(트림은 엔진이 보장)")
+    # v1.9.9 (2026-12-24) — 오디오 끝부분 노이즈 게이트: precheck·엔진 실측을 postcheck 에도 넘긴다
+    try:
+        _tn_eng = QCCTX.get("tail_noise")
+        if _tn_eng:
+            qc_job = dict(qc_job)
+            qc_job["_tail_noise_engine"] = _tn_eng
+    except Exception:  # noqa: BLE001
+        pass
     # 540p 검수본은 엔진이 postcheck 직후에 만든다 — 구버전 QC 모듈은 인자를 모르니 확인해서 넘긴다.
     kw_540: Dict[str, object] = {}
     try:
@@ -2237,8 +2395,10 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
     post_verdict = str(QCCTX.get("postcheck_verdict") or (post or {}).get("verdict") or "SKIP")
     failed = _failed_scene_rows(post) if post else []
     vqa = (extra or {}).get("visual_qa") or QCCTX.get("visual_qa") or {}
+    tn = QCCTX.get("tail_noise") or (pre or {}).get("tail_noise") or {}
     # 종합 판정 — FAIL 이 하나라도 있으면 FAIL, 아니면 WARN 이 있으면 WARN
-    verdicts = [pre_verdict, post_verdict, str(vqa.get("status") or "")]
+    verdicts = [pre_verdict, post_verdict, str(vqa.get("status") or ""),
+                str((tn or {}).get("status") or "")]
     if "FAIL" in verdicts:
         qc_verdict = "FAIL"
     elif "WARN" in verdicts or failed:
@@ -2290,6 +2450,8 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         # v1.9.8 (2026-12-23) — 다장면(>=4컷) 메타(location·age·gender) 커버리지 권장 안내(INFO · 비차단)
         "meta_coverage": (pre or {}).get("meta_coverage") or {},
         "tts_leak_guard": QCCTX.get("tts_leak_guard") or [],
+        # v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑·하드컷 게이트 결과(전 컷 수치)
+        "tail_noise": tn,
     }
     return report
 
@@ -2331,6 +2493,13 @@ def render_qc_summary_html(report: dict) -> str:
     row("한글 숫자 게이트", f"위반 {r.get('hangul_number', {}).get('count', 0)}건")
     row("노란 단위 경고", f"{len(r.get('number_highlight_warnings') or [])}건")
     row("TTS 숫자 독음 변환", f"{r.get('tts_numerals', {}).get('count', 0)}건")
+    _tnr = r.get("tail_noise") or {}
+    _tnr_d = _tnr.get("detected") or []
+    _tnr_c = _tnr.get("counts") or {}
+    row("오디오 끝부분 노이즈(치직/클리핑)", (
+        f"{_html_escape(_tnr.get('status') or '?')} · 검사 {_tnr_c.get('checked', 0)}컷 · 치직/클리핑 {len(_tnr_d)}컷"
+        + (f" ({_html_escape(', '.join(str(d.get('field')) for d in _tnr_d[:12]))})" if _tnr_d else "")
+        + f" · 하드컷 {_tnr_c.get('hard_cut', 0)}컷(18ms 페이드 {len(_tnr.get('auto_fade') or [])})"))
     row("Gemini 2차 청취", (f"{_html_escape(gqa.get('status') or ('검사 ' + str(gqa.get('checked', 0)) + '컷'))}"
                           f" · 문제 {len(gqa.get('issues') or [])}건 · {_html_escape(gqa.get('note') or '')}"))
     # ── v1.9.7 (2026-12-23) 2차 패치 요약 — 배경 재사용 · 배역 나이↔음성 · 주인공 화풍 · 시각 QA ──
@@ -5627,9 +5796,45 @@ def render(job: dict, out_dir: Path) -> int:
     if tts_hits:
         log(f"[cache] TTS 캐시 재사용 {tts_hits}/{len(scenes)}장면")
 
+    # ── v1.9.9 (2026-12-24) 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트 ─
+    #    태희님 지시("노이즈 검사 엔진에 박아둬 무조건 하게") — 조립·트림 전 원본 그대로 실측한다.
+    #    치직(CRITICAL)은 무조건 FAIL(exit 2) · 일반 하드컷만 18ms 코사인 페이드아웃 사본.
+    _tn_gate = tail_noise_gate(scene_wavs, scenes, work, job)
+    QCCTX["tail_noise"] = _tn_gate["report"]
+    if _tn_gate.get("blocked"):
+        log("[longform] ❌ 오디오 끝부분 치직/클리핑 노이즈 FAIL — 렌더를 중단합니다. "
+            "TTS 원본 끝의 노이즈를 잘라낸 뒤 다시 실행하세요(페이드로 덮지 않습니다).")
+        write_qc_reports(out_dir, job, None, {})
+        return 2
+    scene_wavs = _tn_gate["paths"]
+
     # ── 끝 무음 자동 트림 — xgoback 프리셋/--auto-trim 이면 말끝 0.18초만 남긴다 (2026-12-11)
     if auto_trim_on(job):
         scene_wavs = trim_scene_wavs(scene_wavs, work, scenes)
+
+    # ── v1.9.9 후처리(트림·페이드) 뒤 재실측 — 사본도 끝부분이 깨끗한지 확인(post) ─
+    if (_tn_gate["report"].get("counts") or {}).get("checked"):
+        try:
+            import longform_qc as _lqc_post
+            _post_pairs = [(i, str((scenes[i] if i < len(scenes) and isinstance(scenes[i], dict)
+                                     else {}).get("id") or f"scene {i + 1}"), Path(w))
+                           for i, w in enumerate(scene_wavs) if w and Path(w).exists()]
+            _tn_post = _lqc_post.check_audio_tail_noise(None, paths=_post_pairs)
+            QCCTX["tail_noise"]["post_trim"] = {
+                "status": _tn_post.get("status"), "stage": "post_trim",
+                "counts": _tn_post.get("counts"), "detected": _tn_post.get("detected") or [],
+                "hard_cuts": _tn_post.get("hard_cuts") or [], "rows": _tn_post.get("rows") or []}
+            if _tn_post.get("status") == "FAIL":
+                for d in _tn_post.get("detected") or []:
+                    log(f"[qc] ❌ [{d['field']}] 트림·페이드 뒤 재실측에서도 치직/클리핑 노이즈 — "
+                        f"last10ms_pk {d['last10ms_pk']:.3f} · rms50 {d['rms50']:.3f} · max_jump {d['max_jump']:.3f}")
+                log("[longform] ❌ 오디오 끝부분 노이즈 FAIL(post) — 렌더를 중단합니다")
+                write_qc_reports(out_dir, job, None, {})
+                return 2
+            log(f"[tail-noise] post 재실측 {(QCCTX['tail_noise']['post_trim'].get('counts') or {}).get('checked', 0)}컷 "
+                f"→ {_tn_post.get('status')}")
+        except Exception as e:  # noqa: BLE001 — 재실측 오류로 렌더를 망치지 않는다(사전 게이트는 이미 통과)
+            log(f"[tail-noise] ⚠ post 재실측 생략: {type(e).__name__}: {e}")
     # 장면 최소 길이 — v1.9.0 부터 job `min_scene_s` 로 낮출 수 있다(인서트 0.6~1.2초 컷용 · 기본 2.0 그대로)
     try:
         _min_scene = max(0.4, min(10.0, float(job.get("min_scene_s"))))
@@ -5679,6 +5884,13 @@ def render(job: dict, out_dir: Path) -> int:
     track = str(bgm.get("track") or DEFAULT_BGM)
     bgm_path: Optional[Path] = None
     bgm_vol = float(bgm.get("volume") or 0.11)
+    # 2026-12-24: 삭제된 외부 저작권 BGM 레거시 키 → 신규 AI BGM 자동 치환 (렌더가 깨지지 않게)
+    _tlow = track.strip().lower()
+    if _tlow not in ("none", "off", "", "auto") and track not in BGM_TRACKS:
+        _sub = LONGFORM_BGM_LEGACY.get(_tlow) or resolve_bgm_key(_tlow)
+        if _sub and _sub in BGM_TRACKS:
+            log(f"[bgm] '{track}'은(는) 외부 저작권 BGM 삭제로 옛 키입니다 — '{_sub}'로 자동 치환합니다")
+            track = _sub
     if track not in ("none", "off", ""):
         if track in BGM_TRACKS:
             bgm_path = BGM_DIR / BGM_TRACKS[track][0]
@@ -5689,7 +5901,7 @@ def render(job: dict, out_dir: Path) -> int:
                 except (TypeError, ValueError):
                     pass
         elif track == "auto":
-            pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "modern_times"
+            pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "ai_music_xgb_06_modern_daily"
             bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick in BGM_TRACKS else None
         if bgm_path and not bgm_path.exists():
             bgm_path = None

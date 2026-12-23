@@ -8,6 +8,18 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.46 (2026-12-24) — 🎼 외부 저작권 BGM 90곡 삭제 · 『엑스의 고백』 전용 AI BGM 20곡 정식 등록
+
+- **외부 저작권 BGM 90곡 전부 삭제** (태쁘님 승인 2026-12-24 06:20): 브금대통령 11곡(14~33·134·135) + lucky7(13·기삭제) + 휴면 YouTube Audio Library 39곡(40~62·118~133) + 휴면 CC0 1.0 40곡(78~117). 태블릿 `~/tablet-render/engine/bgm/` 활성 폴더에서 제거(백업 `~/tablet-render/backups/20261224_remove_external_bgm/audio`), 저장소 `render/bgm/` 추적 9곡 삭제. 기존 AI 생성 21곡(34~39·63~77 휴면)과 케이스 404 7곡은 유지.
+- **신규 AI BGM 20곡 정식 등록** — `render/bgm/ai_music/` + `manifest.json` + `render_shorts.BGM_TRACKS` + 롱폼 「AI 생성 BGM」 탭(`AI_BGM_OPTIONS`, 총 27곡):
+  - 롱폼 17곡 `xgb_01_bright_open` ~ `xgb_17_rainy_window` · 쇼츠 3곡 `xgs_01_news_pulse` ~ `xgs_03_quirky_twist` (music 명령 생성 · Content ID 0% · 보컬 없는 순수 연주곡)
+  - 전곡 실측(-14.2 LUFS, TP -0.1~+0.6 dBTP) → `-1.0 dBTP` 리미터 정규화 → **-14.2~-14.3 LUFS / -1.1~-1.5 dBTP** · MP3 48kHz 스테레오 192kbps.
+- **롱폼 기본 BGM** `the_last_message` → `ai_music_xgb_02_decline_fade` (Decline Fade · 단조 로우파이 앰비언트 피아노). `render_longform.DEFAULT_BGM`, `longform.js` BGM_OPTIONS(Decline Fade · Dawn Home · Reveal Pulse · 없음).
+- **레거시 키 자동 치환** (`BGM_LEGACY_ALIASES` in render_shorts.py / shorts-bgm-credit.js / app.js, `LONGFORM_BGM_LEGACY` in render_longform.py): lucky7·trendy_upbeat_pop → xgs_02_bright_hook(롱폼 xgb_01_bright_open) · modern_times → xgb_06_modern_daily · sunrise → xgb_07_aftermath_dawn · the_last_message → xgb_02_decline_fade · singularity → xgs_01_news_pulse(롱폼 xgb_05_reveal_pulse) · tension_suspense → xgb_03_tension_crack · calm_soft_piano → xgb_04_calm_recall · starry_winter_night_3 → xgb_10_dawn_home · beautiful_chaos·nice_try·little_steps·cutie_trombone·bum_bum → xgs_03_quirky_twist · ready_to_eat → xgs_02_bright_hook 등.
+- **설명란 출처 표기**: AI 생성 오리지널 곡은 저작자 표시 불필요(`credit:false`) → `shorts-bgm-credit.js` 가 설명란에 브금대통령 문구를 더 이상 붙이지 않는다(옛 렌더 로그 호환만 유지).
+- `render/xgoback_qc/pick_bgm.py`: 추천 풀을 AI 27곡만으로 교체, 삭제 외부 곡은 `BGM_BANNED_TRACK` FAIL.
+- 서비스워커 캐시 **v182** · 자산 버전 **3.12.46**.
+
 ## v3.12.32 (2026-12-21) — 🕵️ 케이스 404(@case404kr) 채널 전면 추가
 
 - **5채널**: 별별해외이슈(`kr`) · 엑스의 고백(`jp`) · 숏까뜨(`sk`) · 방구석테레비(`gt`) · **케이스 404(`c404`)**.
@@ -83,6 +95,8 @@
 ---
 
 ## 이전 버전(v3.0.5)에서 달라진 점 — 🎵 브금대통령 자동 출처 표기
+
+> ⚠️ **2026-12-24 v3.12.46 폐지** — 외부 저작권 BGM 90곡을 전부 삭제하고 AI 생성 오리지널 BGM만 쓰게 되어, 새 렌더에는 출처 문구를 붙이지 않습니다(옛 편 렌더 로그 호환만 유지). 아래 내용은 v3.0.5~v3.12.45 당시 기록입니다.
 
 사용자 지시(2026-12-03). 쇼츠 제작실에서 **브금대통령 곡을 BGM으로 쓴 영상을 유튜브에 올리면,
 설명란 끝에 브금대통령 공식 출처가 저절로 들어갑니다.** 출처를 빠뜨려 수익창출 제재를 받는 일을 없애기 위한 것입니다.

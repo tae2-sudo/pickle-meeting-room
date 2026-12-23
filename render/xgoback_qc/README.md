@@ -21,7 +21,7 @@ render/xgoback_qc/
 
 ```bash
 # 0) 이전 편 오프닝 곡 확인 → 이번 편 BGM 랜덤 추천 (style_bible.bgm 에 그대로 붙여넣기)
-python3 render/xgoback_qc/pick_bgm.py --tone dark_slate --prev-opening 24-comedy-quirky.mp3 --cuts 60
+python3 render/xgoback_qc/pick_bgm.py --tone dark_slate --prev-opening ai_music_xgb_13_empty_store --cuts 60
 
 # 1) style_bible.json 작성(예시 복사) → 컷 생성 전에 검증
 python3 render/xgoback_qc/validate_style_bible.py work/ep15/style_bible.json --base-dir work/ep15
@@ -67,7 +67,7 @@ python3 render/xgoback_qc/vision_qc_grid.py work/ep15/qc_grid.jpg \
 ### BGM 검증 규칙 (`validate_style_bible.py`)
 
 - `mood` 는 `dark`/`tense`/`emotional`/`comic`/`bright`/`calm` (없으면 `bg_tone` 에서 유추: `dark_slate→dark`, `night_neon→tense`, `muted_real→dark`, `bright_pastel→bright`, `warm_daylight→emotional`, `sepia_retro→emotional`).
-- **분위기 불일치 → FAIL**: 다크·현실 추락 톤(`dark_slate`/`night_neon`/`muted_real` 또는 `mood` dark·tense)에 `comedy`/`quirky` 계열 곡(예: `24-comedy-quirky.mp3`, `19-beautiful-chaos`, `31-nice_try`, `33-little_steps`, `17-ready_to_eat`)을 오프닝·엔딩으로 넣으면 **FAIL (`BGM_MOOD_MISMATCH`)**.
+- **분위기 불일치 → FAIL**: 다크·현실 추락 톤(`dark_slate`/`night_neon`/`muted_real` 또는 `mood` dark·tense)에 `comedy`/`quirky` 계열 곡(예: `ai_music_xgs_03_quirky_twist`, `ai_music_xgs_02_bright_hook`)을 오프닝·엔딩으로 넣으면 **FAIL (`BGM_MOOD_MISMATCH`)**. 삭제된 외부 곡(`the_last_message`·`24-comedy-quirky.mp3` 등)은 **FAIL (`BGM_BANNED_TRACK`)**.
 - **직전 편과 같은 오프닝 곡 → 가벼운 권고 WARN (`BGM_PREV_REPEAT`)** — 막지 않고 "같은 분위기 풀에서 다른 곡을 골라 보세요"만 알린다. `--strict-prev` 를 주면 FAIL 로 승격.
 - 오프닝과 엔딩이 같은 곡 → WARN 권고. 오프닝·엔딩은 서로 다른 곡을 고르는 걸 기본으로 한다.
 - 알 수 없는 트랙(파일명 오타 등) → WARN. `pick_bgm.py --list` 로 트랙 id 확인.
@@ -86,7 +86,7 @@ python3 render/xgoback_qc/validate_style_bible.py style_bible.json [--base-dir D
 직전 편 오프닝 곡(`--prev-opening`)은 후보에서 먼저 제외한다. 같은 곡이 반복될 걱정이 없고, 그래도 "왜 이 곡인지"는 `mood_match_reason` 으로 남긴다.
 
 ```bash
-python3 render/xgoback_qc/pick_bgm.py --tone dark_slate --prev-opening 24-comedy-quirky.mp3 --cuts 60
+python3 render/xgoback_qc/pick_bgm.py --tone dark_slate --prev-opening ai_music_xgb_13_empty_store --cuts 60
 python3 render/xgoback_qc/pick_bgm.py --tone night_neon --mood tense --cuts 55 --seed 42   # 재현용 시드(선택)
 python3 render/xgoback_qc/pick_bgm.py --list                                               # 트랙 풀·분위기 풀 보기
 ```
@@ -96,35 +96,61 @@ python3 render/xgoback_qc/pick_bgm.py --list                                    
 ### 분위기(`mood`) → BGM 후보 매핑표
 
 **원칙**: 한 곡을 고정하지 않는다. 아래 풀에서 `pick_bgm.py` 가 랜덤하게 고른다(후보가 겹치는 곡은 mood 를 넘나들 수 있음).
+**2026-12-24**: 외부 저작권 BGM 90곡(브금대통령·YouTube Audio Library·CC0) 전면 삭제 → 추천 풀은 **AI 생성 오리지널 27곡**(『엑스의 고백』 전용 20곡 + 케이스 404 7곡)만 쓴다. 삭제된 옛 곡 키가 style_bible 에 남아 있으면 `BGM_BANNED_TRACK` FAIL.
 `switch_cut` 은 마무리·반전 구간이 시작되는 컷(기본: 전체 컷의 약 82%, 예: 60컷→`S49`, EP15 실제 `S53`)이고,
 `optional_switch_track` 은 반전 직전에 짧게 얹을 수 있는 큐(`plot_twist` 34초 등)다.
 
 | 분위기 (`mood`) | 어울리는 편 | 오프닝 후보 (random) | 엔딩 후보 (random) | 전환 큐 후보 | 피할 곡 |
 |---|---|---|---|---|---|
-| **dark** (`dark_slate`·`muted_real`) | 폐업·빚·현실 추락 썰 | `ai_music_case404_calm_underscore` · `ai_music_case404_dark_eerie` · `ai_music_case404_epic_suspense` · `the_last_message` · `starry_winter_night_3` | `ai_music_case404_ending_piano` · `the_last_message` · `sunrise` · `starry_winter_night_3` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | comedy/quirky 계열 |
-| **tense** (`night_neon`) | 미스터리·긴장·반전 | `ai_music_case404_dark_eerie` · `ai_music_case404_epic_suspense` · `ai_music_case404_trailer_choir` · `singularity` · `ai_music_case404_calm_underscore` | `ai_music_case404_ending_piano` · `the_last_message` · `starry_winter_night_3` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | comedy/quirky 계열 |
-| **emotional** (`warm_daylight`·`sepia_retro`) | 상실·그리움·따뜻한 여운 | `ai_music_case404_calm_underscore` · `sunrise` · `the_last_message` · `starry_winter_night_3` · `modern_times` | `ai_music_case404_ending_piano` · `sunrise` · `the_last_message` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | — |
-| **comic** (`bright_pastel` + 웃긴 사연) | 어이없는 실수·웃긴 에피소드 | `beautiful_chaos` · `nice_try` · `little_steps` · `ready_to_eat` | `sunrise` · `starry_winter_night_3` · `ai_music_case404_ending_piano` | `ai_music_case404_plot_twist` | — |
-| **bright** (`bright_pastel`) | 밝고 트렌디한 사연 | `modern_times` · `sunrise` | `sunrise` · `starry_winter_night_3` · `ai_music_case404_ending_piano` | `ai_music_case404_tension_riser` | — |
-| **calm** (`muted_real` 잔잔한 일상) | 담담한 일상·회고 | `ai_music_case404_calm_underscore` · `modern_times` · `starry_winter_night_3` · `little_steps` | `ai_music_case404_ending_piano` · `the_last_message` · `starry_winter_night_3` | `ai_music_case404_plot_twist` | — |
+| **dark** (`dark_slate`·`muted_real`) | 폐업·빚·현실 추락 썰 | `ai_music_case404_calm_underscore` · `ai_music_xgb_02_decline_fade` · `ai_music_xgb_08_dark_betrayal` · `ai_music_xgb_13_empty_store` · `ai_music_xgb_17_rainy_window` · `ai_music_xgb_09_hollow_ruin` · `ai_music_xgb_04_calm_recall` · `ai_music_case404_dark_eerie` | `ai_music_case404_ending_piano` · `ai_music_xgb_04_calm_recall` · `ai_music_xgb_10_dawn_home` · `ai_music_xgb_07_aftermath_dawn` · `ai_music_xgb_09_hollow_ruin` · `ai_music_xgb_13_empty_store` | `ai_music_xgb_05_reveal_pulse` · `ai_music_xgb_03_tension_crack` · `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` | comedy/quirky 계열 |
+| **tense** (`night_neon`) | 미스터리·긴장·반전 | `ai_music_case404_dark_eerie` · `ai_music_case404_epic_suspense` · `ai_music_case404_trailer_choir` · `ai_music_xgb_03_tension_crack` · `ai_music_xgb_11_contract_trap` · `ai_music_xgb_14_rumor_whisper` · `ai_music_xgb_15_debt_call` · `ai_music_case404_calm_underscore` · `ai_music_xgb_08_dark_betrayal` | `ai_music_case404_ending_piano` · `ai_music_xgb_02_decline_fade` · `ai_music_xgb_10_dawn_home` · `ai_music_xgb_07_aftermath_dawn` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` · `ai_music_xgb_05_reveal_pulse` · `ai_music_xgb_03_tension_crack` | comedy/quirky 계열 |
+| **emotional** (`warm_daylight`·`sepia_retro`) | 상실·그리움·따뜻한 여운 | `ai_music_case404_calm_underscore` · `ai_music_xgb_04_calm_recall` · `ai_music_xgb_16_fake_friend` · `ai_music_xgb_02_decline_fade` · `ai_music_xgb_10_dawn_home` · `ai_music_xgb_07_aftermath_dawn` | `ai_music_case404_ending_piano` · `ai_music_xgb_07_aftermath_dawn` · `ai_music_xgb_10_dawn_home` · `ai_music_xgb_04_calm_recall` | `ai_music_case404_tension_riser` · `ai_music_case404_plot_twist` · `ai_music_xgb_05_reveal_pulse` | — |
+| **comic** (`bright_pastel` + 웃긴 사연) | 어이없는 실수·웃긴 에피소드 | `ai_music_xgs_03_quirky_twist` · `ai_music_xgs_02_bright_hook` | `ai_music_xgs_02_bright_hook` · `ai_music_xgb_07_aftermath_dawn` · `ai_music_xgb_10_dawn_home` · `ai_music_case404_ending_piano` | `ai_music_case404_plot_twist` · `ai_music_xgs_03_quirky_twist` | — |
+| **bright** (`bright_pastel`) | 밝고 트렌디한 사연 | `ai_music_xgb_01_bright_open` · `ai_music_xgb_06_modern_daily` · `ai_music_xgs_02_bright_hook` | `ai_music_xgb_07_aftermath_dawn` · `ai_music_xgb_10_dawn_home` · `ai_music_xgb_01_bright_open` · `ai_music_case404_ending_piano` | `ai_music_xgb_05_reveal_pulse` · `ai_music_case404_tension_riser` | — |
+| **calm** (`muted_real` 잔잔한 일상) | 담담한 일상·회고 | `ai_music_case404_calm_underscore` · `ai_music_xgb_04_calm_recall` · `ai_music_xgb_06_modern_daily` · `ai_music_xgb_12_night_office` · `ai_music_xgb_17_rainy_window` · `ai_music_xgb_13_empty_store` | `ai_music_case404_ending_piano` · `ai_music_xgb_02_decline_fade` · `ai_music_xgb_10_dawn_home` · `ai_music_xgb_07_aftermath_dawn` | `ai_music_case404_plot_twist` · `ai_music_xgb_05_reveal_pulse` | — |
 
-### 오늘 추가된 AI 생성 BGM 7곡 (`render/bgm/ai_music/manifest.json`)
+### AI 생성 BGM 27곡 (`render/bgm/ai_music/manifest.json`)
+
+#### 『엑스의 고백』 전용 20곡 (2026-12-24 등록 · -14.2 LUFS / -1.0 dBTP 리미터 정규화)
+
+| 트랙 id | 파일 | 분위기 | 추천 구간 | 길이 | 기본 볼륨 |
+|---|---|---|---|---|---|
+| `ai_music_xgb_01_bright_open` | `ai_music/xgb_01_bright_open.mp3` | 희망찬 오프닝 팝 · 103 BPM | 1막 창업 기대·설렘 — 인트로 | 2:59 | 0.13 |
+| `ai_music_xgb_02_decline_fade` | `ai_music/xgb_02_decline_fade.mp3` | 단조 로우파이 앰비언트 피아노 · 80 BPM | 3막 균열·적자·불안 — 매출 하락, 의심의 시작 | 3:00 | 0.13 |
+| `ai_music_xgb_03_tension_crack` | `ai_music/xgb_03_tension_crack.mp3` | 미니멀 서스펜스 · 95 BPM | 의심·계약 사기·계산 — 속고 있다는 낌새 | 2:56 | 0.13 |
+| `ai_music_xgb_04_calm_recall` | `ai_music/xgb_04_calm_recall.mp3` | 따뜻한 소프트 펠트 피아노 · 75 BPM | 5막 쓸쓸한 회고·자책 — 담담한 내레이션 | 3:30 | 0.14 |
+| `ai_music_xgb_05_reveal_pulse` | `ai_music/xgb_05_reveal_pulse.mp3` | 일렉트로닉 펄스 · 108 BPM | 현실 계산·냉정한 숫자 공개 — 매출·빚·손익 나열 | 3:28 | 0.12 |
+| `ai_music_xgb_06_modern_daily` | `ai_music/xgb_06_modern_daily.mp3` | 모던 어쿠스틱/일렉 · 98 BPM | 2막 분주한 매장·초기 호황 — 일상·직장 장면 | 3:30 | 0.13 |
+| `ai_music_xgb_07_aftermath_dawn` | `ai_music/xgb_07_aftermath_dawn.mp3` | 어쿠스틱 기타 + 스트링 패드 · 84 BPM | 6막 덤덤한 엔딩·여운 — 정리 후의 새 출발 | 3:29 | 0.14 |
+| `ai_music_xgb_08_dark_betrayal` | `ai_music/xgb_08_dark_betrayal.mp3` | 다크 앰비언트 · 74 BPM | 4막 배신·계약 사기·압류 — 등 돌려지는 순간 | 3:27 | 0.13 |
+| `ai_music_xgb_09_hollow_ruin` | `ai_music/xgb_09_hollow_ruin.mp3` | 차가운 앰비언트 · 72 BPM | 최악의 나락·폐업·텅 빈 통장 — 간판 내리는 날 | 3:21 | 0.13 |
+| `ai_music_xgb_10_dawn_home` | `ai_music/xgb_10_dawn_home.mp3` | 피아노+기타 야간 발라드 · 84 BPM | 새벽 귀가·가족 생각 — 잠든 아이 얼굴 | 3:28 | 0.14 |
+| `ai_music_xgb_11_contract_trap` | `ai_music/xgb_11_contract_trap.mp3` | 미니멀 다크 앤더스코어 · 92 BPM | 계약서 독소조항·함정 — 은근한 긴장 | 3:19 | 0.13 |
+| `ai_music_xgb_12_night_office` | `ai_music/xgb_12_night_office.mp3` | 로우파이 일렉 피아노 · 82 BPM | 야근·장부 정리·계산기 — 고단한 일상 | 3:17 | 0.13 |
+| `ai_music_xgb_13_empty_store` | `ai_music/xgb_13_empty_store.mp3` | 펠트 피아노 + 먹먹한 방 공기 | 텅 빈 가게·파리 날리는 오후 — 손님 없는 정적 | 3:19 | 0.14 |
+| `ai_music_xgb_14_rumor_whisper` | `ai_music/xgb_14_rumor_whisper.mp3` | 미니멀 피치카토+서스펜스 패드 · 86 BPM | 동네 소문·뒷담화·불편한 시선 | 3:20 | 0.13 |
+| `ai_music_xgb_15_debt_call` | `ai_music/xgb_15_debt_call.mp3` | 다크 신스 펄스 · 100 BPM | 독촉 전화·이자 압박 | 3:15 | 0.13 |
+| `ai_music_xgb_16_fake_friend` | `ai_music/xgb_16_fake_friend.mp3` | 단조 일렉 피아노 · 88 BPM | 가식적 친절·동업자 갈등 | 3:20 | 0.13 |
+| `ai_music_xgb_17_rainy_window` | `ai_music/xgb_17_rainy_window.mp3` | 앰비언트 펠트 피아노+빗소리 · 70 BPM | 장사 안 되는 비 오는 날 | 3:17 | 0.14 |
+| `ai_music_xgs_01_news_pulse` | `ai_music/xgs_01_news_pulse.mp3` | 뉴스·이슈 펄스 일렉트로닉 · 122 BPM | 이슈·뉴스 전개, 숫자·사실 폭로 구간 | 1:57 | 0.12 |
+| `ai_music_xgs_02_bright_hook` | `ai_music/xgs_02_bright_hook.mp3` | 경쾌 오프닝 팝 · 118 BPM | 도입 훅, 밝고 통통 튀는 오프닝 | 1:58 | 0.12 |
+| `ai_music_xgs_03_quirky_twist` | `ai_music/xgs_03_quirky_twist.mp3` | 코믹 피치카토 · 112 BPM | 황당 전개·반전 포인트·웃음 포인트 | 1:58 | 0.12 |
+
+#### 케이스 404 7곡 (2026-12-22 등록 · 기존 유지)
 
 | 트랙 id | 파일 | 성격 (manifest) | 길이 | 기본 볼륨 |
 |---|---|---|---|---|
-| `ai_music_case404_epic_suspense` | `ai_music/case404_epic_suspense_bgm.mp3` | Epic Suspense — 웅장한 다크 시네마틱 서스펜스 · 미스터리·긴장 | 1:59 | 0.13 |
-| `ai_music_case404_trailer_choir` | `ai_music/case404_trailer_choir_bgm.mp3` | Trailer Choir & BRAAAM — 다크 트레일러·합창 · 오프닝/반전 클라이맥스 | 1:28 | 0.11 |
-| `ai_music_case404_calm_underscore` | `ai_music/case404_calm_underscore_bgm.mp3` | Calm Investigation Underscore — 펠트 피아노·첼로 · 내레이션 본편 | 2:30 | 0.14 |
-| `ai_music_case404_tension_riser` | `ai_music/case404_tension_riser_bgm.mp3` | Tension Riser Build — 하이라이트/반전 직전 빌드업 | 1:43 | 0.12 |
-| `ai_music_case404_dark_eerie` | `ai_music/case404_dark_eerie_bgm.mp3` | Dark Eerie Cold Case — 사건 현장/미제 으스스 앰비언스 | 1:55 | 0.13 |
-| `ai_music_case404_plot_twist` | `ai_music/case404_plot_twist_cut.mp3` | Plot Twist Reveal — 반전·쇼크 리빌 34초 큐 | 0:34 | 0.12 |
-| `ai_music_case404_ending_piano` | `ai_music/case404_ending_piano_bgm.mp3` | Ending Memorial Piano — 엔딩 여운·추모 피아노 · 62 BPM | 1:47 | 0.14 |
+| `ai_music_case404_epic_suspense` | `ai_music/case404_epic_suspense_bgm.mp3` | Epic Suspense (웅장한 다크 시네마틱 서스펜스) | 1:59 | 0.13 |
+| `ai_music_case404_trailer_choir` | `ai_music/case404_trailer_choir_bgm.mp3` | Trailer Choir & BRAAAM (다크 트레일러 · 합창 · 저음 브라스) | 1:28 | 0.11 |
+| `ai_music_case404_calm_underscore` | `ai_music/case404_calm_underscore_bgm.mp3` | Calm Investigation Underscore (잔잔한 수사 언더스코어 · 펠트 피아노 · 첼로) | 2:30 | 0.14 |
+| `ai_music_case404_tension_riser` | `ai_music/case404_tension_riser_bgm.mp3` | Tension Riser Build (하이라이트 빌드업 · 심박 펄스 · 16분음표 현악) | 1:43 | 0.12 |
+| `ai_music_case404_dark_eerie` | `ai_music/case404_dark_eerie_bgm.mp3` | Dark Eerie Cold Case (다크 · 으스스 · 현장/냉기 앰비언스) | 1:55 | 0.13 |
+| `ai_music_case404_plot_twist` | `ai_music/case404_plot_twist_cut.mp3` | Plot Twist Reveal (극단적 반전·쇼크 리빌 · 정적 후 폭발) | 0:34 | 0.12 |
+| `ai_music_case404_ending_piano` | `ai_music/case404_ending_piano_bgm.mp3` | Ending Memorial Piano (엔딩 여운 · 추모 피아노 · 사건 마무리/아웃트로용) | 1:47 | 0.14 |
 
-기존 브금대통령 트랙(저장소 `render/bgm/` 에 실제 존재): `modern_times`(14) · `sunrise`(16) · `ready_to_eat`(17) ·
-`the_last_message`(18) · `beautiful_chaos`(19) · `singularity`(20) · `nice_try`(31) · `starry_winter_night_3`(32) · `little_steps`(33).
-태블릿 옛 폴더에만 남은 21~30번 곡(`21-tension-suspense` … `30-calm-soft-piano`, 특히 `24-comedy-quirky.mp3`)은 저장소에서 제거돼
-랜덤 추천 풀에는 넣지 않지만, `validate_style_bible.py` 는 예전 편 기록(`prev_episode_opening_track: "24-comedy-quirky.mp3"` 등)을 알아본다.
-
+**삭제된 외부 곡(2026-12-24)**: 브금대통령 11곡(14~33·134·135) · lucky7(13) · YouTube Audio Library 39곡(40~62·118~133) · CC0 1.0 40곡(78~117) · 옛 Pixabay 10곡 — 태블릿 `~/tablet-render/engine/bgm` 활성 폴더·저장소 `render/bgm/` 에서 제거(백업 `~/tablet-render/backups/20261224_remove_external_bgm/`).
+태블릿 휴면 AI 21곡(`34~39·63~77`, `xg-*`)은 외부 저작권이 아니라 파일만 유지(추천 풀 미참조).
+옛 편 기록(`prev_episode_opening_track: "24-comedy-quirky.mp3"` 등)은 `classify_track` 이 이름으로 계속 알아보지만 추천 풀에는 없다.
 ---
 
 ## 3. `subtitle_splitter.py` — TTS 독음 ↔ 자막 숫자 + 1줄 순차 큐

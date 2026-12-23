@@ -63,15 +63,22 @@ def test_style_bible():
 
     # 다크 톤에 comedy/quirky 오프닝 → FAIL
     bad = copy.deepcopy(ex)
-    bad["bgm"]["opening_track"] = "24-comedy-quirky.mp3"
+    bad["bgm"]["opening_track"] = "ai_music_xgs_03_quirky_twist"
     rep = VB.validate(bad, str(ex_path))
     check("다크 톤 + comedy-quirky → FAIL BGM_MOOD_MISMATCH",
           rep.verdict == "FAIL" and levels(rep).get("BGM_MOOD_MISMATCH") == "FAIL", str(codes(rep)))
 
+    # 삭제된 외부 저작권 곡(브금대통령) → FAIL BGM_BANNED_TRACK
+    banned = copy.deepcopy(ex)
+    banned["bgm"]["opening_track"] = "the_last_message"
+    rep = VB.validate(banned, str(ex_path))
+    check("삭제된 외부 곡(브금대통령) → FAIL BGM_BANNED_TRACK",
+          rep.verdict == "FAIL" and levels(rep).get("BGM_BANNED_TRACK") == "FAIL", str(codes(rep)))
+
     # 직전 편과 같은 오프닝 → 가벼운 권고 WARN (FAIL 아님)
     same = copy.deepcopy(ex)
-    same["bgm"]["opening_track"] = "24-comedy-quirky.mp3"
-    same["bgm"]["prev_episode_opening_track"] = "24-comedy-quirky.mp3"
+    same["bgm"]["opening_track"] = "ai_music_xgs_03_quirky_twist"
+    same["bgm"]["prev_episode_opening_track"] = "ai_music_xgs_03_quirky_twist"
     same["bg_tone"] = "bright_pastel"
     same["bgm"]["mood"] = "comic"
     rep = VB.validate(same, str(ex_path))
@@ -114,7 +121,7 @@ def test_style_bible():
 
 def test_pick_bgm():
     pool = PB.load_track_pool()
-    check("트랙 풀 AI 7곡 포함", sum(1 for m in pool.values() if m["source"] == "ai_music") == 7,
+    check("트랙 풀 AI 27곡 포함 (엑스의 고백 20 + 케이스 404 7)", sum(1 for m in pool.values() if m["source"] == "ai_music") == 27,
           str([m["source"] for m in pool.values()]))
     check("트랙 파일 존재", all(m["exists"] for m in pool.values()),
           str([tid for tid, m in pool.items() if not m["exists"]]))

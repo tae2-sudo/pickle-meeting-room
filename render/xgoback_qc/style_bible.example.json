@@ -40,10 +40,22 @@
     ]
   },
   "stamp_beats": [
-    { "cut": "S19", "text": "4억 8,000만 원" },
-    { "cut": "S33", "text": "50m 앞 대형 PC방" },
-    { "cut": "S53", "text": "통장 잔고 30만 원" },
-    { "cut": "S60", "text": "빚 4억 2,400만 원" }
+    {
+      "cut": "S19",
+      "text": "4억 8,000만 원"
+    },
+    {
+      "cut": "S33",
+      "text": "50m 앞 대형 PC방"
+    },
+    {
+      "cut": "S53",
+      "text": "통장 잔고 30만 원"
+    },
+    {
+      "cut": "S60",
+      "text": "빚 4억 2,400만 원"
+    }
   ],
   "emotion_plan": {
     "S01": "tired",
@@ -65,7 +77,7 @@
     "opening_track": "ai_music_case404_calm_underscore",
     "ending_track": "ai_music_case404_ending_piano",
     "switch_cut": "S53",
-    "prev_episode_opening_track": "24-comedy-quirky.mp3",
+    "prev_episode_opening_track": "ai_music_xgb_13_empty_store",
     "mood_match_reason": "폐업·빚 추락물이라 다크 톤의 잔잔한 수사 언더스코어로 시작하고, S53 통장 잔고 30만 원 반전부터 엔딩 피아노로 여운을 남깁니다."
   }
 }

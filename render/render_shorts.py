@@ -386,36 +386,38 @@ CLOUD_TTS_RATE = 24000          # WAV 24kHz 16bit mono (Gemini TTS 와 같은 �
 CLOUD_TTS_MAX_BYTES = 4200      # Cloud TTS 요청 본문 5000바이트 제한 — 문장 단위로 나눠 보낸다
 CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 대부분 깎아낸다)
 
-# ── BGM 12곡 (브금대통령) ────────────────────────────────────
-#   2026-12-21 사용자 지시로 외부 무료 음원(저작권 차단 위험) 10곡과 매핑을 전부 삭제했다.
-#   파일명은 render/bgm/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
+# ── BGM — 『엑스의 고백』 전용 AI 생성 오리지널 20곡 + 케이스 404 7곡 (저작권 0 · Content ID 0%) ──
+#   2026-12-24 태쁘님 승인: 외부 저작권 BGM(브금대통령 11 · YouTube Audio Library 39 · CC0 40 = 90곡)을
+#   태블릿·저장소에서 전부 삭제하고, `music` 명령으로 만든 AI BGM 20곡(xgb_01~17 롱폼 · xgs_01~03 쇼츠)을
+#   정식 등록했다. 파일명은 render/bgm/ai_music/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
-# 2026-12-23: Content ID 저작권 주장(EP11 fqPlD84BMYo·EP12 xBOTU146kNw — BGM President / We Are Era Music AB)으로
-#   lucky7(13-lucky7.mp3)을 활성 선택 풀에서 영구 제거했다. 기존/외부 잡이 명시적으로 요청해도 다시 쓰이지 않도록
-#   안전한 대체 곡으로 자동 치환한다(로그 출력).
-BGM_BANNED_SUBSTITUTE = "modern_times"
-BGM_BANNED_KEYS = {
-    "lucky7": BGM_BANNED_SUBSTITUTE,
-    "13-lucky7": BGM_BANNED_SUBSTITUTE,
-    "13-lucky7.mp3": BGM_BANNED_SUBSTITUTE,
-    "브금대통령 - lucky 7": BGM_BANNED_SUBSTITUTE,
-}
+#   · 삭제된 외부 곡 키가 레거시 잡·기록에서 들어와도 BGM_LEGACY_ALIASES 로 신규 AI 곡에 자동 치환한다.
+BGM_DEFAULT_KEY = "ai_music_xgb_02_decline_fade"
 
 BGM_TRACKS = {
-    # 브금대통령 (기존 + 2026-12-01 추가) — lucky7 은 2026-12-23 제거
-    "modern_times": ("14-modern-times.mp3", "브금대통령 - Modern Times", 4.0, 0.14),
-    "sunrise": ("16-sunrise.mp3", "브금대통령 - Sunrise", 8.0, 0.14),
-    "ready_to_eat": ("17-ready-to-eat.mp3", "브금대통령 - Ready To Eat", 4.0, 0.14),
-    "the_last_message": ("18-the-last-message.mp3", "브금대통령 - The Last Message", 4.0, 0.13),
-    "beautiful_chaos": ("19-beautiful-chaos.mp3", "브금대통령 - Beautiful Chaos", 2.0, 0.13),
-    "singularity": ("20-singularity.mp3", "브금대통령 - Singularity", 4.0, 0.13),
-    "nice_try": ("31-nice-try.mp3", "브금대통령 - Nice Try", 4.0, 0.13),
-    "starry_winter_night_3": ("32-starry-winter-night-3.mp3", "브금대통령 - Starry Winter Night 3", 4.0, 0.13),
-    "little_steps": ("33-little-steps.mp3", "브금대통령 - Little Steps", 4.0, 0.13),
-    "cutie_trombone": ("134-cutie-trombone.mp3", "브금대통령 - Cutie Trombone", 4.0, 0.13),
-    "bum_bum": ("135-bum-bum.mp3", "브금대통령 - Bum Bum", 4.0, 0.13),
-    # 🎵 AI 생성 BGM (category/source = ai_music · `music` 명령으로 만든 오리지널 곡 · 저작권 0)
-    #    파일은 bgm/ai_music/ 하위 폴더 · 라벨이 'AI 생성 BGM'으로 시작해 브금대통령 출처 표기와 분리된다.
+    # 🎵 『엑스의 고백』 전용 AI 생성 BGM — 롱폼 17곡 (xgb_01 ~ xgb_17 · 2026-12-24 등록)
+    "ai_music_xgb_01_bright_open": ("ai_music/xgb_01_bright_open.mp3", "AI 생성 BGM - Bright Open (희망찬 창업 오프닝 팝)", 0.0, 0.13),
+    "ai_music_xgb_02_decline_fade": ("ai_music/xgb_02_decline_fade.mp3", "AI 생성 BGM - Decline Fade (단조 로우파이 앰비언트 피아노 · 롱폼 기본)", 0.0, 0.13),
+    "ai_music_xgb_03_tension_crack": ("ai_music/xgb_03_tension_crack.mp3", "AI 생성 BGM - Tension Crack (미니멀 서스펜스)", 0.0, 0.13),
+    "ai_music_xgb_04_calm_recall": ("ai_music/xgb_04_calm_recall.mp3", "AI 생성 BGM - Calm Recall (따뜻한 소프트 펠트 피아노)", 0.0, 0.14),
+    "ai_music_xgb_05_reveal_pulse": ("ai_music/xgb_05_reveal_pulse.mp3", "AI 생성 BGM - Reveal Pulse (깔끔한 일렉트로닉 펄스)", 0.0, 0.12),
+    "ai_music_xgb_06_modern_daily": ("ai_music/xgb_06_modern_daily.mp3", "AI 생성 BGM - Modern Daily (모던 어쿠스틱/일렉)", 0.0, 0.13),
+    "ai_music_xgb_07_aftermath_dawn": ("ai_music/xgb_07_aftermath_dawn.mp3", "AI 생성 BGM - Aftermath Dawn (어쿠스틱 기타 + 스트링 패드)", 0.0, 0.14),
+    "ai_music_xgb_08_dark_betrayal": ("ai_music/xgb_08_dark_betrayal.mp3", "AI 생성 BGM - Dark Betrayal (낮은 현악 + 멜랑콜릭 피아노)", 0.0, 0.13),
+    "ai_music_xgb_09_hollow_ruin": ("ai_music/xgb_09_hollow_ruin.mp3", "AI 생성 BGM - Hollow Ruin (차갑고 텅 빈 앰비언트)", 0.0, 0.13),
+    "ai_music_xgb_10_dawn_home": ("ai_music/xgb_10_dawn_home.mp3", "AI 생성 BGM - Dawn Home (잔잔한 피아노 + 기타 야간 발라드)", 0.0, 0.14),
+    "ai_music_xgb_11_contract_trap": ("ai_music/xgb_11_contract_trap.mp3", "AI 생성 BGM - Contract Trap (미니멀 다크 앤더스코어)", 0.0, 0.13),
+    "ai_music_xgb_12_night_office": ("ai_music/xgb_12_night_office.mp3", "AI 생성 BGM - Night Office (차분한 로우파이 일렉 피아노)", 0.0, 0.13),
+    "ai_music_xgb_13_empty_store": ("ai_music/xgb_13_empty_store.mp3", "AI 생성 BGM - Empty Store (펠트 피아노 + 먹먹한 방 공기)", 0.0, 0.14),
+    "ai_music_xgb_14_rumor_whisper": ("ai_music/xgb_14_rumor_whisper.mp3", "AI 생성 BGM - Rumor Whisper (미니멀 피치카토 + 서스펜스 패드)", 0.0, 0.13),
+    "ai_music_xgb_15_debt_call": ("ai_music/xgb_15_debt_call.mp3", "AI 생성 BGM - Debt Call (낮은 다크 신스 펄스)", 0.0, 0.13),
+    "ai_music_xgb_16_fake_friend": ("ai_music/xgb_16_fake_friend.mp3", "AI 생성 BGM - Fake Friend (씁쓸한 단조 일렉 피아노)", 0.0, 0.13),
+    "ai_music_xgb_17_rainy_window": ("ai_music/xgb_17_rainy_window.mp3", "AI 생성 BGM - Rainy Window (앰비언트 펠트 피아노 + 빗소리)", 0.0, 0.14),
+    # 🎵 쇼츠용 AI 생성 BGM 3곡 (xgs_01 ~ xgs_03 · 2026-12-24 등록)
+    "ai_music_xgs_01_news_pulse": ("ai_music/xgs_01_news_pulse.mp3", "AI 생성 BGM - News Pulse (뉴스·이슈 펄스 일렉트로닉 · 쇼츠)", 0.0, 0.12),
+    "ai_music_xgs_02_bright_hook": ("ai_music/xgs_02_bright_hook.mp3", "AI 생성 BGM - Bright Hook (경쾌·어그로 오프닝 팝 · 쇼츠)", 0.0, 0.12),
+    "ai_music_xgs_03_quirky_twist": ("ai_music/xgs_03_quirky_twist.mp3", "AI 생성 BGM - Quirky Twist (황당·코믹 피치카토 · 쇼츠)", 0.0, 0.12),
+    # 🎵 AI 생성 BGM (케이스 404 · 2026-12-22 등록 · 기존 유지)
     #    롱폼 제작실 「AI 생성 BGM」 탭 선택 시 job bgm.track 으로 이 id 가 온다.
     "ai_music_case404_epic_suspense": ("ai_music/case404_epic_suspense_bgm.mp3", "AI 생성 BGM - Epic Suspense (케이스 404)", 0.0, 0.13),
     "ai_music_case404_trailer_choir": ("ai_music/case404_trailer_choir_bgm.mp3", "AI 생성 BGM - Trailer Choir & BRAAAM (케이스 404)", 0.0, 0.11),
@@ -426,17 +428,72 @@ BGM_TRACKS = {
     "ai_music_case404_ending_piano": ("ai_music/case404_ending_piano_bgm.mp3", "AI 생성 BGM - Ending Memorial Piano (케이스 404)", 0.0, 0.14),
 }
 
-# 분위기 → 곡 후보. UI 에서 분위기(tension 등)만 골라도 되게 한다.
-#   2026-12-23: lucky7 제거 — tension·trendy·news 후보를 비차단 곡으로 대체.
+# 2026-12-24 삭제한 외부 저작권 BGM(브금대통령 11 · lucky7 · YouTube Audio Library · CC0 · 옛 Pixabay) 키 → 신규 AI BGM 키.
+#   레거시 잡·기록·저장값이 옛 키를 보내도 렌더가 깨지지 않도록 pick_bgm 이 여기서 자동 치환한다.
+#   (롱폼 쪽 차이: lucky7/trendy_* → ai_music_xgb_01_bright_open, singularity → ai_music_xgb_05_reveal_pulse — render_longform 참조)
+BGM_LEGACY_ALIASES = {
+    # 브금대통령 11곡
+    "modern_times": "ai_music_xgb_06_modern_daily",
+    "14-modern-times": "ai_music_xgb_06_modern_daily",
+    "sunrise": "ai_music_xgb_07_aftermath_dawn",
+    "16-sunrise": "ai_music_xgb_07_aftermath_dawn",
+    "ready_to_eat": "ai_music_xgs_02_bright_hook",
+    "17-ready-to-eat": "ai_music_xgs_02_bright_hook",
+    "the_last_message": "ai_music_xgb_02_decline_fade",
+    "18-the-last-message": "ai_music_xgb_02_decline_fade",
+    "beautiful_chaos": "ai_music_xgs_03_quirky_twist",
+    "19-beautiful-chaos": "ai_music_xgs_03_quirky_twist",
+    "singularity": "ai_music_xgs_01_news_pulse",
+    "20-singularity": "ai_music_xgs_01_news_pulse",
+    "nice_try": "ai_music_xgs_03_quirky_twist",
+    "31-nice-try": "ai_music_xgs_03_quirky_twist",
+    "starry_winter_night_3": "ai_music_xgb_10_dawn_home",
+    "32-starry-winter-night-3": "ai_music_xgb_10_dawn_home",
+    "little_steps": "ai_music_xgs_03_quirky_twist",
+    "33-little-steps": "ai_music_xgs_03_quirky_twist",
+    "cutie_trombone": "ai_music_xgs_03_quirky_twist",
+    "134-cutie-trombone": "ai_music_xgs_03_quirky_twist",
+    "bum_bum": "ai_music_xgs_03_quirky_twist",
+    "135-bum-bum": "ai_music_xgs_03_quirky_twist",
+    # lucky7 (2026-12-23 Content ID 저작권 주장으로 제거)
+    "lucky7": "ai_music_xgs_02_bright_hook",
+    "13-lucky7": "ai_music_xgs_02_bright_hook",
+    "lucky 7": "ai_music_xgs_02_bright_hook",
+    "브금대통령 - lucky 7": "ai_music_xgs_02_bright_hook",
+    # 2026-12-21 삭제한 Pixabay 무료 음원 10곡
+    "tension_suspense": "ai_music_xgb_03_tension_crack",
+    "21-tension-suspense": "ai_music_xgb_03_tension_crack",
+    "suspense_tense": "ai_music_xgb_03_tension_crack",
+    "22-suspense-tense": "ai_music_xgb_03_tension_crack",
+    "comedy_cartoon": "ai_music_xgs_03_quirky_twist",
+    "23-comedy-cartoon": "ai_music_xgs_03_quirky_twist",
+    "comedy_quirky": "ai_music_xgs_03_quirky_twist",
+    "24-comedy-quirky": "ai_music_xgs_03_quirky_twist",
+    "emotional_piano": "ai_music_xgb_04_calm_recall",
+    "25-emotional-piano": "ai_music_xgb_04_calm_recall",
+    "emotional_epic": "ai_music_xgb_07_aftermath_dawn",
+    "26-emotional-epic": "ai_music_xgb_07_aftermath_dawn",
+    "trendy_upbeat_pop": "ai_music_xgs_02_bright_hook",
+    "27-trendy-upbeat-pop": "ai_music_xgs_02_bright_hook",
+    "trendy_fashion_house": "ai_music_xgs_02_bright_hook",
+    "28-trendy-fashion-house": "ai_music_xgs_02_bright_hook",
+    "calm_white_clouds": "ai_music_xgb_04_calm_recall",
+    "29-calm-white-clouds": "ai_music_xgb_04_calm_recall",
+    "calm_soft_piano": "ai_music_xgb_04_calm_recall",
+    "30-calm-soft-piano": "ai_music_xgb_04_calm_recall",
+}
+
+# 분위기 → 곡 후보 (전부 AI 생성 오리지널 곡으로 교체 · shorts-bgm-credit.js 와 같은 목록·순서를 유지해야 자동 선곡이 일치한다).
+#   2026-12-24: 외부 곡 전면 삭제 → AI BGM 20곡만 사용. detect_mood_key 의 분위기 키 이름은 그대로 둔다.
 BGM_MOODS = {
-    "tension": ["singularity"],
-    "comic": ["beautiful_chaos", "nice_try", "little_steps"],
-    "emotional": ["the_last_message", "sunrise", "starry_winter_night_3"],
-    "trendy": ["modern_times"],
-    "calm": ["modern_times", "starry_winter_night_3"],
-    "food": ["ready_to_eat", "little_steps"],
-    "news": ["singularity", "modern_times"],
-    "default": ["modern_times", "starry_winter_night_3", "the_last_message"],
+    "tension": ["ai_music_xgb_03_tension_crack", "ai_music_xgb_05_reveal_pulse", "ai_music_xgb_11_contract_trap"],
+    "comic": ["ai_music_xgs_03_quirky_twist", "ai_music_xgs_02_bright_hook"],
+    "emotional": ["ai_music_xgb_02_decline_fade", "ai_music_xgb_07_aftermath_dawn", "ai_music_xgb_10_dawn_home"],
+    "trendy": ["ai_music_xgs_02_bright_hook", "ai_music_xgb_01_bright_open"],
+    "calm": ["ai_music_xgb_04_calm_recall", "ai_music_xgb_06_modern_daily", "ai_music_xgb_12_night_office"],
+    "food": ["ai_music_xgb_06_modern_daily", "ai_music_xgs_03_quirky_twist"],
+    "news": ["ai_music_xgs_01_news_pulse", "ai_music_xgb_05_reveal_pulse"],
+    "default": ["ai_music_xgb_02_decline_fade", "ai_music_xgb_10_dawn_home", "ai_music_xgb_06_modern_daily"],
 }
 
 
@@ -460,25 +517,50 @@ def detect_mood_key(channel: str, script: str) -> str:
     return "default"
 
 
+def resolve_bgm_key(name: str) -> str | None:
+    """트랙 표기(신규 id·파일명·삭제된 외부 곡 레거시 키) → BGM_TRACKS 키. 못 찾으면 None."""
+    raw = str(name or "").strip().lower()
+    if not raw:
+        return None
+    if raw in BGM_TRACKS:
+        return raw
+    cand = raw.replace("\\", "/").split("/")[-1]
+    for suffix in (".mp3", ".wav", ".m4a", ".ogg"):
+        if cand.endswith(suffix):
+            cand = cand[:-len(suffix)]
+    if cand in BGM_TRACKS:
+        return cand
+    for k, v in BGM_TRACKS.items():
+        stem = v[0].split("/")[-1].lower().rsplit(".", 1)[0]
+        if cand == stem or cand == k.lower():
+            return k
+    if cand in BGM_LEGACY_ALIASES:
+        return BGM_LEGACY_ALIASES[cand]
+    if ("ai_music_" + cand) in BGM_TRACKS:   # xgb_06_modern_daily → ai_music_xgb_06_modern_daily
+        return "ai_music_" + cand
+    return None
+
+
 def pick_bgm(bgm_opt: str, channel: str, script: str) -> tuple[Path, str, float, float] | None:
     opt = (bgm_opt or "auto").strip().lower()
     if opt == "none":
         return None
-    if opt in BGM_BANNED_KEYS:
-        sub = BGM_BANNED_KEYS[opt]
-        print(f"[bgm] '{opt}'은(는) 저작권 주장으로 사용 중지된 곡입니다 — '{sub}'로 자동 치환합니다")
-        opt = sub
+    if opt not in BGM_TRACKS and opt not in BGM_MOODS and opt != "auto":
+        resolved = resolve_bgm_key(opt)
+        if resolved:
+            print(f"[bgm] '{bgm_opt}'은(는) 외부 저작권 BGM 삭제로 옛 키입니다 — '{resolved}'로 자동 치환합니다")
+            opt = resolved
     if opt in BGM_TRACKS:
         key = opt
     else:
         pool = BGM_MOODS.get(opt) or BGM_MOODS.get(detect_mood_key(channel, script)) or BGM_MOODS["default"]
         # 같은 대본이면 항상 같은 곡이 나오게 대본 글자 합으로 고정한다
-        key = pool[sum(script.encode("utf-8")) % len(pool)] if pool else "modern_times"
+        key = pool[sum(script.encode("utf-8")) % len(pool)] if pool else BGM_DEFAULT_KEY
     fn, label, start_s, vol = BGM_TRACKS[key]
     p = BGM_DIR / fn
     if not p.exists():
         print(f"[bgm] {fn} 파일이 없어 기본 곡으로 대체합니다", file=sys.stderr)
-        for alt in ("modern_times", "the_last_message"):
+        for alt in (BGM_DEFAULT_KEY, "ai_music_xgb_06_modern_daily", "ai_music_xgb_10_dawn_home"):
             ap = BGM_DIR / BGM_TRACKS[alt][0]
             if ap.exists():
                 fn, label, start_s, vol = BGM_TRACKS[alt]

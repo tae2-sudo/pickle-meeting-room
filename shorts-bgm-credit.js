@@ -1,35 +1,111 @@
 (function(global) {
     'use strict';
 
+    /* 2026-12-24: 외부 저작권 BGM 90곡(브금대통령·YouTube Audio Library·CC0)을 전부 삭제하고
+       『엑스의 고백』 전용 AI 생성 오리지널 BGM 20곡 + 케이스 404 7곡만 사용한다.
+       · AI 생성 곡은 저작자 표시(브금대통령 출처)를 붙이지 않는다(credit=false).
+       · 옛 외부 곡 키가 들어오면 신규 AI 곡 id 로 자동 치환한다(render_shorts.BGM_LEGACY_ALIASES 와 같은 표).
+       · groupLabel·siteUrl·creditBlock·parseRenderedLabel 은 예전 편(EP11·EP12 등 이미 만든 영상) 렌더 로그
+         호환용으로 남겨 둔다. */
     var groupLabel = '브금대통령';
     var siteUrl = 'https://bgmpresident.com';
 
-    // 2026-12-23: lucky7 은 Content ID 저작권 주장(EP11·EP12)으로 활성 풀에서 제거 — 상세 설명은 render_shorts.py 참조.
+    var BGM_DEFAULT_KEY = 'ai_music_xgb_02_decline_fade';
+
+    // 삭제된 외부 저작권 곡(레거시 키·파일명) → 신규 AI BGM id 자동 치환 (render_shorts.py 와 1:1)
     var BANNED_TRACKS = {
-        "lucky7": "modern_times",
-        "13-lucky7": "modern_times",
-        "13-lucky7.mp3": "modern_times",
-        "브금대통령 - lucky 7": "modern_times"
+        // 브금대통령 11곡
+        'modern_times': 'ai_music_xgb_06_modern_daily',
+        '14-modern-times': 'ai_music_xgb_06_modern_daily',
+        'sunrise': 'ai_music_xgb_07_aftermath_dawn',
+        '16-sunrise': 'ai_music_xgb_07_aftermath_dawn',
+        'ready_to_eat': 'ai_music_xgs_02_bright_hook',
+        '17-ready-to-eat': 'ai_music_xgs_02_bright_hook',
+        'the_last_message': 'ai_music_xgb_02_decline_fade',
+        '18-the-last-message': 'ai_music_xgb_02_decline_fade',
+        'beautiful_chaos': 'ai_music_xgs_03_quirky_twist',
+        '19-beautiful-chaos': 'ai_music_xgs_03_quirky_twist',
+        'singularity': 'ai_music_xgs_01_news_pulse',
+        '20-singularity': 'ai_music_xgs_01_news_pulse',
+        'nice_try': 'ai_music_xgs_03_quirky_twist',
+        '31-nice-try': 'ai_music_xgs_03_quirky_twist',
+        'starry_winter_night_3': 'ai_music_xgb_10_dawn_home',
+        '32-starry-winter-night-3': 'ai_music_xgb_10_dawn_home',
+        'little_steps': 'ai_music_xgs_03_quirky_twist',
+        '33-little-steps': 'ai_music_xgs_03_quirky_twist',
+        'cutie_trombone': 'ai_music_xgs_03_quirky_twist',
+        '134-cutie-trombone': 'ai_music_xgs_03_quirky_twist',
+        'bum_bum': 'ai_music_xgs_03_quirky_twist',
+        '135-bum-bum': 'ai_music_xgs_03_quirky_twist',
+        // lucky7 (2026-12-23 Content ID 저작권 주장으로 제거)
+        'lucky7': 'ai_music_xgs_02_bright_hook',
+        '13-lucky7': 'ai_music_xgs_02_bright_hook',
+        'lucky 7': 'ai_music_xgs_02_bright_hook',
+        '브금대통령 - lucky 7': 'ai_music_xgs_02_bright_hook',
+        // 2026-12-21 삭제한 Pixabay 무료 음원 10곡
+        'tension_suspense': 'ai_music_xgb_03_tension_crack',
+        '21-tension-suspense': 'ai_music_xgb_03_tension_crack',
+        'suspense_tense': 'ai_music_xgb_03_tension_crack',
+        '22-suspense-tense': 'ai_music_xgb_03_tension_crack',
+        'comedy_cartoon': 'ai_music_xgs_03_quirky_twist',
+        '23-comedy-cartoon': 'ai_music_xgs_03_quirky_twist',
+        'comedy_quirky': 'ai_music_xgs_03_quirky_twist',
+        '24-comedy-quirky': 'ai_music_xgs_03_quirky_twist',
+        'emotional_piano': 'ai_music_xgb_04_calm_recall',
+        '25-emotional-piano': 'ai_music_xgb_04_calm_recall',
+        'emotional_epic': 'ai_music_xgb_07_aftermath_dawn',
+        '26-emotional-epic': 'ai_music_xgb_07_aftermath_dawn',
+        'trendy_upbeat_pop': 'ai_music_xgs_02_bright_hook',
+        '27-trendy-upbeat-pop': 'ai_music_xgs_02_bright_hook',
+        'trendy_fashion_house': 'ai_music_xgs_02_bright_hook',
+        '28-trendy-fashion-house': 'ai_music_xgs_02_bright_hook',
+        'calm_white_clouds': 'ai_music_xgb_04_calm_recall',
+        '29-calm-white-clouds': 'ai_music_xgb_04_calm_recall',
+        'calm_soft_piano': 'ai_music_xgb_04_calm_recall',
+        '30-calm-soft-piano': 'ai_music_xgb_04_calm_recall'
     };
 
+    // 유효 트랙 27곡 — 전부 AI 생성 오리지널(저작권 0 · Content ID 0%) → credit:false (설명란 출처 표기 없음)
     var DEFAULT_TRACKS = {
-        "modern_times": { name: "Modern Times", credit: true },
-        "sunrise": { name: "Sunrise", credit: true },
-        "ready_to_eat": { name: "Ready To Eat", credit: true },
-        "the_last_message": { name: "The Last Message", credit: true },
-        "beautiful_chaos": { name: "Beautiful Chaos", credit: true },
-        "singularity": { name: "Singularity", credit: true }
+        'ai_music_xgb_01_bright_open': { name: 'Bright Open', credit: false },
+        'ai_music_xgb_02_decline_fade': { name: 'Decline Fade', credit: false },
+        'ai_music_xgb_03_tension_crack': { name: 'Tension Crack', credit: false },
+        'ai_music_xgb_04_calm_recall': { name: 'Calm Recall', credit: false },
+        'ai_music_xgb_05_reveal_pulse': { name: 'Reveal Pulse', credit: false },
+        'ai_music_xgb_06_modern_daily': { name: 'Modern Daily', credit: false },
+        'ai_music_xgb_07_aftermath_dawn': { name: 'Aftermath Dawn', credit: false },
+        'ai_music_xgb_08_dark_betrayal': { name: 'Dark Betrayal', credit: false },
+        'ai_music_xgb_09_hollow_ruin': { name: 'Hollow Ruin', credit: false },
+        'ai_music_xgb_10_dawn_home': { name: 'Dawn Home', credit: false },
+        'ai_music_xgb_11_contract_trap': { name: 'Contract Trap', credit: false },
+        'ai_music_xgb_12_night_office': { name: 'Night Office', credit: false },
+        'ai_music_xgb_13_empty_store': { name: 'Empty Store', credit: false },
+        'ai_music_xgb_14_rumor_whisper': { name: 'Rumor Whisper', credit: false },
+        'ai_music_xgb_15_debt_call': { name: 'Debt Call', credit: false },
+        'ai_music_xgb_16_fake_friend': { name: 'Fake Friend', credit: false },
+        'ai_music_xgb_17_rainy_window': { name: 'Rainy Window', credit: false },
+        'ai_music_xgs_01_news_pulse': { name: 'News Pulse', credit: false },
+        'ai_music_xgs_02_bright_hook': { name: 'Bright Hook', credit: false },
+        'ai_music_xgs_03_quirky_twist': { name: 'Quirky Twist', credit: false },
+        'ai_music_case404_epic_suspense': { name: 'Epic Suspense', credit: false },
+        'ai_music_case404_trailer_choir': { name: 'Trailer Choir & BRAAAM', credit: false },
+        'ai_music_case404_calm_underscore': { name: 'Calm Investigation Underscore', credit: false },
+        'ai_music_case404_tension_riser': { name: 'Tension Riser Build', credit: false },
+        'ai_music_case404_dark_eerie': { name: 'Dark Eerie Cold Case', credit: false },
+        'ai_music_case404_plot_twist': { name: 'Plot Twist Reveal', credit: false },
+        'ai_music_case404_ending_piano': { name: 'Ending Memorial Piano', credit: false }
     };
 
+    // render_shorts.py BGM_MOODS 와 같은 목록·순서 (자동 선곡이 엔진과 일치해야 설명란 해석이 어긋나지 않는다)
     var BGM_MOODS = {
-        "tension": ["singularity"],
-        "comic": ["beautiful_chaos", "nice_try", "little_steps"],
-        "emotional": ["the_last_message", "sunrise", "starry_winter_night_3"],
-        "trendy": ["modern_times"],
-        "calm": ["modern_times", "starry_winter_night_3"],
-        "food": ["ready_to_eat", "little_steps"],
-        "news": ["singularity", "modern_times"],
-        "default": ["modern_times", "starry_winter_night_3", "the_last_message"]
+        'tension': ['ai_music_xgb_03_tension_crack', 'ai_music_xgb_05_reveal_pulse', 'ai_music_xgb_11_contract_trap'],
+        'comic': ['ai_music_xgs_03_quirky_twist', 'ai_music_xgs_02_bright_hook'],
+        'emotional': ['ai_music_xgb_02_decline_fade', 'ai_music_xgb_07_aftermath_dawn', 'ai_music_xgb_10_dawn_home'],
+        'trendy': ['ai_music_xgs_02_bright_hook', 'ai_music_xgb_01_bright_open'],
+        'calm': ['ai_music_xgb_04_calm_recall', 'ai_music_xgb_06_modern_daily', 'ai_music_xgb_12_night_office'],
+        'food': ['ai_music_xgb_06_modern_daily', 'ai_music_xgs_03_quirky_twist'],
+        'news': ['ai_music_xgs_01_news_pulse', 'ai_music_xgb_05_reveal_pulse'],
+        'default': ['ai_music_xgb_02_decline_fade', 'ai_music_xgb_10_dawn_home', 'ai_music_xgb_06_modern_daily']
     };
 
     function rtrim(str) {
@@ -120,12 +196,18 @@
         if (opt === "none" || opt === "off" || opt === "mute") {
             return null;
         }
+        // 삭제된 외부 저작권 곡 레거시 키 → 신규 AI 곡 자동 치환
         if (BANNED_TRACKS[opt]) {
-            opt = BANNED_TRACKS[opt];
+            return BANNED_TRACKS[opt];
         }
         if (DEFAULT_TRACKS[opt]) {
             return opt;
         }
+        // 파일명·접두어 없는 키 허용: 'xgb_06_modern_daily' · 'xgb_06_modern_daily.mp3' → ai_music_xgb_06_modern_daily
+        var cand = opt.replace(/\\/g, '/').split('/').pop().replace(/\.(mp3|wav|m4a|ogg)$/, '');
+        if (DEFAULT_TRACKS[cand]) return cand;
+        if (DEFAULT_TRACKS['ai_music_' + cand]) return 'ai_music_' + cand;
+        if (BANNED_TRACKS[cand]) return BANNED_TRACKS[cand];
         var pool = BGM_MOODS[opt];
         if (!pool) {
             var mood = detectMoodKey(channel, script);
@@ -135,7 +217,7 @@
             var sum = utf8ByteSum(script || "");
             return pool[sum % pool.length];
         }
-        return "modern_times";
+        return BGM_DEFAULT_KEY;
     }
 
     function cleanTrackName(rawText) {
@@ -214,6 +296,7 @@
         var renderedLabel = opts.renderedLabel;
         var tracks = opts.tracks || {};
 
+        // 예전 편(브금대통령 시절) 렌더 로그가 남아 있는 경우에만 옛 출처 표기를 유지한다(이미 만든 영상 호환).
         if (renderedLabel && isBgmPresidentLabel(renderedLabel)) {
             var name = trackNameFromLabel(renderedLabel);
             return {
@@ -241,8 +324,10 @@
             }
         }
 
-        if (BANNED_TRACKS[bgmOpt]) {
-            var subKey = BANNED_TRACKS[bgmOpt];
+        var normKey = bgmOpt.replace(/\\/g, '/').split('/').pop().replace(/\.(mp3|wav|m4a|ogg)$/, '');
+        var aliasKey = BANNED_TRACKS[bgmOpt] || BANNED_TRACKS[normKey] || null;
+        if (aliasKey) {
+            var subKey = aliasKey;
             var subTrack = mergedTracks[subKey] || DEFAULT_TRACKS[subKey];
             if (subTrack) {
                 return {
@@ -334,6 +419,8 @@
         DEFAULT_TRACKS: DEFAULT_TRACKS,
         BGM_MOODS: BGM_MOODS,
         BANNED_TRACKS: BANNED_TRACKS,
+        LEGACY_ALIASES: BANNED_TRACKS,
+        BGM_DEFAULT_KEY: BGM_DEFAULT_KEY,
         tracksFromOptions: tracksFromOptions,
         isBgmPresidentLabel: isBgmPresidentLabel,
         trackNameFromLabel: trackNameFromLabel,

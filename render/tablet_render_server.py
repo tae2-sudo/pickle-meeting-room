@@ -1720,7 +1720,7 @@ def build_longform_job(body: dict) -> dict:
         "scenes": clean,
         "character": cfg.get("character") if isinstance(cfg.get("character"), dict) else {},
         "characters": cfg.get("characters") if isinstance(cfg.get("characters"), dict) else {},
-        "bgm": cfg.get("bgm") if isinstance(cfg.get("bgm"), dict) else {"track": "the_last_message"},
+        "bgm": cfg.get("bgm") if isinstance(cfg.get("bgm"), dict) else {"track": "ai_music_xgb_02_decline_fade"},
         "subtitle": cfg.get("subtitle", True) is not False,
         "tts": cfg.get("tts"),
         "font": _cap(cfg.get("font") or "Pretendard-Bold.otf", 60),
