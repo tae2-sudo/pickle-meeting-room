@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.4 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.5 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,22 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.5 (2026-12-23) — 표정 컷 립싱크·눈깜빡임 정지 버그 수정 (표정별 리깅 파츠)
+    · 표정 이름(`despair`·`panic`·`bitter`·`shock` … RIG_KEYS 밖)이 지정된 컷이 정적 PNG만
+      반환해 입(립싱크)과 눈(깜빡임)이 완전히 멈추던 문제를 고쳤다(EP17 셀프빨래방 재검수에서 발견).
+    · 프리셋에 표정 전용 리깅 파일 `{표정}_mouth_open` · `{표정}_mouth_half` · `{표정}_eyes_closed` 가
+      있으면 그 표정을 유지한 채 입·눈만 바꿔 그린다(`nr_store`·`nr_tee`·`nr_shirt`·`nr_dark`·`nr_night`
+      의 14/14/11/10/8개 표정). 예: `despair` 컷에서 입이 열릴 때 `despair_mouth_open`.
+    · 정합성 가드: 표정 전용 리깅 파일이 표정 그림과 다른 영역(차분 bbox)이 base 리깅의 차분 영역
+      (마진 3% of 캐릭터 높이, 최소 12px) 안에 있을 때만 쓴다. 다른 포즈/구도 파일이거나 얼굴 좌표가
+      어긋나면 강제 합성하지 않고 경고를 찍은 뒤 예전처럼 정적인 표정 PNG를 그린다(그림 깨짐 방지).
+    · 표정 전용 리깅 파일이 없는 프리셋(`narak_*`·`husband_suit`·`police`·`wojak_perm02` …)은
+      정적인 표정을 그대로 유지한다 — base 입 패치를 표정 위에 합성하는 방식은 실측에서 표정마다
+      그려진 입과 어긋나 잔상·이중 입이 남아(despair·shock·cry 등) 채택하지 않았다.
+    · 하위 호환: `e` 없는 컷(base) · `e in RIG_KEYS` 컷 · `scene["parts"]` 컷(EP15 v2 방식) · 내장
+      wojak 캐릭터는 기존과 한 글자도 다르지 않게 그린다. 표정별 리깅을 쓰는 캐릭터는 장면 캐시
+      서명(`sig.expr_rig`)이 달라져 v1.9.4 때 캐시된 정지 컷은 재사용하지 않는다.
 
 v1.9.4 (2026-12-22) — 화면 자막 한글 숫자 precheck 자동 차단 (FAIL · 기본 차단)
     · 화면 자막 텍스트(scenes[].text / subtitle / sub_text)에 한글로 풀어 쓴 숫자
@@ -294,6 +310,10 @@ FRAME_KEYS = ("base", "smile", "surprise", "sad", "mouth_half", "mouth_open", "e
 #   base/mouth_half/mouth_open/eyes_closed 만 '리깅 파츠'(입·눈).
 #   나머지 이름(smile·rage·cry·despair…)은 모두 '표정 키'로 동적 로드해 장면 내내 유지한다.
 RIG_KEYS = ("base", "mouth_half", "mouth_open", "eyes_closed")
+# v1.9.5 (2026-12-23) — 표정별 리깅 파츠 접미사.
+#   `despair_mouth_open` · `despair_mouth_half` · `despair_eyes_closed` 처럼 표정 이름 뒤에 붙는다.
+#   표정 컷에서도 입·눈을 움직이려면 이 파일이 있어야 한다(없으면 정적 표정 유지 · 합성 안 함).
+EXPR_RIG_SUFFIXES = ("eyes_closed", "mouth_open", "mouth_half")
 # 공용 캐릭터 프리셋 — ~/tablet-render/presets/characters/<name>/preset.json
 #   {label, scale, side, bottom_ratio, frames:{base:"base.png", rage:"rage.png", ...}}
 #   frames 값은 프리셋 폴더 기준 상대경로 · 절대경로 · ~/경로 · https/data URL 모두 가능.
@@ -2010,6 +2030,21 @@ def _balanced_cut(p: str, max_chars: int) -> int:
     return min(pool, key=lambda i: abs(i - target))
 
 
+def _sub_cues_of(sc: dict) -> List[str]:
+    """장면의 순차 1줄 자막 큐 — `sub_cues: ["앞부분", "뒷부분"]` (2026-12-22 · EP15 v2).
+
+    있으면 밑줄 자막도 장면 안에서 큐들을 순차 표시한다(동시 2줄로 쌓지 않음).
+    항목 수가 2개 미만이면 빈 목록을 돌려 text 1덩어리 기본 동작을 그대로 쓴다.
+    """
+    raw = sc.get("sub_cues") if isinstance(sc, dict) else None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out = [re.sub(r"\s+", " ", str(c)).strip() for c in raw if str(c).strip()]
+    return out if len(out) >= 2 else []
+
+
 def sub_chunks(text: str, max_chars: int = 32) -> List[str]:
     """장면 대사를 자막 조각으로 — 문장/쉼표 우선, 너무 길면 띄어쓰기에서 균등하게."""
     text = re.sub(r"\s+", " ", (text or "").strip())
@@ -3661,6 +3696,33 @@ def prune_cache(root: Path, max_entries: int, max_bytes: int, keep: Optional[set
         log(f"[cache] 오래된 항목 {removed}개 정리(상한 {max_entries}장면 / {max_bytes // 1048576}MB)")
 
 
+def _sprite_diff_box(im_a: Image.Image, im_b: Image.Image, thr: int = 16) -> Optional[tuple]:
+    """v1.9.5 — 두 RGBA 스프라이트가 다른 영역의 bbox (PIL만 사용 · 표정별 리깅 정합성 검사용).
+
+    크기가 다르면 None. 똑같은 그림이면 bbox 가 None 이다.
+    """
+    try:
+        if im_a.size != im_b.size:
+            return None
+        mask = None
+        for ch in ImageChops.difference(im_a, im_b).split():
+            c = ch.point(lambda v, t=thr: 255 if v > t else 0)
+            mask = c if mask is None else ImageChops.lighter(mask, c)
+        return mask.getbbox() if mask is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _box_within(box: Optional[tuple], outer: Optional[tuple], margin: int) -> bool:
+    """box 가 outer 를 margin 만큼 넓힌 범위 안에 들어오는지."""
+    if not box or not outer:
+        return False
+    x0, y0, x1, y1 = box
+    ox0, oy0, ox1, oy1 = outer
+    return (x0 >= ox0 - margin and y0 >= oy0 - margin
+            and x1 <= ox1 + margin and y1 <= oy1 + margin)
+
+
 def _char_signature(cs: dict, cid: str, hide: bool) -> dict:
     """장면 캐시 키에 넣을 캐릭터 지문 — 쓰인 파츠·크기·배치가 같아야 같은 조각이다."""
     if hide:
@@ -3925,6 +3987,7 @@ def render(job: dict, out_dir: Path) -> int:
             if k not in keys:
                 keys.append(k)
         sprites: Dict[str, Image.Image] = {}
+        loaded: set = set()     # v1.9.5 — 실제 파일에서 연 파츠 키(없는 파츠와 기본값 base 를 구분)
         char_h = int(H * float(spec.get("scale") or 0.60))
         for idx, key in enumerate(keys):
             src = frames_spec.get(key)
@@ -3942,6 +4005,7 @@ def render(job: dict, out_dir: Path) -> int:
                     im = hair_overlay(im, hair_img, hair_spec, hair_erase)
                 ratio = char_h / im.height
                 sprites[key] = im.resize((max(1, int(im.width * ratio)), char_h), Image.Resampling.LANCZOS)
+                loaded.add(key)      # v1.9.5 — 파일이 실제로 열린 파츠만 '있음'으로 센다
             except Exception as e:  # noqa: BLE001
                 log(f"[warn] 캐릭터 {tag}.{key} 열기 실패: {e}")
         if "base" not in sprites:
@@ -3956,6 +4020,41 @@ def render(job: dict, out_dir: Path) -> int:
         expr_keys = {k for k in frames_spec if k not in RIG_KEYS}
         if not has_custom:      # 내장(wojak) 캐릭터는 기존과 같이 smile/surprise/sad 표정을 쓴다
             expr_keys |= {k for k in FRAME_KEYS if k not in RIG_KEYS}
+        # v1.9.5 (2026-12-23) — 표정별 리깅 파츠 인식 + 정합성 가드
+        #   `despair_mouth_open` 처럼 표정 이름 뒤에 리깅 접미사가 붙은 파일을 그 표정의 입/눈으로 쓴다.
+        #   base 리깅과 같은 자리(마진 허용)에서만 달라지는 파일만 채택한다 — 다른 포즈/구도 파일이나
+        #   얼굴 좌표가 어긋난 파일은 강제 합성하지 않고 정적인 표정으로 둔다(그림 깨짐 방지).
+        _base_rig_box: Dict[str, Optional[tuple]] = {}
+        for _rk in EXPR_RIG_SUFFIXES:
+            if _rk in loaded:
+                _base_rig_box[_rk] = _sprite_diff_box(sprites["base"], sprites[_rk])
+        _rig_margin = max(12, int(round(char_h * 0.03)))
+        expr_rig: Dict[str, Dict[str, str]] = {}
+        for _e in sorted(loaded):
+            if _e in RIG_KEYS or any(_e.endswith("_" + _rk) for _rk in EXPR_RIG_SUFFIXES):
+                continue
+            _got: Dict[str, str] = {}
+            for _rk in EXPR_RIG_SUFFIXES:
+                _ek = f"{_e}_{_rk}"
+                if _ek not in loaded:
+                    continue
+                _box = _sprite_diff_box(sprites[_e], sprites[_ek])
+                _ref = _base_rig_box.get(_rk)
+                if _box is None:
+                    _ok = False      # 표정 그림과 똑같은 파일 — 움직임이 없으니 쓸 이유도 없다
+                elif _ref is not None:
+                    _ok = _box_within(_box, _ref, _rig_margin)
+                else:
+                    # base 리깅이 없는 프리셋 — 바뀐 영역이 캐릭터 높이의 25% 박스 안일 때만
+                    _lim = int(char_h * 0.25)
+                    _ok = (_box[2] - _box[0]) <= _lim and (_box[3] - _box[1]) <= _lim
+                if _ok:
+                    _got[_rk] = _ek
+                else:
+                    log(f"[warn] 캐릭터 {tag} 표정 '{_e}' 전용 리깅 '{_ek}' 정합성 불일치 — 정적 표정 유지"
+                        f"(diff={_box} 기준={_ref})")
+            if _got:
+                expr_rig[_e] = _got
         side = str(spec.get("side") or "right")
         # 기본 에셋은 왼쪽을 보고 있다. 왼쪽에 놓는 순간 자동 좌우 반전해서
         # 오른쪽(주인공)을 바라보게 한다 — `flip:false` 면 끈다.
@@ -3968,7 +4067,9 @@ def render(job: dict, out_dir: Path) -> int:
         exprs = [k for k in frames_spec if k not in RIG_KEYS]
         log(f"[layout] char={tag} {W}x{H} side={side} flip={side == 'left' and flip} "
             f"scale={char_h/H:.2f} preset={preset_name or '-'} expressions={len(exprs)}"
-            f"({','.join(exprs[:14])}{'...' if len(exprs) > 14 else ''})")
+            f"({','.join(exprs[:14])}{'...' if len(exprs) > 14 else ''})"
+            + (f" expr_rig={len(expr_rig)}(" + ",".join(f"{k}:{len(v)}" for k, v in sorted(expr_rig.items())) + ")"
+               if expr_rig else ""))
         sig = {
             "id": tag, "h": char_h, "scale": round(float(spec.get("scale") or 0.60), 4),
             "side": side, "flip": bool(side == "left" and flip), "x": x, "bottom": bottom,
@@ -3978,8 +4079,11 @@ def render(job: dict, out_dir: Path) -> int:
                      if hair_img is not None else None),
             "frames": {k: _spec_hash(str(v)) for k, v in sorted(frames_spec.items()) if str(v or "").strip()},
         }
+        if expr_rig:
+            # v1.9.5 — 표정별 리깅을 쓰는 캐릭터는 장면 캐시 서명을 바꾼다(v1.9.4 정지 컷 재사용 금지)
+            sig["expr_rig"] = {k: sorted(v) for k, v in sorted(expr_rig.items())}
         return {"sprites": sprites, "x": x, "bottom": bottom, "side": side, "sig": sig,
-                "preset": preset_name, "rig": rig_ok, "expr_keys": expr_keys}
+                "preset": preset_name, "rig": rig_ok, "expr_keys": expr_keys, "expr_rig": expr_rig}
 
     charsets: Dict[str, dict] = {}
     if job.get("character"):
@@ -4501,7 +4605,12 @@ def render(job: dict, out_dir: Path) -> int:
         # 밑줄 자막은 한 컷 = 한 줄 — 문장부호로 1초짜리 조각을 만들지 않는다(2026-12-10).
         #   폭이 넘치면 subtitle_layer 가 두 줄로 쌓아 준다.
         _txt = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
-        chunks = ([_txt] if _txt else []) if sc_style == "underline" else sub_chunks(_txt)
+        # 2026-12-22 (EP15 v2) — 장면별 순차 1줄 자막 큐 `sub_cues` 지원(밑줄 자막 2줄 방지).
+        _cues = _sub_cues_of(sc)
+        if _cues:
+            chunks = _cues
+        else:
+            chunks = ([_txt] if _txt else []) if sc_style == "underline" else sub_chunks(_txt)
         speaker = str(sc.get("speaker") or "")
         # 자막 역할 — sub_role/caption_role 우선, 와따씨 테마면 화자 유무로 자동 분기
         _raw_role = sc.get("sub_role") or sc.get("caption_role") or sc.get("role")
@@ -4672,11 +4781,20 @@ def render(job: dict, out_dir: Path) -> int:
             # 표정 → 입/눈 프레임 — 캐릭터마다 따로 고른다.
             #   리깅 파츠(base/mouth_*/eyes_closed)가 있으면 립싱크·눈깜빡임,
             #   그 외 이름(rage·cry·despair…)은 그 표정을 장면 내내 유지한다.
+            #   v1.9.5 — 표정 컷도 표정 전용 리깅 파츠(`{표정}_mouth_open` 등)가 있으면
+            #            그 표정을 유지한 채 입·눈만 바꿔 그린다(없으면 예전처럼 정적 표정).
             def _sprite_for(p: dict) -> Image.Image:
                 cs = p["cs"]
                 spr = cs["sprites"]
                 e = p["expr"]
                 if e and e not in RIG_KEYS:
+                    er = (cs.get("expr_rig") or {}).get(e) or {}
+                    if blink and "eyes_closed" in er:
+                        return spr[er["eyes_closed"]]
+                    if mouth == "open" and "mouth_open" in er:
+                        return spr[er["mouth_open"]]
+                    if mouth == "half" and "mouth_half" in er:
+                        return spr[er["mouth_half"]]
                     return spr.get(e) or spr["base"]
                 if blink and "eyes_closed" in cs.get("rig", set()):
                     return spr["eyes_closed"]
@@ -4878,7 +4996,8 @@ def render(job: dict, out_dir: Path) -> int:
             tailf_i = int(round(end_tail * fps)) if (i == len(scenes) - 1 and end_tail > 0) else 0
             _sty_i = norm_sub_style(sc.get("sub_style") or SUB_STYLE)
             _txt_i = re.sub(r"\s+", " ", str(sc.get("text") or "")).strip()
-            _ch_i = ([_txt_i] if _txt_i else []) if _sty_i == "underline" else sub_chunks(str(sc.get("text") or ""))
+            _cues_i = _sub_cues_of(sc)
+            _ch_i = _cues_i if _cues_i else (([_txt_i] if _txt_i else []) if _sty_i == "underline" else sub_chunks(str(sc.get("text") or "")))
             _spk_i = str(sc.get("speaker") or "")
             _role_i = WFX.norm_role(sc.get("sub_role") or sc.get("caption_role") or sc.get("role")) if WFX is not None else None
             if not _role_i and caption_theme is not None:
@@ -5109,7 +5228,7 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.4")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.5")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
