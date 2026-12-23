@@ -66,7 +66,9 @@ SERVICE = "tablet-render"
 # 2026-12-23 v1.10.0 — 롱폼 2단 QC 강제(qc/auto_trim/outro/sub_cues/id 화이트리스트),
 #   kr/rescenews tts_preset 기본값 오발동 축소, qc_verdict·요약 노출, /health 200 로그 노이즈 제거,
 #   server.log 로테이션, list_presets base 프레임 폴백.
-VERSION = "1.10.1"
+VERSION = "1.10.2"
+# 2026-12-23 v1.10.2 — 롱폼 기본 fps 20 → 24 (실전 EP15/EP17·가이드 1280×720@24 와 통일 · 명시 fps 는 그대로 존중)
+DEFAULT_LONGFORM_FPS = 24
 
 # ⚡ 인코딩 속도 프리셋 (2026-12-07) — /render 페이로드의 speed 로 고른다
 ENCODE_SPEEDS = {
@@ -996,7 +998,9 @@ class Handler(BaseHTTPRequestHandler):
         feats = ["render", "range", "status", "thumb", "speed-presets", "subs-recut",
                  "process-group-kill", "orphan-guard", "preset-delete",
                  "longform-qc-gate", "longform-subcues", "qc-report",
-                 "hero-style-gate", "visual-qa", "bg-reuse", "voice-age"]
+                 "hero-style-gate", "visual-qa", "bg-reuse", "voice-age",
+                 # v1.10.2 — 3차 마감: 3.8 TTS speech_metadata·누수 가드·메타 커버리지 INFO·fps 24 기본·Seed-VC 재시도
+                 "tts-leak-guard", "speech-metadata-tts", "meta-coverage", "fps24-default", "seedvc-retry"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
@@ -1556,6 +1560,9 @@ def _clean_wfx_scene(sc: dict) -> dict:
     role = sc.get("sub_role") or sc.get("caption_role") or sc.get("role")
     if role not in (None, ""):
         out["sub_role"] = _cap(role, 20)
+    # v1.10.2 — 장면 role 도 원형 보존(자막 역할 sub_role 과 별개로 배역 메타에서 쓰일 수 있게)
+    if str(sc.get("role") or "").strip():
+        out["role"] = _cap(sc.get("role"), 30)
     for key, cap_n, limit in (("stamps", 6, 8000), ("parts", 8, 12000), ("ui_mocks", 6, 16000)):
         v = sc.get(key)
         if isinstance(v, dict):
@@ -1624,7 +1631,9 @@ def build_longform_job(body: dict) -> dict:
               "preview540", "normalize", "scene_gap",
               # 2026-12-23 v1.10.1 — 주인공 자동 생성·화풍 게이트 · 배경/나이/시각 QA 옵션 통과
               "hero_gen", "hero_profile", "hero_meta", "hero_image", "hero_candidate", "hero",
-              "strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch"):
+              "strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch",
+              # 2026-12-23 v1.10.2 — 배역 메타(age·gender·role·voice·tts_preset) 자동 파이프 경로 보완
+              "cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -1693,11 +1702,11 @@ def build_longform_job(body: dict) -> dict:
     else:
         _tts_preset = ""
     try:
-        fps = int(cfg.get("fps") or 20)
+        fps = int(cfg.get("fps") or DEFAULT_LONGFORM_FPS)
     except (TypeError, ValueError):
-        fps = 20
+        fps = DEFAULT_LONGFORM_FPS
     if fps not in (15, 20, 24, 25, 30):
-        fps = 20
+        fps = DEFAULT_LONGFORM_FPS
     job = {
         "kind": KIND_LONGFORM,
         "mode": "longform",
@@ -1760,6 +1769,10 @@ def build_longform_job(body: dict) -> dict:
     for _bk in ("strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch"):
         if cfg.get(_bk) is not None:
             job[_bk] = _truthy(cfg.get(_bk))
+    # v1.10.2 — 배역 메타(나이·성별·역할·목소리) 딕셔너리/목록도 통째로 보존 (check_voice_age_match 입력)
+    for _mk in ("cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta"):
+        if cfg.get(_mk) not in (None, "", {}, []):
+            job[_mk] = cfg[_mk]
     _outro = cfg.get("outro", cfg.get("ending_outro"))
     if _outro not in (None, ""):
         if isinstance(_outro, bool):

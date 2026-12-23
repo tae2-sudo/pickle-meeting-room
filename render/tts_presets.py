@@ -5,6 +5,9 @@
 확정 사양
   케이스 404 메인      : gemini-2.5-flash-preview-tts · Rasalgethi · tts_styles/case404_rasalgethi.txt
                         · tighten 0.55초 · atempo 1.0 (2026-12-21 추가 · EP01 v4 와 같은 STYLE 지침)
+
+  2026-12-23 3차 마감 — gemini-3.8-flash-tts 는 part별 speech_metadata.style 로 지시문을 보낸다(render_shorts 자동).
+  blend_baeksutal 은 톤 변화 확인 전까지 2.5 유지(model_keep_reason 참고).
   메인(기본 내레이션) : gemini-3.8-flash-tts · Algenib · tts_styles/xgoback_algenib_haera.txt
                         (= work-tts/gaksital/style_C3.txt) · 무음 0.55초 상한(tighten) · atempo 1.25
   세이브(보조/백업)   : gemini-3.8-flash-tts · Fenrir · tts_styles/fenrir_haera_save.txt
@@ -100,6 +103,8 @@ FALLBACK = {
         "convert_url": "",
         "convert_port": 7861,
         "convert_timeout_s": 900,
+        "convert_retries": 2,          # 2026-12-23 v1.9.8 — 일시 오류 재시도 횟수(후보당)
+        "convert_probe_timeout_s": 10,  # 2026-12-23 v1.9.8 — 업로드 전 생존 확인 타임아웃(초)
         "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
         "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
     },

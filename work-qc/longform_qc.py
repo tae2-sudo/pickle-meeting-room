@@ -74,7 +74,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 QC_DIR = Path(__file__).resolve().parent
 
 # ── 2.3.0 (2026-12-23) — 2차 엔진 패치: 시각·배경·배역 하드 게이트 ────────────
@@ -2702,7 +2702,8 @@ def _role_meta_entries(job: dict) -> list:
         voice = str(voice_override if voice_override is not None else
                      (meta.get("voice") or meta.get("tts_voice") or "")).strip()
         preset = str(meta.get("tts_preset") or "").strip()
-        has_meta = age is not None or gender is not None
+        # 2026-12-23 v2.4.0 버그 수정 — gender ""(빈 문자열)는 '메타 있음'이 아니다
+        has_meta = age is not None or bool(gender)
         if not has_meta and not voice and not preset:
             return
         nm = str(name or meta.get("name") or meta.get("label") or meta.get("role") or "").strip()
@@ -3412,6 +3413,42 @@ def check_guide_v5(job: dict) -> dict:
     return {"errors": errors, "warnings": warns, "info": info, "status": status}
 
 
+def check_meta_coverage(job: dict) -> dict:
+    """v2.4.0 — 다장면(>=4컷) 롱폼 잡의 메타(location·age·gender) 자동 파이프 권장 안내(INFO · 차단 아님).
+
+    · location/location_id/bg_group 라벨이 비어 있으면 `check_background_reuse` 가 자동 생략된다.
+    · 배역 age/gender 메타가 비어 있으면 `check_voice_age_match` 가 자동 생략된다.
+    → 조용히 PASS 로 넘기지 않고 qc_report.json · qc_summary.html 에 권장(INFO)을 남긴다.
+    """
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    n = len(scenes)
+    if n < 4:
+        return {"errors": [], "warnings": [], "items": [], "status": "SKIP",
+                "info": ["장면 4컷 미만 — 메타 커버리지 권장 안내 생략"],
+                "location_scenes": 0, "role_meta": 0, "scene_meta": 0, "scenes": n}
+    loc_hits = sum(1 for sc in scenes if isinstance(sc, dict) and _bg_location_label(sc))
+    items = []
+    if loc_hits == 0:
+        items.append({"type": "meta_missing", "field": "location",
+                      "message": ("장소 라벨(location)이 비어 있음(0/%d컷) — 같은 장소 배경 재사용 자동 검사가 "
+                                  "생략됩니다. 권장: 장면에 location(예: \"pc_bang\")을 넣으세요." % n)})
+    entries = _role_meta_entries(job)
+    role_meta = sum(1 for e in entries if e.get("age") is not None or e.get("gender"))
+    scene_meta = sum(1 for sc in scenes if isinstance(sc, dict) and (
+        _voice_age_norm(sc.get("age") or sc.get("나이")) is not None or
+        _voice_gender_norm(sc.get("gender") or sc.get("sex") or sc.get("성별"))))
+    if role_meta == 0 and scene_meta == 0:
+        items.append({"type": "meta_missing", "field": "age/gender",
+                      "message": ("배역 age/gender 메타가 비어 있음 — 배역 나이↔목소리 자동 검사가 생략됩니다. "
+                                  "권장: characters[].age/gender(또는 장면 age/gender)를 넣으세요.")})
+    info = ["권장(INFO): " + it["message"] for it in items]
+    info.append(f"메타 커버리지 — 장소 라벨 {loc_hits}/{n}컷 · 배역 age/gender "
+                f"{max(0, role_meta + scene_meta)}건" + (f" (권장 안내 {len(items)}건)" if items else ""))
+    return {"errors": [], "warnings": [], "info": info,
+            "status": "INFO" if items else "PASS", "items": items,
+            "location_scenes": loc_hits, "role_meta": role_meta, "scene_meta": scene_meta, "scenes": n}
+
+
 def enforce_v2(job: dict, images: bool = True, audio: bool = True,
                mp4: str | None = None, patch: bool = True) -> dict:
     """v2.0.0 강제 규칙 5개 + 분량 + 2026-12-14 지침서 강제 규칙을 한 번에 검사한다.
@@ -3437,12 +3474,15 @@ def enforce_v2(job: dict, images: bool = True, audio: bool = True,
         # 2026-12-23 v2.3.0 — 같은 장소 배경 원본 1장 재사용 · 배역 나이↔TTS 목소리
         "background_reuse": check_background_reuse(job),
         "voice_age": check_voice_age_match(job),
+        # 2026-12-23 v2.4.0 — 다장면 롱폼 잡 메타(location·age·gender) 커버리지 권장 안내(INFO · 비차단)
+        "meta_coverage": check_meta_coverage(job),
     }
     errors = [e for r in res.values() for e in r["errors"]]
     warns = [w for r in res.values() for w in r["warnings"]]
     info = [i for r in res.values() for i in r["info"]]
     return {"errors": errors, "warnings": warns, "info": info,
-            "checks": {k: v["status"] for k, v in res.items()}}
+            "checks": {k: v["status"] for k, v in res.items()},
+            "meta_coverage": res["meta_coverage"]}
 
 
 def selftest_silent_and_patch(check) -> None:
@@ -3671,6 +3711,41 @@ def selftest_v23(check) -> None:
     pv = precheck(voice_job({"age": 52, "gender": "male", "voice": "Leda"}), images=False, audio=False)
     check(any(e["type"] == "voice_gender_mismatch" for e in pv["errors"]),
           "precheck 오류에 voice_gender_mismatch 포함(렌더 차단)")
+
+
+def selftest_v24(check) -> None:
+    """2026-12-23 3차 마감 회귀 — 다장면 메타(location·age·gender) 커버리지 INFO(비차단)."""
+    def job_with(n: int = 6, loc: bool = False, meta: bool = False) -> dict:
+        jj = {"title": f"{RULE_PROTAGONIST}의 고백", "resolution": "720p", "fps": 24,
+              "sub_style": "underline", "highlight_numbers": True,
+              "speaker_color": RULE_SPEAKER_COLOR, "end_tail_s": 2.0,
+              "scenes": [{"id": f"S{i + 1:02d}", "text": f"{i + 1}번째 장면의 대사입니다.",
+                          "seconds": 3.0} for i in range(n)]}
+        if loc:
+            for i, sc in enumerate(jj["scenes"]):
+                sc["location"] = "pc_bang" if i % 2 else "office"
+        if meta:
+            jj["characters"] = {"hero": {"age": 44, "gender": "male", "voice": "Algenib"}}
+        return normalize_job(jj)
+
+    r0 = check_meta_coverage(job_with())
+    fld = {it["field"] for it in r0["items"]}
+    check(fld == {"location", "age/gender"} and r0["status"] == "INFO",
+          "다장면(6컷) location·age/gender 비어 있음 → INFO 2건(차단 아님)", f"fields={sorted(fld)}")
+    check(not r0["errors"] and not r0["warnings"],
+          "메타 커버리지 INFO 는 errors/warnings 가 아니다(판정 영향 없음)")
+    r1 = check_meta_coverage(job_with(loc=True, meta=True))
+    check(r1["items"] == [] and r1["status"] == "PASS",
+          "location·age/gender 모두 채우면 INFO 없음 PASS", f"items={r1['items']}")
+    r2 = check_meta_coverage(job_with(n=3))
+    check(r2["status"] == "SKIP" and not r2["items"], "3컷(<4컷) 잡은 권장 안내 생략 SKIP")
+    pg = precheck(job_with(), images=False, audio=False)
+    check(isinstance(pg.get("meta_coverage"), dict) and len((pg["meta_coverage"] or {}).get("items") or []) == 2,
+          "precheck 결과에 meta_coverage 구조 포함(qc_report.json 근거)")
+    check(any("권장(INFO)" in str(x) for x in (pg.get("info") or [])),
+          "precheck info 에 '권장(INFO)' 안내 문구 포함")
+    check("meta_coverage" in (pg.get("rules_v2") or {}),
+          "rules_v2 에 meta_coverage 상태 기록", str((pg.get("rules_v2") or {}).get("meta_coverage")))
 
 
 def selftest_v2(check) -> None:
@@ -4088,6 +4163,7 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
             "fix_scenes": fix_needed,
         },
         "rules_v2": v2["checks"],
+        "meta_coverage": v2.get("meta_coverage") or {},
         "expression_map": expr_res["mappings"],
         "errors": errors,
         "warnings": warns,
@@ -5464,6 +5540,9 @@ def selftest() -> int:
 
     print("── v2.3.0 배경 재사용 · 배역 나이↔음성 (2026-12-23) ──")
     selftest_v23(check)
+
+    print("── v2.4.0 다장면 메타(location·age·gender) 커버리지 INFO (2026-12-23 3차) ──")
+    selftest_v24(check)
 
     print("── 지침서 스냅샷 · 한글 수 노랑(지침서 ④) ──")
     g = guide_snapshot()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub Actions 풀자동 쇼츠 렌더러 v2.1 (2026-12-23 — 오디오 체인 통일·TTS 숫자 독음·mediacodec 폴백).
+"""GitHub Actions 풀자동 쇼츠 렌더러 v2.2 (2026-12-23 — TTS 3.8 speech_metadata·자동 누수 차단·TTS_MODEL 3.8 전환).
 - 일반 채널(kr/jp/rescenews):
   1080x1920, 상단 320 / 미디어 1240 / 하단 360
   하단 자막은 '중앙 영상 아래 검은 띠'(1560~1920) 안 중앙(중심 y=1730) — 초기 업로드 영상과 동일
@@ -46,7 +46,7 @@ except Exception as _th_exc:  # pragma: no cover
 #    컷은 원본 타임스탬프 그대로 연속 재생하고 전환·줌패닝을 쓰지 않는다.
 TX = None
 
-SHORTS_VERSION = "2.1.0"
+SHORTS_VERSION = "2.2.0"
 try:  # v2.1 (2026-12-23) — TTS 입력 전용 한글 숫자 독음 변환(화면 자막은 건드리지 않는다)
     from tts_ko_numerals import numerals_to_tts_stats as _tts_numerals_stats  # type: ignore
 except Exception as _e_kn:  # noqa: BLE001
@@ -351,11 +351,18 @@ WHITE = (255, 255, 255)
 # 숏까뜨 v4: 하단 400px 띠 · 1줄 y=1592 / 2줄 y=1560·1668 · 74px(≤11자)·68px(≤14자)·60px · 검은 테두리 5px
 SK_SUB_Y1, SK_SUB_Y2A, SK_SUB_Y2B = 1592, 1560, 1668
 SUB_MAX_CHARS = 14
-# 2026-12-23 v2.1 — gemini-2.5-flash-preview-tts 유지(2027-01-30 종료 예정).
-#   gemini-3.8-flash-tts 는 API 응답은 정상이나 실측상 스타일 프롬프트를 지시로 따르지 않고
-#   낭독(긴 스타일 969자 → 지시문 낭독, 짧은 스타일 → 같은 문장 2회 반복)해서 기본값 전환 보류.
-#   전환 시 style 전달 방식(systemInstruction 등)을 먼저 검증해야 한다.
-TTS_MODEL = "gemini-2.5-flash-preview-tts"
+# 2026-12-23 v2.2 (3차 마감) — gemini-3.8-flash-tts 공식 스타일 전달 방식을 실측 검증하고 기본값 전환.
+#   · Gemini 3.8 TTS 는 part별 `speech_metadata.style` 로 지시문을 받고 `text` 는 낭독 대본으로만 취급한다.
+#     (구방식: text 에 style+대본을 한 덩어리로 → 969자 지시문을 그대로 낭독 — EP17 20261223-161602-8e8b6a 사고)
+#     실측 2026-12-23: 구방식 95.24s(영어 지시문 29초 낭독) → speech_metadata 39.90s(한국어 대본만 1회·영문 0단어)
+#     · EP17 실대본 1516자 전체: 3.8 speech_metadata 231.24s / Groq whisper-large-v3 전사 char_precision 0.975·누수 0.
+#     · systemInstruction 은 3.8 TTS 에서 400 INVALID_ARGUMENT("Developer instruction is not enabled for this model").
+#   · gemini-2.5-flash-preview-tts (2027-01-30 종료 예정) 는 예전처럼 text 안에 style+대본을 넣는다(누수 없음 실측).
+#   · 구 3.8 누수 시절 생성분이 캐시로 재사용되지 않도록 캐시 키에 tts_api 태그(tts_api_tag)를 넣는다.
+TTS_MODEL = "gemini-3.8-flash-tts"
+TTS_LEGACY_MODEL = "gemini-2.5-flash-preview-tts"   # 폴백·호환용 (2027-01-30 종료 예정)
+TTS_NEW_SCHEMA_MIN = (3, 8)                        # gemini-3.8 이상 TTS 는 speech_metadata.style 스키마
+TTS_GUARD_EVENTS: list[dict] = []                  # 누수 가드 판정 기록(진단용)
 # 한 편에 말하는 컷이 여러 개여도 같은 화자면 TTS는 1회만 부른다(2026-12-05 사용자 확정).
 #   이 키로 묶인 컷들은 대본을 통으로 합성한 뒤 무음 구간으로 경계를 나눈다.
 NARRATION_KEY = "_narration"
@@ -694,10 +701,193 @@ def apply_atempo(wav_path: Path, speed: float) -> bool:
     return False
 
 
+# ── 2026-12-23 v2.2 — Gemini 3.8 TTS 스타일 누수 근본 수정 + 자동 누수 차단 ─────────────
+#   · Gemini 3.8 TTS 는 `text` 를 낭독 대본으로만 취급한다 — 스타일 지시문은 part 별
+#     `speech_metadata.style` 로 보내야 지시로 반영되고 본문으로 읽히지 않는다(실측 검증).
+#   · 2.5 이하 구모델은 예전처럼 text 안에 style+대본을 한 덩어리로 넣는다(지시를 읽지 않는 것 실측 확인).
+def tts_model_uses_speech_metadata(model: str) -> bool:
+    """gemini-3.8 이상 TTS 모델이면 True (part별 speech_metadata.style 스키마)."""
+    m = re.search(r"gemini-(\d+)(?:\.(\d+))?", str(model or "").lower())
+    if not m or "tts" not in str(model or "").lower():
+        return False
+    return (int(m.group(1)), int(m.group(2) or 0)) >= TTS_NEW_SCHEMA_MIN
+
+
+def tts_api_tag(model: str | None = None) -> str:
+    """TTS 캐시 키에 넣는 API 방식 태그 — 구 3.8 누수 시절 캐시와 분리한다."""
+    return "speech_metadata_v1" if tts_model_uses_speech_metadata(model or TTS_MODEL) else "prompt_v1"
+
+
+def tts_build_payload(script: str, style: str, voice: str, model: str,
+                      temperature: float | None = None) -> dict:
+    """Gemini TTS 요청 본문 — 모델 세대에 맞는 스타일 전달 방식을 고른다."""
+    if tts_model_uses_speech_metadata(model):
+        part: dict = {"text": script.strip()}
+        if style:
+            part["speech_metadata"] = {"style": style}
+        gen_cfg: dict = {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"voice": voice}},
+        }
+        if temperature is not None:
+            try:
+                gen_cfg["temperature"] = float(temperature)
+            except (TypeError, ValueError):
+                pass
+        return {"contents": [{"role": "user", "parts": [part]}], "generationConfig": gen_cfg}
+    prompt = f"{style}\n\n{script.strip()}"
+    gen_cfg = {
+        "responseModalities": ["AUDIO"],
+        "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
+    }
+    if temperature is not None:
+        try:
+            gen_cfg["temperature"] = float(temperature)
+        except (TypeError, ValueError):
+            pass
+    return {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+
+
+# ── 자동 누수 차단(이중 안전장치) ─────────────────────────────────────────────
+#   ① 생성 직후 길이 이상치(글자수 기대 길이의 1.08배 + 3초 초과) 또는 구 프롬프트 방식+긴 스타일(>=300자)을 의심한다.
+#   ② 의심되면 Whisper(Groq whisper-large-v3 → 실패 시 Gemini 오디오 전사)로 받아써서
+#      대본 대비 문자 정밀도(char_precision) < 0.75 또는 길이비(len_ratio) > 1.35 면 '스타일 지시문 낭독(누수)' 판정.
+#   ③ 누수면 같은 모델·스타일 제거로 1회 재시도 → 2.5-flash-preview-tts 폴백 1회 → 그래도 누수거나 확인
+#      불가면 TTS_STYLE_LEAK HARD FAIL(렌더 중단 · 누수 오디오를 최종본으로 쓰지 않는다).
+_TTS_GUARD_MIN_CHARS = 12
+_TTS_GUARD_CHARS_PER_SEC = 5.5     # 한국어 기대 말속도(공백 포함 글자/초) — 3.8 6.1~6.6 · 2.5 6.8 실측
+_TTS_GUARD_SLOW_FACTOR = 1.08
+_TTS_GUARD_SLOW_PAD_S = 3.0
+_TTS_GUARD_PROMPT_STYLE_RISK_CHARS = 300
+_TTS_GUARD_MIN_PRECISION = 0.75
+_TTS_GUARD_MAX_LEN_RATIO = 1.35
+TTS_LEAK_FALLBACK_MODEL = TTS_LEGACY_MODEL
+TTS_LEAK_HARD_FAIL = "TTS_STYLE_LEAK"
+
+
+def _tts_guard_norm(s: str) -> str:
+    return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ヶ一-龯]", "", str(s or "").lower())
+
+
+def _tts_wav_seconds(path: Path) -> float:
+    try:
+        import wave
+        with wave.open(str(path)) as w:
+            return w.getnframes() / max(1, w.getframerate())
+    except Exception:  # noqa: BLE001
+        try:
+            return float(probe_duration(path))
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+
+def tts_expected_seconds(script: str, channel: str = "") -> float:
+    """대본 글자수로 본 대략적인 기대 재생 길이(초) — 아템포 적용 전 원음 기준."""
+    n = len(re.sub(r"\s+", " ", str(script or "").strip()))
+    rate = 5.0 if str(channel or "").lower() == "jp" else _TTS_GUARD_CHARS_PER_SEC
+    return n / rate if n else 0.0
+
+
+def tts_leak_metrics(transcript: str, script: str) -> dict:
+    """전사문 ↔ 대본 비교 지표 — char_precision(전사 중 대본과 일치한 비율) 이 누수 판정의 핵심."""
+    import difflib
+    t = _tts_guard_norm(transcript)
+    s = _tts_guard_norm(script)
+    if not s or not t:
+        return {"t_len": len(t), "s_len": len(s), "len_ratio": 0.0,
+                "char_precision": 0.0, "seq_ratio": 0.0}
+    sm = difflib.SequenceMatcher(None, t, s)
+    matched = sum(b.size for b in sm.get_matching_blocks())
+    return {"t_len": len(t), "s_len": len(s),
+            "len_ratio": round(len(t) / max(1, len(s)), 3),
+            "char_precision": round(matched / max(1, len(t)), 3),
+            "seq_ratio": round(sm.ratio(), 3)}
+
+
+def tts_guard_lang(script: str, channel: str = "") -> str:
+    """역전사 언어 — 채널이 아니라 대본 문자로 고른다.
+    『엑스의 고백』은 channel=jp 여도 한국어 대본이라, 채널만 보면 ja 로 잘못 받아쓴다(2026-12-23 실측)."""
+    s = str(script or "")
+    if re.search(r"[가-힣]", s):
+        return "ko"
+    if re.search(r"[ぁ-んァ-ヶ]", s):
+        return "ja"
+    return "ja" if str(channel or "").lower() == "jp" else "ko"
+
+
+def _tts_guard_asr(wav_path: Path, lang: str = "ko") -> dict:
+    """누수 확인용 역전사 — Groq whisper-large-v3 우선(태블릿 ~/.groq_key 실측 동작). 없으면 Gemini 오디오 전사."""
+    try:
+        import longform_qc as _lqc  # 같은 폴더 — transcribe_chunk 가 Groq Whisper → Gemini 순서로 시도한다
+        d = _lqc.transcribe_chunk(str(wav_path), backend="auto", lang=lang)
+        return {"text": str(d.get("text") or ""), "backend": str(d.get("_backend") or "longform_qc")}
+    except Exception as e:  # noqa: BLE001
+        return {"text": "", "backend": f"unavailable:{type(e).__name__}:{e}"}
+
+
+def tts_leak_guard(wav_path: Path, script: str, channel: str = "", dur: float | None = None,
+                   model: str | None = None, style: str | None = None) -> dict:
+    """생성 직후 누수 검사.
+
+    status: ok(통과) / skipped(대본이 너무 짧아 생략) / leak(누수 확인) / unverified(의심되나 확인 불가)
+    """
+    d = float(dur if dur is not None else _tts_wav_seconds(wav_path))
+    n_chars = len(str(script or "").strip())
+    exp = tts_expected_seconds(script, channel)
+    out: dict = {"dur": round(d, 2), "expected_s": round(exp, 2), "chars": n_chars,
+                 "model": model or "", "checked": False, "status": "skipped",
+                 "backend": "", "metrics": {}, "reason": ""}
+    if not exp or n_chars < _TTS_GUARD_MIN_CHARS:
+        out["reason"] = "대본이 너무 짧아 길이 검사 생략"
+        return out
+    limit = exp * _TTS_GUARD_SLOW_FACTOR + _TTS_GUARD_SLOW_PAD_S
+    slow = d > limit
+    prompt_style_risk = (not tts_model_uses_speech_metadata(model or TTS_MODEL)) and len(str(style or "")) >= _TTS_GUARD_PROMPT_STYLE_RISK_CHARS
+    if not slow and not prompt_style_risk:
+        out["status"] = "ok"
+        out["reason"] = f"길이 정상({d:.1f}s ≤ {limit:.1f}s)"
+        return out
+    out["suspicion"] = ("slow" if slow else "") + ("+prompt_style_risk" if prompt_style_risk else "")
+    out["checked"] = True
+    lang = tts_guard_lang(script, channel)
+    out["lang"] = lang
+    asr = _tts_guard_asr(wav_path, lang)
+    out["backend"] = asr["backend"]
+    text = asr["text"].strip()
+    if not text:
+        out["status"] = "unverified"
+        out["reason"] = f"길이/스타일 의심({out['suspicion']}) — Whisper 확인 불가: {asr['backend'][:160]}"
+        return out
+    m = tts_leak_metrics(text, script)
+    out["metrics"] = m
+    leak = (m["char_precision"] < _TTS_GUARD_MIN_PRECISION) or (m["len_ratio"] > _TTS_GUARD_MAX_LEN_RATIO)
+    out["status"] = "leak" if leak else "ok"
+    out["reason"] = ("스타일 지시문 낭독(누수) 의심 — char_precision %.2f · len_ratio %.2f"
+                     % (m["char_precision"], m["len_ratio"])) if leak else                     ("길이 의심이나 Whisper 확인 결과 대본만 읽음 — char_precision %.2f" % m["char_precision"])
+    return out
+
+
+def _tts_guard_record(wav_path: Path, rec: dict) -> None:
+    """누수 가드 판정을 out 폴더의 tts_leak_guard.json 에 누적 (진단·증빙용, 실패는 무시)."""
+    try:
+        TTS_GUARD_EVENTS.append(rec)
+        p = Path(wav_path).parent / "tts_leak_guard.json"
+        old = []
+        if p.exists():
+            try:
+                old = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                old = []
+        old.append(rec)
+        p.write_text(json.dumps(old[-50:], ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True,
                    style: str | None = None, speaking_rate: float | None = None,
                    gemini_speed: float | None = None, model: str | None = None,
-                   temperature: float | None = None) -> str:
+                   temperature: float | None = None, no_style: bool = False) -> str:
     """대본 → WAV. 반환값은 실제로 쓴 엔진(`cloud` | `gemini`).
 
     style: Gemini TTS 감정·톤 지시문(없으면 채널 기본).
@@ -746,7 +936,9 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     if not keys:
         raise RuntimeError("GEMINI_TTS_KEY(1~10) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
 
-    if style:
+    if no_style:
+        style = ""        # 누수 재시도 ① — 스타일 지시를 아예 보내지 않는다
+    elif style:
         pass  # 호출자가 준 감정·톤 지시문을 그대로 쓴다(롱폼 Algenib 슬픔·중저음 등)
     elif is_sk_channel(channel):
         style = "Read in a calm, warm, natural Korean male YouTube Shorts narrator tone at normal speaking speed."
@@ -755,68 +947,106 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
     else:
         style = "Read in a crisp, energetic, confident Korean YouTube Shorts narrator tone. Keep pacing tight and punchy with zero hesitation."
 
-    prompt = f"{style}\n\n{script.strip()}"
-    gen_cfg: dict = {
-        "responseModalities": ["AUDIO"],
-        "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
-    }
-    if temperature is not None:
-        try:
-            gen_cfg["temperature"] = float(temperature)
-        except (TypeError, ValueError):
-            pass
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": gen_cfg,
-    }).encode("utf-8")
+    model_used = str(model or TTS_MODEL).strip() or TTS_MODEL
     # 대본 전체를 1회로 합성할 때(블렌드 음색 등)는 응답이 오래 걸릴 수 있어 글자 수에 따라 늘린다.
     tts_timeout = max(90, min(900, 90 + int(len(script) * 0.15)))
 
-    last_err = None
-    for idx, key in enumerate(keys, 1):
-        TTS_CALLS.append(f"gemini#{idx} {len(script)}자")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model or TTS_MODEL}:generateContent?key={key}"
-        req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=tts_timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            parts = data["candidates"][0]["content"]["parts"]
-            for part in parts:
-                inline = part.get("inlineData") or {}
-                b64 = inline.get("data")
-                if b64:
-                    raw = base64.b64decode(b64)
-                    mime = inline.get("mimeType", "")
-                    if "wav" in mime:
-                        out_wav.write_bytes(raw)
-                    else:
-                        rate = 24000
-                        m = re.search(r"rate=(\d+)", mime)
-                        if m:
-                            rate = int(m.group(1))
-                        out_wav.write_bytes(pcm_to_wav(raw, rate))
-                    if trim:
-                        trim_silence(out_wav)
-                    if gemini_speed:
-                        apply_atempo(out_wav, gemini_speed)
-                    print(f"[tts] key #{idx} succeeded ({voice}, {out_wav.stat().st_size} bytes)")
-                    return "gemini"
-            raise RuntimeError("Gemini TTS 응답에 오디오가 없습니다.")
-        except urllib.error.HTTPError as e:
-            # 429=한도 초과, 5xx=과부하·서버 오류, 401/403=키 폐기 — 모두 다음 키로 즉시 넘긴다
-            last_err = e
-            body = ""
+    def _gemini_call_once(script_in: str, style_in: str, model_in: str, temp_in) -> None:
+        """Gemini TTS 1회 합성 → out_wav 기록. 성공한 키에서 바로 반환, 전부 실패하면 RuntimeError."""
+        payload = json.dumps(tts_build_payload(script_in, style_in or "", voice, model_in, temp_in)).encode("utf-8")
+        last_err = None
+        for idx, key in enumerate(keys, 1):
+            TTS_CALLS.append(f"gemini#{idx} {len(script_in)}자")
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_in}:generateContent?key={key}"
+            req = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
             try:
-                body = e.read().decode("utf-8", "ignore")[:300]
-            except Exception:
-                pass
-            kind = "선불 소진" if e.code == 402 else ("한도·과부하" if (e.code == 429 or e.code >= 500) else "키 오류")
-            print(f"[tts] key #{idx}/{len(keys)} failed: HTTP {e.code} ({kind}) → 다음 키 {body}",
-                  file=sys.stderr)
-        except Exception as e:
-            last_err = e
-            print(f"[tts] key #{idx}/{len(keys)} failed: {e} → 다음 키", file=sys.stderr)
-    raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패: {last_err}")
+                with urllib.request.urlopen(req, timeout=tts_timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and data.get("error"):
+                    # HTTP 200 본문에 429 쿼터 오류가 오는 응답이 있다 — 다음 키로 넘긴다
+                    _er = data["error"]
+                    last_err = RuntimeError(f"HTTP {_er.get('code')} {str(_er.get('message'))[:160]}")
+                    print(f"[tts] key #{idx}/{len(keys)} failed: {last_err} → 다음 키", file=sys.stderr)
+                    continue
+                parts = data["candidates"][0]["content"]["parts"]
+                for part in parts:
+                    inline = part.get("inlineData") or {}
+                    b64 = inline.get("data")
+                    if b64:
+                        raw = base64.b64decode(b64)
+                        mime = inline.get("mimeType", "")
+                        if "wav" in mime:
+                            out_wav.write_bytes(raw)
+                        else:
+                            rate = 24000
+                            m = re.search(r"rate=(\d+)", mime)
+                            if m:
+                                rate = int(m.group(1))
+                            out_wav.write_bytes(pcm_to_wav(raw, rate))
+                        if trim:
+                            trim_silence(out_wav)
+                        if gemini_speed:
+                            apply_atempo(out_wav, gemini_speed)
+                        print(f"[tts] key #{idx} succeeded ({voice}, {out_wav.stat().st_size} bytes)")
+                        return
+                raise RuntimeError("Gemini TTS 응답에 오디오가 없습니다.")
+            except urllib.error.HTTPError as e:
+                # 429=한도 초과, 5xx=과부하·서버 오류, 401/403=키 폐기 — 모두 다음 키로 즉시 넘긴다
+                last_err = e
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", "ignore")[:300]
+                except Exception:
+                    pass
+                kind = "선불 소진" if e.code == 402 else ("한도·과부하" if (e.code == 429 or e.code >= 500) else "키 오류")
+                print(f"[tts] key #{idx}/{len(keys)} failed: HTTP {e.code} ({kind}) → 다음 키 {body}",
+                      file=sys.stderr)
+            except Exception as e:
+                last_err = e
+                print(f"[tts] key #{idx}/{len(keys)} failed: {e} → 다음 키", file=sys.stderr)
+        raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패: {last_err}")
+
+    _gemini_call_once(script, style, model_used, temperature)
+    # ── 자동 누수 차단 (v2.2) — 길이 이상치·구 프롬프트 긴 스타일 의심 → Whisper 확인 → 재시도 → HARD FAIL
+    guard = tts_leak_guard(out_wav, script, channel, model=model_used, style=style)
+    _tts_guard_record(out_wav, {"phase": "primary", "model": model_used, "style_chars": len(style or ""), **guard})
+    if guard["status"] == "leak" or guard["status"] == "unverified":
+        print(f"[tts][guard] ⚠ {guard['status']} — {guard['reason']} → 재시도 시퀀스 시작", file=sys.stderr)
+        attempts: list[tuple[str, str, str, bool]] = [
+            ("style_removed", model_used, "", True),
+            ("fallback_2.5", TTS_LEAK_FALLBACK_MODEL, style or "", False),
+        ]
+        accepted = False
+        last_reason = guard["reason"]
+        for tag, mdl, st_in, no_st in attempts:
+            if no_st and not style:
+                continue                      # 스타일이 없었다면 '스타일 제거' 재시도는 무의미
+            if tag == "fallback_2.5" and mdl == model_used and no_st:
+                continue
+            if tag == "fallback_2.5" and mdl == model_used and (style or "") == (st_in or ""):
+                continue                      # 같은 모델·같은 스타일이면 중복 재시도 금지
+            try:
+                print(f"[tts][guard] 재시도 {tag}: model={mdl} style={'제거' if no_st else f'{len(st_in)}자'}",
+                      file=sys.stderr)
+                _gemini_call_once(script, st_in, mdl, temperature)
+            except Exception as e:  # noqa: BLE001
+                last_reason = f"{tag} 재시도 실패: {type(e).__name__}: {e}"
+                print(f"[tts][guard] {last_reason}", file=sys.stderr)
+                continue
+            g2 = tts_leak_guard(out_wav, script, channel, model=mdl, style=st_in)
+            _tts_guard_record(out_wav, {"phase": tag, "model": mdl, "style_chars": len(st_in), **g2})
+            if g2["status"] in ("ok", "skipped") or (g2["status"] == "unverified" and no_st):
+                # 스타일을 아예 보내지 않은 결과는 지시문 누수 구조 자체가 불가능 — 길이 의심만 남으면 통과
+                print(f"[tts][guard] ✅ {tag} 결과 채택 ({g2['status']}) — {g2['reason']}")
+                accepted = True
+                break
+            last_reason = g2["reason"]
+            print(f"[tts][guard] ⚠ {tag} 결과도 {g2['status']} — {g2['reason']}", file=sys.stderr)
+        if not accepted:
+            raise RuntimeError(
+                f"{TTS_LEAK_HARD_FAIL}: TTS 스타일 지시문 누수를 차단했습니다 — {last_reason} "
+                f"(model={model_used}, script={len(script)}자). 이 오디오는 최종본으로 쓰지 않습니다.")
+    return "gemini"
 
 
 def probe_duration(path: Path) -> float:

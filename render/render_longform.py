@@ -132,7 +132,7 @@ v1.8.0 (2026-12-16) — 와따씨식 '움직임·표정·리듬' 확장 (wattasi
     · 프리셋 `xgoback_wattasi` = xgoback 고정 규격 + sub_theme wattasi
 
 job.json 주요 필드
-    resolution  "720p"(기본) | "1080p"       fps 20(기본) | 30
+    resolution  "720p"(기본) | "1080p"       fps 24(기본 · 2026-12-23 통일) | 20 | 30
     scenes[]    {text, image, seconds, expression, kenburns, tts_text, sfx}
                 sfx: "crowd" | {name:"crowd", volume:0.15, start:0.0, duration:4} — 장면 현장 효과음
                 image: https://… | data:image/png;base64,… | pollinations:<프롬프트> | 로컬경로
@@ -204,7 +204,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.9.7"           # 2026-12-23 — 2차 엔진 패치: 주인공 화풍 게이트·배경/나이 QC·시각 결함 비전 스크리닝
+VERSION = "1.9.8"           # 2026-12-23 — 3차 마감: TTS 누수 가드·메타 커버리지 INFO·fps 24 통일·Seed-VC 안전장치
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -229,7 +229,7 @@ except Exception as _wfx_e:  # noqa: BLE001
 
 try:  # 쇼츠 엔진의 Cloud TTS·BGM 목록을 그대로 쓴다(중복 구현 금지)
     from render_shorts import (  # type: ignore
-        BGM_DIR, BGM_TRACKS, FONT_DIR, probe_duration, split_by_silence, synthesize_tts,
+        BGM_DIR, BGM_TRACKS, FONT_DIR, probe_duration, split_by_silence, synthesize_tts, tts_api_tag,
     )
 except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽지 않게
     print(f"[warn] render_shorts import 실패: {e}", flush=True)
@@ -242,6 +242,9 @@ except Exception as e:  # noqa: BLE001 — 단독 실행(테스트)에서도 죽
 
     def synthesize_tts(*a, **k) -> None:  # type: ignore
         raise RuntimeError("TTS 엔진을 불러오지 못했습니다")
+
+    def tts_api_tag(model=None) -> str:  # type: ignore
+        return "prompt_v1"
 
     def split_by_silence(wav_path, count, total=None, **k):  # type: ignore
         dur = probe_duration(wav_path)
@@ -288,10 +291,13 @@ DEFAULT_TTS_STYLE = (
 )
 # BGM 기본은 어두운 썰 톤 — 신나는/코믹/트렌디 곡은 절대 기본으로 쓰지 않는다.
 DEFAULT_BGM = "the_last_message"
-# 2026-12-05 — 기본 사양을 720p·20fps 로 낮췄다(태블릿 렌더 시간 절반 이하).
-#   1080p·30fps 는 웹앱 드롭다운에서 선택한다.
+# 2026-12-05 — 기본 사양을 720p 로 낮췄다(태블릿 렌더 시간 절반 이하).
+# 2026-12-23 v1.9.8 (3차 마감) — 기본 fps 를 20 → 24 로 통일.
+#   실전 EP15·EP17 job 과 『엑스의 고백』 가이드(1280×720 · 24fps)가 24fps 인데
+#   엔진 기본값만 20fps 여서 fps 를 안 적은 잡이 20fps 로 떨어졌다.
+#   기존 잡 호환: job 에 fps 가 적혀 있으면 그 값(15/20/24/25/30)을 그대로 쓴다.
 DEFAULT_RESOLUTION = "720p"
-DEFAULT_FPS = 20
+DEFAULT_FPS = 24
 # 장면 캐시 — 해시 디렉터리에 TTS wav·무음 장면 mp4·썸네일을 남기고 LRU 로 정리한다.
 CACHE_VERSION = 2          # 캐시 규칙이 바뀌면 올린다(예전 조각은 자동으로 안 쓰임)
 CACHE_MAX_ENTRIES = 300    # 최근 300장면
@@ -421,7 +427,7 @@ def _enc_aargs() -> List[str]:
 # ════════════════════════════════════════════════════════════════════════════
 # 「엑스의 고백」 2편(EP02) 고정 규격 — --preset xgoback 또는 job "preset":"xgoback"
 XGOBACK_PRESET: Dict[str, object] = {
-    "resolution": "720p", "width": 1280, "height": 720, "fps": 20,
+    "resolution": "720p", "width": 1280, "height": 720, "fps": 24,
     "sub_style": "underline", "sub_font": "Pretendard-Bold.otf", "sub_scale": 1.19,
     "highlight_numbers": True, "speaker_color": "#8A3E4A",
     "bgm": {"volume": 0.1, "duck": False},
@@ -891,8 +897,8 @@ def apply_preset(job: dict) -> dict:
                 job[k] = dict(v) if isinstance(v, dict) else v
         job["font"] = str(p.get("sub_font") or job.get("font") or "Pretendard-Bold.otf")
         job["preset"] = name
-        log(f"[preset] {name} — 2편 고정 규격 강제 적용 " + ("+ 와따씨 확장 " if p.get("sub_theme") else "") +
-            "(1280x720@20 · underline · sub_scale 1.19 · speaker #8A3E4A · "
+        log(f"[preset] {name} — 고정 규격 강제 적용 " + ("+ 와따씨 확장 " if p.get("sub_theme") else "") +
+            f"(1280x720@{p.get('fps', DEFAULT_FPS)} · underline · sub_scale 1.19 · speaker #8A3E4A · "
             "BGM 0.1/덕킹없음 · end_tail 2.0 · scene_gap 0.45)")
     elif name and name not in ("none", "off", "default"):
         log(f"[warn] 알 수 없는 preset '{name}' — 무시합니다(사용 가능: {', '.join(PRESETS)})")
@@ -2281,6 +2287,9 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         "hero_style": QCCTX.get("hero_style") or {},
         "visual_qa": vqa,
         "lipsync_qc": QCCTX.get("lipsync_qc") or {},
+        # v1.9.8 (2026-12-23) — 다장면(>=4컷) 메타(location·age·gender) 커버리지 권장 안내(INFO · 비차단)
+        "meta_coverage": (pre or {}).get("meta_coverage") or {},
+        "tts_leak_guard": QCCTX.get("tts_leak_guard") or [],
     }
     return report
 
@@ -2333,6 +2342,15 @@ def render_qc_summary_html(report: dict) -> str:
            if str(x.get("type") or "").startswith("voice_")]
     row("배역 나이↔음성", (("<br>".join(_html_escape(x.get("message")) for x in _vw[:10]))
                           if _vw else "불일치 없음"))
+    _mc = r.get("meta_coverage") or {}
+    _mci = _mc.get("items") or []
+    row("메타 커버리지(권장 INFO)", (("<br>".join(_html_escape(x.get("message")) for x in _mci[:6]))
+                                   + f"<br><small>장소 라벨 {_mc.get('location_scenes', 0)}/{_mc.get('scenes', 0)}컷 · "
+                                     f"배역 age/gender {int(_mc.get('role_meta', 0)) + int(_mc.get('scene_meta', 0))}건</small>")
+                                  if _mci else
+                                  (f"OK · 장소 라벨 {_mc.get('location_scenes', 0)}/{_mc.get('scenes', 0)}컷 · "
+                                   f"배역 age/gender {int(_mc.get('role_meta', 0)) + int(_mc.get('scene_meta', 0))}건"
+                                   if _mc else "-"))
     _hs = r.get("hero_style") or {}
     if _hs:
         _hsv = _hs.get("verdict") or "?"
@@ -2349,6 +2367,12 @@ def render_qc_summary_html(report: dict) -> str:
                                      f"[{_html_escape(i.get('type'))}/{_html_escape(i.get('severity'))}] "
                                      f"{_html_escape(i.get('detail'))}" for i in (_vq.get('issues') or [])[:10])
                                     if _vq.get("issues") else "")))
+    _tlg = r.get("tts_leak_guard") or []
+    if _tlg:
+        row("TTS 누수 가드", "<br>".join(
+            _html_escape(f"[{x.get('phase')}] {x.get('status')} · {x.get('model')} · "
+                         f"{x.get('dur')}s/{x.get('expected_s')}s · {x.get('reason')}")
+            for x in _tlg[-6:]))
     _lq = r.get("lipsync_qc") or {}
     if _lq.get("path"):
         row("입 패치(lipsync) QC 시트", f"{_html_escape(_lq.get('path'))} · 타일 {len(_lq.get('tiles') or [])}개"
@@ -4098,81 +4122,147 @@ def _seedvc_extract_audio(raw: bytes, ctype: str) -> bytes:
     return b""
 
 
+def _seedvc_probe(url: str, timeout: float = 10.0) -> Tuple[bool, str]:
+    """요청 전 빠른 생존 확인 — 터널 다운·타임아웃이면 큰 업로드로 900초를 매달리지 않고 바로 다음 후보로.
+
+    · 어떤 정상 HTTP 응답(200/404/405/…)이든 서버가 살아 있다는 뜻 → 통과.
+    · 연결 실패·타임아웃, 또는 Cloudflare 터널/게이트웨이 오류(502/503/504/520~530)는 '연결 불가'.
+    """
+    try:
+        req = urllib.request.Request(url, method="GET", headers={"User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return True, f"HTTP {getattr(r, 'status', 200)}"
+        except urllib.error.HTTPError as e:
+            if e.code in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530):
+                return False, f"터널/게이트웨이 오류 HTTP {e.code}"
+            return True, f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {str(e)[:160]}"
+
+
 def convert_seedvc_wav(wav_path: Path, preset: dict, tag: str = "") -> Path:
     """1단계 Gemini TTS(Puck + 백수탈식 연기 지시) WAV → 태희님 PC Seed-VC POST /convert(multipart audio) → 24k WAV.
 
     PC /convert 는 audio·token 만 받고 참고 음성 선택 파라미터가 없다 — 참고 음성은 PC web_server.py 기본값(Puck 단독)이다.
 
-    PC 서버가 꺼져 있거나 응답이 오디오가 아니면 BlendConvertError 를 던진다.
-    호출자는 절대 Puck 원본을 최종본으로 쓰지 않는다.
+    안전장치(2026-12-23 v1.9.8):
+      · 호출 전 생존 확인(_seedvc_probe) — 터널 다운이면 업로드 전에 즉시 다음 후보로(빠른 실패).
+      · 일시 오류(타임아웃·연결 끊김·5xx)는 후보당 convert_retries 회(기본 2) 재시도, 4xx 는 재시도 없음.
+      · 명시 후보(BLEND_VC_URL 등)가 전부 실패하면 LAN 자동 탐색(캐시 무효화 후 1회)으로 마지막 기회.
+      · 모두 실패하면 시도 내역을 담은 BlendConvertError 로 렌더를 중단(exit 2) — Puck 원본으로 조용히 대체하지 않는다.
     """
     label = f"[{tag}] " if tag else ""
     try:
         port = int(preset.get("convert_port") or 7861)
     except (TypeError, ValueError):
         port = 7861
-    urls = _seedvc_candidate_urls(preset)
-    if not urls:
-        raise BlendConvertError(
-            f"{label}PC Seed-VC 변환 서버(포트 {port})에 연결할 수 없습니다 — "
-            "태희님 PC에서 web_server.py(7861)가 켜져 있는지 확인하세요. "
-            f"같은 Wi-Fi에서 {port} 포트 응답 없음 · BLEND_VC_URL 미설정. "
-            "Puck 원본은 최종본으로 사용하지 않습니다.")
     try:
         timeout = float(preset.get("convert_timeout_s") or 900)
     except (TypeError, ValueError):
         timeout = 900.0
-    last_err = ""
-    for url in urls:
-        try:
-            boundary, body = _seedvc_multipart(wav_path)
-            req = urllib.request.Request(
-                url, data=body, method="POST",
-                headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
-                         "Accept": "audio/wav, application/json, */*"})
-            log(f"[tts] {label}Seed-VC 변환 요청 → {url} ({wav_path.stat().st_size / 1024:.0f}KB)")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read()
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                status = getattr(resp, "status", 200)
-            if not raw:
-                raise BlendConvertError(f"PC 변환 서버 빈 응답 (HTTP {status})")
-            audio = _seedvc_extract_audio(raw, ctype)
-            if not audio or len(audio) < 1000:
-                raise BlendConvertError(
-                    f"PC 변환 서버 응답에서 WAV 오디오를 찾지 못했습니다 "
-                    f"(HTTP {status}, {ctype or 'ctype 없음'}, {len(raw)}B)")
-            raw_path = wav_path.with_suffix(".seedvc_raw.wav")
-            raw_path.write_bytes(audio)
-            ok = to_wav_24k(raw_path, wav_path)
+    try:
+        retries = max(1, min(5, int(preset.get("convert_retries") or 2)))
+    except (TypeError, ValueError):
+        retries = 2
+    try:
+        probe_timeout = float(preset.get("convert_probe_timeout_s") or 10.0)
+    except (TypeError, ValueError):
+        probe_timeout = 10.0
+    urls = _seedvc_candidate_urls(preset)
+    attempts: List[str] = []
+
+    def _attempt(url: str) -> bool:
+        ok_probe, why = _seedvc_probe(url, probe_timeout)
+        if not ok_probe:
+            attempts.append(f"{url} → 연결 불가({why})")
+            log(f"[tts] {label}Seed-VC 연결 불가 → {url}: {why}")
+            return False
+        for k in range(1, retries + 1):
             try:
-                raw_path.unlink()
-            except Exception:  # noqa: BLE001
-                pass
-            if not ok:
-                raise BlendConvertError("PC 변환 결과를 24kHz 모노 WAV로 정리하지 못했습니다")
-            secs = wav_seconds(wav_path)
-            if secs < 0.2:
-                raise BlendConvertError(f"PC 변환 결과 오디오가 너무 짧습니다({secs:.2f}s)")
-            log(f"[tts] {label}Seed-VC 변환 완료 — {secs:.2f}s ({url})")
+                boundary, body = _seedvc_multipart(wav_path)
+                req = urllib.request.Request(
+                    url, data=body, method="POST",
+                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                             "Accept": "audio/wav, application/json, */*"})
+                log(f"[tts] {label}Seed-VC 변환 요청 → {url} ({wav_path.stat().st_size / 1024:.0f}KB)"
+                    + (f" · 시도 {k}/{retries}" if k > 1 else ""))
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read()
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    status = getattr(resp, "status", 200)
+                if not raw:
+                    raise BlendConvertError(f"PC 변환 서버 빈 응답 (HTTP {status})")
+                audio = _seedvc_extract_audio(raw, ctype)
+                if not audio or len(audio) < 1000:
+                    raise BlendConvertError(
+                        f"PC 변환 서버 응답에서 WAV 오디오를 찾지 못했습니다 "
+                        f"(HTTP {status}, {ctype or 'ctype 없음'}, {len(raw)}B)")
+                raw_path = wav_path.with_suffix(".seedvc_raw.wav")
+                raw_path.write_bytes(audio)
+                ok = to_wav_24k(raw_path, wav_path)
+                try:
+                    raw_path.unlink()
+                except Exception:  # noqa: BLE001
+                    pass
+                if not ok:
+                    raise BlendConvertError("PC 변환 결과를 24kHz 모노 WAV로 정리하지 못했습니다")
+                secs = wav_seconds(wav_path)
+                if secs < 0.2:
+                    raise BlendConvertError(f"PC 변환 결과 오디오가 너무 짧습니다({secs:.2f}s)")
+                log(f"[tts] {label}Seed-VC 변환 완료 — {secs:.2f}s ({url})")
+                return True
+            except BlendConvertError as e:
+                attempts.append(f"{url} → {e}")
+                log(f"[tts] {label}Seed-VC 변환 실패 → {url}: {e}")
+                return False
+            except urllib.error.HTTPError as e:
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", "ignore")[:300]
+                except Exception:  # noqa: BLE001
+                    pass
+                attempts.append(f"{url} → HTTP {e.code} {body}")
+                log(f"[tts] {label}Seed-VC 변환 실패 → {url} (시도 {k}/{retries}): HTTP {e.code} {body}")
+                if e.code in (400, 401, 403, 404, 413, 415, 422):
+                    return False              # 요청 자체가 거부된 것 — 재시도 무의미
+                if k < retries:
+                    time.sleep(1.0 * k)
+            except Exception as e:  # noqa: BLE001
+                attempts.append(f"{url} → {type(e).__name__}: {str(e)[:200]}")
+                log(f"[tts] {label}Seed-VC 변환 실패 → {url} (시도 {k}/{retries}): {type(e).__name__}: {e}")
+                if k < retries:
+                    time.sleep(1.0 * k)
+        return False
+
+    for url in list(urls):
+        if _attempt(url):
             return wav_path
-        except BlendConvertError:
-            raise
-        except urllib.error.HTTPError as e:
-            body = ""
-            try:
-                body = e.read().decode("utf-8", "ignore")[:300]
-            except Exception:  # noqa: BLE001
-                pass
-            last_err = f"HTTP {e.code} {body}"
-            log(f"[tts] {label}Seed-VC 변환 실패 → {url}: {last_err}")
-        except Exception as e:  # noqa: BLE001
-            last_err = f"{type(e).__name__}: {e}"
-            log(f"[tts] {label}Seed-VC 변환 실패 → {url}: {last_err}")
+    # 명시 후보 소진 — 캐시를 비우고 LAN 자동 탐색으로 마지막 기회
+    _SEEDVC_URL_CACHE.pop("auto", None)
+    extra: List[str] = []
+    try:
+        extra = [f"http://{h}:{port}/convert" for h in _seedvc_discover(port)]
+    except Exception as e:  # noqa: BLE001
+        log(f"[tts] {label}Seed-VC LAN 재탐색 실패: {type(e).__name__}: {e}")
+    for url in extra:
+        if url in urls:
+            continue
+        log(f"[tts] {label}Seed-VC LAN 자동 탐색 후보 → {url}")
+        if _attempt(url):
+            _SEEDVC_URL_CACHE["auto"] = url
+            return wav_path
+    if not urls and not extra:
+        raise BlendConvertError(
+            f"{label}PC Seed-VC 변환 서버(포트 {port})에 연결할 수 없습니다 — "
+            "태희님 PC에서 web_server.py(7861)가 켜져 있는지 확인하세요. "
+            f"같은 Wi-Fi에서 {port} 포트 응답 없음 · BLEND_VC_URL 미설정. "
+            "Puck 원본은 최종본으로 대체 사용하지 않고 이 렌더를 중단합니다(exit 2).")
+    detail = " | ".join(attempts[-5:]) if attempts else "응답 없음"
     raise BlendConvertError(
-        f"{label}PC Seed-VC 변환 실패 — {last_err or '응답 없음'}. "
-        "태희님 PC에서 web_server.py(포트 7861)가 켜져 있는지 확인하세요. "
-        "Puck 원본은 최종본으로 사용하지 않습니다.")
+        f"{label}PC Seed-VC 변환 실패 — 시도 {len(attempts)}회 모두 실패: {detail}. "
+        f"태희님 PC의 web_server.py(포트 {port})와 터널(BLEND_VC_URL) 상태를 확인하세요. "
+        "Puck 원본은 최종본으로 대체 사용하지 않고 이 렌더를 중단합니다(exit 2).")
 
 
 def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: Path,
@@ -4210,6 +4300,8 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
         akey = _hash_obj({"v": CACHE_VERSION, "kind": "tts", "batch": len(idxs), "text": joined,
                           "voice": voice, "speed": round(atempo, 3), "engine": "gemini",
                           "model": model, "style": style, "channel": channel, "clean": tts_clean,
+                          # v2.2 — API 방식(3.8 speech_metadata / 구 prompt) 태그로 구 3.8 누수 캐시와 분리
+                          "tts_api": tts_api_tag(model or None),
                           "temperature": preset.get("temperature"),
                           "postprocess": preset.get("postprocess") or "",
                           "tighten": round(max_sil, 3), "thr": thr})
@@ -5462,6 +5554,8 @@ def render(job: dict, out_dir: Path) -> int:
                               "speed": round(sc_speed, 3), "engine": sc_engine or "auto",
                               "style": sc_style, "channel": channel, "clean": tts_clean,
                               "model": sc_model,
+                              # v2.2 — API 방식 태그(구 3.8 누수 캐시와 분리)
+                              "tts_api": tts_api_tag(sc_model or None),
                               "temperature": preset.get("temperature") if sc_preset_mode and preset else None,
                               "postprocess": (preset.get("postprocess") or "") if sc_preset_mode and preset else "",
                               "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
@@ -5521,6 +5615,13 @@ def render(job: dict, out_dir: Path) -> int:
                     wav = None
         scene_wavs.append(wav)
 
+    # v1.9.8 — TTS 누수 가드 판정 기록(synthesize_tts 가 work/tts_leak_guard.json 에 남긴다)을 QC 리포트로
+    try:
+        _gl = work / "tts_leak_guard.json"
+        if _gl.exists():
+            QCCTX["tts_leak_guard"] = json.loads(_gl.read_text(encoding="utf-8"))[-20:]
+    except Exception:  # noqa: BLE001
+        pass
     if num_converted:
         log(f"[tts] 숫자 자동 발음 변환 {num_converted}장면 (자막은 원문 숫자 유지)")
     if tts_hits:
