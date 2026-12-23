@@ -8,6 +8,16 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.47 (2026-12-24) — 🎼 AI 생성 BGM 3차 7곡(`xgb_18`~`xgb_24`) 정식 등록 (총 34곡)
+
+- 태쁘님 승인(2026-12-24 07:44) 후 `xgb_18`~`xgb_24` 7곡을 태블릿 · GitHub · 회의실 웹 「AI 생성 BGM」 탭에 정식 등록.
+  - `ai_music_xgb_18_court_verdict` (내용증명·법정·최종 통보 · 3:18) · `ai_music_xgb_19_sudden_twist` (진실 발각·서늘한 반전 · 3:17) · `ai_music_xgb_20_silent_burnout` (조용한 번아웃·막막한 현타 · 3:22) · `ai_music_xgb_21_scheme_exposed` (계획적 사기·폭로 심리전 · 3:20) · `ai_music_xgb_22_ironic_reveal` (어이없는 진실·냉소적 반전 · 3:15) · `ai_music_xgb_23_tone_flip` (일상→서늘한 전환 심리전 · 3:28) · `ai_music_xgb_24_hollow_aftermath` (끝난 뒤의 텅 빈 허탈·여운 · 3:22)
+  - 전곡 **-14.3 LUFS / TP -1.3~-1.5 dBTP** · MP3 48kHz 스테레오 192kbps · Content ID 0% AI 생성.
+- `render/bgm/ai_music/manifest.json` 34곡(『엑스의 고백』·쇼츠 27곡 = xgb_01~24 롱폼 + xgs_01~03 쇼츠, 케이스 404 7곡 유지) · `render_shorts.BGM_TRACKS` 34곡 · `longform.js` `AI_BGM_OPTIONS` 34곡 · `app.js` 쇼츠 BGM 드롭다운 7곡 추가 · `shorts-bgm-credit.js` `DEFAULT_TRACKS` 34곡.
+- `render/xgoback_qc/pick_bgm.py`: `AI_TRACK_TAGS` 7곡 및 `POOLS`(dark·tense·emotional·calm) 후보 추가 · `selftest.py` 34곡 기준.
+- 기존 자동 선곡 풀 `BGM_MOODS` 는 변경하지 않음(쇼츠 자동 선곡·설명란 해석 1:1 유지) — 새 7곡은 `AI 생성 BGM` 탭·쇼츠 BGM 선택·`pick_bgm.py` 추천 풀에서 고른다.
+- 서비스워커 캐시 **v183** · 자산 버전 **3.12.47** · `shorts-bgm-credit.js` **3.3.4**.
+
 ## v3.12.46 (2026-12-24) — 🎼 외부 저작권 BGM 90곡 삭제 · 『엑스의 고백』 전용 AI BGM 20곡 정식 등록
 
 - **외부 저작권 BGM 90곡 전부 삭제** (태쁘님 승인 2026-12-24 06:20): 브금대통령 11곡(14~33·134·135) + lucky7(13·기삭제) + 휴면 YouTube Audio Library 39곡(40~62·118~133) + 휴면 CC0 1.0 40곡(78~117). 태블릿 `~/tablet-render/engine/bgm/` 활성 폴더에서 제거(백업 `~/tablet-render/backups/20261224_remove_external_bgm/audio`), 저장소 `render/bgm/` 추적 9곡 삭제. 기존 AI 생성 21곡(34~39·63~77 휴면)과 케이스 404 7곡은 유지.

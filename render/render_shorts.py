@@ -386,10 +386,11 @@ CLOUD_TTS_RATE = 24000          # WAV 24kHz 16bit mono (Gemini TTS 와 같은 �
 CLOUD_TTS_MAX_BYTES = 4200      # Cloud TTS 요청 본문 5000바이트 제한 — 문장 단위로 나눠 보낸다
 CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 대부분 깎아낸다)
 
-# ── BGM — 『엑스의 고백』 전용 AI 생성 오리지널 20곡 + 케이스 404 7곡 (저작권 0 · Content ID 0%) ──
+# ── BGM — 『엑스의 고백』 전용 AI 생성 오리지널 27곡 + 케이스 404 7곡 = 총 34곡 (저작권 0 · Content ID 0%) ──
 #   2026-12-24 태쁘님 승인: 외부 저작권 BGM(브금대통령 11 · YouTube Audio Library 39 · CC0 40 = 90곡)을
 #   태블릿·저장소에서 전부 삭제하고, `music` 명령으로 만든 AI BGM 20곡(xgb_01~17 롱폼 · xgs_01~03 쇼츠)을
-#   정식 등록했다. 파일명은 render/bgm/ai_music/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
+#   정식 등록했다. 같은 날 xgb_18~24 추가 승인분 7곡(내용증명·반전·폭로·심리전·번아웃·허탈)을 더해 27곡.
+#   파일명은 render/bgm/ai_music/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
 #   · 삭제된 외부 곡 키가 레거시 잡·기록에서 들어와도 BGM_LEGACY_ALIASES 로 신규 AI 곡에 자동 치환한다.
 BGM_DEFAULT_KEY = "ai_music_xgb_02_decline_fade"
@@ -413,6 +414,14 @@ BGM_TRACKS = {
     "ai_music_xgb_15_debt_call": ("ai_music/xgb_15_debt_call.mp3", "AI 생성 BGM - Debt Call (낮은 다크 신스 펄스)", 0.0, 0.13),
     "ai_music_xgb_16_fake_friend": ("ai_music/xgb_16_fake_friend.mp3", "AI 생성 BGM - Fake Friend (씁쓸한 단조 일렉 피아노)", 0.0, 0.13),
     "ai_music_xgb_17_rainy_window": ("ai_music/xgb_17_rainy_window.mp3", "AI 생성 BGM - Rainy Window (앰비언트 펠트 피아노 + 빗소리)", 0.0, 0.14),
+    # 🎵 『엑스의 고백』 전용 AI 생성 BGM 3차 7곡 (xgb_18 ~ xgb_24 · 2026-12-24 승인·등록)
+    "ai_music_xgb_18_court_verdict": ("ai_music/xgb_18_court_verdict.mp3", "AI 생성 BGM - Court Verdict (엄숙한 로우 스트링 + 절제된 단조 피아노)", 0.0, 0.13),
+    "ai_music_xgb_19_sudden_twist": ("ai_music/xgb_19_sudden_twist.mp3", "AI 생성 BGM - Sudden Twist (저음 펄스 + 차가운 스타카토 피아노)", 0.0, 0.13),
+    "ai_music_xgb_20_silent_burnout": ("ai_music/xgb_20_silent_burnout.mp3", "AI 생성 BGM - Silent Burnout (느린 앰비언트 피아노 + 얇은 패드)", 0.0, 0.14),
+    "ai_music_xgb_21_scheme_exposed": ("ai_music/xgb_21_scheme_exposed.mp3", "AI 생성 BGM - Scheme Exposed (절제된 베이스 펄스 + 낮은 피치카토)", 0.0, 0.13),
+    "ai_music_xgb_22_ironic_reveal": ("ai_music/xgb_22_ironic_reveal.mp3", "AI 생성 BGM - Ironic Reveal (건조·씁쓸한 단조 피치카토 + 일렉 피아노)", 0.0, 0.13),
+    "ai_music_xgb_23_tone_flip": ("ai_music/xgb_23_tone_flip.mp3", "AI 생성 BGM - Tone Flip (로우파이 피아노 -> 차가운 저음 패드 전환)", 0.0, 0.13),
+    "ai_music_xgb_24_hollow_aftermath": ("ai_music/xgb_24_hollow_aftermath.mp3", "AI 생성 BGM - Hollow Aftermath (담담·쓸쓸한 어쿠스틱 + 펠트 피아노)", 0.0, 0.14),
     # 🎵 쇼츠용 AI 생성 BGM 3곡 (xgs_01 ~ xgs_03 · 2026-12-24 등록)
     "ai_music_xgs_01_news_pulse": ("ai_music/xgs_01_news_pulse.mp3", "AI 생성 BGM - News Pulse (뉴스·이슈 펄스 일렉트로닉 · 쇼츠)", 0.0, 0.12),
     "ai_music_xgs_02_bright_hook": ("ai_music/xgs_02_bright_hook.mp3", "AI 생성 BGM - Bright Hook (경쾌·어그로 오프닝 팝 · 쇼츠)", 0.0, 0.12),
@@ -484,7 +493,8 @@ BGM_LEGACY_ALIASES = {
 }
 
 # 분위기 → 곡 후보 (전부 AI 생성 오리지널 곡으로 교체 · shorts-bgm-credit.js 와 같은 목록·순서를 유지해야 자동 선곡이 일치한다).
-#   2026-12-24: 외부 곡 전면 삭제 → AI BGM 20곡만 사용. detect_mood_key 의 분위기 키 이름은 그대로 둔다.
+#   2026-12-24: 외부 곡 전면 삭제 → AI BGM 27곡 중 자동 선곡 풀만 사용. detect_mood_key 의 분위기 키 이름은 그대로 둔다.
+#   (3차 7곡 xgb_18~24 는 롱폼 전용 큐라 자동 선곡 풀 BGM_MOODS 는 변경하지 않고 수동 선택용으로만 등록한다)
 BGM_MOODS = {
     "tension": ["ai_music_xgb_03_tension_crack", "ai_music_xgb_05_reveal_pulse", "ai_music_xgb_11_contract_trap"],
     "comic": ["ai_music_xgs_03_quirky_twist", "ai_music_xgs_02_bright_hook"],

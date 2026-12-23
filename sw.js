@@ -130,7 +130,8 @@
 /* v179: 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) (v3.12.43) */
 /* v181: 🧹 공용 BGM 풀에서 lucky7(Content ID 저작권 주장) 제거 — 자동 선곡·설명란 출처·롱폼 추천 풀에서 제외, 요청 시 modern_times 치환 (v3.12.45) */
 /* v182: 🎼 외부 저작권 BGM 90곡 일괄 삭제 + 『엑스의 고백』 전용 AI BGM 20곡 정식 등록(xgb_01~17 롱폼 · xgs_01~03 쇼츠) — 롱폼 기본 ai_music_xgb_02_decline_fade · AI 생성 BGM 탭 27곡 · 옛 외부 곡 키 자동 치환 · 설명란 출처 표기 불필요 (v3.12.46) */
-const CACHE = 'pickle-meeting-room-v182';
+/* v183: 🎼 AI 생성 BGM 3차 7곡 추가(xgb_18_court_verdict ~ xgb_24_hollow_aftermath) — 『엑스의 고백』 전용 27곡(총 34곡) · 「AI 생성 BGM」 탭 34곡 · -14.3 LUFS / TP -1.3~-1.5 dBTP (v3.12.47) */
+const CACHE = 'pickle-meeting-room-v183';
 const ASSETS = [
   './',
   './index.html',
@@ -139,12 +140,12 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.46',
+  './config.js?v=3.12.47',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
-  './shorts-bgm-credit.js?v=3.3.3',
-  './app.js?v=3.12.46',
-  './longform.js?v=3.12.46',
+  './shorts-bgm-credit.js?v=3.3.4',
+  './app.js?v=3.12.47',
+  './longform.js?v=3.12.47',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',

@@ -2,7 +2,7 @@
     'use strict';
 
     /* 2026-12-24: 외부 저작권 BGM 90곡(브금대통령·YouTube Audio Library·CC0)을 전부 삭제하고
-       『엑스의 고백』 전용 AI 생성 오리지널 BGM 20곡 + 케이스 404 7곡만 사용한다.
+       『엑스의 고백』 전용 AI 생성 오리지널 BGM 27곡 + 케이스 404 7곡만 사용한다.
        · AI 생성 곡은 저작자 표시(브금대통령 출처)를 붙이지 않는다(credit=false).
        · 옛 외부 곡 키가 들어오면 신규 AI 곡 id 로 자동 치환한다(render_shorts.BGM_LEGACY_ALIASES 와 같은 표).
        · groupLabel·siteUrl·creditBlock·parseRenderedLabel 은 예전 편(EP11·EP12 등 이미 만든 영상) 렌더 로그
@@ -65,7 +65,7 @@
         '30-calm-soft-piano': 'ai_music_xgb_04_calm_recall'
     };
 
-    // 유효 트랙 27곡 — 전부 AI 생성 오리지널(저작권 0 · Content ID 0%) → credit:false (설명란 출처 표기 없음)
+    // 유효 트랙 34곡 — 전부 AI 생성 오리지널(저작권 0 · Content ID 0%) → credit:false (설명란 출처 표기 없음)
     var DEFAULT_TRACKS = {
         'ai_music_xgb_01_bright_open': { name: 'Bright Open', credit: false },
         'ai_music_xgb_02_decline_fade': { name: 'Decline Fade', credit: false },
@@ -84,6 +84,13 @@
         'ai_music_xgb_15_debt_call': { name: 'Debt Call', credit: false },
         'ai_music_xgb_16_fake_friend': { name: 'Fake Friend', credit: false },
         'ai_music_xgb_17_rainy_window': { name: 'Rainy Window', credit: false },
+        'ai_music_xgb_18_court_verdict': { name: 'Court Verdict', credit: false },
+        'ai_music_xgb_19_sudden_twist': { name: 'Sudden Twist', credit: false },
+        'ai_music_xgb_20_silent_burnout': { name: 'Silent Burnout', credit: false },
+        'ai_music_xgb_21_scheme_exposed': { name: 'Scheme Exposed', credit: false },
+        'ai_music_xgb_22_ironic_reveal': { name: 'Ironic Reveal', credit: false },
+        'ai_music_xgb_23_tone_flip': { name: 'Tone Flip', credit: false },
+        'ai_music_xgb_24_hollow_aftermath': { name: 'Hollow Aftermath', credit: false },
         'ai_music_xgs_01_news_pulse': { name: 'News Pulse', credit: false },
         'ai_music_xgs_02_bright_hook': { name: 'Bright Hook', credit: false },
         'ai_music_xgs_03_quirky_twist': { name: 'Quirky Twist', credit: false },

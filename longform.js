@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.47 (2026-12-24) 🎼 AI 생성 BGM 3차 7곡 추가 — xgb_18_court_verdict ~ xgb_24_hollow_aftermath(내용증명·법정·반전·폭로 심리전·번아웃·허탈·여운 · 총 34곡 = 엑스의 고백·쇼츠 27 + 케이스 404 7) · 「AI 생성 BGM」 탭 34곡
    · v3.12.46 (2026-12-24) 🎼 외부 저작권 BGM 90곡 일괄 삭제 + 『엑스의 고백』 전용 AI BGM 20곡 정식 등록(xgb_01~17 롱폼 · xgs_01~03 쇼츠 · -14.2 LUFS/-1.0 dBTP 리미터 정규화) — 롱폼 기본 BGM ai_music_xgb_02_decline_fade(Decline Fade) · 「AI 생성 BGM」 탭 27곡 · 옛 외부 곡 키는 신규 AI 곡으로 자동 치환
    · v3.12.44 (2026-12-22) ✨ 얄쌍 워잭 v2 시리즈 신규 16종 추가(wojak_slim_* · 주연 6 + 조연 6 + 젊은 조연 4) — v2 애즈펌 기준 원본 화풍 · 평면 검은 옆보기 동공·하이라이트 0 · 여성 짧은 속눈썹 2~3가닥 · 20~30대 이마 주름 0줄 · 합격본 2종 그대로 · 태블릿 8788 프리셋 98→114종과 1:1 · assets/wojak/presets77/wojak_slim_*.webp 16장 추가 · 라벨 「얄쌍 워잭 주연 · …」/「얄쌍 워잭 조연 · …」
    · v3.12.43 (2026-12-22) 🎵 AI 생성 BGM 7번 곡 추가(완성판) — ai_music_case404_ending_piano(Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 1:47 · 62 BPM · 사건 마무리/아웃트로용 · 기본 볼륨 0.14) · 탭 카운트 「AI 생성 BGM 7」
@@ -647,7 +648,7 @@
       title: 'Ending Memorial Piano', label: 'Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 사건 마무리/아웃트로용',
       mood: '엔딩 여운/추모 마무리용', seconds: 107, createdAt: '2026-12-22',
       file: 'render/bgm/ai_music/case404_ending_piano_bgm.mp3' },
-    /* ── 🎼 『엑스의 고백』 전용 AI BGM 시리즈 20곡 (2026-12-24 정식 등록 · xgb_01~17 롱폼 · xgs_01~03 쇼츠) ── */
+    /* ── 🎼 『엑스의 고백』 전용 AI BGM 시리즈 27곡 (2026-12-24 정식 등록 · xgb_01~24 롱폼 · xgs_01~03 쇼츠) ── */
     { id: 'ai_music_xgb_01_bright_open', source: 'ai_music', category: 'ai_music',
       title: 'Bright Open', label: 'Bright Open · 희망찬 창업 오프닝 팝 (1막 기대·설렘)',
       mood: '희망찬 오프닝 팝 · 103 BPM', use: '1막 창업 기대·설렘 — 인트로', seconds: 179, createdAt: '2026-12-23',
@@ -716,6 +717,34 @@
       title: 'Rainy Window', label: 'Rainy Window · 앰비언트 펠트 피아노+빗소리 (장사 안 되는 비 오는 날)',
       mood: '앰비언트 펠트 피아노+빗소리 · 70 BPM', use: '장사 안 되는 비 오는 날', seconds: 197, createdAt: '2026-12-23',
       file: 'render/bgm/ai_music/xgb_17_rainy_window.mp3' },
+    { id: 'ai_music_xgb_18_court_verdict', source: 'ai_music', category: 'ai_music',
+      title: 'Court Verdict', label: 'Court Verdict · 엄숙한 로우 스트링+절제된 단조 피아노 (내용증명·법정·최종 통보)',
+      mood: '엄숙한 로우 스트링+절제된 단조 피아노 · 76 BPM', use: '내용증명·법정·최종 통보 — 차갑고 현실적인 법적 압박감', seconds: 198, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_18_court_verdict.mp3' },
+    { id: 'ai_music_xgb_19_sudden_twist', source: 'ai_music', category: 'ai_music',
+      title: 'Sudden Twist', label: 'Sudden Twist · 저음 펄스+차가운 스타카토 피아노 (진실 발각·서늘한 반전)',
+      mood: '저음 펄스+차가운 스타카토 피아노 · 84 BPM', use: '진실 발각·서늘한 반전·폭로 — 과장 없는 반전', seconds: 197, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_19_sudden_twist.mp3' },
+    { id: 'ai_music_xgb_20_silent_burnout', source: 'ai_music', category: 'ai_music',
+      title: 'Silent Burnout', label: 'Silent Burnout · 느린 앰비언트 피아노+얇은 패드 (조용한 번아웃·막막한 현타)',
+      mood: '느린 앰비언트 피아노+얇은 패드 · 70 BPM', use: '조용한 번아웃·식은 열정·막막한 현타 — 힘 빠지는 허무함', seconds: 202, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_20_silent_burnout.mp3' },
+    { id: 'ai_music_xgb_21_scheme_exposed', source: 'ai_music', category: 'ai_music',
+      title: 'Scheme Exposed', label: 'Scheme Exposed · 절제된 베이스 펄스+낮은 피치카토 (계획적 사기·폭로 심리전)',
+      mood: '절제된 베이스 펄스+낮은 피치카토 · 88 BPM', use: '계획적 사기·함정이 서서히 드러나는 폭로 심리전', seconds: 200, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_21_scheme_exposed.mp3' },
+    { id: 'ai_music_xgb_22_ironic_reveal', source: 'ai_music', category: 'ai_music',
+      title: 'Ironic Reveal', label: 'Ironic Reveal · 건조·씁쓸한 단조 피치카토+일렉 피아노 (어이없는 진실·냉소적 반전)',
+      mood: '건조·씁쓸한 단조 피치카토+일렉 피아노 · 90 BPM', use: '어이없는 진실·아이러니한 반전 — 코믹 아닌 냉소', seconds: 195, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_22_ironic_reveal.mp3' },
+    { id: 'ai_music_xgb_23_tone_flip', source: 'ai_music', category: 'ai_music',
+      title: 'Tone Flip', label: 'Tone Flip · 로우파이 피아노→차가운 저음 패드 전환 (일상→서늘한 전환 심리전)',
+      mood: '로우파이 피아노→서늘한 저음 패드 전환 · 80 BPM', use: '일상→서늘한 뒤집힘 전환형 심리전 — 과격한 드롭 없음', seconds: 208, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_23_tone_flip.mp3' },
+    { id: 'ai_music_xgb_24_hollow_aftermath', source: 'ai_music', category: 'ai_music',
+      title: 'Hollow Aftermath', label: 'Hollow Aftermath · 담담·쓸쓸한 어쿠스틱/펠트 피아노 (끝난 뒤의 텅 빈 허탈·여운)',
+      mood: '담담·쓸쓸한 어쿠스틱/펠트 피아노 · 72 BPM', use: '모든 게 끝난 뒤의 텅 빈 허탈·조용한 여운 — 희망 억지 없음', seconds: 202, createdAt: '2026-12-24',
+      file: 'render/bgm/ai_music/xgb_24_hollow_aftermath.mp3' },
     { id: 'ai_music_xgs_01_news_pulse', source: 'ai_music', category: 'ai_music',
       title: 'News Pulse', label: 'News Pulse · 뉴스·이슈 펄스 일렉트로닉 (숏폼 이슈·숫자 폭로)',
       mood: '뉴스·이슈 펄스 일렉트로닉 · 122 BPM', use: '이슈·뉴스 전개, 숫자·사실 폭로 구간', seconds: 117, createdAt: '2026-12-23',
@@ -795,7 +824,7 @@
     var hint = el('lfBgmHint');
     if (hint) {
       hint.textContent = bgmTab === AI_BGM_TAB
-        ? 'music 명령으로 만든 오리지널 BGM(저작권 0 · Content ID 0%)만 모은 탭입니다. 『엑스의 고백』 전용 20곡 + 케이스 404 7곡 — ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
+        ? 'music 명령으로 만든 오리지널 BGM(저작권 0 · Content ID 0%)만 모은 탭입니다. 『엑스의 고백』 전용 27곡 + 케이스 404 7곡 — ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
         : '720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다. AI 생성 곡은 「AI 생성 BGM」 탭에 따로 있습니다.';
     }
   }

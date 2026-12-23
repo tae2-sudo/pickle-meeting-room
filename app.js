@@ -4807,6 +4807,13 @@
               '<option value="ai_music_xgb_15_debt_call"' + (defBgm === 'ai_music_xgb_15_debt_call' ? ' selected' : '') + '>📞 Debt Call (독촉·이자)</option>' +
               '<option value="ai_music_xgb_16_fake_friend"' + (defBgm === 'ai_music_xgb_16_fake_friend' ? ' selected' : '') + '>🎭 Fake Friend (가식·동업)</option>' +
               '<option value="ai_music_xgb_17_rainy_window"' + (defBgm === 'ai_music_xgb_17_rainy_window' ? ' selected' : '') + '>🌧️ Rainy Window (비 오는 날)</option>' +
+              '<option value="ai_music_xgb_18_court_verdict"' + (defBgm === 'ai_music_xgb_18_court_verdict' ? ' selected' : '') + '>⚖️ Court Verdict (내용증명·법정)</option>' +
+              '<option value="ai_music_xgb_19_sudden_twist"' + (defBgm === 'ai_music_xgb_19_sudden_twist' ? ' selected' : '') + '>🌪️ Sudden Twist (진실 발각·반전)</option>' +
+              '<option value="ai_music_xgb_20_silent_burnout"' + (defBgm === 'ai_music_xgb_20_silent_burnout' ? ' selected' : '') + '>🌫️ Silent Burnout (번아웃·현타)</option>' +
+              '<option value="ai_music_xgb_21_scheme_exposed"' + (defBgm === 'ai_music_xgb_21_scheme_exposed' ? ' selected' : '') + '>🕵️ Scheme Exposed (사기·폭로)</option>' +
+              '<option value="ai_music_xgb_22_ironic_reveal"' + (defBgm === 'ai_music_xgb_22_ironic_reveal' ? ' selected' : '') + '>🙃 Ironic Reveal (냉소적 반전)</option>' +
+              '<option value="ai_music_xgb_23_tone_flip"' + (defBgm === 'ai_music_xgb_23_tone_flip' ? ' selected' : '') + '>🔄 Tone Flip (일상→서늘 전환)</option>' +
+              '<option value="ai_music_xgb_24_hollow_aftermath"' + (defBgm === 'ai_music_xgb_24_hollow_aftermath' ? ' selected' : '') + '>🍃 Hollow Aftermath (텅 빈 허탈·여운)</option>' +
               '<option value="ai_music_xgs_01_news_pulse"' + (defBgm === 'ai_music_xgs_01_news_pulse' ? ' selected' : '') + '>📰 News Pulse (뉴스·이슈)</option>' +
               '<option value="ai_music_xgs_02_bright_hook"' + (defBgm === 'ai_music_xgs_02_bright_hook' ? ' selected' : '') + '>⚡ Bright Hook (경쾌 오프닝)</option>' +
               '<option value="ai_music_xgs_03_quirky_twist"' + (defBgm === 'ai_music_xgs_03_quirky_twist' ? ' selected' : '') + '>🤪 Quirky Twist (황당·코믹)</option>' +

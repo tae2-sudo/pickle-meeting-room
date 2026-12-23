@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""🎵 롱폼 제작실 「AI 생성 BGM」 탭·곡 등록 점검 (v3.12.46).
+"""🎵 롱폼 제작실 「AI 생성 BGM」 탭·곡 등록 점검 (v3.12.47).
 
 실행: python3 tests/ai_bgm_check.py   (ffmpeg 불필요 · 순수 파이썬 검사)
-  · render/bgm/ai_music/manifest.json — category/source=ai_music · label='AI 생성 BGM' · 파일 존재 (27곡 = 엑스의 고백 20 + 케이스 404 7)
+  · render/bgm/ai_music/manifest.json — category/source=ai_music · label='AI 생성 BGM' · 파일 존재 (34곡 = 엑스의 고백·쇼츠 27 + 케이스 404 7)
   · render/render_shorts.py BGM_TRACKS — 같은 id·파일·'AI 생성 BGM' 라벨로 등록, 외부 저작권 곡 0 · 레거시 키 자동 치환
   · longform.js AI_BGM_OPTIONS — 웹 탭 목록·파일 경로가 manifest 와 1:1, 기본 BGM_OPTIONS 는 AI 곡
   · render/render_longform.py DEFAULT_BGM — AI 곡 + 파일 존재
@@ -34,7 +34,7 @@ OLD_EXTERNAL_FILES = [
     "19-beautiful-chaos.mp3", "20-singularity.mp3", "31-nice-try.mp3", "32-starry-winter-night-3.mp3",
     "33-little-steps.mp3", "13-lucky7.mp3", "134-cutie-trombone.mp3", "135-bum-bum.mp3",
 ]
-EXPECTED_NEW = 20   # xgb_01~17 + xgs_01~03
+EXPECTED_NEW = 27   # xgb_01~24 + xgs_01~03
 EXPECTED_CASE404 = 7
 
 
@@ -56,9 +56,13 @@ def main() -> int:
     check("manifest source=ai_music", man.get("source") == "ai_music")
     check("manifest label='AI 생성 BGM'", man.get("label") == "AI 생성 BGM")
     tracks = man.get("tracks") or []
-    check("manifest 트랙 27곡 (엑스의 고백 20 + 케이스 404 7)", len(tracks) == EXPECTED_NEW + EXPECTED_CASE404, str(len(tracks)))
+    check("manifest 트랙 34곡 (엑스의 고백·쇼츠 27 + 케이스 404 7)", len(tracks) == EXPECTED_NEW + EXPECTED_CASE404, str(len(tracks)))
     new_tracks = [t for t in tracks if t["id"].startswith(("ai_music_xgb_", "ai_music_xgs_"))]
-    check("manifest 신규 20곡 존재", len(new_tracks) == EXPECTED_NEW, str(len(new_tracks)))
+    check("manifest 신규 27곡 존재", len(new_tracks) == EXPECTED_NEW, str(len(new_tracks)))
+    for extra in ("ai_music_xgb_18_court_verdict", "ai_music_xgb_19_sudden_twist", "ai_music_xgb_20_silent_burnout",
+                  "ai_music_xgb_21_scheme_exposed", "ai_music_xgb_22_ironic_reveal", "ai_music_xgb_23_tone_flip",
+                  "ai_music_xgb_24_hollow_aftermath"):
+        check(f"manifest 3차 7곡 포함: {extra}", any(t["id"] == extra for t in tracks))
 
     js = (ROOT / "longform.js").read_text(encoding="utf-8")
     # 기본 BGM 목록 — AI 생성 곡(Decline Fade 기본 · Dawn Home · Reveal Pulse · 없음)
@@ -102,7 +106,7 @@ def main() -> int:
     check("render/bgm/ 에 external mp3 0개 (ai_music 폴더만)",
           all(p.is_dir() or p.name == "ai_music" for p in (RENDER / "bgm").iterdir()),
           str([p.name for p in (RENDER / "bgm").iterdir() if not p.is_dir()]))
-    check("render_shorts BGM_TRACKS 27곡 (신규 20 + 케이스404 7)",
+    check("render_shorts BGM_TRACKS 34곡 (신규 27 + 케이스404 7)",
           len(RS.BGM_TRACKS) == EXPECTED_NEW + EXPECTED_CASE404
           and len([k for k in RS.BGM_TRACKS if k.startswith("ai_music_x")]) == EXPECTED_NEW
           and len([k for k in RS.BGM_TRACKS if k.startswith("ai_music_case404_")]) == EXPECTED_CASE404,

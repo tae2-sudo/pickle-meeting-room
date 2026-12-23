@@ -121,7 +121,7 @@ def test_style_bible():
 
 def test_pick_bgm():
     pool = PB.load_track_pool()
-    check("트랙 풀 AI 27곡 포함 (엑스의 고백 20 + 케이스 404 7)", sum(1 for m in pool.values() if m["source"] == "ai_music") == 27,
+    check("트랙 풀 AI 34곡 포함 (엑스의 고백 27 + 케이스 404 7)", sum(1 for m in pool.values() if m["source"] == "ai_music") == 34,
           str([m["source"] for m in pool.values()]))
     check("트랙 파일 존재", all(m["exists"] for m in pool.values()),
           str([tid for tid, m in pool.items() if not m["exists"]]))
