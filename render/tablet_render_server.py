@@ -66,7 +66,7 @@ SERVICE = "tablet-render"
 # 2026-12-23 v1.10.0 — 롱폼 2단 QC 강제(qc/auto_trim/outro/sub_cues/id 화이트리스트),
 #   kr/rescenews tts_preset 기본값 오발동 축소, qc_verdict·요약 노출, /health 200 로그 노이즈 제거,
 #   server.log 로테이션, list_presets base 프레임 폴백.
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 
 # ⚡ 인코딩 속도 프리셋 (2026-12-07) — /render 페이로드의 speed 로 고른다
 ENCODE_SPEEDS = {
@@ -139,6 +139,10 @@ def _read_qc_meta(job_dir: Path) -> dict:
             "subtitle_split": len(r.get("subtitle_split") or []),
             "tts_numerals": (r.get("tts_numerals") or {}).get("count", 0),
             "gemini_audio_qa": gqa.get("status") or "SKIP",
+            # 2026-12-23 v1.10.1 — 2차 패치: 시각 QA · 주인공 화풍 게이트 · lipsync 시트
+            "visual_qa": (r.get("visual_qa") or {}).get("status") or "SKIP",
+            "hero_style": (r.get("hero_style") or {}).get("verdict") or "SKIP",
+            "lipsync_qc": bool((r.get("lipsync_qc") or {}).get("path")),
             "report": f"/jobs/{job_dir.name}/qc_report.json",
             "summary": f"/jobs/{job_dir.name}/qc_summary.html",
         },
@@ -991,7 +995,8 @@ class Handler(BaseHTTPRequestHandler):
         }
         feats = ["render", "range", "status", "thumb", "speed-presets", "subs-recut",
                  "process-group-kill", "orphan-guard", "preset-delete",
-                 "longform-qc-gate", "longform-subcues", "qc-report"]
+                 "longform-qc-gate", "longform-subcues", "qc-report",
+                 "hero-style-gate", "visual-qa", "bg-reuse", "voice-age"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
@@ -1567,6 +1572,17 @@ def _clean_wfx_scene(sc: dict) -> dict:
     # 2026-12-23 v1.10.0 — 장면 id · 순차 1줄 자막 큐 sub_cues 통과(예전엔 웹 경로에서 소실)
     if str(sc.get("id") or "").strip():
         out["id"] = _cap(sc.get("id"), 40)
+    # 2026-12-23 v1.10.1 — 같은 장소 배경 재사용 검사(check_background_reuse)용 라벨 통과
+    for _lk in ("location", "location_id", "bg_group", "place", "location_label"):
+        if str(sc.get(_lk) or "").strip():
+            out[_lk] = _cap(sc.get(_lk), 60)
+    for _bk in ("bg_original", "bg_source", "bg_original_file", "source_image"):
+        if str(sc.get(_bk) or "").strip():
+            out[_bk] = _cap(sc.get(_bk), 200)
+    # 2026-12-23 v1.10.1 — 장면/배역 나이·성별·역할 메타(check_voice_age_match) 통과
+    for _mk in ("age", "gender", "sex", "tts_preset"):
+        if sc.get(_mk) not in (None, "") and _json_small(sc.get(_mk), 200):
+            out[_mk] = _cap(sc.get(_mk), 30) if isinstance(sc.get(_mk), str) else sc.get(_mk)
     sc_cues = sc.get("sub_cues")
     if isinstance(sc_cues, str):
         sc_cues = [c for c in sc_cues.splitlines() if c.strip()]
@@ -1605,7 +1621,10 @@ def build_longform_job(body: dict) -> dict:
               "preset", "sub_theme", "speaker_colors", "caption_roles", "min_scene_s",
               # 2026-12-23 v1.10.0 — QC 2단 게이트·아웃트로·트림·예외 옵션 통과
               "qc", "auto_trim", "outro", "ending_outro", "skip_qc", "allow_hangul_numbers",
-              "preview540", "normalize", "scene_gap"):
+              "preview540", "normalize", "scene_gap",
+              # 2026-12-23 v1.10.1 — 주인공 자동 생성·화풍 게이트 · 배경/나이/시각 QA 옵션 통과
+              "hero_gen", "hero_profile", "hero_meta", "hero_image", "hero_candidate", "hero",
+              "strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -1734,6 +1753,13 @@ def build_longform_job(body: dict) -> dict:
         job["normalize"] = _truthy(cfg.get("normalize"))
     if cfg.get("scene_gap") not in (None, ""):
         job["scene_gap"] = _num_or(cfg.get("scene_gap"), 0.45, 0.0, 1.5)
+    # ── 2026-12-23 v1.10.1 — 주인공 자동 생성·화풍 게이트 · 배경/나이/시각 QA 옵션 ──
+    for _hk in ("hero_gen", "hero_profile", "hero_meta", "hero", "hero_image", "hero_candidate"):
+        if cfg.get(_hk) not in (None, "", {}):
+            job[_hk] = cfg[_hk]
+    for _bk in ("strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch"):
+        if cfg.get(_bk) is not None:
+            job[_bk] = _truthy(cfg.get(_bk))
     _outro = cfg.get("outro", cfg.get("ending_outro"))
     if _outro not in (None, ""):
         if isinstance(_outro, bool):

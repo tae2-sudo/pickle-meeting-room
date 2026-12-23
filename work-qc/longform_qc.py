@@ -74,9 +74,24 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.2.2"
+VERSION = "2.3.0"
 QC_DIR = Path(__file__).resolve().parent
 
+# ── 2.3.0 (2026-12-23) — 2차 엔진 패치: 시각·배경·배역 하드 게이트 ────────────
+#   ① `check_background_reuse` — 같은 장소 라벨(location/location_id/bg_group)을 공유하는
+#      장면들이 서로 다른 배경 원본 파일(다른 md5/파일명)을 쓰면 WARN, job "strict_bg_reuse":true
+#      면 FAIL. 같은 파일의 단순 크롭·줌·패닝(kenburns/camera) 변형은 같은 원본으로 본다.
+#      문제 장소명과 서로 다른 파일 목록을 메시지에 남긴다(qc_report.json·qc_summary.html).
+#   ② `check_voice_age_match` — 배역 메타(age·gender·role·voice/tts_preset)로 40대 이상
+#      중년·노년 남성 배역에 여성·젊은 보이스가 배정된 경우를 잡는다(EP09 박 사장 재발 방지).
+#      명백한 성별 역전·40대+에 젊은 보이스는 FAIL, 20~30대에 중후한 보이스 등은 WARN.
+#      `blend_baeksutal` 은 주인공 전용 확정값이므로 오탐하지 않는다(기본 목소리 검사 제외).
+#      대체 권장 보이스를 함께 출력한다.
+#   ③ `visual_qa_gemini` — 렌더된 lipsync_qc.jpg(입 패치 확대 크롭 시트)·대표 컷 그리드를
+#      Gemini 비전으로 1차 스크리닝(손·팔 개수 이상, 입 패치 붕뜸/이탈, 얼굴 중복/왜곡,
+#      순정만화·웹툰풍 이질감). API 장애는 WARN(visual_qa_unavailable) — 조용한 PASS 금지.
+#   ④ `find_gemini_keys` — GEMINI_TTS_KEY 1~10 풀(비전 호출용).
+#
 # ── 2.2.2 (2026-12-23) ────────────────────────────────────────────────────
 #   ① 자막 1줄 자동 분할 규칙(실제 화면 폭 기준) — 밑줄 자막은 2줄 스택 대신 1줄 cue 로
 #      자동 분할해 순차 표시한다. precheck 는 1줄 cue 각각의 폭·넘침만 검사한다(sub_len 완화).
@@ -2440,6 +2455,418 @@ def check_patch_camera(job: dict) -> dict:
     return {"errors": errors, "warnings": warns, "info": info, "status": status}
 
 
+# ════════════════════════════════════════════════════════════════════════
+# 2.3.0 ① 같은 장소 배경 원본 1장 재사용 검사
+# ════════════════════════════════════════════════════════════════════════
+BG_LOCATION_KEYS = ("location", "location_id", "bg_group", "place", "location_label", "장소")
+
+
+def _bg_location_label(sc: dict) -> str:
+    """장면의 장소 라벨(정규화 소문자). 없으면 빈 문자열."""
+    for k in BG_LOCATION_KEYS:
+        v = sc.get(k)
+        if isinstance(v, str) and v.strip():
+            return re.sub(r"\s+", " ", v.strip()).lower()
+        if isinstance(v, (int, float)) and str(v).strip():
+            return str(v).strip()
+    return ""
+
+
+def _bg_location_raw(sc: dict) -> str:
+    for k in BG_LOCATION_KEYS:
+        v = sc.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
+
+
+def _bg_original_identity(sc: dict):
+    """(식별키, 사람이 읽는 파일명) — 배경 원본 1장의 동일성. None 이면 배경 없음.
+
+    · 명시 필드(bg_original/bg_source/…)가 있으면 그 값이 원본이다 — 크롭·줌·패닝 변형을
+      같은 원본으로 묶는 용도.
+    · 로컬 파일은 내용 md5, 데이터 URL·AI 프롬프트는 해시, 원격 URL 은 파일명.
+    · 같은 파일을 kenburns/camera 만 바꿔 쓴 것은 원본이 같으므로 통과한다.
+    """
+    for k in ("bg_original", "bg_source", "bg_original_file", "source_image", "bg_base"):
+        v = sc.get(k)
+        if isinstance(v, str) and v.strip():
+            s = v.strip()
+            return ("src:" + re.sub(r"\s+", " ", s).lower(), Path(s).name or s[:60])
+    spec = str(sc.get("image") or "").strip()
+    if not spec:
+        return None
+    if spec.startswith("data:image/"):
+        return ("data:" + hashlib.md5(spec.encode("utf-8")).hexdigest(), "data_url")
+    if spec.startswith(("ai:", "pollinations:")):
+        return ("ai:" + hashlib.md5(spec.encode("utf-8")).hexdigest(), spec[:70])
+    p = _local_media(spec)
+    if p is not None and p.exists() and p.is_file():
+        try:
+            md5 = hashlib.md5(p.read_bytes()).hexdigest()
+        except OSError:
+            md5 = ""
+        return (("md5:" + md5) if md5 else ("file:" + str(p)), p.name)
+    name = spec.split("?", 1)[0].rstrip("/").split("/")[-1] or spec[:50]
+    return ("ref:" + name.lower(), name)
+
+
+def check_background_reuse(job: dict) -> dict:
+    """같은 장소 라벨(location/location_id/bg_group) 장면이 서로 다른 배경 원본을 쓰는지 검사.
+
+    · 같은 장소인데 원본이 2개 이상 → WARN(기본) / job "strict_bg_reuse": true → FAIL.
+    · 같은 파일의 단순 크롭·줌·패닝 변형(kenburns·camera 차이)은 같은 원본으로 본다.
+    · 메시지에 문제 장소명과 서로 다른 파일 목록을 적는다.
+    """
+    errors, warns, info = [], [], []
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    groups: dict = {}
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        loc = _bg_location_label(sc)
+        if not loc:
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        g = groups.setdefault(loc, {"label": "", "scenes": [], "files": {}, "no_image": []})
+        if not g["label"]:
+            g["label"] = _bg_location_raw(sc) or loc
+        g["scenes"].append(sid)
+        ident = _bg_original_identity(sc)
+        if ident is None:
+            g["no_image"].append(sid)
+            continue
+        key, label = ident
+        f = g["files"].setdefault(key, {"label": label, "scenes": []})
+        f["scenes"].append(sid)
+    strict = job.get("strict_bg_reuse") is True
+    problems = []
+    for loc, g in groups.items():
+        if len(g["files"]) <= 1:
+            continue
+        fl = []
+        for v in g["files"].values():
+            ids = v["scenes"]
+            fl.append(f"{v['label']} [{','.join(ids[:4])}{'…' if len(ids) > 4 else ''}]")
+        item = {
+            "type": "bg_reuse", "field": g["label"], "location": g["label"],
+            "files": [v["label"] for v in g["files"].values()],
+            "scenes": g["scenes"], "file_count": len(g["files"]),
+            "message": (f"같은 장소 '{g['label']}' 장면 {len(g['scenes'])}컷이 서로 다른 배경 원본 "
+                        f"{len(g['files'])}개를 씀 — " + " / ".join(fl) +
+                        (" (strict_bg_reuse → FAIL)" if strict else " (기본 WARN · strict_bg_reuse 로 FAIL)")),
+        }
+        (errors if strict else warns).append(item)
+        problems.append(item)
+    if groups:
+        info.append(f"배경 재사용 검사 — 장소 라벨 {len(groups)}곳 · 불일치 {len(problems)}곳"
+                    + (" (strict_bg_reuse → FAIL)" if strict else " (기본 WARN)"))
+        if problems:
+            info.append("같은 장소는 배경 원본 1장을 재사용해야 합니다 — 단순 크롭/줌·패닝 변형은 같은 원본으로 통과")
+    else:
+        info.append("장소 라벨(location/location_id/bg_group)이 없어 배경 재사용 검사 생략")
+    status = "FAIL" if errors else ("WARN" if warns else ("PASS" if groups else "SKIP"))
+    return {"errors": errors, "warnings": warns, "info": info, "status": status,
+            "locations": len(groups), "problems": len(problems)}
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 2.3.0 ② 배역 나이 ↔ TTS 목소리 일치 검사 (EP09 박 사장 재발 방지)
+# ════════════════════════════════════════════════════════════════════════
+# Gemini TTS 30 보이스 — 성별 · 연령대(공식 음색 설명 기반 분류)
+#   young  : Leda(Youthful) · Aoede(Breezy) · Zephyr(Bright) · Puck(Upbeat, 젊은 남성)
+#   mature : Charon/Orus/Rasalgethi/Algenib(중후한 남성) · Kore/Sulafat/Gacrux/Achernar(차분한 여성)
+VOICE_GENDER_AGE = {
+    "puck": ("male", "young"), "charon": ("male", "mature"), "fenrir": ("male", "adult"),
+    "orus": ("male", "mature"), "algenib": ("male", "mature"), "rasalgethi": ("male", "mature"),
+    "enceladus": ("male", "adult"), "iapetus": ("male", "adult"), "umbriel": ("male", "adult"),
+    "algieba": ("male", "adult"), "alnilam": ("male", "adult"), "schedar": ("male", "adult"),
+    "achird": ("male", "adult"), "zubenelgenubi": ("male", "adult"), "sadachbia": ("male", "adult"),
+    "sadaltager": ("male", "adult"),
+    "leda": ("female", "young"), "aoede": ("female", "young"), "zephyr": ("female", "young"),
+    "kore": ("female", "mature"), "sulafat": ("female", "mature"), "gacrux": ("female", "mature"),
+    "achernar": ("female", "mature"),
+    "callirrhoe": ("female", "adult"), "autonoe": ("female", "adult"), "despina": ("female", "adult"),
+    "erinome": ("female", "adult"), "laomedeia": ("female", "adult"),
+    "pulcherrima": ("female", "adult"), "vindemiatrix": ("female", "adult"),
+}
+
+VOICE_SUGGEST = {
+    ("male", "mature"): "Orus / Charon / Rasalgethi / Algenib (중후한 남성)",
+    ("male", "young"): "Puck / Fenrir (젊은 남성)",
+    ("male", "adult"): "Fenrir / Charon / Orus / Algenib",
+    ("female", "mature"): "Kore / Sulafat / Gacrux / Achernar (차분한 여성)",
+    ("female", "young"): "Aoede / Leda / Zephyr (젊은 여성)",
+    ("female", "adult"): "Callirrhoe / Autonoe / Despina / Erinome",
+}
+VOICE_AGE_KO = {"young": "젊은 톤", "adult": "성인 톤", "mature": "중후한 톤"}
+VOICE_GENDER_KO = {"male": "남성", "female": "여성"}
+
+
+def _voice_gender_norm(v) -> str:
+    s = str(v or "").strip().lower()
+    if s in ("male", "m", "man", "boy", "남", "남자", "남성"):
+        return "male"
+    if s in ("female", "f", "woman", "girl", "여", "여자", "여성"):
+        return "female"
+    return ""
+
+
+def _voice_age_norm(v):
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return int(v) if 0 < v < 120 else None
+    s = str(v or "").strip()
+    if not s:
+        return None
+    m = re.search(r"(\d{1,2})", s)
+    if not m:
+        return None
+    n = int(m.group(1))
+    low = s.lower()
+    if ("대" in s or low.endswith("s")) and n < 10:
+        n *= 10
+    return n if 0 < n < 120 else None
+
+
+def _voice_name(raw) -> str:
+    """'gemini:gemini-2.5-flash-preview-tts:Aoede' · 'ko-KR-Chirp3-HD-Algenib' · 'Orus' → 소문자 이름."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if ":" in s:
+        s = s.split(":")[-1].strip()
+    if "-" in s:
+        s = s.split("-")[-1].strip()
+    return re.sub(r"[^A-Za-z]", "", s).lower()
+
+
+def _voice_lookup(raw):
+    """목소리 이름 → (성별, 연령대). 모르는 이름이면 None."""
+    n = _voice_name(raw)
+    if not n:
+        return None
+    if n in VOICE_GENDER_AGE:
+        return VOICE_GENDER_AGE[n]
+    for k, v in VOICE_GENDER_AGE.items():
+        if len(n) >= 4 and (k in n or n in k):
+            return v
+    return None
+
+
+def _tts_preset_lookup(name: str) -> dict:
+    """tts_presets.json 에서 프리셋 정보를 읽는다(없으면 빈 dict)."""
+    nm = str(name or "").strip()
+    if not nm:
+        return {}
+    cands = [
+        QC_DIR / "tts_presets.json",
+        QC_DIR.parent / "render" / "tts_presets.json",
+        QC_DIR.parent / "tts_presets.json",
+        Path.home() / "tablet-render/engine/tts_presets.json",
+    ]
+    aliases = {"main": "xgoback_main", "save": "xgoback_save", "blend": "blend_baeksutal",
+               "백수탈": "blend_baeksutal", "case404": "case404_main", "rasalgethi": "case404_main"}
+    key = aliases.get(nm.lower(), nm)
+    for p in cands:
+        try:
+            if not p.exists():
+                continue
+            d = json.loads(p.read_text(encoding="utf-8"))
+            pr = (d.get("presets") or {})
+            if key in pr:
+                info = dict(pr[key] or {})
+                info["_name"] = key
+                return info
+            for k, v in pr.items():
+                if k.lower() == key.lower():
+                    info = dict(v or {})
+                    info["_name"] = k
+                    return info
+        except Exception:  # noqa: BLE001
+            continue
+    return {}
+
+
+def _role_meta_entries(job: dict) -> list:
+    """배역 메타 목록 — characters/cast/speakers/장면 메타에서 나이·성별·목소리를 모은다."""
+    out: list = []
+    seen: set = set()
+
+    def _add(name, meta, source, voice_override=None):
+        if not isinstance(meta, dict):
+            return
+        age = _voice_age_norm(meta.get("age") or meta.get("나이") or meta.get("연령"))
+        gender = _voice_gender_norm(meta.get("gender") or meta.get("sex") or meta.get("성별"))
+        voice = str(voice_override if voice_override is not None else
+                     (meta.get("voice") or meta.get("tts_voice") or "")).strip()
+        preset = str(meta.get("tts_preset") or "").strip()
+        has_meta = age is not None or gender is not None
+        if not has_meta and not voice and not preset:
+            return
+        nm = str(name or meta.get("name") or meta.get("label") or meta.get("role") or "").strip()
+        key = (nm, age, gender, voice, preset, source)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"name": nm or "(이름없음)", "age": age, "gender": gender, "voice": voice,
+                    "tts_preset": preset, "source": source, "has_meta": has_meta})
+
+    if isinstance(job.get("character"), dict):
+        _add("default", job["character"], "character")
+    chars = job.get("characters")
+    if isinstance(chars, dict):
+        for cid, spec in chars.items():
+            _add(str(cid), spec, "characters")
+            if isinstance(spec, dict) and spec.get("label"):
+                _add(str(spec.get("label")), spec, "characters")
+    elif isinstance(chars, list):
+        for spec in chars:
+            if isinstance(spec, dict):
+                _add(str(spec.get("id") or spec.get("name") or ""), spec, "characters")
+    for key in ("cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta"):
+        raw = job.get(key)
+        if isinstance(raw, dict):
+            for nm, spec in raw.items():
+                _add(str(nm), spec, key)
+        elif isinstance(raw, list):
+            for spec in raw:
+                if isinstance(spec, dict):
+                    _add(str(spec.get("name") or spec.get("speaker") or spec.get("role") or ""),
+                         spec, key)
+    return out
+
+
+def _voice_judge(age, gender, voice_str):
+    v = _voice_lookup(voice_str)
+    if v is None:
+        return None
+    vg, va = v
+    issues = []
+    if gender and vg != gender:
+        issues.append({"severity": "error", "type": "voice_gender_mismatch",
+                       "detail": f"배역 {VOICE_GENDER_KO.get(gender, gender)} ↔ 목소리 {VOICE_GENDER_KO.get(vg, vg)}"})
+    if age is not None:
+        if age >= 40 and va == "young":
+            issues.append({"severity": "error", "type": "voice_age_mismatch",
+                           "detail": f"{age}세 배역에 {VOICE_AGE_KO[va]} — 40대 이상에 젊은 보이스"})
+        elif age <= 35 and va == "mature":
+            issues.append({"severity": "warning", "type": "voice_age_mismatch",
+                           "detail": f"{age}세 배역에 {VOICE_AGE_KO[va]} — 의도한 배역인지 확인"})
+        elif age >= 60 and va == "adult":
+            issues.append({"severity": "warning", "type": "voice_age_mismatch",
+                           "detail": f"{age}세 배역에 {VOICE_AGE_KO[va]} — 중후한 보이스 권장"})
+    return {"voice_gender": vg, "voice_age": va, "issues": issues}
+
+
+def _voice_suggest_for(age, gender) -> str:
+    if not gender:
+        return ""
+    band = "adult"
+    if age is not None:
+        band = "mature" if age >= 40 else ("young" if age <= 35 else "adult")
+    return VOICE_SUGGEST.get((gender, band), "")
+
+
+def check_voice_age_match(job: dict) -> dict:
+    """배역 나이 ↔ TTS 목소리 일치 검사 (v2.3.0 · EP09 박 사장 재발 방지).
+
+    · 명백한 성별 역전(남성 배역 ← 여성 보이스) → FAIL
+    · 40대 이상 배역 ← 젊은 보이스(Puck·Aoede·Leda·Zephyr) → FAIL
+    · 20~30대 배역 ← 중후한 보이스, 60대+ ← 성인 톤 → WARN
+    · `blend_baeksutal` 은 주인공 전용 확정값 → 기본 목소리 검사에서 제외(오탐 금지)
+    · 대체 권장 보이스를 메시지에 같이 출력한다.
+    """
+    errors, warns, info = [], [], []
+    if job.get("allow_voice_age_mismatch") is True:
+        return {"errors": [], "warnings": [],
+                "info": ["배역 나이↔음성 검사 예외(allow_voice_age_mismatch) — 건너뜀"],
+                "status": "SKIP", "checked": 0, "findings": []}
+    preset_name = str(job.get("tts_preset") or "").strip()
+    preset_info = _tts_preset_lookup(preset_name) if preset_name else {}
+    preset_canon = str(preset_info.get("_name") or preset_name).strip().lower()
+    blend_exempt = preset_canon == "blend_baeksutal"
+    default_voice = str(job.get("voice") or "").strip()
+    if not default_voice and preset_info:
+        default_voice = str(preset_info.get("voice") or "").strip()
+    entries = _role_meta_entries(job)
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    by_name = {}
+    for e in entries:
+        if e.get("has_meta") and e.get("name"):
+            by_name[e["name"]] = e
+    findings = []
+    checked = 0
+    seen_find = set()
+
+    def _run(where: str, name: str, age, gender, voice: str, via_default: bool) -> None:
+        nonlocal checked
+        if not voice:
+            return
+        if via_default and blend_exempt:
+            return              # blend_baeksutal — 주인공 전용 확정값이므로 오탐 금지
+        res = _voice_judge(age, gender, voice)
+        if res is None:
+            info.append(f"{where} '{name}' 목소리 '{voice}' — 성별·연령 분류표에 없는 보이스(검사 생략)")
+            return
+        checked += 1
+        if not res["issues"]:
+            return
+        sug = _voice_suggest_for(age, gender)
+        for iss in res["issues"]:
+            key = (where, name, age, gender, _voice_name(voice), iss["type"])
+            if key in seen_find:
+                continue
+            seen_find.add(key)
+            item = {
+                "type": iss["type"], "field": name, "role": name, "where": where,
+                "age": age, "gender": gender, "voice": voice,
+                "voice_gender": res["voice_gender"], "voice_age": res["voice_age"],
+                "suggest": sug,
+                "message": (f"{where} '{name}' — {iss['detail']} "
+                            f"(voice={voice} · {VOICE_GENDER_KO.get(res['voice_gender'], '?')}/"
+                            f"{VOICE_AGE_KO.get(res['voice_age'], '?')})"
+                            + (f" · 권장: {sug}" if sug else "")),
+            }
+            (errors if iss["severity"] == "error" else warns).append(item)
+            findings.append(item)
+
+    for e in entries:
+        if not e.get("has_meta"):
+            continue
+        where = f"{e['source']}:{e['name']}"
+        if e.get("voice"):
+            _run(where, e["name"], e["age"], e["gender"], e["voice"], False)
+        else:
+            _run(where, e["name"], e["age"], e["gender"], default_voice, True)
+    # 장면별: 장면 자체 메타(age/gender) 또는 화자 이름이 배역 메타와 같을 때 장면 voice 를 검사
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        spk = str(sc.get("speaker") or "").strip()
+        sc_voice = str(sc.get("voice") or "").strip()
+        sc_age = _voice_age_norm(sc.get("age") or sc.get("나이"))
+        sc_gender = _voice_gender_norm(sc.get("gender") or sc.get("sex") or sc.get("성별"))
+        if sc_age is not None or sc_gender is not None:
+            if sc_voice:
+                _run(f"scene {sid}", spk or sid, sc_age, sc_gender, sc_voice, False)
+        ent = by_name.get(spk) if spk else None
+        if ent is not None and sc_voice and sc_voice != ent.get("voice"):
+            _run(f"scene {sid}({spk})", spk, ent.get("age"), ent.get("gender"), sc_voice, False)
+    if entries:
+        info.append(f"배역 나이↔음성 검사 — 배역 메타 {len(entries)}개 · 목소리 판정 {checked}건 · "
+                    f"오류 {len(errors)} · 경고 {len(warns)}")
+    else:
+        info.append("배역 메타(age·gender·voice)가 없어 나이↔음성 검사 생략")
+    if blend_exempt:
+        info.append("tts_preset=blend_baeksutal — 주인공 전용 확정값이므로 기본 목소리 검사 제외")
+    status = "FAIL" if errors else ("WARN" if warns else ("PASS" if entries else "SKIP"))
+    return {"errors": errors, "warnings": warns, "info": info, "status": status,
+            "checked": checked, "findings": findings}
+
+
 def check_duration(job: dict) -> dict:
     """분량 규칙 — 권장 180~420초(3~7분), 600초(10분) 초과는 FAIL.
 
@@ -3007,6 +3434,9 @@ def enforce_v2(job: dict, images: bool = True, audio: bool = True,
         # 2026-12-18 — 입 패치 카메라 정합(패치 짤림·크기 불일치·겹침)
         "patch_camera": check_patch_camera(job) if patch else
                         {"errors": [], "warnings": [], "info": [], "status": "SKIP"},
+        # 2026-12-23 v2.3.0 — 같은 장소 배경 원본 1장 재사용 · 배역 나이↔TTS 목소리
+        "background_reuse": check_background_reuse(job),
+        "voice_age": check_voice_age_match(job),
     }
     errors = [e for r in res.values() for e in r["errors"]]
     warns = [w for r in res.values() for w in r["warnings"]]
@@ -3174,6 +3604,73 @@ def selftest_silent_and_patch(check) -> None:
               "zoom_from/zoom_to 별칭 인정", f"z {v_a['z']:.2f}→{v_b['z']:.2f}")
     except Exception as e:  # noqa: BLE001
         check(False, "엔진 팬 추종 테스트 실행", f"{type(e).__name__}: {e}")
+
+
+def selftest_v23(check) -> None:
+    """2026-12-23 2차 패치 회귀 — 같은 장소 배경 재사용 · 배역 나이↔TTS 목소리."""
+    from PIL import Image
+    tmpd = Path(tempfile.mkdtemp(prefix="qc_v23_"))
+    a = tmpd / "pc_bang_wide.png"
+    b = tmpd / "pc_bang_night.png"
+    Image.new("RGB", (320, 180), (120, 30, 30)).save(a)
+    Image.new("RGB", (320, 180), (30, 120, 40)).save(b)
+
+    def bg_job(imgs, strict: bool = False, loc: str = "pc_bang") -> dict:
+        return normalize_job({
+            "title": "배경 재사용 시험", "resolution": "720p", "fps": 20,
+            "sub_style": "underline", "highlight_numbers": True,
+            "speaker_color": RULE_SPEAKER_COLOR, "strict_bg_reuse": strict,
+            "scenes": [{"id": f"S{i + 1:02d}", "text": f"{i + 1}번째 장면 대사입니다.",
+                        "seconds": 3.0, "location": loc, "image": str(im),
+                        "kenburns": ["in", "right"][i % 2]} for i, im in enumerate(imgs)]})
+
+    r = check_background_reuse(bg_job([str(a), str(b)]))
+    bgw = [w for w in r["warnings"] if w["type"] == "bg_reuse"]
+    check(bool(bgw) and not r["errors"] and bgw[0]["location"] == "pc_bang"
+          and len(bgw[0]["files"]) == 2 and set(bgw[0]["files"]) == {a.name, b.name},
+          "같은 location 'pc_bang' 에 다른 이미지 md5 2개 → WARN 적발(장소·파일 목록 명시)",
+          f"files={bgw[0]['files'] if bgw else None}")
+    r2 = check_background_reuse(bg_job([str(a), str(a)]))
+    check(not r2["warnings"] and not r2["errors"],
+          "같은 location 'pc_bang' 동일 파일 재사용(켄범즈만 다름) → PASS", f"status={r2['status']}")
+    r3 = check_background_reuse(bg_job([str(a), str(b)], strict=True))
+    check(any(e["type"] == "bg_reuse" for e in r3["errors"]),
+          "strict_bg_reuse=true → 불일치 FAIL 승격")
+    pg = precheck(bg_job([str(a), str(b)]), images=False, audio=False)
+    check(any(w["type"] == "bg_reuse" for w in pg["warnings"]),
+          "precheck 경고 목록에 bg_reuse 포함(qc_report·요약에 장소·파일 목록)")
+
+    def voice_job(spec: dict, preset: str | None = None, job_voice: str = "") -> dict:
+        jj = {"title": "배역 나이 시험", "resolution": "720p", "fps": 20,
+              "sub_style": "underline", "highlight_numbers": True,
+              "speaker_color": RULE_SPEAKER_COLOR, "characters": {"boss": spec},
+              "scenes": [{"id": f"S{i + 1:02d}", "text": f"{i + 1}번째 장면 대사입니다.",
+                          "seconds": 3.0, "speaker": "박 사장", "char": "boss"} for i in range(3)]}
+        if preset:
+            jj["tts_preset"] = preset
+        if job_voice:
+            jj["voice"] = job_voice
+        return normalize_job(jj)
+
+    rv = check_voice_age_match(voice_job({"age": 52, "gender": "male", "voice": "Leda"}))
+    check(any(e["type"] == "voice_gender_mismatch" for e in rv["errors"]) and rv["status"] == "FAIL",
+          "52세 남성 배역 + Leda(여성) → FAIL(성별 역전)", f"status={rv['status']}")
+    rv = check_voice_age_match(voice_job({"age": 52, "gender": "male", "voice": "Aoede"}))
+    check(any(e["type"] == "voice_gender_mismatch" for e in rv["errors"]),
+          "52세 남성 배역 + Aoede(여성) → FAIL")
+    for vv in ("Orus", "Charon", "Rasalgethi"):
+        rv = check_voice_age_match(voice_job({"age": 52, "gender": "male", "voice": vv}))
+        check(not rv["errors"] and not rv["warnings"] and rv["status"] == "PASS",
+              f"52세 남성 배역 + {vv}(중후한 남성) → PASS", f"status={rv['status']}")
+    rv = check_voice_age_match(voice_job({"age": 52, "gender": "male", "voice": "Puck"}))
+    check(any(e["type"] == "voice_age_mismatch" for e in rv["errors"]),
+          "52세 남성 배역 + Puck(젊은 남성) → FAIL(나이 불일치)")
+    rv = check_voice_age_match(voice_job({"age": 28, "gender": "male"}, preset="blend_baeksutal"))
+    check(not rv["errors"] and not rv["warnings"] and rv["status"] == "PASS",
+          "tts_preset=blend_baeksutal 기본 목소리 → 오탐 없음(주인공 전용 예외)", f"status={rv['status']}")
+    pv = precheck(voice_job({"age": 52, "gender": "male", "voice": "Leda"}), images=False, audio=False)
+    check(any(e["type"] == "voice_gender_mismatch" for e in pv["errors"]),
+          "precheck 오류에 voice_gender_mismatch 포함(렌더 차단)")
 
 
 def selftest_v2(check) -> None:
@@ -3756,6 +4253,22 @@ def find_gemini_key() -> str | None:
     return None
 
 
+def find_gemini_keys() -> list[str]:
+    """Gemini 키 풀 — GEMINI_TTS_KEYS + GEMINI_TTS_KEY 1~10 (render_shorts 와 같은 순서)."""
+    keys = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
+    keys += [os.environ.get(f"GEMINI_TTS_KEY{s}", "").strip()
+             for s in ("", "_2", "_3", "_4", "_5", "_6", "_7", "_8", "_9", "_10")]
+    out: list[str] = []
+    for k in keys:
+        if k and k not in out:
+            out.append(k)
+    if not out:
+        k = find_gemini_key()
+        if k:
+            out.append(k)
+    return out
+
+
 def probe_duration(mp4: str) -> float:
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
@@ -4234,6 +4747,132 @@ def audio_qa_gemini(job: dict, audio_path: str, dur: float, scenes: list, matche
     out["note"] = f"선별 {len(picked)}컷 중 {ok_calls}컷 청취"
     if errs:
         out["note"] += f" · 일부 호출 실패 {len(errs)}건"
+    return out
+
+
+VISUAL_QA_PROMPT = (
+    "너는 『엑스의 고백』(정통 워잭 화풍) 롱폼 영상의 시각 결함 1차 스크리너다.\n"
+    "첨부한 이미지는 렌더된 영상의 컷 시트다(입 패치 확대 크롭 · 대표 컷 그리드).\n"
+    "아래 4가지 결함만 찾아라. 얼굴이 예쁘지 않은 것은 결함이 아니다 — 워잭 화풍은 투박한 게 정상이다.\n"
+    "1) hand_count — 손·팔 개수 이상(팔 3개, 손 3개, 손가락이 붙거나 이상하게 많은 경우)\n"
+    "2) mouth_patch — 입 패치가 얼굴에서 붕뜨거나 위치가 어긋남 / 입이 두 개로 보임\n"
+    "3) face_dup — 한 컷에 같은 캐릭터 얼굴이 중복되거나 얼굴이 심하게 왜곡됨\n"
+    "4) style — 순정만화·애니·매끈한 웹툰풍 이질감(굵고 투박한 워잭 선이 아닌 매끈한 선·반짝이는 눈)\n\n"
+    "결함이 없으면 {\"issues\": []} 만 JSON 으로 답하라.\n"
+    "결함이 있으면 {\"issues\": [{\"type\": \"hand_count|mouth_patch|face_dup|style\", "
+    "\"severity\": \"fail|warn\", \"detail\": \"어느 컷인지 + 무엇이 보이는지\", "
+    "\"scene\": \"S12\"}]} 로 답하라.\n"
+    "설명 없이 JSON 만 출력하라.\n"
+)
+
+
+def visual_qa_gemini(images, job: dict | None = None, workdir: str | None = None,
+                     models: list | None = None, max_images: int = 4,
+                     keys: list | None = None) -> dict:
+    """시각 결함 Gemini 비전 1차 스크리닝 (v2.3.0).
+
+    images: [{"path": str, "label": "lipsync_qc"}, ...] — 최대 max_images 장(쿼터 보호).
+    반환: {"available": bool, "status": "PASS|WARN|FAIL", "issues": [...], "checked": n,
+           "model": "", "note": "", "images": [...], "strict": bool}
+    · API 장애/키 없음 → status WARN, note "visual_qa_unavailable: ..." (조용한 PASS 금지!)
+    · 결함 severity fail → job "strict_visual_qa": true 면 FAIL, 기본 WARN.
+    """
+    strict = bool(job.get("strict_visual_qa") is True) if isinstance(job, dict) else False
+    out = {"available": False, "status": "WARN", "issues": [], "checked": 0, "model": "",
+           "note": "", "images": [], "strict": strict, "kind": "visual_qa"}
+    imgs = []
+    for it in (images or [])[:max_images]:
+        raw = it.get("path") if isinstance(it, dict) else it
+        lbl = str(it.get("label") if isinstance(it, dict) else "") or "image"
+        try:
+            p = Path(str(raw or "")).expanduser()
+        except Exception:  # noqa: BLE001
+            continue
+        if str(raw or "").strip() and p.exists() and p.is_file():
+            imgs.append((p, lbl))
+    out["images"] = [{"label": lbl, "path": str(p)} for p, lbl in imgs]
+    if not imgs:
+        out["note"] = "visual_qa_unavailable: 시각 QA 시트 없음"
+        return out
+    klist = keys if keys is not None else find_gemini_keys()
+    if not klist:
+        out["note"] = "visual_qa_unavailable: Gemini 키 없음"
+        return out
+    parts = [{"text": VISUAL_QA_PROMPT + "\n이미지 라벨: " + ", ".join(lbl for _, lbl in imgs)}]
+    for p, lbl in imgs:
+        try:
+            b64 = base64.b64encode(p.read_bytes()).decode()
+            mime = "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+        except Exception as e:  # noqa: BLE001
+            out["note"] = f"visual_qa_unavailable: 이미지 읽기 실패 {p.name}: {e}"
+            return out
+        parts.append({"text": f"[{lbl}]"})
+        parts.append({"inline_data": {"mime_type": mime, "data": b64}})
+    payload = {"contents": [{"parts": parts}], "generationConfig": {"temperature": 0}}
+    mdl_list = models or ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"]
+    errs = []
+    got = None
+    used_model = ""
+    for model in mdl_list:
+        for ki, key in enumerate(klist[:3], 1):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                         headers={"Content-Type": "application/json",
+                                                  "User-Agent": f"longform_qc/{VERSION}"})
+            try:
+                with urllib.request.urlopen(req, timeout=150) as r:
+                    d = json.loads(r.read().decode("utf-8", "replace"))
+                txt = "".join(pt.get("text") or "" for c in (d.get("candidates") or [])
+                              for pt in ((c.get("content") or {}).get("parts") or []))
+                a, b = txt.find("{"), txt.rfind("}")
+                if a < 0 or b <= a:
+                    errs.append(f"{model}: JSON 응답 아님 {txt[:80]}")
+                    break
+                obj = json.loads(txt[a:b + 1])
+                if isinstance(obj, dict):
+                    got = obj
+                    used_model = model
+                break
+            except urllib.error.HTTPError as e:
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", "ignore")[:160]
+                except Exception:  # noqa: BLE001
+                    pass
+                errs.append(f"{model}#{ki} HTTP {e.code} {body[:90]}")
+                if e.code in (400, 404):
+                    break
+                continue
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{model}#{ki} {type(e).__name__}: {str(e)[:90]}")
+                continue
+        if got is not None:
+            break
+    if got is None:
+        out["note"] = "visual_qa_unavailable: " + " | ".join(errs[-3:])[:400]
+        return out
+    issues = got.get("issues") if isinstance(got.get("issues"), list) else []
+    clean = []
+    for it in issues:
+        if isinstance(it, str):
+            it = {"type": "visual", "severity": "warn", "detail": it}
+        if not isinstance(it, dict):
+            continue
+        sev = str(it.get("severity") or "warn").strip().lower()
+        if sev in ("error", "critical", "high"):
+            sev = "fail"
+        if sev not in ("fail", "warn"):
+            sev = "warn"
+        clean.append({"type": str(it.get("type") or "visual"), "severity": sev,
+                      "detail": str(it.get("detail") or ""), "scene": str(it.get("scene") or "")})
+    obvious = any(i["severity"] == "fail" for i in clean)
+    out.update({
+        "available": True, "issues": clean, "checked": len(imgs), "model": used_model,
+        "status": "FAIL" if (obvious and strict) else ("WARN" if clean else "PASS"),
+        "note": (("시각 결함 " + str(len(clean)) + "건 — "
+                  + "; ".join(f"{i['type']}: {i['detail'][:60]}" for i in clean[:4]))
+                 if clean else f"이미지 {len(imgs)}장 확인 · 시각 결함 없음"),
+    })
     return out
 
 
@@ -4822,6 +5461,9 @@ def selftest() -> int:
 
     print("── 무음 컷 예외 · 입 패치 카메라 정합 (2026-12-18) ──")
     selftest_silent_and_patch(check)
+
+    print("── v2.3.0 배경 재사용 · 배역 나이↔음성 (2026-12-23) ──")
+    selftest_v23(check)
 
     print("── 지침서 스냅샷 · 한글 수 노랑(지침서 ④) ──")
     g = guide_snapshot()

@@ -204,7 +204,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.9.6"           # 2026-12-23 — 엔진 버그 일괄 수정 + 자동 검수·교정 루프
+VERSION = "1.9.7"           # 2026-12-23 — 2차 엔진 패치: 주인공 화풍 게이트·배경/나이 QC·시각 결함 비전 스크리닝
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -264,6 +264,13 @@ try:  # TTS 전용 한글 숫자 독음 변환 (2026-12-23 v1.9.6) — 화면 �
 except Exception as _e_kn:  # noqa: BLE001
     print(f"[warn] tts_ko_numerals import 실패: {_e_kn}", flush=True)
     _ko_numerals_stats = None
+
+try:  # 주인공 자동 생성 + 화풍 자동 검수 게이트 (2026-12-23 v1.9.7) — xgoback_hero_gen.py
+    import xgoback_hero_gen as _HERO_MOD  # type: ignore
+    HERO_GEN = _HERO_MOD
+except Exception as _e_hg:  # noqa: BLE001 — 모듈이 없어도 나머지 렌더는 그대로 돈다
+    print(f"[warn] xgoback_hero_gen import 실패: {_e_hg}", flush=True)
+    HERO_GEN = None  # type: ignore
 
 UA = "Mozilla/5.0 (Linux; Android 13; tablet-render)"
 
@@ -1905,6 +1912,278 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
         return False
 
 
+# ════════════════════════════════════════════════════════════════════════
+# v1.9.7 (2026-12-23) 시각 QA 시트 — lipsync_qc.jpg · visual_qa_grid.jpg
+# ════════════════════════════════════════════════════════════════════════
+def _qc_font(size: int):
+    for p in (FONT_DIR / "Pretendard-Bold.otf", FONT_DIR / "Pretendard-Black.otf"):
+        try:
+            if p.exists():
+                return ImageFont.truetype(str(p), size)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return ImageFont.load_default()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _clip_frame(clip: Path, t: float, out_png: Path) -> bool:
+    """장면 클립에서 한 프레임을 뽑는다(ffmpeg)."""
+    try:
+        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{max(0.0, t):.2f}",
+                            "-i", str(clip), "-frames:v", "1", str(out_png)],
+                           capture_output=True, timeout=60)
+        return r.returncode == 0 and out_png.exists() and out_png.stat().st_size > 1000
+    except Exception as e:  # noqa: BLE001
+        log(f"[vis] 프레임 추출 실패 {Path(clip).name}: {type(e).__name__}: {e}")
+        return False
+
+
+def _part_specs_of(sc: dict) -> List[dict]:
+    """장면의 입 패치(parts) 목록 — wattasi_fx 와 같은 키(parts/face_parts/expression_parts)."""
+    out: List[dict] = []
+    for key in ("parts", "face_parts", "expression_parts"):
+        raw = sc.get(key)
+        if isinstance(raw, dict):
+            out.append(raw)
+        elif isinstance(raw, list):
+            out.extend(x for x in raw if isinstance(x, dict))
+    return out
+
+
+def _part_frame_box(spec: dict, W: int, H: int) -> Optional[tuple]:
+    """패치 하나의 선언 박스(프레임 px, 카메라 전) — longform_qc.check_patch_camera 와 같은 규칙."""
+    try:
+        xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.0)
+        yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.0)
+    except (TypeError, ValueError):
+        return None
+    wr, hr = spec.get("w_ratio"), spec.get("h_ratio")
+    pw = ph = None
+    vraw = spec.get("variants") or spec.get("frames")
+    if not isinstance(vraw, list) or not vraw:
+        vraw = [{"src": spec.get("src") or spec.get("image")}]
+    for v in vraw:
+        if isinstance(v, str):
+            v = {"src": v}
+        if not isinstance(v, dict):
+            continue
+        src = str(v.get("src") or v.get("image") or "").strip()
+        if not src or src.startswith(("http://", "https://", "data:", "ai:")):
+            continue
+        p = Path(src).expanduser()
+        if p.exists():
+            try:
+                with Image.open(p) as im:
+                    pw, ph = im.size
+            except Exception:  # noqa: BLE001
+                pass
+            if pw:
+                break
+    try:
+        if wr not in (None, "") and hr not in (None, ""):
+            w_px, h_px = float(wr) * W, float(hr) * H
+        elif wr not in (None, ""):
+            w_px = float(wr) * W
+            h_px = (float(ph) * w_px / max(1.0, float(pw))) if (pw and ph) else w_px
+        elif hr not in (None, ""):
+            h_px = float(hr) * H
+            w_px = (float(pw) * h_px / max(1.0, float(ph))) if (pw and ph) else h_px
+        elif pw and ph:
+            w_px, h_px = float(pw), float(ph)
+        else:
+            return None
+    except (TypeError, ValueError):
+        return None
+    anchor = str(spec.get("anchor") or "top_left").strip().lower()
+    if anchor == "center":
+        px0, py0 = xr * W - w_px / 2, yr * H - h_px / 2
+    elif anchor == "bottom_center":
+        px0, py0 = xr * W - w_px / 2, yr * H - h_px
+    else:
+        px0, py0 = xr * W, yr * H
+    return (px0, py0, px0 + w_px, py0 + h_px)
+
+
+def _scene_base_wh(sc: dict, W: int, H: int) -> Tuple[float, float]:
+    """장면 배경의 기준판(cover-fit) 크기 — 카메라 창(parts_follow_camera) 계산용."""
+    spec = str(sc.get("image") or "").strip()
+    if spec and not spec.startswith(("data:", "http://", "https://", "ai:", "pollinations:")):
+        p = Path(spec[7:] if spec.startswith("file://") else spec).expanduser()
+        if p.exists():
+            try:
+                with Image.open(p) as im:
+                    iw, ih = im.size
+                scl = max(W / iw, H / ih)
+                if scl > 0.999:
+                    return float(max(1, int(iw * scl + 0.5))), float(max(1, int(ih * scl + 0.5)))
+                return float(iw), float(ih)
+            except Exception:  # noqa: BLE001
+                pass
+    return float(W), float(H)
+
+
+def _fit_tile(im: Image.Image, tw: int, th: int) -> Image.Image:
+    """비율을 유지한 최대 fit 타일(남는 부분은 검정) — 늘어나거나 잘리지 않게."""
+    w, h = im.size
+    if w < 1 or h < 1:
+        return Image.new("RGB", (tw, th), (0, 0, 0))
+    scl = min(tw / float(w), th / float(h))
+    nw, nh = max(1, int(w * scl)), max(1, int(h * scl))
+    out = Image.new("RGB", (tw, th), (0, 0, 0))
+    out.paste(im.resize((nw, nh), Image.Resampling.LANCZOS), ((tw - nw) // 2, (th - nh) // 2))
+    return out
+
+
+def build_lipsync_qc_sheet(scenes: List[dict], clips: List[Path], durations: List[float],
+                           out_path: Path, W: int, H: int, max_tiles: int = 12) -> dict:
+    """입 패치(parts/립싱크) 적용 컷만 뽑아 확대 크롭 시트 lipsync_qc.jpg 를 만든다 (v1.9.7).
+
+    · 렌더된 장면 클립의 중간 시점 프레임에서 패치 박스 주변만 잘라 확대한다.
+    · 타일 캡션에 장면 id·시각·패치 수. 최대 max_tiles 컷(초과하면 등간격 표본).
+    """
+    info: Dict[str, object] = {"path": "", "tiles": [], "skipped": 0, "total_parts_scenes": 0}
+    targets = []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        specs = _part_specs_of(sc)
+        if specs and i < len(clips):
+            targets.append((i, sc, specs))
+    info["total_parts_scenes"] = len(targets)
+    if not targets:
+        return info
+    if len(targets) > max_tiles:
+        step = len(targets) / float(max_tiles)
+        targets = [targets[int(k * step)] for k in range(max_tiles)]
+    tmpd = out_path.parent / "_vis_tmp"
+    tmpd.mkdir(parents=True, exist_ok=True)
+    tiles = []
+    for i, sc, specs in targets:
+        dur = float(durations[i] if i < len(durations) else (sc.get("seconds") or 4.5))
+        t = max(0.05, min(dur * 0.5, dur - 0.1))
+        fr = tmpd / f"lip_{i:02d}.png"
+        if not _clip_frame(Path(clips[i]), t, fr):
+            info["skipped"] = int(info["skipped"]) + 1
+            continue
+        try:
+            with Image.open(fr) as im0:
+                im = im0.convert("RGB")
+        except Exception:  # noqa: BLE001
+            info["skipped"] = int(info["skipped"]) + 1
+            continue
+        box = None
+        cam = sc.get("camera") if isinstance(sc.get("camera"), dict) else None
+        kb = str(sc.get("kenburns") or "in")
+        follow = bool(sc.get("parts_follow_camera")) and cam is not None and WFX is not None
+        bw, bh = _scene_base_wh(sc, W, H)
+        sx, sy = bw / float(W), bh / float(H)
+        view = None
+        if cam is not None and WFX is not None and hasattr(WFX, "camera_view"):
+            try:
+                view = WFX.camera_view(t, dur, kb, cam, bw, bh, W, H)
+            except Exception:  # noqa: BLE001
+                view = None
+        for sp in specs:
+            b = _part_frame_box(sp, W, H)
+            if b is None:
+                continue
+            x0, y0, x1, y1 = b
+            if follow and view is not None:
+                x0 = (x0 * sx - view["cx"]) * view["kw"]
+                x1 = (x1 * sx - view["cx"]) * view["kw"]
+                y0 = (y0 * sy - view["cy"]) * view["kh"]
+                y1 = (y1 * sy - view["cy"]) * view["kh"]
+            b2 = (x0, y0, x1, y1)
+            box = b2 if box is None else (min(box[0], b2[0]), min(box[1], b2[1]),
+                                          max(box[2], b2[2]), max(box[3], b2[3]))
+        if box is None:
+            box = (W * 0.3, H * 0.2, W * 0.7, H * 0.7)
+        bw_px, bh_px = max(1.0, box[2] - box[0]), max(1.0, box[3] - box[1])
+        padx = max(64.0, bw_px * 0.7)
+        pady = max(56.0, bh_px * 0.95)
+        cx0, cy0 = max(0, int(box[0] - padx)), max(0, int(box[1] - pady))
+        cx1, cy1 = min(W, int(box[2] + padx)), min(H, int(box[3] + pady))
+        if cx1 - cx0 < 40 or cy1 - cy0 < 40:
+            cx0, cy0, cx1, cy1 = 0, 0, W, H
+        tiles.append({"scene": i + 1, "id": str(sc.get("id") or f"S{i + 1:02d}"),
+                      "t": round(t, 2), "crop": im.crop((cx0, cy0, cx1, cy1)),
+                      "n_parts": len(specs), "crop_box": [cx0, cy0, cx1, cy1]})
+    if not tiles:
+        return info
+    cols = 4 if len(tiles) > 4 else max(1, len(tiles))
+    tw, th, cap = 360, 240, 26
+    rows = (len(tiles) + cols - 1) // cols
+    sh = Image.new("RGB", (cols * tw, rows * (th + cap)), (24, 24, 24))
+    d = ImageDraw.Draw(sh)
+    f = _qc_font(18)
+    for k, tl in enumerate(tiles):
+        r, c = divmod(k, cols)
+        x, y = c * tw, r * (th + cap)
+        sh.paste(_fit_tile(tl["crop"], tw, th), (x, y))
+        d.rectangle((x, y + th, x + tw, y + th + cap), fill=(12, 12, 12))
+        if f is not None:
+            d.text((x + 8, y + th + 3), f"{tl['id']} t={tl['t']}s parts {tl['n_parts']}",
+                   fill=(255, 220, 90), font=f)
+        info["tiles"].append({"scene": tl["scene"], "id": tl["id"], "t": tl["t"],
+                              "n_parts": tl["n_parts"], "crop_box": tl["crop_box"]})
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sh.save(out_path, "JPEG", quality=88)
+    info["path"] = str(out_path)
+    info["cols"] = cols
+    return info
+
+
+def build_visual_qa_grid(scenes: List[dict], clips: List[Path], durations: List[float],
+                         out_path: Path, W: int, H: int, max_tiles: int = 10) -> dict:
+    """대표 컷 샘플 그리드(최대 10컷) — 손·팔·얼굴 이상 1차 스크리닝용 visual_qa_grid.jpg (v1.9.7)."""
+    info: Dict[str, object] = {"path": "", "tiles": []}
+    n = len(scenes)
+    if not n:
+        return info
+    if n <= max_tiles:
+        idxs = list(range(n))
+    else:
+        idxs = sorted(set(int(round(k * (n - 1) / float(max_tiles - 1))) for k in range(max_tiles)))
+    tmpd = out_path.parent / "_vis_tmp"
+    tmpd.mkdir(parents=True, exist_ok=True)
+    shots = []
+    for i in idxs:
+        if i >= len(clips):
+            continue
+        dur = float(durations[i] if i < len(durations) else (scenes[i].get("seconds") or 4.5))
+        t = max(0.05, min(dur * 0.5, dur - 0.1))
+        fr = tmpd / f"grid_{i:02d}.png"
+        if not _clip_frame(Path(clips[i]), t, fr):
+            continue
+        try:
+            with Image.open(fr) as im0:
+                im = im0.convert("RGB")
+        except Exception:  # noqa: BLE001
+            continue
+        shots.append((i, str(scenes[i].get("id") or f"S{i + 1:02d}"), im))
+    if not shots:
+        return info
+    cols = 5 if len(shots) > 4 else max(1, len(shots))
+    tw, th, cap = 384, 216, 24
+    rows = (len(shots) + cols - 1) // cols
+    grid = Image.new("RGB", (cols * tw, rows * (th + cap)), (16, 16, 16))
+    d = ImageDraw.Draw(grid)
+    f = _qc_font(17)
+    for k, (i, sid, im) in enumerate(shots):
+        r, c = divmod(k, cols)
+        x, y = c * tw, r * (th + cap)
+        grid.paste(_fit_tile(im, tw, th), (x, y))
+        d.rectangle((x, y + th, x + tw, y + th + cap), fill=(10, 10, 10))
+        if f is not None:
+            d.text((x + 6, y + th + 2), f"{sid} (scene {i + 1})", fill=(255, 220, 90), font=f)
+        info["tiles"].append({"scene": i + 1, "id": sid})
+    grid.save(out_path, "JPEG", quality=86)
+    info["path"] = str(out_path)
+    return info
+
+
 def _failed_scene_rows(post_rep: dict) -> list:
     """postcheck 리포트에서 실패한 장면 ID·원인을 구조화한다(qc_report.json 용)."""
     out: list = []
@@ -1951,13 +2230,14 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
     pre_verdict = str(QCCTX.get("precheck_verdict") or (pre or {}).get("verdict") or "SKIP")
     post_verdict = str(QCCTX.get("postcheck_verdict") or (post or {}).get("verdict") or "SKIP")
     failed = _failed_scene_rows(post) if post else []
+    vqa = (extra or {}).get("visual_qa") or QCCTX.get("visual_qa") or {}
     # 종합 판정 — FAIL 이 하나라도 있으면 FAIL, 아니면 WARN 이 있으면 WARN
-    verdicts = [pre_verdict, post_verdict]
+    verdicts = [pre_verdict, post_verdict, str(vqa.get("status") or "")]
     if "FAIL" in verdicts:
         qc_verdict = "FAIL"
     elif "WARN" in verdicts or failed:
         qc_verdict = "WARN"
-    elif all(v in ("PASS", "SKIP") for v in verdicts) and (pre or post):
+    elif all(v in ("PASS", "SKIP", "") for v in verdicts) and (pre or post):
         qc_verdict = "PASS"
     else:
         qc_verdict = "SKIP"
@@ -1997,6 +2277,10 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         "auto_heal": extra.get("auto_heal") if extra else [],
         "outro": extra.get("outro") if extra else None,
         "preview540": extra.get("preview540") if extra else None,
+        # v1.9.7 (2026-12-23) — 주인공 화풍 게이트 · 시각 결함 비전 스크리닝 · lipsync_qc 시트
+        "hero_style": QCCTX.get("hero_style") or {},
+        "visual_qa": vqa,
+        "lipsync_qc": QCCTX.get("lipsync_qc") or {},
     }
     return report
 
@@ -2040,6 +2324,35 @@ def render_qc_summary_html(report: dict) -> str:
     row("TTS 숫자 독음 변환", f"{r.get('tts_numerals', {}).get('count', 0)}건")
     row("Gemini 2차 청취", (f"{_html_escape(gqa.get('status') or ('검사 ' + str(gqa.get('checked', 0)) + '컷'))}"
                           f" · 문제 {len(gqa.get('issues') or [])}건 · {_html_escape(gqa.get('note') or '')}"))
+    # ── v1.9.7 (2026-12-23) 2차 패치 요약 — 배경 재사용 · 배역 나이↔음성 · 주인공 화풍 · 시각 QA ──
+    _bgw = [w for w in (pre.get("warnings") or []) if w.get("type") == "bg_reuse"]
+    _bge = [e for e in (pre.get("errors") or []) if e.get("type") == "bg_reuse"]
+    row("배경 재사용 검사", (("<br>".join(_html_escape(x.get("message")) for x in (_bge + _bgw)[:10]))
+                            if (_bge or _bgw) else "불일치 없음"))
+    _vw = [x for x in ((pre.get("errors") or []) + (pre.get("warnings") or []))
+           if str(x.get("type") or "").startswith("voice_")]
+    row("배역 나이↔음성", (("<br>".join(_html_escape(x.get("message")) for x in _vw[:10]))
+                          if _vw else "불일치 없음"))
+    _hs = r.get("hero_style") or {}
+    if _hs:
+        _hsv = _hs.get("verdict") or "?"
+        _hsl = " · ".join(f"{a.get('attempt')}회차 {a.get('verdict')} "
+                           f"{','.join(a.get('violations') or [])}".strip()
+                           for a in (_hs.get("attempts") or []))
+        row("주인공 화풍 게이트", f"<b>{_html_escape(_hsv)}</b> · " + _html_escape(_hsl or _hs.get("note") or "")
+                                + (f"<br>시트: {_html_escape(_hs.get('sheet'))}" if _hs.get("sheet") else ""))
+    _vq = r.get("visual_qa") or {}
+    row("시각 결함 1차 스크리닝", (f"<b>{_html_escape(_vq.get('status') or 'SKIP')}</b>"
+                                 f" · 이미지 {_vq.get('checked', 0)}장 · 모델 {_html_escape(_vq.get('model') or '-')}"
+                                 f" · {_html_escape(_vq.get('note') or '')}"
+                                 + ("<br>" + "<br>".join(
+                                     f"[{_html_escape(i.get('type'))}/{_html_escape(i.get('severity'))}] "
+                                     f"{_html_escape(i.get('detail'))}" for i in (_vq.get('issues') or [])[:10])
+                                    if _vq.get("issues") else "")))
+    _lq = r.get("lipsync_qc") or {}
+    if _lq.get("path"):
+        row("입 패치(lipsync) QC 시트", f"{_html_escape(_lq.get('path'))} · 타일 {len(_lq.get('tiles') or [])}개"
+                                    f" / 입 패치 컷 {_lq.get('total_parts_scenes', 0)}개")
     failed = r.get("failed_scenes") or []
     if failed:
         fl = "".join(f"<li><b>{_html_escape(f.get('id'))}</b> ({_html_escape(f.get('reason'))}) "
@@ -2122,6 +2435,43 @@ def postprocess_output(mp4: Path, out_dir: Path, job: dict,
         rep["qc_post"] = verdict
     else:
         log("[qc] ⚠ postcheck 미실행(auto_trim/qc 미지정 · 『엑스의 고백』 아님) — 판정 없음")
+
+    # ②-a v1.9.7 시각 결함 Gemini 비전 1차 스크리닝 — lipsync_qc.jpg + 대표 컷 그리드(최대 10컷)
+    #      API 장애는 WARN(visual_qa_unavailable) — 조용한 PASS 금지. 명백한 결함도 기본 WARN,
+    #      job "strict_visual_qa": true 면 FAIL(완성본 차단).
+    if job.get("visual_qa", True) is not False:
+        _vq_imgs = []
+        if (QCCTX.get("lipsync_qc") or {}).get("path"):
+            _vq_imgs.append({"path": QCCTX["lipsync_qc"]["path"],
+                             "label": "lipsync_qc (mouth patch crops)"})
+        if (QCCTX.get("visual_qa_grid") or {}).get("path"):
+            _vq_imgs.append({"path": QCCTX["visual_qa_grid"]["path"],
+                             "label": "visual_qa_grid (representative cuts)"})
+        if _vq_imgs:
+            try:
+                import longform_qc as _lqc_mod
+                if hasattr(_lqc_mod, "visual_qa_gemini"):
+                    _vq = _lqc_mod.visual_qa_gemini(_vq_imgs, job=job)
+                else:
+                    _vq = {"available": False, "status": "WARN", "issues": [], "checked": 0,
+                           "model": "", "note": "visual_qa_unavailable: longform_qc 에 visual_qa_gemini 없음"}
+            except Exception as _e_vq:  # noqa: BLE001
+                _vq = {"available": False, "status": "WARN", "issues": [], "checked": 0, "model": "",
+                       "note": f"visual_qa_unavailable: {type(_e_vq).__name__}: {_e_vq}"}
+            rep["visual_qa"] = _vq
+            QCCTX["visual_qa"] = _vq
+            if _vq.get("status") == "FAIL":
+                log("[vis] ❌ 시각 결함 Gemini 스크리닝 FAIL — " + str(_vq.get("note", ""))[:240])
+                verdict = "FAIL"
+                rep["qc_post"] = "FAIL"
+            else:
+                log(f"[vis] 시각 결함 Gemini 스크리닝 {_vq.get('status')} — {str(_vq.get('note', ''))[:240]}")
+        else:
+            rep["visual_qa"] = {"available": False, "status": "WARN", "issues": [], "checked": 0,
+                                "model": "", "note": "visual_qa_unavailable: 시각 QA 시트 없음"}
+            QCCTX["visual_qa"] = rep["visual_qa"]
+            log("[vis] ⚠ 시각 QA 시트 없음 — WARN(visual_qa_unavailable)")
+
     rep["qc_verdict"] = verdict or "SKIP"
 
     # ②-b 엔딩 아웃트로 (v1.9.3) — postcheck 판정 뒤·540p 검수본 전에 붙인다.
@@ -4596,6 +4946,50 @@ def render(job: dict, out_dir: Path) -> int:
         log("[qc] 프리셋/auto_trim 아님 · 『엑스의 고백』 아님 — precheck 생략"
             "(QC 는 --preset xgoback · channel jp/xgoback 또는 job qc:true 일 때)")
 
+    # ── v1.9.7 (2026-12-23) 정통 워잭 주인공 자동 생성 + 화풍 자동 검수/빠꾸(FAIL) 게이트 ──
+    #    job/캐릭터 메타에 나이·성별·머리·옷·직업이 있거나 hero_gen/hero_image 가 있으면 돌린다.
+    #    FAIL(HERO_STYLE_FAIL) 이면 본편을 진행하지 않고 exit 2 — hero_style_qa.json 저장.
+    if HERO_GEN is not None and HERO_GEN.hero_gen_enabled(job):
+        _hero_rep = HERO_GEN.run_hero_gate(job, out_dir, log=log)
+        QCCTX["hero_style"] = {
+            "verdict": _hero_rep.get("verdict"), "reason": _hero_rep.get("reason"),
+            "hero_image": _hero_rep.get("hero_image"), "sheet": _hero_rep.get("sheet"),
+            "qa_path": _hero_rep.get("qa_path"), "profile": _hero_rep.get("profile"),
+            "violations": _hero_rep.get("violations") or [], "feedback": _hero_rep.get("feedback") or "",
+            "note": _hero_rep.get("note") or "",
+            "attempts": [{"attempt": a.get("attempt"), "source": a.get("source"),
+                          "verdict": (a.get("check") or {}).get("verdict"),
+                          "model": (a.get("check") or {}).get("model"),
+                          "violations": (a.get("check") or {}).get("violations") or [],
+                          "feedback": (a.get("check") or {}).get("feedback") or "",
+                          "note": (a.get("check") or {}).get("note") or ""}
+                         for a in (_hero_rep.get("attempts") or [])],
+        }
+        if _hero_rep.get("verdict") != "PASS":
+            log("[longform] ❌ HERO_STYLE_FAIL — 주인공 화풍 검수 실패로 렌더를 중단합니다 "
+                "(사유·비교 시트: hero_style_qa.json)")
+            try:
+                _pre_now = dict(QCCTX.get("precheck") or {})
+                _errs = list(_pre_now.get("errors") or [])
+                _errs.append({"type": "hero_style", "field": "hero",
+                              "message": ("HERO_STYLE_FAIL — "
+                                          + ", ".join(str(x) for x in (_hero_rep.get("violations") or []))
+                                          + (" · " + str(_hero_rep.get("note") or ""))[:260])})
+                _pre_now.setdefault("warnings", [])
+                _counts = dict(_pre_now.get("counts") or {})
+                _counts["errors"] = len(_errs)
+                _pre_now.update({"verdict": "FAIL", "errors": _errs, "counts": _counts})
+                QCCTX["precheck"] = _pre_now
+                QCCTX["precheck_verdict"] = "FAIL"
+            except Exception:  # noqa: BLE001
+                pass
+            write_qc_reports(out_dir, job, None, {})
+            return 2
+        _hid = _hero_rep.get("hero_char_id") or "default"
+        job = HERO_GEN.apply_hero_to_job(job, _hero_rep)
+        log(f"[hero] ✅ HERO_STYLE PASS — 새 주인공 1장을 '{_hid}' 캐릭터 base 로 적용: "
+            f"{_hero_rep.get('hero_image')}")
+
     # ── 샘플 프리뷰 — 본편 전에 4장면만 20~30초로 뽑아 BGM·발음·배치를 확인한다
     preview = bool(job.get("preview_sample") or job.get("preview"))
     preview_scenes: List[int] = []
@@ -5748,6 +6142,29 @@ def render(job: dict, out_dir: Path) -> int:
         log(f"[cache] scene {i+1}/{len(scenes)} 저장 ({time.time()-scene_started:.0f}s 경과)")
     log(f"[cache] 장면 영상 재사용 {scene_hits}/{len(scenes)}장면 · TTS 재사용 {tts_hits}/{len(scenes)}장면 "
         f"· 디렉터리 {croot}")
+
+    # ── v1.9.7 시각 QA 시트 — 입 패치 확대 크롭(lipsync_qc.jpg) · 대표 컷 그리드(visual_qa_grid.jpg)
+    #    자막을 굽기 전 장면 클립에서 뽑으므로 자막에 가려지지 않는다. postprocess_output 이
+    #    visual_qa_gemini 로 Gemini 비전 1차 스크리닝한다(API 장애는 WARN visual_qa_unavailable).
+    if job.get("visual_qa", True) is not False and not preview:
+        try:
+            if not (QCCTX.get("lipsync_qc") or {}).get("path"):
+                _lqc = build_lipsync_qc_sheet(scenes, video_parts, durations,
+                                              out_dir / "lipsync_qc.jpg", W, H)
+                if _lqc.get("path"):
+                    QCCTX["lipsync_qc"] = _lqc
+                    log(f"[vis] lipsync_qc.jpg — 입 패치 컷 {len(_lqc.get('tiles') or [])}개"
+                        f" (전체 {_lqc.get('total_parts_scenes', 0)}컷)")
+                else:
+                    log("[vis] 입 패치(parts) 적용 컷이 없어 lipsync_qc.jpg 생략")
+            if not (QCCTX.get("visual_qa_grid") or {}).get("path"):
+                _vgrid = build_visual_qa_grid(scenes, video_parts, durations,
+                                               out_dir / "visual_qa_grid.jpg", W, H)
+                if _vgrid.get("path"):
+                    QCCTX["visual_qa_grid"] = _vgrid
+                    log(f"[vis] visual_qa_grid.jpg — 대표 컷 {len(_vgrid.get('tiles') or [])}컷")
+        except Exception as _e_vis:  # noqa: BLE001
+            log(f"[vis] ⚠ 시각 QA 시트 생성 오류: {type(_e_vis).__name__}: {_e_vis}")
 
     # ── base_mode: 자막을 뺀 장면 클립에 지금 대사로 자막만 입힌다 ──
     #    자막 문구만 바꿈 재렌더는 장면 클립이 캐시에서 그대로 나오므로 이 패스만 돌면 된다.
