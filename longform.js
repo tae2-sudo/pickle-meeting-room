@@ -91,12 +91,8 @@
       base: asset('villain3_base'), mouth_half: asset('villain3_mouth_half'), mouth_open: asset('villain3_mouth_open') } },
     /* ── 정통 밈 워잭 22종 (2026-12-20 사용자 승인) — assets/wojak/wojak22/ · 864×1152 RGBA 컷아웃
        태블릿 8788 프리셋 `wojak_*`(GET /presets)와 1:1. scale 0.62 · bottom 1.02 는 기존 ep08/ep09 상반신 규격.
-       세트 A 반곱슬 주연(표정 6 + 복장 3) · 세트 B 주연·조연 헤어 12종. */
-    { id: 'wojak_perm02', label: '정통 워잭 · 반곱슬 주연', group: 'lead', preset: 'wojak_perm02', scale: 0.62, bottom: 1.02, frames: {
-      base: asset('wojak22/perm02_base'), cry: asset('wojak22/perm02_cry'),
-      withered: asset('wojak22/perm02_withered'), mask: asset('wojak22/perm02_mask'),
-      angry: asset('wojak22/perm02_angry'), shock: asset('wojak22/perm02_shock'),
-      hope: asset('wojak22/perm02_hope') } },
+       세트 A 반곱슬 주연(기본 1 + 복장 3) · 세트 B 주연·조연 헤어 12종. */
+    { id: 'wojak_perm02', label: '정통 워잭 · 반곱슬 주연', group: 'lead', preset: 'wojak_perm02', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_base') } },
     { id: 'wojak_perm02_suit', label: '정통 워잭 · 반곱슬 정장', group: 'lead', preset: 'wojak_perm02_suit', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_suit') } },
     { id: 'wojak_perm02_apron', label: '정통 워잭 · 반곱슬 앞치마', group: 'lead', preset: 'wojak_perm02_apron', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_apron') } },
     { id: 'wojak_perm02_jumper', label: '정통 워잭 · 반곱슬 점퍼', group: 'lead', preset: 'wojak_perm02_jumper', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/perm02_jumper') } },
@@ -308,7 +304,7 @@
     if (btn) { btn.disabled = selN === 0; btn.textContent = '🗑️ 선택 삭제 (' + selN + '개)'; }
   }
   /* 장면 표정 선택지 — 그 장면 캐릭터가 실제로 가진 표정 키까지 펼친다.
-     (정통 워잭 반곱슬의 cry·withered·mask·angry·shock·hope / 기존 프리셋은 smile·surprise·sad 그대로)
+     (프리셋 frames 에 추가된 표정 키를 그대로 펼침 / 기존 프리셋은 smile·surprise·sad 그대로)
      태블릿 77종 프리셋(exprs 배열)은 실제 표정 키만 [기본]+표정들 로 보여 준다. */
   var EXPR_LABELS = { base: '표정: 기본', base_neutral: '표정: 기본(무표정)', base_smile: '표정: 기본(웃음)',
     smile: '표정: 웃음', surprise: '표정: 놀람', sad: '표정: 억울',
