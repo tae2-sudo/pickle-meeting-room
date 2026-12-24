@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.9 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.9.10 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,15 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.9.10 (2026-12-24) — blend_baeksutal_38(별칭 blend38) 3.8 Puck 프리셋 · BGM 기본 꺼짐
+    · render/tts_presets.json 의 blend_baeksutal_38 — 모델만 gemini-3.8-flash-tts 로 올린
+      Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환. 연기 지시는 part 별 speech_metadata.style 로
+      분리 전송되고 text 는 한국어 대본만 나간다(render_shorts.tts_build_payload · 지시문 낭독 0).
+      기존 blend_baeksutal(2.5)은 그대로 둔다(한 줄도 바뀌지 않음).
+    · 이 프리셋(bgm_default=none)은 job 에 명시 BGM 트랙이 없거나 기본 트랙
+      (ai_music_xgb_02_decline_fade · auto · 빈 값)이면 BGM 을 넣지 않는다.
+      다른 프리셋의 기본 BGM 은 예전 그대로다.
 
 v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트 (태희님 지시)
     · 각 컷 오디오(scene_wavs)를 조립·트림 직전에 longform_qc.check_audio_tail_noise(v2.5.0)로
@@ -217,7 +226,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.9.9"           # 2026-12-24 — 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트
+VERSION = "1.9.10"          # 2026-12-24 — blend_baeksutal_38(blend38) · BGM 기본 꺼짐
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -521,14 +530,28 @@ EXPRESSION_SAFE_MAP: Dict[str, List[str]] = {
 }
 XGOBACK_STYLE_CHANNELS = ("jp", "xgoback")
 XGOBACK_STYLE_PRESETS = ("xgoback", "xgoback_wattasi")
-XGOBACK_STYLE_TTS = ("xgoback_main", "xgoback_save", "blend_baeksutal")
+XGOBACK_STYLE_TTS = ("xgoback_main", "xgoback_save", "blend_baeksutal", "blend_baeksutal_38")
+
+
+def canonical_tts_preset(name) -> str:
+    """TTS 프리셋 이름·별칭(예: blend38) → 실제 프리셋 이름(소문자). 모르면 입력값 소문자 그대로."""
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    try:
+        p = _resolve_tts_preset(s)
+        if p and p.get("name"):
+            return str(p["name"]).strip().lower()
+    except Exception:  # noqa: BLE001
+        pass
+    return s.lower()
 
 
 def is_xgoback_job(job: dict) -> bool:
-    """『엑스의 고백』 편인가 — 채널 jp/xgoback · preset xgoback* · 확정 TTS xgoback*/blend_baeksutal."""
+    """『엑스의 고백』 편인가 — 채널 jp/xgoback · preset xgoback* · 확정 TTS xgoback*/blend_baeksutal*(별칭 해석)."""
     ch = str(job.get("channel") or "").strip().lower()
     pre = str(job.get("preset") or "").strip().lower()
-    tp = str(job.get("tts_preset") or "").strip().lower()
+    tp = canonical_tts_preset(job.get("tts_preset"))
     return ch in XGOBACK_STYLE_CHANNELS or pre in XGOBACK_STYLE_PRESETS or tp in XGOBACK_STYLE_TTS
 
 
@@ -1823,7 +1846,7 @@ OUTRO_FILE = "xgoback_ending_2slot.mp4"
 OUTRO_DIRS = [HERE / "assets" / "outro", HERE.parent / "assets" / "outro", HERE / "templates"]
 # 자동 병합 대상 — 『엑스의 고백』(channel jp/xgoback · preset xgoback*)
 XGOBACK_OUTRO_CHANNELS = ("jp", "xgoback")
-XGOBACK_TTS_PRESETS = ("xgoback_main", "xgoback_save", "blend_baeksutal")
+XGOBACK_TTS_PRESETS = ("xgoback_main", "xgoback_save", "blend_baeksutal", "blend_baeksutal_38")
 # 다른 채널 키 — 자동 병합하지 않는다(케이스 404·미제사건·숏까뜨·방구석테레비·shortkkatte).
 # 2026-12-23 v1.9.6 — kr/rescenews 를 명시한 롱폼에도 『엑스의 고백』 엔딩이 붙지 않도록 좁힘.
 OTHER_OUTRO_CHANNELS = ("c404", "case404", "case_404", "mystery", "sk", "gt",
@@ -1849,14 +1872,14 @@ def resolve_outro(job: dict) -> Tuple[Optional[Path], str]:
          · channel 이 jp/xgoback (웹 제작실의 『엑스의 고백』 채널 키)
          · preset 이 xgoback/xgoback_wattasi (엔진 고정 프리셋)
          · channel 이 비어 있거나 기본값(kr·rescenews)이면서 tts_preset 이
-           xgoback_main/xgoback_save/blend_baeksutal (직접 실행 job — 엔진 기본값이
+           xgoback_main/xgoback_save/blend_baeksutal/blend_baeksutal_38 (직접 실행 job — 엔진 기본값이
            channel=kr 로 들어오는 경우가 있어 확정 TTS 프리셋으로 판별)
          다른 채널(c404·mystery·sk·gt·shortkkatte·case404)은 절대 붙이지 않는다.
     """
     raw = job.get("outro", job.get("ending_outro"))
     ch = str(job.get("channel") or "").strip().lower()
     preset = str(job.get("preset") or "").strip().lower()
-    tts_preset = str(job.get("tts_preset") or "").strip().lower()
+    tts_preset = canonical_tts_preset(job.get("tts_preset"))
 
     def _asset(name_or_path: str) -> Optional[Path]:
         s = str(name_or_path or "").strip()
@@ -4137,6 +4160,35 @@ def _seedvc_needed(preset: Optional[dict]) -> bool:
         "seedvc", "seed-vc", "seed_vc", "blend")
 
 
+def _preset_bgm_default_off(preset: Optional[dict]) -> bool:
+    """프리셋이 '기본 BGM 꺼짐'을 선언했는가 — blend_baeksutal_38(bgm_default=none)."""
+    if not preset:
+        return False
+    v = str(preset.get("bgm_default") or "").strip().lower()
+    return v in ("none", "off", "silent", "mute") or preset.get("bgm_default_off") is True
+
+
+def resolve_bgm_track(job: dict, preset: Optional[dict], default_track: str = DEFAULT_BGM) -> str:
+    """job['bgm'] 에서 최종 트랙 이름을 고른다 (v1.9.10).
+
+    · 기본값은 예전처럼 default_track(DEFAULT_BGM).
+    · bgm_default=none 프리셋(blend_baeksutal_38)은 job 에 명시 트랙이 없거나 기본 트랙·auto 일 때
+      BGM 을 끈다("none") — 웹 제작실·태블릿 서버가 기본 트랙을 채워 보내도 꺼진다.
+    · 다른 트랙을 명시하면(bgm.track 또는 bgm 문자열) 그대로 존중한다.
+    """
+    bgm = job.get("bgm")
+    if isinstance(bgm, dict):
+        raw = str(bgm.get("track") or "").strip()
+    elif isinstance(bgm, str):
+        raw = bgm.strip()
+    else:
+        raw = ""
+    low = raw.lower()
+    if _preset_bgm_default_off(preset) and low in ("", "auto", "default", str(default_track or "").strip().lower()):
+        return "none"
+    return raw or default_track
+
+
 def _seedvc_normalize_url(raw: str) -> str:
     u = str(raw or "").strip()
     if not u:
@@ -5653,6 +5705,7 @@ def render(job: dict, out_dir: Path) -> int:
             f"tighten<={float(preset.get('tighten_max_s') or 0):.2f}s "
             f"batch={'on' if preset.get('batch') else 'off'}"
             + (f" temperature={preset.get('temperature'):g}" if preset.get("temperature") is not None else "")
+            + (f" api={tts_api_tag(tts_model or None)}" if tts_model else "")
             + (" postprocess=seedvc" if strict_blend else ""))
     log(f"[tts] voice={voice} speed={tts_speed:.2f} engine={tts_engine or 'auto'} "
         f"style={'preset' if (preset and preset.get('style')) else ('custom' if job.get('tts_style') else 'default')} "
@@ -5880,8 +5933,12 @@ def render(job: dict, out_dir: Path) -> int:
         if _k in job:
             job.pop(_k, None)
             log(f"[longform] '{_k}' 옵션은 롱폼에서 쓰지 않습니다(차분한 컷 전환만)")
-    bgm = job.get("bgm") or {}
-    track = str(bgm.get("track") or DEFAULT_BGM)
+    bgm = job.get("bgm") if isinstance(job.get("bgm"), dict) else {}
+    _bgm_raw = str(bgm.get("track") or "").strip()
+    track = resolve_bgm_track(job, preset)
+    if track == "none" and _bgm_raw.lower() not in ("none", "off", "silent", "mute"):
+        log(f"[bgm] tts_preset={preset.get('name') if preset else '-'} — BGM 기본 꺼짐(bgm_default=none)"
+            + (f" · 기본 트랙 '{_bgm_raw}' 무시" if _bgm_raw else ""))
     bgm_path: Optional[Path] = None
     bgm_vol = float(bgm.get("volume") or 0.11)
     # 2026-12-24: 삭제된 외부 저작권 BGM 레거시 키 → 신규 AI BGM 자동 치환 (렌더가 깨지지 않게)

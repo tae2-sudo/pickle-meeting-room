@@ -16,7 +16,11 @@
 //
 //  · 태블릿 렌더 워커(8788 · render/tablet_render_server.py) 중계
 //      GET  ?action=render_status        렌더 서버 /health (features 에 render 가 있으면 사용 가능)
-//      POST { action:"render_start", ... } 쇼츠 렌더 요청 → { jobId, videoUrl, thumbUrl }
+//      POST { action:"render_start", ... } 쇼츠·롱폼 렌더 요청 → { jobId, videoUrl, thumbUrl }
+//        v1.3.1 (2026-12-24) — 롱폼(mode=longform)은 bgm 을 객체로 그대로 바꿔 넘기고
+//        (태블릿 build_longform_job 이 script 설정의 bgm dict 를 문자열로 덮어쓰던 문제 방지),
+//        script 설정에 tts_preset 이 없으면 최상위 tts_preset(≤40자)을 채워 넘긴다.
+//        → blend_baeksutal_38(별칭 blend38) 같은 확정 TTS 프리셋·BGM 기본 꺼짐이 웹 경로에서도 동작.
 //      GET  ?action=render_job&id=...    /status/{id} (진행률·로그 요약)
 //      GET  ?action=render_video&id=..&k=..  완성 MP4 (Range 그대로 넘김)
 //      GET  ?action=render_thumb&id=..&k=..  썸네일 PNG
@@ -38,7 +42,7 @@
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -523,6 +527,7 @@ Deno.serve(async (req: Request) => {
       }
       const script = String(body.script || "");
       if (!script.trim()) return json(req, 400, { ok: false, error: "script_required", message: "대본이 비어 있습니다." });
+      const isLongform = String(body.mode || body.skMode || "").trim().toLowerCase() === "longform";
 
       const payload: Dict = {
         channel: String(body.channel || "kr").slice(0, 20),
@@ -531,7 +536,12 @@ Deno.serve(async (req: Request) => {
         script,
         subs: String(body.subs || "").slice(0, 4000),
         source_url: String(body.source_url || "").slice(0, 2000),
-        bgm: String(body.bgm || "auto").slice(0, 40),
+        bgm: isLongform
+          // 롱폼은 bgm 설정이 script JSON 안의 dict({track,volume,duck})에 있다 — 문자열로 덮어쓰지 않는다.
+          ? (body.bgm && typeof body.bgm === "object"
+              ? body.bgm
+              : { track: String(body.bgm || "auto").slice(0, 40) })
+          : String(body.bgm || "auto").slice(0, 40),
         start_time: String(body.start_time || "").slice(0, 12),
         bottom_credit: String(body.bottom_credit || "").slice(0, 100),
         cuts: Array.isArray(body.cuts) ? body.cuts.slice(0, 20) : [],
@@ -557,6 +567,15 @@ Deno.serve(async (req: Request) => {
         origin: "pickle-meeting-room",
       };
       if (Array.isArray(body.timeline)) payload.timeline = body.timeline;
+      if (isLongform && body.tts_preset) {
+        // script 설정에 tts_preset 이 있으면 그 값이 우선 — 없을 때만 최상위 값을 채운다.
+        let hasPreset = false;
+        try {
+          const cfg = JSON.parse(script);
+          hasPreset = !!(cfg && typeof cfg === "object" && cfg.tts_preset);
+        } catch { /* script 가 JSON 이 아니면 최상위 값을 쓴다 */ }
+        if (!hasPreset) payload.tts_preset = String(body.tts_preset).slice(0, 40);
+      }
 
       try {
         const r = await timedFetch(`${prev.url}/render`, {

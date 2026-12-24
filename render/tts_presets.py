@@ -8,6 +8,9 @@
 
   2026-12-23 3차 마감 — gemini-3.8-flash-tts 는 part별 speech_metadata.style 로 지시문을 보낸다(render_shorts 자동).
   blend_baeksutal 은 톤 변화 확인 전까지 2.5 유지(model_keep_reason 참고).
+  2026-12-24 — blend_baeksutal_38(별칭 blend38) 추가: 기존 blend_baeksutal(2.5 · 그대로 유지)과 별개로
+  모델만 gemini-3.8-flash-tts 로 올린 Puck 음색 시험 프리셋. 연기 지시는 speech_metadata.style 분리
+  전송(text 는 한국어 대본만) · Puck 단독 Seed-VC 변환 동일 · BGM 기본 꺼짐(bgm_default=none).
   메인(기본 내레이션) : gemini-3.8-flash-tts · Algenib · tts_styles/xgoback_algenib_haera.txt
                         (= work-tts/gaksital/style_C3.txt) · 무음 0.55초 상한(tighten) · atempo 1.25
   세이브(보조/백업)   : gemini-3.8-flash-tts · Fenrir · tts_styles/fenrir_haera_save.txt
@@ -52,6 +55,11 @@ ALIASES = {
     "블렌드음색": "blend_baeksutal",
     "백수탈": "blend_baeksutal",
     "baeksutal": "blend_baeksutal",
+    # 2026-12-24 — blend_baeksutal_38(별칭 blend38): 3.8-flash-tts Puck 변형. 기존 blend_baeksutal(2.5)은 그대로.
+    "blend38": "blend_baeksutal_38",
+    "블렌드38": "blend_baeksutal_38",
+    "백수탈38": "blend_baeksutal_38",
+    "baeksutal38": "blend_baeksutal_38",
     # 2026-12-21 케이스 404(@case404kr) — 미스터리·미제사건 실화 다큐 롱폼 대표 목소리 Rasalgethi
     "case404": "case404_main",
     "c404": "case404_main",
@@ -107,6 +115,30 @@ FALLBACK = {
         "convert_probe_timeout_s": 10,  # 2026-12-23 v1.9.8 — 업로드 전 생존 확인 타임아웃(초)
         "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
         "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
+    },
+    "blend_baeksutal_38": {
+        "label": "블렌드 음색 3.8 (목소리 Puck · gemini-3.8-flash-tts speech_metadata · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환 · BGM 기본 꺼짐)",
+        "engine": "gemini",
+        "model": "gemini-3.8-flash-tts",
+        "voice": "Puck",
+        "temperature": 1.0,
+        "style_file": "tts_styles/puck_baeksutal_act.txt",
+        "style_delivery": "speech_metadata.style",
+        "atempo": 1.0,
+        "tighten_max_s": 0.55,
+        "tighten_db": -42,
+        "batch": True,
+        "batch_max_chars": 200000,
+        "postprocess": "seedvc",
+        "convert_url": "",
+        "convert_port": 7861,
+        "convert_timeout_s": 900,
+        "convert_retries": 2,
+        "convert_probe_timeout_s": 10,
+        "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
+        "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
+        "bgm_default": "none",
+        "base_preset": "blend_baeksutal",
     },
     "case404_main": {
         "label": "케이스 404 메인",
@@ -221,9 +253,10 @@ def describe(name: str) -> str:
     style_len = len(p.get("style") or "")
     temp = f" temperature={p['temperature']:g}" if p.get("temperature") is not None else ""
     post = f" post={p['postprocess']}" if p.get("postprocess") else ""
-    return (f"{p['name']:14s} {p.get('label', ''):16s} engine={p['engine']} model={p['model'] or 'default'} "
+    bgm = f" bgm_default={p['bgm_default']}" if p.get("bgm_default") else ""
+    return (f"{p['name']:18s} {p.get('label', ''):16s} engine={p['engine']} model={p['model'] or 'default'} "
             f"voice={p['voice']}{temp} atempo={p['atempo']:.2f} tighten<={p['tighten_max_s']:.2f}s "
-            f"style={p.get('style_file') or '-'}({style_len}자) batch={'on' if p['batch'] else 'off'}{post}")
+            f"style={p.get('style_file') or '-'}({style_len}자) batch={'on' if p['batch'] else 'off'}{post}{bgm}")
 
 
 def main(argv: list) -> int:
