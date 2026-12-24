@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.51 (2026-12-24) 🎨 정통 워잭 다양화 7종 추가(wojak_var_01·02·03·04·06·07·09) — 2030 다운컷 후드집업·40대 7:3 니트조끼·리프펌 목티·크롭 카키점퍼·반삭 트랙저지·5:5 앞치마·8090 뿔테 체크자켓 · 태블릿 8788 프리셋 84→91종과 1:1 · assets/wojak/wojak22/wojak_var_*.png 7장 · assets/wojak/presets77/wojak_var_*.webp 7장
    · v3.12.48 (2026-12-24) 🔄 탭·방 전환·앱 복귀 자동 새로고침(3초 쿨다운 · 스크롤 유지) · 🎙️ 확정 TTS 프리셋에 blend_baeksutal_38 추가 — 기존 blend_baeksutal(2.5)은 그대로, 3.8-flash-tts 변형(Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC · BGM 기본 끔)을 웹 드롭다운에서 선택
    · v3.12.47 (2026-12-24) 🎼 AI 생성 BGM 3차 7곡 추가 — xgb_18_court_verdict ~ xgb_24_hollow_aftermath(내용증명·법정·반전·폭로 심리전·번아웃·허탈·여운 · 총 34곡 = 엑스의 고백·쇼츠 27 + 케이스 404 7) · 「AI 생성 BGM」 탭 34곡
    · v3.12.46 (2026-12-24) 🎼 외부 저작권 BGM 90곡 일괄 삭제 + 『엑스의 고백』 전용 AI BGM 20곡 정식 등록(xgb_01~17 롱폼 · xgs_01~03 쇼츠 · -14.2 LUFS/-1.0 dBTP 리미터 정규화) — 롱폼 기본 BGM ai_music_xgb_02_decline_fade(Decline Fade) · 「AI 생성 BGM」 탭 27곡 · 옛 외부 곡 키는 신규 AI 곡으로 자동 치환
@@ -108,6 +109,15 @@
     { id: 'wojak_female_long_young', label: '정통 워잭 조연 · 손님 생머리', group: 'support', preset: 'wojak_female_long_young', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_long_young') } },
     { id: 'wojak_female_tied_owner', label: '정통 워잭 조연 · 사장 묶은머리', group: 'support', preset: 'wojak_female_tied_owner', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_tied_owner') } },
     { id: 'wojak_female_middle_landlady', label: '정통 워잭 조연 · 사모님 곱슬', group: 'support', preset: 'wojak_female_middle_landlady', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/female_middle_landlady') } },
+    /* ── 정통 워잭 다양화 7종 (2026-12-24 태희님 승인 · 1·2·3·4·6·7·9번) — assets/wojak/wojak22/wojak_var_*.png 864×1152 RGBA 누끼
+       태블릿 8788 프리셋 `wojak_var_*`(GET /presets 84→91종)와 1:1. 주연 7종 · 표정 없음(기본 1장). */
+    { id: 'wojak_var_01_downcut_hoodie', label: '정통 워잭 · 2030 다운컷 후드집업', group: 'lead', preset: 'wojak_var_01_downcut_hoodie', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_01_downcut_hoodie') } },
+    { id: 'wojak_var_02_part73_vest', label: '정통 워잭 · 40대 7:3 니트조끼', group: 'lead', preset: 'wojak_var_02_part73_vest', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_02_part73_vest') } },
+    { id: 'wojak_var_03_leafperm_turtleneck', label: '정통 워잭 · 리프펌 목티', group: 'lead', preset: 'wojak_var_03_leafperm_turtleneck', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_03_leafperm_turtleneck') } },
+    { id: 'wojak_var_04_crop_jumper', label: '정통 워잭 · 크롭 카키점퍼', group: 'lead', preset: 'wojak_var_04_crop_jumper', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_04_crop_jumper') } },
+    { id: 'wojak_var_06_buzz_tracksuit', label: '정통 워잭 · 반삭 트랙저지', group: 'lead', preset: 'wojak_var_06_buzz_tracksuit', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_06_buzz_tracksuit') } },
+    { id: 'wojak_var_07_messy55_apron', label: '정통 워잭 · 5:5 앞치마', group: 'lead', preset: 'wojak_var_07_messy55_apron', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_07_messy55_apron') } },
+    { id: 'wojak_var_09_8090_glasses', label: '정통 워잭 · 8090 뿔테 체크자켓', group: 'lead', preset: 'wojak_var_09_8090_glasses', scale: 0.62, bottom: 1.02, frames: { base: asset('wojak22/wojak_var_09_8090_glasses') } },
     /* ── 태블릿 8788 프리셋 61종 추가 (2026-12-21) — GET /presets 77종 전부를 웹에 1:1 노출.
        group: 'lead'(주인공) / 'support'(조연) 탭 분류 · thumb 은 assets/wojak/presets77/*.webp 경량 썸네일.
        렌더 요청에는 `preset: '<태블릿 프리셋 id>'`를 그대로 실어 보내 8788 render_longform.py 의
