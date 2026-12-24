@@ -193,7 +193,8 @@
     guideOpen: false,    // 📋 5채널 지침서 화면
     shortsOpen: false,   // 🎬 쇼츠 제작실 화면
     officeOpen: false,   // 🏢 AI 오피스 화면
-    realOpen: false      // 📊 실측 분석 — 2026-12-04 채널 분석에서 떼어낸 독립 탭
+    realOpen: false,     // 📊 실측 분석 — 2026-12-04 채널 분석에서 떼어낸 독립 탭
+    boardOpen: false     // 🗂️ 편별 상태 보드 (v3.12.50 · room-boost.js)
   };
   var connState = 'connecting';
   var pendingSlug = null;   // ?room=<slug> 딥링크 (예: ?room=upload-calendar)
@@ -477,7 +478,7 @@
     ui.loaded = true;
     renderAll();
     /* quiet(자동 새로고침)은 채팅을 맨 아래로 끌어내리지 않는다 — 보던 스크롤 위치 유지 */
-    if (!ui.dashboardOpen) { renderChat(); if (!opts.quiet) settleAtBottom(); }
+    if (!ui.dashboardOpen && !ui.boardOpen) { renderChat(); if (!opts.quiet) settleAtBottom(); }
     if (!state.settings.autoLive) setConn('manual');
     return true;
   }
@@ -515,6 +516,7 @@
   function autoRefreshKey() {
     if (window.LongformStudio && window.LongformStudio.isOpen && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
+    if (ui.boardOpen) return 'board';
     if (ui.intakeOpen) return 'intake';
     if (ui.formulaOpen) return 'formula';
     if (ui.guideOpen) return 'guide';
@@ -546,6 +548,12 @@
       if (!tabletState.inFlight && !tabletState.loading) tabletFetch(true);
       if (!tabletRadarState.inFlight && !tabletRadarState.loading) tabletRadarFetch(true);
       if (!formulaState.inFlight && !formulaState.loading) formulaFetch(false);
+      return;
+    }
+    if (key === 'board') {
+      /* 🗂️ 편별 보드 — 노션 캘린더 + 회의실 메시지만 조용히 다시 읽는다 (v3.12.50) */
+      if (!calState.inFlight) calFetch(true, true);
+      if (sb) loadRemote({ silent: true, quiet: true });
       return;
     }
     if (key === 'guide') { if (!guideState.inFlight && !guideState.loading) guideFetch(true); return; }
@@ -639,6 +647,7 @@
     renderSummary();
     if (room.id === state.activeRoomId) {
       if (ui.dashboardOpen) renderDashboard();
+      else if (ui.boardOpen) { if (window.RoomBoost) window.RoomBoost.renderBoard(); }
       else { renderChat(); scrollChatIfNearBottom(); }
     }
   }
@@ -652,7 +661,7 @@
     else room.assistants.push(mapped);
     state.updatedAt = Date.now();
     renderAll();
-    if (!ui.dashboardOpen) { renderChat(); scrollChatIfNearBottom(); }
+    if (!ui.dashboardOpen && !ui.boardOpen) { renderChat(); scrollChatIfNearBottom(); }
   }
 
   function onAssistantDelete(old) {
@@ -726,6 +735,14 @@
     var c = counts();
     $('#roomTitle').textContent = room ? room.name : '회의실';
     document.title = room ? '# ' + room.name : '# 비서-통합-회의실';
+    /* 🗂️ 편별 상태 보드 (v3.12.50) — 다른 도구 화면이 열려 있지 않을 때만 */
+    if (ui.boardOpen && !ui.formulaOpen && !ui.intakeOpen && !ui.guideOpen && !ui.officeOpen && !ui.shortsOpen && !ui.realOpen) {
+      $('#roomTitle').textContent = '🗂️ 편별 보드';
+      document.title = '# 🗂️ 편별 보드';
+      $('#roomMeta').textContent = (window.RoomBoost && window.RoomBoost.boardMeta) ? window.RoomBoost.boardMeta() : '편별 현황 · 중복 확인';
+      $('#memberCount').textContent = String((window.RoomBoost && window.RoomBoost.boardCount) ? window.RoomBoost.boardCount() : 0);
+      return;
+    }
     if (ui.formulaOpen) {
       $('#roomTitle').textContent = '🔥 대박 공식 분석';
       document.title = '# 🔥 대박 공식 분석';
@@ -928,6 +945,7 @@
         ? '<b>회의실이 없습니다</b>왼쪽 메뉴에서 새 회의실을 만들어 보세요.'
         : '<b>회의실을 불러오는 중…</b>Supabase에 연결하고 있습니다.';
       list.appendChild(ph);
+      if (window.RoomBoost) window.RoomBoost.afterChatRender();
       return;
     }
 
@@ -938,6 +956,7 @@
         ? '<b>검색 결과가 없습니다</b>다른 단어로 찾아보세요.'
         : '<b>아직 메시지가 없습니다</b>아래에 지시를 입력하거나 @멘션으로 비서를 불러보세요.';
       list.appendChild(empty);
+      if (window.RoomBoost) window.RoomBoost.afterChatRender();
       return;
     }
 
@@ -968,6 +987,10 @@
 
       var wrap = document.createElement('div');
       wrap.className = 'msg' + (isMe ? ' me' : '');
+      /* v3.12.50 · 미응답 멘션 배지(room-boost.js)가 메시지를 찾을 수 있게 식별자를 남긴다 */
+      wrap.dataset.mid = msg.id;
+      wrap.dataset.mat = String(msg.at || 0);
+      wrap.dataset.mauthor = author.name || '';
       wrap.appendChild(avatarEl(author.name, author.color, author.emoji));
 
       var body = document.createElement('div');
@@ -994,6 +1017,7 @@
       list.appendChild(wrap);
     });
 
+    if (window.RoomBoost) window.RoomBoost.afterChatRender();
     if (opts.bottom) requestAnimationFrame(scrollToBottom);
     else if (prevTop) chatEl.scrollTop = prevTop;
   }
@@ -1394,6 +1418,8 @@
       if (isYoutubeRoom()) renderYoutube();
       renderTop();
       renderDrawer();
+      /* 🗂️ 편별 상태 보드는 캘린더를 시드로 쓰므로 도착하면 다시 그린다 (v3.12.50) */
+      if (window.RoomBoost) window.RoomBoost.onCalendarUpdated();
     }
   }
 
@@ -5135,6 +5161,7 @@
     shortsState.open = true;
     ui.shortsOpen = true;
     ui.officeOpen = false;
+    ui.boardOpen = false;
     closeDrawer();
     renderAll();
     var sc = $('#ssScroll');
@@ -7054,6 +7081,7 @@
     ui.intakeOpen = which === 'intake';
     ui.guideOpen = which === 'guide';
     ui.formulaOpen = which === 'formula';
+    ui.boardOpen = false;
     if (ui.formulaOpen && ui.shortsOpen) { shortsState.open = false; ui.shortsOpen = false; }
     ui.search = '';
     var si = $('#searchInput');
@@ -8238,10 +8266,11 @@
     var ss = !intake && !formula && !guide && !!ui.shortsOpen;
     var real = !intake && !formula && !guide && !ss && !!ui.realOpen;
     var office = !intake && !formula && !guide && !ss && !real && !!ui.officeOpen;
-    var quota = !intake && !formula && !guide && !ss && !office && !real && isQuotaRoom();
-    var cal = !intake && !formula && !guide && !ss && !office && !real && isCalendarRoom();
-    var yt = !intake && !formula && !guide && !ss && !office && !real && isYoutubeRoom();
-    var channel = quota || cal || yt || intake || formula || guide || ss || office || real;
+    var board = !intake && !formula && !guide && !ss && !real && !office && !!ui.boardOpen;
+    var quota = !intake && !formula && !guide && !ss && !office && !real && !board && isQuotaRoom();
+    var cal = !intake && !formula && !guide && !ss && !office && !real && !board && isCalendarRoom();
+    var yt = !intake && !formula && !guide && !ss && !office && !real && !board && isYoutubeRoom();
+    var channel = quota || cal || yt || intake || formula || guide || ss || office || real || board;
     document.body.classList.toggle('quota-mode', quota);
     document.body.classList.toggle('calendar-mode', cal);
     document.body.classList.toggle('yt-mode', yt);
@@ -8257,6 +8286,9 @@
     document.body.classList.toggle('formula-mode', formula);
     document.body.classList.toggle('guide-mode', guide);
     document.body.classList.toggle('real-mode', real);
+    document.body.classList.toggle('board-mode', board);
+    var bv = $('#boardView');
+    if (bv) bv.hidden = !board;
     var iv = $('#intakeView');
     if (iv) iv.hidden = !intake;
     var fv = $('#formulaView');
@@ -8319,6 +8351,10 @@
     if (guide && !guideState.loading && !guideState.started) {
       guideFetch(false);
     }
+    /* 🗂️ 편별 상태 보드 — 노션 캘린더(시드)가 없으면 한 번 읽는다 */
+    if (board && !calState.inFlight && !calState.started) {
+      calFetch(false);
+    }
   }
 
   /* ── rendering: mentions & drawer & members ──────────────── */
@@ -8348,6 +8384,7 @@
     var wasTool = !!(ui.intakeOpen || ui.guideOpen || ui.formulaOpen);
     var wasShorts = !!ui.shortsOpen;
     if (ui.officeOpen) ui.officeOpen = false;
+    ui.boardOpen = false;
     ui.intakeOpen = false;
     ui.formulaOpen = false;
     ui.guideOpen = false;
@@ -8587,6 +8624,10 @@
     }
     if (isYoutubeRoom()) {
       renderYoutube();
+      return;
+    }
+    if (ui.boardOpen) {
+      if (window.RoomBoost) window.RoomBoost.renderBoard();
       return;
     }
     renderSummary();
@@ -9582,6 +9623,7 @@
   var PN_NAV = [
     { id: 'office', icon: '🏢', label: '오피스', short: '오피스' },
     { id: 'intake', icon: '📥', label: '소재 & 접수', short: '소재·접수' },
+    { id: 'board', icon: '🗂', label: '편별 보드', short: '보드' },
     { id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' },
     { id: 'longform', icon: '🎥', label: '롱폼 제작실', short: '롱폼' },
     { id: 'yt', icon: '📺', label: '채널 분석', short: '채널 분석' },
@@ -9609,6 +9651,7 @@
       { id: 'cal', icon: '📅', label: '캘린더', short: '캘린더' }
     ],
     intake: [{ id: 'intake', icon: '📥', label: '오늘의 소재', short: '오늘의 소재' }, { id: 'cal', icon: '📅', label: '캘린더' }],
+    board: [{ id: 'board', icon: '🗂', label: '편별 보드', short: '보드' }, { id: 'chat', icon: '💬', label: '비서실', short: '비서실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
     shorts: [{ id: 'shorts', icon: '🎬', label: '쇼츠 제작실', short: '쇼츠' }, { id: 'cal', icon: '📅', label: '캘린더' }],
     chat: [{ id: 'chat', icon: '💬', label: '비서실', short: '비서실' }, { id: 'cal', icon: '📅', label: '캘린더' }],
     cal: [{ id: 'office', icon: '🏢', label: '오피스', short: '오피스' }, { id: 'yt', icon: '📺', label: '채널 분석', short: '채널 분석' }, { id: 'cal', icon: '📅', label: '업로드 캘린더', short: '캘린더' }]
@@ -9622,6 +9665,7 @@
   function pnActiveId() {
     if (window.LongformStudio && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
+    if (ui.boardOpen) return 'board';
     if (ui.intakeOpen) return 'intake';
     if (ui.formulaOpen) return 'yt';      /* 🔥 대박 공식은 📺 채널 분석 안 */
     if (ui.guideOpen) return 'office';    /* 📋 지침서는 🏢 오피스 안 */
@@ -9638,6 +9682,7 @@
   /* 탭 안에서 지금 보고 있는 하위 화면 id */
   function pnSubId() {
     if (ui.officeOpen) return 'office';
+    if (ui.boardOpen) return 'board';
     if (ui.guideOpen) return 'guide';
     if (ui.realOpen) return 'real';
     if (ui.formulaOpen) return 'formula';
@@ -9656,6 +9701,7 @@
     /* 스튜디오·도구 화면은 방(slug)보다 먼저 본다 — 캘린더 방을 본 뒤
        소재&접수·쇼츠 제작실로 오면 이전 방(CAL_SLUG)의 바로가기가 뜨던 버그(v3.7.5) */
     if (ui.officeOpen || ui.guideOpen) return 'office';
+    if (ui.boardOpen) return 'board';
     if (ui.realOpen) return 'real';
     if (ui.formulaOpen) return 'yt';
     if (ui.intakeOpen) return 'intake';
@@ -9728,6 +9774,7 @@
 
   function pnCloseStudios() {
     if (ui.officeOpen) ui.officeOpen = false;
+    ui.boardOpen = false;
     ui.intakeOpen = false;
     ui.formulaOpen = false;
     ui.guideOpen = false;
@@ -9744,6 +9791,10 @@
     if (id === 'longform') {
       if (window.LongformStudio) window.LongformStudio.open();
       pnSync();
+      return;
+    }
+    if (id === 'board') {
+      openBoard();
       return;
     }
     if (id === 'office') {
@@ -9828,6 +9879,17 @@
   function closeReal() {
     if (!ui.realOpen) return;
     ui.realOpen = false;
+  }
+
+  /* 🗂️ 편별 상태 보드 — room-boost.js 가 그리는 화면 (v3.12.50) */
+  function openBoard() {
+    pnCloseStudios();
+    if (window.LongformStudio && window.LongformStudio.isOpen()) window.LongformStudio.close();
+    ui.boardOpen = true;
+    if (ui.dashboardOpen) ui.dashboardOpen = false;
+    closeDrawer();
+    renderAll();
+    if (!calState.inFlight && !calState.started) calFetch(false);
   }
 
   function officeModel() {
@@ -9930,6 +9992,24 @@
   }
 
   /* ── boot ────────────────────────────────────────────────── */
+  /* v3.12.50 — 🛠️ room-boost.js(상단 고정 바·편별 보드·검수 패널·미응답 멘션)가 쓰는 최소 통로 */
+  window.RoomBoostBridge = {
+    ui: ui,
+    currentRoom: currentRoom,
+    hubRoom: function () {
+      return state.rooms.filter(function (r) {
+        return r.slug !== YT_SLUG && r.slug !== CAL_SLUG && r.slug !== QUOTA_SLUG;
+      })[0] || null;
+    },
+    calendarItems: function () { return calState.items; },
+    calendarState: calState,
+    calFetch: calFetch,
+    toast: toast,
+    esc: esc,
+    insertMessage: insertMessage,
+    loadRemote: loadRemote
+  };
+
   function boot() {
     var params = null;
     try { params = new URLSearchParams(location.search); } catch (e) { params = null; }
@@ -9943,6 +10023,7 @@
     if (viewParam === 'guide') ui.guideOpen = true;
     if (viewParam === 'shorts') { shortsState.open = true; ui.shortsOpen = true; }
     if (viewParam === 'office') { ui.officeOpen = true; ui.dashboardOpen = false; }
+    if (viewParam === 'board') { ui.boardOpen = true; ui.dashboardOpen = false; }
     pendingSlug = roomParam;
     /* v3.2.0 — 탭은 5개로 줄었지만 예전 주소는 그대로 열린다 */
     if (viewParam === 'cal' || viewParam === 'calendar') pendingSlug = CAL_SLUG;
@@ -9969,6 +10050,7 @@
     bind();
     bindShell();
     bindOffice();
+    if (window.RoomBoost) window.RoomBoost.init(window.RoomBoostBridge);
     setConn('connecting');
     renderAll();
     setDashboard(ui.dashboardOpen);

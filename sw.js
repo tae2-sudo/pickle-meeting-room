@@ -133,7 +133,8 @@
 /* v183: 🎼 AI 생성 BGM 3차 7곡 추가(xgb_18_court_verdict ~ xgb_24_hollow_aftermath) — 『엑스의 고백』 전용 27곡(총 34곡) · 「AI 생성 BGM」 탭 34곡 · -14.3 LUFS / TP -1.3~-1.5 dBTP (v3.12.47) */
 /* v184: 🔄 탭·방·하위 화면 전환과 앱 복귀 시 화면별 자동 새로고침(3초 쿨다운 · 로딩 중 중복 방지 · 스크롤 유지) · 새 버전 배포 시 입력 중이면 안전하게 미루는 클라이언트 갱신 · 🎙️ 롱폼 TTS 프리셋 blend_baeksutal_38 추가 (v3.12.48) */
 /* v185: 🛡️ 소재&접수 저장본 레이더의 옛 채널 키 정리(모르는 채널 → kr) — 드로어 그리기 멈춤 방지 (v3.12.49) */
-const CACHE = 'pickle-meeting-room-v185';
+/* v186: 🛠️ 회의실 4대 보강(room-boost.js/css) — ① 상단 고정 바(노션 지침서 3링크·엔진 v1.10.2·AI BGM 34곡) ② 편별 상태 보드(채널/단계 칸반 · ⚠ 중복 확인 · 🔒 공개 잠금) ③ 검수·승인 패널(체크리스트 6 · 승인/수정 요청 · 회의실 공유) ④ 미응답 멘션 배지 · 미응답만 보기 (v3.12.50) */
+const CACHE = 'pickle-meeting-room-v186';
 const ASSETS = [
   './',
   './index.html',
@@ -142,12 +143,14 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.49',
+  './room-boost.css?v=3.12.50',
+  './config.js?v=3.12.50',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.4',
-  './app.js?v=3.12.49',
-  './longform.js?v=3.12.49',
+  './app.js?v=3.12.50',
+  './room-boost.js?v=3.12.50',
+  './longform.js?v=3.12.50',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',
