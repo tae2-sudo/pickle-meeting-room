@@ -66,7 +66,8 @@ SERVICE = "tablet-render"
 # 2026-12-23 v1.10.0 — 롱폼 2단 QC 강제(qc/auto_trim/outro/sub_cues/id 화이트리스트),
 #   kr/rescenews tts_preset 기본값 오발동 축소, qc_verdict·요약 노출, /health 200 로그 노이즈 제거,
 #   server.log 로테이션, list_presets base 프레임 폴백.
-VERSION = "1.10.2"
+# 2026-12-24 v1.10.3 — /render-longform top-level audio 배열 화이트리스트 누락 수정(무음 렌더 방지)
+VERSION = "1.10.3"
 # 2026-12-23 v1.10.2 — 롱폼 기본 fps 20 → 24 (실전 EP15/EP17·가이드 1280×720@24 와 통일 · 명시 fps 는 그대로 존중)
 DEFAULT_LONGFORM_FPS = 24
 
@@ -1000,7 +1001,9 @@ class Handler(BaseHTTPRequestHandler):
                  "longform-qc-gate", "longform-subcues", "qc-report",
                  "hero-style-gate", "visual-qa", "bg-reuse", "voice-age",
                  # v1.10.2 — 3차 마감: 3.8 TTS speech_metadata·누수 가드·메타 커버리지 INFO·fps 24 기본·Seed-VC 재시도
-                 "tts-leak-guard", "speech-metadata-tts", "meta-coverage", "fps24-default", "seedvc-retry"]
+                 "tts-leak-guard", "speech-metadata-tts", "meta-coverage", "fps24-default", "seedvc-retry",
+                 # v1.10.3 — /render-longform top-level audio 배열 통과(화이트리스트 누락 수정 · 무음 렌더 방지)
+                 "longform-audio-array"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
@@ -1633,7 +1636,9 @@ def build_longform_job(body: dict) -> dict:
               "hero_gen", "hero_profile", "hero_meta", "hero_image", "hero_candidate", "hero",
               "strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch",
               # 2026-12-23 v1.10.2 — 배역 메타(age·gender·role·voice·tts_preset) 자동 파이프 경로 보완
-              "cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta"):
+              "cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta",
+              # 2026-12-24 v1.10.3 — 컷별 오디오 파일 배열(top-level audio) 통과 — 이 키가 빠져 무음 렌더가 났다
+              "audio"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -1738,6 +1743,21 @@ def build_longform_job(body: dict) -> dict:
         "tts_engine": _cap(str(cfg.get("tts_engine") or ""), 20),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
+    # ── 2026-12-24 v1.10.3 — 컷별 오디오 파일 배열(top-level audio) 통과 ──
+    #    render_longform.py 는 job["audio"][i] 가 있으면 i번 장면의 TTS 대신 그 wav 를 쓴다.
+    #    화이트리스트에 "audio" 가 없어 웹/브리지가 보낸 배열이 통째로 빠지고 무음 렌더가 났다.
+    #    (scenes 와 같은 순서의 경로·URL·data URI 문자열 배열. 빈칸("")은 그 장면만 기본 TTS 동작)
+    _audio_in = cfg.get("audio")
+    if isinstance(_audio_in, list) and _audio_in:
+        _audio_out: list[str] = []
+        for _a in _audio_in[:120]:
+            if isinstance(_a, str) and _a.strip():
+                _s = _a.strip()
+                _audio_out.append(_s if _s.startswith("data:") else _cap(_s, 2000))
+            else:
+                _audio_out.append("")
+        if any(_audio_out):
+            job["audio"] = _audio_out
     # ── 2026-12-23 v1.10.0 — 2단 QC 강제 게이트 (『엑스의 고백』은 qc 미지정이어도 켠다) ──
     _ch_l = str(job.get("channel") or "").strip().lower()
     _pre_l = str(job.get("preset") or "").strip().lower()
