@@ -132,7 +132,8 @@
 /* v182: 🎼 외부 저작권 BGM 90곡 일괄 삭제 + 『엑스의 고백』 전용 AI BGM 20곡 정식 등록(xgb_01~17 롱폼 · xgs_01~03 쇼츠) — 롱폼 기본 ai_music_xgb_02_decline_fade · AI 생성 BGM 탭 27곡 · 옛 외부 곡 키 자동 치환 · 설명란 출처 표기 불필요 (v3.12.46) */
 /* v183: 🎼 AI 생성 BGM 3차 7곡 추가(xgb_18_court_verdict ~ xgb_24_hollow_aftermath) — 『엑스의 고백』 전용 27곡(총 34곡) · 「AI 생성 BGM」 탭 34곡 · -14.3 LUFS / TP -1.3~-1.5 dBTP (v3.12.47) */
 /* v184: 🔄 탭·방·하위 화면 전환과 앱 복귀 시 화면별 자동 새로고침(3초 쿨다운 · 로딩 중 중복 방지 · 스크롤 유지) · 새 버전 배포 시 입력 중이면 안전하게 미루는 클라이언트 갱신 · 🎙️ 롱폼 TTS 프리셋 blend_baeksutal_38 추가 (v3.12.48) */
-const CACHE = 'pickle-meeting-room-v184';
+/* v185: 🛡️ 소재&접수 저장본 레이더의 옛 채널 키 정리(모르는 채널 → kr) — 드로어 그리기 멈춤 방지 (v3.12.49) */
+const CACHE = 'pickle-meeting-room-v185';
 const ASSETS = [
   './',
   './index.html',
@@ -141,12 +142,12 @@ const ASSETS = [
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.37',
-  './config.js?v=3.12.48',
+  './config.js?v=3.12.49',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.4',
-  './app.js?v=3.12.48',
-  './longform.js?v=3.12.48',
+  './app.js?v=3.12.49',
+  './longform.js?v=3.12.49',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',

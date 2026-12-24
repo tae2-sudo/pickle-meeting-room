@@ -7085,7 +7085,11 @@
       var o = JSON.parse(raw);
       if (!o || !o.items || !o.items.length) return;
       // 30분이 지난 저장본은 '지난 소재'로만 보여 준다
-      radarState.items = o.items;
+      /* 저장본이 예전 채널 목록(삭제된 채널 키 등)을 물고 있으면 RADAR_CH[...] 가 없어
+         탭을 열 때 그리기가 멈춘다 — 저장본을 읽을 때 채널을 유효한 키로 맞춘다 (v3.12.49) */
+      radarState.items = o.items.filter(function (it) { return it && typeof it === 'object'; }).map(function (it) {
+        return Object.assign({}, it, { channel: RADAR_CH[it.channel] ? it.channel : 'kr' });
+      });
       radarState.fetchedAt = o.fetchedAt || 0;
       radarState.started = true;
     } catch (e) { /* 사생활 보호 모드 */ }
@@ -8397,7 +8401,7 @@
         var row = document.createElement('div');
         row.className = 'da-row';
         row.innerHTML = '<span class="dot" data-state="ok"></span>' +
-          '<span class="da-name">' + esc(RADAR_CH[it.channel].flag) + ' ' + esc(it.title).slice(0, 46) + '</span>' +
+          '<span class="da-name">' + esc((RADAR_CH[it.channel] || RADAR_CH.kr).flag) + ' ' + esc(it.title).slice(0, 46) + '</span>' +
           '<span class="da-pct">' + esc(it.sourceName) + '</span>';
         listEl.appendChild(row);
       });
