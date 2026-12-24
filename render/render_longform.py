@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.9.10 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.10.2 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -28,7 +28,7 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
 
-v1.9.10 (2026-12-24) — blend_baeksutal_38(별칭 blend38) 3.8 Puck 프리셋 · BGM 기본 꺼짐
+v1.10.2 (2026-12-24) — blend_baeksutal_38(별칭 blend38) 3.8 Puck 프리셋 · BGM 기본 꺼짐
     · render/tts_presets.json 의 blend_baeksutal_38 — 모델만 gemini-3.8-flash-tts 로 올린
       Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환. 연기 지시는 part 별 speech_metadata.style 로
       분리 전송되고 text 는 한국어 대본만 나간다(render_shorts.tts_build_payload · 지시문 낭독 0).
@@ -36,6 +36,21 @@ v1.9.10 (2026-12-24) — blend_baeksutal_38(별칭 blend38) 3.8 Puck 프리셋 �
     · 이 프리셋(bgm_default=none)은 job 에 명시 BGM 트랙이 없거나 기본 트랙
       (ai_music_xgb_02_decline_fade · auto · 빈 값)이면 BGM 을 넣지 않는다.
       다른 프리셋의 기본 BGM 은 예전 그대로다.
+
+v1.10.1 (2026-12-24) — 『엑스의 고백』 업로드 체크리스트 보강 (태희님 지시 · 회의실 공지 없음)
+    · upload_checklist 객체에 `title_rule`(제목 공식: 모바일 30~35자 압축 · '고백' 제외 ·
+      앞 20자 가격/손실 숫자+결론) · `end_screen_automation_hint`(최종 화면 자동 정렬법:
+      .ytp-ce-element .focus() 후 Arrow 키 1회≈21.4px · 구독 시작 시간을 마지막 8초로) 두 필드 추가.
+    · 로그 배너(XGOBACK_UPLOAD_CHECKLIST_BANNER)를 6항목(9줄)으로 교체 — 2번 제목 공식 추가,
+      4번 최종 화면에 ※ 자동화 팁 한 줄 추가. qc_summary.html 요약 행도 6항목으로 맞춘다.
+    · 동작 변경 없음: 치직 노이즈 게이트·AI BGM·아웃트로 병합·타 채널(c404 등)은 v1.10.0 그대로.
+
+v1.10.0 (2026-12-24) — 『엑스의 고백』(xgoback) 업로드 필수 체크리스트 자동 출력 (태희님 지시)
+    · xgoback 채널 렌더가 완료되면(qc_report.json 저장 시) 결과 JSON 에 `upload_checklist` 객체를
+      넣고, out/upload_checklist.json 도 함께 남긴다(공개 범위 public · 썸네일 A/B · 최종 화면
+      마지막 8초 구독+위아래 2칸 좌표 · 고정 댓글 · AI BGM 출처).
+    · 로그(표준 출력) 맨 밑에 `[XGOBACK UPLOAD CHECKLIST — MANDATORY]` 배너를 찍는다.
+    · c404·mystery 등 다른 채널과 preview_sample 렌더에는 아무것도 추가하지 않는다(영향 0).
 
 v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑 노이즈 자동 FAIL 게이트 (태희님 지시)
     · 각 컷 오디오(scene_wavs)를 조립·트림 직전에 longform_qc.check_audio_tail_noise(v2.5.0)로
@@ -226,7 +241,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.9.10"          # 2026-12-24 — blend_baeksutal_38(blend38) · BGM 기본 꺼짐
+VERSION = "1.10.2"          # 2026-12-24 — blend_baeksutal_38(blend38) · BGM 기본 꺼짐 (v1.10.1 체크리스트 유지)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -553,6 +568,76 @@ def is_xgoback_job(job: dict) -> bool:
     pre = str(job.get("preset") or "").strip().lower()
     tp = canonical_tts_preset(job.get("tts_preset"))
     return ch in XGOBACK_STYLE_CHANNELS or pre in XGOBACK_STYLE_PRESETS or tp in XGOBACK_STYLE_TTS
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.10.0 (2026-12-24) — 『엑스의 고백』 업로드 필수 체크리스트 자동 출력
+#   · xgoback 렌더가 완료되면 qc_report.json 에 upload_checklist 객체를 넣고,
+#     out/upload_checklist.json 저장 + 로그 맨 밑에 [XGOBACK UPLOAD CHECKLIST — MANDATORY] 배너.
+#   · 다른 채널(c404 등)과 preview_sample 렌더는 build_upload_checklist() 가 None → 영향 0.
+# ════════════════════════════════════════════════════════════════════════════
+def build_upload_checklist(job: dict) -> Optional[dict]:
+    """『엑스의 고백』(xgoback) 업로드 필수 체크리스트 객체 (v1.10.1). 타 채널이면 None."""
+    if not is_xgoback_job(job):
+        return None
+    if job.get("preview_sample") or job.get("preview"):
+        return None      # 샘플 프리뷰 렌더는 실제 업로드 대상이 아니다
+    return {
+        "channel": "xgoback",
+        "visibility": "public",
+        "title_rule": ("모바일 30~35자 압축 · '고백' 단어 제외(썸네일 배지에 이미 있음) · "
+                       "앞 20자 가격/손실 숫자+결론"),
+        "thumbnail_ab": ("A: 완전 오열 단독 / B: / 대각선 분할(좌상 해피 vs 우하 오열) · "
+                         "10~12° 기울임+줄 기울기 · 숫자만 #FFD400 · 좌상단 빨간 '엑스의 고백' 배지"),
+        "end_screen_required": True,
+        "end_screen_window": "last_8s (outro)",
+        "end_screen_elements": [
+            {"type": "subscribe", "placement": "left character pointing hand"},
+            {"type": "video", "slot": "top", "rect_1280x720": [704, 91, 448, 252]},
+            {"type": "video", "slot": "bottom", "rect_1280x720": [704, 365, 448, 252]},
+        ],
+        "end_screen_automation_hint": ("편집기 요소 클릭만 하면 포커스가 다이얼로그에 남음. 반드시 내부 "
+                                       ".ytp-ce-element에 .focus() 후 키보드 Arrow 키(1회=8 CSS px ≈ 21.4px @1280x720)로 이동. "
+                                       "구독 요소는 추가 직후 기본 20초이므로 시작 시간을 반드시 아웃트로 마지막 8초(박스 등장 프레임)로 수정!"),
+        "pinned_comment": "현실 질문 + 맨 끝 구독 유도 1줄 필수",
+        "bgm_credit": "AI 생성 BGM 사용 시 외부 출처 표기 금지",
+    }
+
+
+XGOBACK_UPLOAD_CHECKLIST_BANNER = "\n".join([
+    "================ [XGOBACK UPLOAD CHECKLIST — MANDATORY] ================",
+    "1. 공개 범위: 전체 공개 (public) — 일부 공개 금지",
+    "2. 제목 공식: '고백' 제외(썸네일 배지로 대체) · 30~35자 압축 · 앞 20자 숫자+결론",
+    "3. 썸네일 A/B: A(완전 오열) / B('/' 대각선 해피 vs 오열 · 기울기 · 숫자만 #FFD400 · 좌상단 빨간 '엑스의 고백' 배지)",
+    "4. 최종 화면(End Screen, 마지막 8초): 왼쪽 손 가리키는 곳 구독 원형 프로필 + 오른쪽 위아래 추천 영상 2칸 (위 x704-1151 y91-342 / 아래 x704-1151 y365-616)",
+    "   ※ 자동화 팁: .ytp-ce-element 에 .focus() 후 Arrow 키 이동(1회≈21.4px). 구독 기본 20초→마지막 8초로 반드시 수정!",
+    "5. 고정 댓글: 질문 + 맨 끝 구독 유도 1줄 필수",
+    "6. BGM 출처: AI 생성 BGM이므로 설명란 외부 출처 표기 금지",
+    "========================================================================",
+])
+
+
+def format_upload_checklist_banner(chk: Optional[dict]) -> str:
+    """업로드 체크리스트 배너 문자열 — chk 가 None(타 채널)이면 빈 문자열."""
+    return XGOBACK_UPLOAD_CHECKLIST_BANNER if chk else ""
+
+
+def emit_upload_checklist(job: dict, out_dir: Optional[Path] = None) -> Optional[dict]:
+    """xgoback 렌더 완료 시 호출 — upload_checklist.json 저장 + 로그 맨 밑 배너 출력 (v1.10.1).
+
+    반환: 체크리스트 dict (타 채널·프리뷰면 None → 아무것도 출력하지 않는다).
+    """
+    chk = build_upload_checklist(job)
+    if chk is None:
+        return None
+    if out_dir is not None:
+        try:
+            (Path(out_dir) / "upload_checklist.json").write_text(
+                json.dumps(chk, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:  # noqa: BLE001 — 저장 실패해도 렌더 결과는 그대로
+            log(f"[upload] ⚠ upload_checklist.json 저장 실패: {type(e).__name__}: {e}")
+    log(XGOBACK_UPLOAD_CHECKLIST_BANNER)
+    return chk
 
 
 def tts_numerals(text: str) -> Tuple[str, int]:
@@ -2476,6 +2561,10 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         # v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑·하드컷 게이트 결과(전 컷 수치)
         "tail_noise": tn,
     }
+    # v1.10.0 (2026-12-24) — 『엑스의 고백』 렌더 결과 JSON 에 업로드 필수 체크리스트 포함(FAIL 제외)
+    _upl = build_upload_checklist(job)
+    if _upl is not None and qc_verdict != "FAIL":
+        report["upload_checklist"] = _upl
     return report
 
 
@@ -2503,6 +2592,11 @@ def render_qc_summary_html(report: dict) -> str:
     gqa = post.get("gemini_audio_qa") or {}
     row("종합 판정", f"<b style='color:{color};font-size:20px'>{_html_escape(vd)}</b> "
                     f"<small>{_html_escape(r.get('title'))} · {r.get('scenes')}컷 · {_html_escape(r.get('generated_at'))}</small>")
+    _upl = r.get("upload_checklist")
+    if _upl:
+        row("업로드 필수 체크리스트", "① 전체 공개(일부 공개 금지) · ② 제목 공식('고백' 제외 · 30~35자 · 앞 20자 숫자+결론) · "
+            "③ 썸네일 A/B(오열 단독 / '/' 대각선) · ④ 최종 화면(마지막 8초) 구독 프로필 + 위아래 추천 2칸 · "
+            "⑤ 고정 댓글 질문+구독 유도 1줄 · ⑥ BGM 외부 출처 표기 금지")
     row("precheck", f"{_html_escape(pre.get('verdict'))} · 오류 {len(pre.get('errors') or [])} · 경고 {len(pre.get('warnings') or [])}")
     row("postcheck", f"{_html_escape(post.get('verdict'))} · 실패 {len(post.get('failures') or [])} · 경고 {len(post.get('warnings') or [])}")
     row("라우드니스/TP", f"I={_html_escape(i_val)} LUFS · TP={_html_escape(tp_val)} dBFS "
@@ -4169,7 +4263,7 @@ def _preset_bgm_default_off(preset: Optional[dict]) -> bool:
 
 
 def resolve_bgm_track(job: dict, preset: Optional[dict], default_track: str = DEFAULT_BGM) -> str:
-    """job['bgm'] 에서 최종 트랙 이름을 고른다 (v1.9.10).
+    """job['bgm'] 에서 최종 트랙 이름을 고른다 (v1.10.2).
 
     · 기본값은 예전처럼 default_track(DEFAULT_BGM).
     · bgm_default=none 프리셋(blend_baeksutal_38)은 job 에 명시 트랙이 없거나 기본 트랙·auto 일 때
@@ -6778,6 +6872,9 @@ def render(job: dict, out_dir: Path) -> int:
         f"{' + 아웃트로' if (outro_file is not None and not preview) else ''}"
         f", {time.time()-t_start:.0f}s 걸림"
         f"{f' · SFX {len(sfx_items)}' if sfx_items else ''}{' · PREVIEW' if preview else ''})")
+    # v1.10.0 (2026-12-24) — 『엑스의 고백』 렌더 완료: 로그 맨 밑에 업로드 필수 체크리스트 배너
+    if not preview:
+        emit_upload_checklist(job, out_dir)
     return 0
 
 

@@ -2667,7 +2667,10 @@ def _tts_preset_lookup(name: str) -> dict:
         Path.home() / "tablet-render/engine/tts_presets.json",
     ]
     aliases = {"main": "xgoback_main", "save": "xgoback_save", "blend": "blend_baeksutal",
-               "백수탈": "blend_baeksutal", "case404": "case404_main", "rasalgethi": "case404_main"}
+               "백수탈": "blend_baeksutal", "blend38": "blend_baeksutal_38",
+               "블렌드38": "blend_baeksutal_38", "백수탈38": "blend_baeksutal_38",
+               "baeksutal38": "blend_baeksutal_38",
+               "case404": "case404_main", "rasalgethi": "case404_main"}
     key = aliases.get(nm.lower(), nm)
     for p in cands:
         try:
@@ -2776,7 +2779,7 @@ def check_voice_age_match(job: dict) -> dict:
     · 명백한 성별 역전(남성 배역 ← 여성 보이스) → FAIL
     · 40대 이상 배역 ← 젊은 보이스(Puck·Aoede·Leda·Zephyr) → FAIL
     · 20~30대 배역 ← 중후한 보이스, 60대+ ← 성인 톤 → WARN
-    · `blend_baeksutal` 은 주인공 전용 확정값 → 기본 목소리 검사에서 제외(오탐 금지)
+    · `blend_baeksutal`·`blend_baeksutal_38` 은 주인공 전용 확정값 → 기본 목소리 검사에서 제외(오탐 금지)
     · 대체 권장 보이스를 메시지에 같이 출력한다.
     """
     errors, warns, info = [], [], []
@@ -2787,7 +2790,7 @@ def check_voice_age_match(job: dict) -> dict:
     preset_name = str(job.get("tts_preset") or "").strip()
     preset_info = _tts_preset_lookup(preset_name) if preset_name else {}
     preset_canon = str(preset_info.get("_name") or preset_name).strip().lower()
-    blend_exempt = preset_canon == "blend_baeksutal"
+    blend_exempt = preset_canon in ("blend_baeksutal", "blend_baeksutal_38")
     default_voice = str(job.get("voice") or "").strip()
     if not default_voice and preset_info:
         default_voice = str(preset_info.get("voice") or "").strip()
@@ -2806,7 +2809,7 @@ def check_voice_age_match(job: dict) -> dict:
         if not voice:
             return
         if via_default and blend_exempt:
-            return              # blend_baeksutal — 주인공 전용 확정값이므로 오탐 금지
+            return              # blend_baeksutal·blend_baeksutal_38 — 주인공 전용 확정값이므로 오탐 금지
         res = _voice_judge(age, gender, voice)
         if res is None:
             info.append(f"{where} '{name}' 목소리 '{voice}' — 성별·연령 분류표에 없는 보이스(검사 생략)")
@@ -2862,7 +2865,7 @@ def check_voice_age_match(job: dict) -> dict:
     else:
         info.append("배역 메타(age·gender·voice)가 없어 나이↔음성 검사 생략")
     if blend_exempt:
-        info.append("tts_preset=blend_baeksutal — 주인공 전용 확정값이므로 기본 목소리 검사 제외")
+        info.append(f"tts_preset={preset_canon} — 주인공 전용 확정값이므로 기본 목소리 검사 제외")
     status = "FAIL" if errors else ("WARN" if warns else ("PASS" if entries else "SKIP"))
     return {"errors": errors, "warnings": warns, "info": info, "status": status,
             "checked": checked, "findings": findings}
@@ -3708,6 +3711,11 @@ def selftest_v23(check) -> None:
     rv = check_voice_age_match(voice_job({"age": 28, "gender": "male"}, preset="blend_baeksutal"))
     check(not rv["errors"] and not rv["warnings"] and rv["status"] == "PASS",
           "tts_preset=blend_baeksutal 기본 목소리 → 오탐 없음(주인공 전용 예외)", f"status={rv['status']}")
+    for _bp in ("blend_baeksutal_38", "blend38"):
+        rv = check_voice_age_match(voice_job({"age": 52, "gender": "male"}, preset=_bp))
+        check(not rv["errors"] and not rv["warnings"] and rv["status"] == "PASS",
+              f"tts_preset={_bp} 52세 남성 기본 Puck → 오탐 없음(blend_baeksutal_38 예외)",
+              f"status={rv['status']}")
     pv = precheck(voice_job({"age": 52, "gender": "male", "voice": "Leda"}), images=False, audio=False)
     check(any(e["type"] == "voice_gender_mismatch" for e in pv["errors"]),
           "precheck 오류에 voice_gender_mismatch 포함(렌더 차단)")
