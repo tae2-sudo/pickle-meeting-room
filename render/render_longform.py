@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.10.2 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.10.3 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,19 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.10.3 (2026-12-25) — parts_follow_camera 레거시 kenburns(in/out/left/right) 추종 패치
+    · 지금까지 `kenburns: "in"/"out"/"left"/"right"`(레거시) 컷에 `parts_follow_camera: true` 를
+      붙이면 cam_spec() 이 None 을 돌려줘 추종이 조용히 꺼졌다 — 배경만 줌/팬되고 입·눈 패치는
+      고정 좌표에 남아 말할 때마다 얼굴이 이탈했다.
+    · wattasi_fx.legacy_camera_view() 추가 — kenburns() 의 legacy 공식(줌 1.085·팬 1.05·중앙/좌우)을
+      그대로 재현해 배경과 파츠가 같은 프레임별 창을 쓴다. cam dict·camera:push/punch·kenburns:none 등
+      기존 경로는 한 줄도 바꾸지 않았다(출력 동일).
+    · parts_follow_camera 점검(parts_follow_audit) 추가 — 추종을 켤 수 없는 컷이나
+      비표준 레거시 kenburns 값은 WARN 로그 + precheck 경고로 남긴다(조용히 무시하지 않는다).
+    · 캐시 키: 레거시 추종 컷은 partscam=3(예전 고정좌표 클립 재사용 금지).
+    · 레거시 추종은 파츠 양 끝을 각각 반올림(part_frames_at_cam edge_round=True)해 중심 이탈 ≤0.5px.
+      (기존 camera dict 추종은 edge_round=False — 출력 100% 그대로)
 
 v1.10.2 (2026-12-24) — blend_baeksutal_38(별칭 blend38) 3.8 Puck 프리셋 · BGM 기본 꺼짐
     · render/tts_presets.json 의 blend_baeksutal_38 — 모델만 gemini-3.8-flash-tts 로 올린
@@ -241,7 +254,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.10.2"          # 2026-12-24 — blend_baeksutal_38(blend38) · BGM 기본 꺼짐 (v1.10.1 체크리스트 유지)
+VERSION = "1.10.3"          # 2026-12-25 — parts_follow_camera 레거시 kenburns 추종 (wattasi_fx v1.2.0)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -2224,6 +2237,58 @@ def _part_specs_of(sc: dict) -> List[dict]:
     return out
 
 
+_LEGACY_KB_KNOWN = ("in", "out", "left", "right")
+# render_longform.kenburns() 의 `_wattasi_modes` 와 같은 값 — 구 wattasi_fx 점검용(레거시 여부 판별)
+WATTA_WFX_KB_MODES = (
+    "push", "push_in", "pushin", "푸시", "푸시인", "punch", "punch_in", "punchin",
+    "펀치", "펀치인", "hold", "none", "static", "정지",
+    "snap", "snapzoom", "스냅", "스냅줌", "shake", "쉐이크", "셰이크", "진동",
+    "whip", "휘프", "whip_left", "whipleft", "whip_right", "whipright",
+    "insert", "인서트", "디테일",
+)
+
+
+def parts_follow_audit(scenes: List[dict]) -> List[dict]:
+    """parts_follow_camera 점검 (v1.10.3 · 2026-12-25) — 렌더 전 경고만 남긴다(렌더를 막지 않는다).
+
+    조용히 무시되는 경우를 없앤다:
+      · parts_follow_camera:true 인데 추종 함수가 없어 고정 좌표로 그리는 컷
+      · kenburns 가 비표준 레거시 값이라 배경의 기본(중앙 줌인) 창으로 추종하는 컷
+    반환: [{"type", "field", "message"}, …] — longform_qc precheck 경고와 같은 모양.
+    """
+    warns: List[dict] = []
+    for i, sc in enumerate(scenes or []):
+        if not isinstance(sc, dict) or not sc.get("parts_follow_camera"):
+            continue
+        if not _part_specs_of(sc):
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        if WFX is None or not hasattr(WFX, "part_frames_at_cam"):
+            warns.append({"type": "parts_follow_camera", "field": sid,
+                          "message": f"{i + 1}번 컷: parts_follow_camera=true 이지만 wattasi_fx 추종 함수가 없어 "
+                                     "고정 좌표로 그립니다"})
+            continue
+        cam = (WFX.cam_spec(sc) if hasattr(WFX, "cam_spec")
+               else (sc.get("camera") if isinstance(sc.get("camera"), dict) else None))
+        kb = str(sc.get("kenburns") or "in")
+        if cam is None and hasattr(WFX, "is_legacy_kenburns") and WFX.is_legacy_kenburns(kb, None):
+            if not hasattr(WFX, "legacy_camera_view"):
+                warns.append({"type": "parts_follow_camera", "field": sid,
+                              "message": f"{i + 1}번 컷: kenburns '{kb}' 레거시 추종 함수(legacy_camera_view)가 "
+                                         "없어 고정 좌표로 그립니다 — wattasi_fx v1.2.0+ 필요"})
+            elif kb not in _LEGACY_KB_KNOWN:
+                warns.append({"type": "parts_follow_camera", "field": sid,
+                              "message": f"{i + 1}번 컷: kenburns '{kb}' 는 비표준 레거시 모드 — 배경과 같은 "
+                                         "기본(중앙 줌인) 창으로 파츠를 추종합니다"})
+        elif cam is None and not hasattr(WFX, "is_legacy_kenburns") \
+                and str(kb).strip().lower() not in WATTA_WFX_KB_MODES:
+            # 구 wattasi_fx(v1.1.0 이하) — cam_spec 이 레거시 kenburns 에 None 을 돌려주고 추종 함수도 없다
+            warns.append({"type": "parts_follow_camera", "field": sid,
+                          "message": f"{i + 1}번 컷: kenburns '{kb}' 레거시 추종을 켤 수 없어 고정 좌표로 그립니다 "
+                                     "— wattasi_fx v1.2.0+ 필요"})
+    return warns
+
+
 def _part_frame_box(spec: dict, W: int, H: int) -> Optional[tuple]:
     """패치 하나의 선언 박스(프레임 px, 카메라 전) — longform_qc.check_patch_camera 와 같은 규칙."""
     try:
@@ -2346,13 +2411,17 @@ def build_lipsync_qc_sheet(scenes: List[dict], clips: List[Path], durations: Lis
             info["skipped"] = int(info["skipped"]) + 1
             continue
         box = None
-        cam = sc.get("camera") if isinstance(sc.get("camera"), dict) else None
+        cam = (WFX.cam_spec(sc) if (WFX is not None and hasattr(WFX, "cam_spec"))
+               else (sc.get("camera") if isinstance(sc.get("camera"), dict) else None))
         kb = str(sc.get("kenburns") or "in")
-        follow = bool(sc.get("parts_follow_camera")) and cam is not None and WFX is not None
+        # v1.10.3 — 레거시 kenburns 컷도 추종 창을 쓴다(배경과 같은 창).
+        _legacy_view = (cam is None and WFX is not None and hasattr(WFX, "is_legacy_kenburns")
+                        and WFX.is_legacy_kenburns(kb, None))
+        follow = bool(sc.get("parts_follow_camera")) and WFX is not None and (cam is not None or _legacy_view)
         bw, bh = _scene_base_wh(sc, W, H)
         sx, sy = bw / float(W), bh / float(H)
         view = None
-        if cam is not None and WFX is not None and hasattr(WFX, "camera_view"):
+        if WFX is not None and hasattr(WFX, "camera_view"):
             try:
                 view = WFX.camera_view(t, dur, kb, cam, bw, bh, W, H)
             except Exception:  # noqa: BLE001
@@ -3214,12 +3283,17 @@ def fit_cover_prepared(src: Image.Image, w: int, h: int) -> Optional[Image.Image
 
 def _part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy: float,
                         sx: float = 1.0, sy: float = 1.0,
-                        W: Optional[int] = None, H: Optional[int] = None):
-    """파츠 카메라 추종 호출 — 새 wattasi_fx(sx·sy·W·H)와 옛 모듈을 모두 받는다(2026-12-18)."""
+                        W: Optional[int] = None, H: Optional[int] = None,
+                        edge_round: bool = False):
+    """파츠 카메라 추종 호출 — 새 wattasi_fx(sx·sy·W·H·edge_round)와 옛 모듈을 모두 받는다."""
     try:
-        return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy, sx=sx, sy=sy, W=W, H=H)
+        return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy, sx=sx, sy=sy, W=W, H=H,
+                                       edge_round=edge_round)
     except TypeError:
-        return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy)
+        try:
+            return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy, sx=sx, sy=sy, W=W, H=H)
+        except TypeError:
+            return WFX.part_frames_at_cam(part, t, kw, kh, cx, cy)
 
 
 def rms_curve(wav_path: Path, fps: int) -> List[float]:
@@ -5353,6 +5427,21 @@ def render(job: dict, out_dir: Path) -> int:
         log("[qc] 프리셋/auto_trim 아님 · 『엑스의 고백』 아님 — precheck 생략"
             "(QC 는 --preset xgoback · channel jp/xgoback 또는 job qc:true 일 때)")
 
+    # ── parts_follow_camera 점검 (v1.10.3 · 2026-12-25) — 조용히 꺼지는 컷은 WARN + precheck 경고
+    _pf_warns = parts_follow_audit(scenes)
+    if _pf_warns:
+        for _w in _pf_warns:
+            log(f"[qc] ⚠ parts_follow_camera [{_w.get('field')}] {_w.get('message')}")
+        try:
+            _pre_d = QCCTX.get("precheck")
+            if isinstance(_pre_d, dict):
+                _pre_d.setdefault("warnings", []).extend(_pf_warns)
+                if str(_pre_d.get("verdict") or "").upper() == "PASS":
+                    _pre_d["verdict"] = "WARN"
+                    QCCTX["precheck_verdict"] = "WARN"
+        except Exception:  # noqa: BLE001
+            pass
+
     # ── v1.9.7 (2026-12-23) 정통 워잭 주인공 자동 생성 + 화풍 자동 검수/빠꾸(FAIL) 게이트 ──
     #    job/캐릭터 메타에 나이·성별·머리·옷·직업이 있거나 hero_gen/hero_image 가 있으면 돌린다.
     #    FAIL(HERO_STYLE_FAIL) 이면 본편을 진행하지 않고 exit 2 — hero_style_qa.json 저장.
@@ -6253,8 +6342,20 @@ def render(job: dict, out_dir: Path) -> int:
             _cam_spec = sc.get("camera") if isinstance(sc.get("camera"), dict) else None
         # 파츠 카메라 추종 (2026-12-16) — push/punch 로 배경을 확대해도 표정 파츠가 얼굴에 붙어 따라가게.
         #   기본 OFF(기존 동작 동일). 켜면 parts 좌표는 카메라 전 기준판(장면 이미지) 기준이다.
-        _parts_follow_cam = bool(sc.get("parts_follow_camera")) and _cam_spec is not None and WFX is not None \
-            and hasattr(WFX, "part_frames_at_cam")
+        # 2026-12-25 v1.10.3 — 레거시 kenburns(in/out/left/right · cam dict 없음) + parts_follow_camera.
+        #   예전에는 cam_spec() 이 None 을 돌려줘 추종이 조용히 꺼졌다(배경만 줌·팬, 패치는 고정 좌표).
+        #   이제 레거시 창(legacy_camera_view)으로 배경과 같은 변환을 쓴다.
+        _pf_req = bool(sc.get("parts_follow_camera"))
+        _legacy_follow = (_pf_req and _cam_spec is None and WFX is not None
+                          and hasattr(WFX, "legacy_camera_view") and hasattr(WFX, "is_legacy_kenburns")
+                          and WFX.is_legacy_kenburns(kb, _cam_spec))
+        _parts_follow_cam = _pf_req and WFX is not None and hasattr(WFX, "part_frames_at_cam") \
+            and (_cam_spec is not None or _legacy_follow)
+        # kenburns none/static/정지/hold = 정지 화면(창 z=1 그대로) — 고정 좌표와 결과가 같아 추종 불필요
+        _pf_static = str(kb).strip().lower() in ("none", "static", "정지", "hold")
+        if _pf_req and not _parts_follow_cam and _part_specs and not _pf_static:
+            log(f"[warn] scene {i+1} parts_follow_camera=true 인데 추종을 켤 수 없어 고정 좌표로 그립니다 "
+                f"(kenburns={kb!r} cam={bool(_cam_spec)} wfx={WFX is not None})")
         # 마지막 장면은 엔딩 여운만큼 프레임을 더 그린다(마지막 화면을 그대로 유지).
         tailf = int(round(end_tail * fps)) if (i == len(scenes) - 1 and end_tail > 0) else 0
         # 캐시 키 — 대사·이미지·캐릭터·표정·카메라·자막·카드·오버레이·해상도가 모두 같아야 같은 조각이다.
@@ -6274,7 +6375,8 @@ def render(job: dict, out_dir: Path) -> int:
         if _split_spec:
             vkey_payload["split"] = _hash_obj(_split_spec)
         if _parts_follow_cam:
-            vkey_payload["partscam"] = 2      # 2026-12-18 좌표계·팬 추종 보정 — 예전 캐시 클립 재사용 금지
+            # 2026-12-25: 레거시 kenburns 추종은 partscam=3 — 예전 고정좌표 클립 재사용 금지.
+            vkey_payload["partscam"] = 3 if _legacy_follow else 2
         if isinstance(_cam_spec, dict) and (_cam_spec.get("from") is None and _cam_spec.get("to") is None) \
                 and (_cam_spec.get("zoom_from") is not None or _cam_spec.get("zoom_to") is not None):
             vkey_payload["camalias"] = 1      # zoom_from/zoom_to 별칭으로 렌더된 클립 구분(2026-12-18)
@@ -6431,9 +6533,14 @@ def render(job: dict, out_dir: Path) -> int:
                 # 2026-12-18 — 배경(kenburns)과 **같은 카메라 창**을 쓰고(WFX.camera_view),
                 #   파츠 좌표(x_ratio=프레임 기준)를 기준판 좌표로 옮겨(sx·sy) 변환한다.
                 #   팬(left/right/pan) 컷에서 패치만 제자리에 남던 이탈을 고쳤다.
+                # 2026-12-25 v1.10.3 — 레거시 kenburns(in/out/left/right) 컷은 background 와 같은 legacy 창을 쓴다.
                 _sx = _bg_base_size[0] / float(W)
                 _sy = _bg_base_size[1] / float(H)
-                if hasattr(WFX, "camera_view"):
+                if _legacy_follow:
+                    _v = WFX.legacy_camera_view(t, dur, kb, _bg_base_size[0], _bg_base_size[1], W, H)
+                    _ckw, _ckh = _v["kw"], _v["kh"]
+                    _ccx, _ccy = _v["cx"], _v["cy"]
+                elif hasattr(WFX, "camera_view"):
                     _v = WFX.camera_view(t, dur, kb, _cam_spec, _bg_base_size[0], _bg_base_size[1], W, H)
                     _ckw, _ckh = _v["kw"], _v["kh"]
                     _ccx, _ccy = _v["cx"], _v["cy"]
@@ -6445,7 +6552,8 @@ def render(job: dict, out_dir: Path) -> int:
                     _sx = _sy = 1.0
                 for _pt in parts_prep:
                     for _pim, _px, _py in _part_frames_at_cam(_pt, t, _ckw, _ckh, _ccx, _ccy,
-                                                             _sx, _sy, W, H):
+                                                             _sx, _sy, W, H,
+                                                             edge_round=_legacy_follow):
                         if _pim is not None:
                             frame.paste(_pim, (_px, _py), _pim)
             else:
@@ -6885,7 +6993,7 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.9.5")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.10.3")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",

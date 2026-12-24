@@ -16,6 +16,8 @@ numpy 없이 Pillow + 표준 라이브러리만 쓴다.
   6) 오버레이 등장 애니메이션 — overlay_anim() (pop/slide_up/slide_left/…)
   7) 카메라 워킹 v1.9.0 — snap(스냅줌)·shake(실제 프레임 진동)·whip(휘프 패닝+모션블러)·
      insert(디테일 인서트 프리셋)·split(좌우 2분할) · 운용 규칙 점검 camera_audit()
+  8) 레거시 kenburns("in"/"out"/"left"/"right") 카메라 창 v1.2.0 — is_legacy_kenburns() ·
+     legacy_camera_view(). parts_follow_camera 가 예전 kenburns 컷에서도 배경과 같은 창을 쓴다.
 
 자세한 job.json 스펙은 같은 폴더의 README_WATTASI.md 참고.
 """
@@ -27,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.1.0"      # 모듈 버전(v1.9.0 카메라 워킹 추가)
+VERSION = "1.2.0"      # 2026-12-25 — 레거시 kenburns 카메라 창(legacy_camera_view) 추가
 # 캐시 서명 — 엔진 장면 캐시 키에 들어간다. 기존 모드(push/punch/in/out/left/right/hold)의
 # 출력이 한 픽셀도 바뀌지 않은 업그레이드라 일부러 1.0.0 을 유지한다 → 기존 와따씨 장면 캐시 재사용.
 # (새 모드는 camera 스펙 자체가 달라 새 키가 되고, split 은 엔진이 따로 해시한다)
@@ -246,6 +248,35 @@ def cam_spec(sc: dict) -> Optional[dict]:
     if kb and cam_kind(kb) != "legacy":
         return {"mode": kb}
     return None
+
+
+# ── 레거시 켄번즈 모드 (v1.2.0 · 2026-12-25) ─────────────────────────────────
+# render_longform.kenburns() 는 cam dict 도 없고 아래 WFX 모드도 아니면 예전(legacy) 계산
+# 경로로 배경을 자른다(줌 1.085 또는 팬 1.05 · 중앙/좌우 이동). 그 컷에 parts_follow_camera:true 가
+# 붙으면 배경과 **같은 창**을 파츠에도 써야 얼굴이 이탈하지 않는다.
+#   → 이 목록은 render_longform.kenburns() 의 `_wattasi_modes` 와 같은 값이어야 한다.
+WATTA_KENBURNS_MODES = (
+    "push", "push_in", "pushin", "푸시", "푸시인", "punch", "punch_in", "punchin",
+    "펀치", "펀치인", "hold", "none", "static", "정지",
+    "snap", "snapzoom", "스냅", "스냅줌", "shake", "쉐이크", "셰이크", "진동",
+    "whip", "휘프", "whip_left", "whipleft", "whip_right", "whipright",
+    "insert", "인서트", "디테일",
+)
+LEGACY_KENBURNS_MODES = ("in", "out", "left", "right")
+LEGACY_KENBURNS_ZMAX = 1.085
+LEGACY_KENBURNS_PAN_ZOOM = 1.05
+
+
+def is_legacy_kenburns(mode, cam: Optional[dict] = None) -> bool:
+    """이 컷을 render_longform.kenburns() 가 예전(legacy) 계산 경로로 그리는지.
+
+    cam dict 가 있으면 항상 WFX 경로다. 없을 때 mode 가 WFX 모드 목록에 없으면 legacy
+    (대소문자·공백·언더스코어를 정리한 `_m` 으로 판정 — kenburns() 와 같은 규칙).
+    """
+    if isinstance(cam, dict) and cam:
+        return False
+    m = str(mode or "in").strip().lower()
+    return m not in WATTA_KENBURNS_MODES
 
 
 # ── 카메라: 완만한 푸시인 · 펀치인 크롭 ─────────────────────────────────────
@@ -841,6 +872,48 @@ def camera_base_window(base_w: float, base_h: float, zoom: float, focus_x: float
     return cx, cy, cw, ch
 
 
+def legacy_camera_view(t: float, dur: float, mode: str,
+                       base_w: float, base_h: float, W: int, H: int) -> dict:
+    """레거시 kenburns 컷이 자르는 창 — render_longform.kenburns() 구 공식 그대로 (v1.2.0 · 2026-12-25).
+
+    kenburns() 의 legacy 분기와 같은 식·같은 비교(원문 mode 그대로)를 쓴다.
+      · out          : zmax(1.085) → 1.0 (중앙)
+      · left / right : z=1.05, 가로 여백을 진행도에 따라 이동
+      · in (및 그 밖) : 1.0 → zmax(1.085) (중앙)
+    mode 가 알 수 없는 값이어도 kenburns() 가 기본(중앙 줌인)으로 그리므로 여기서도 똑같이 맞춘다
+    → 배경과 파츠가 어긋나지 않는다. (비표준 값 경고는 render_longform.parts_follow_audit)
+
+    반환: {z, fx, fy, cx, cy, cw, ch, kw, kh} — camera_view() 와 같은 모양.
+    """
+    p = 0.0 if dur <= 0 else min(1.0, max(0.0, t / dur))
+    ease = p * p * (3 - 2 * p)              # smoothstep — kenburns() 와 같은 식
+    if mode == "out":
+        z = LEGACY_KENBURNS_ZMAX - (LEGACY_KENBURNS_ZMAX - 1.0) * ease
+    elif mode == "left" or mode == "right":
+        z = LEGACY_KENBURNS_PAN_ZOOM
+    else:
+        z = 1.0 + (LEGACY_KENBURNS_ZMAX - 1.0) * ease
+    cw, ch = base_w / z, base_h / z
+    span_x, span_y = base_w - cw, base_h - ch
+    if mode == "left":
+        cx = span_x * (1.0 - ease)
+    elif mode == "right":
+        cx = span_x * ease
+    else:
+        cx = span_x / 2
+    cy = span_y / 2
+    # PIL Image.crop 은 box 를 `map(int, map(round, box))` 로 정수 반올림해 자른다(Pillow 13 실측).
+    #   → 배경은 실제로 (round(cx), round(cy), round(cx+cw), round(cy+ch)) 만큼 잘라 (W,H) 로 리사이즈.
+    #   여기서도 같은 정수 창을 써야 파츠가 배경 픽셀에 0.0px 로 붙는다(반올림 무시 시 최대 0.5px 어긋남).
+    _x0, _y0, _x1, _y1 = int(round(cx)), int(round(cy)), int(round(cx + cw)), int(round(cy + ch))
+    if _x1 - _x0 >= 2 and _y1 - _y0 >= 2:
+        cx, cy, cw, ch = float(_x0), float(_y0), float(_x1 - _x0), float(_y1 - _y0)
+    fx = ((cx + cw / 2) / base_w) if base_w else 0.5
+    fy = ((cy + ch / 2) / base_h) if base_h else 0.5
+    return {"z": z, "fx": fx, "fy": fy, "cx": cx, "cy": cy, "cw": cw, "ch": ch,
+            "kw": (W / cw) if cw > 0 else 1.0, "kh": (H / ch) if ch > 0 else 1.0}
+
+
 def camera_view(t: float, dur: float, mode: str, cam: Optional[dict],
                 base_w: float, base_h: float, W: int, H: int) -> dict:
     """한 프레임의 **확정** 카메라 창 — 배경(kenburns)과 입 패치(parts_follow_camera)가 이 함수 하나를 같이 쓴다.
@@ -848,9 +921,13 @@ def camera_view(t: float, dur: float, mode: str, cam: Optional[dict],
     2026-12-18: 예전에는 배경은 `left/right/pan` 일 때 focus 를 진행도로 덮어쓰는데
     파츠 경로는 그 덮어쓰기를 빼먹어, 팬 컷에서 입 패치만 제자리에 남고 얼굴이 흘러갔다.
     창 계산을 한곳에 모아 두 경로가 다시는 어긋나지 않게 한다.
+    2026-12-25: cam 이 없고 mode 가 레거시 kenburns(in/out/left/right 등)면 legacy_camera_view() 로
+    넘긴다 — 배경이 legacy 경로로 그려지는 컷과 파츠 추종이 같은 창을 쓰게.
 
     반환: {z, fx, fy, cx, cy, cw, ch, kw, kh}  (kw=출력폭/창폭, kh=출력높이/창높이)
     """
+    if is_legacy_kenburns(mode, cam):
+        return legacy_camera_view(t, dur, mode, base_w, base_h, W, H)
     cam_d = cam if isinstance(cam, dict) else {}
     z, fx, fy = camera_zoom_focus(t, dur, mode, cam_d)
     cm = str(cam_d.get("mode") or mode or "in").strip().lower()
@@ -866,7 +943,8 @@ def camera_view(t: float, dur: float, mode: str, cam: Optional[dict],
 
 def part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy: float,
                        sx: float = 1.0, sy: float = 1.0,
-                       W: Optional[int] = None, H: Optional[int] = None):
+                       W: Optional[int] = None, H: Optional[int] = None,
+                       edge_round: bool = False):
     """카메라 추종 파츠 (parts_follow_camera, 2026-12-16) — 기준판 좌표의 파츠를
     kenburns(cam) 창 변환(out = (base - c) * k)으로 잘라 확대해 돌려준다.
 
@@ -876,14 +954,25 @@ def part_frames_at_cam(part: dict, t: float, kw: float, kh: float, cx: float, cy
       · W, H 를 주면 화면 밖으로 완전히 나간 파츠는 건너뛰고, 걸친 파츠는 프레임 안쪽만
         남긴다(PIL 음수 좌표 붙이기에 맡기지 않고 명시적으로 클립).
       · 기본값(sx=sy=1·W,H 없음)은 예전과 같은 출력이다.
+    2026-12-25 v1.2.0 — edge_round=True: 파츠 양쪽 끝(좌/우·위/아래)을 각각 반올림해
+      크기를 끝-끝 차이로 정한다(기본값 False 는 예전 그대로 — 기존 camera dict 출력 불변).
+      칼중심 오차가 반올림 두 번으로 커지지 않게 해 중심 이탈을 0.5px 이내로 줄인다.
     """
     out = []
     for img, x, y in part_frames_at(part, t):
         bw_, bh_ = img.width * sx, img.height * sy
-        px = int(round((x * sx - cx) * kw))
-        py = int(round((y * sy - cy) * kh))
-        nw = max(2, int(round(bw_ * kw)))
-        nh = max(2, int(round(bh_ * kh)))
+        if edge_round:
+            _x0 = int(round((x * sx - cx) * kw))
+            _x1 = int(round((x * sx + bw_ - cx) * kw))
+            _y0 = int(round((y * sy - cy) * kh))
+            _y1 = int(round((y * sy + bh_ - cy) * kh))
+            px, py = _x0, _y0
+            nw, nh = max(2, _x1 - _x0), max(2, _y1 - _y0)
+        else:
+            px = int(round((x * sx - cx) * kw))
+            py = int(round((y * sy - cy) * kh))
+            nw = max(2, int(round(bw_ * kw)))
+            nh = max(2, int(round(bh_ * kh)))
         im2 = img if (nw == img.width and nh == img.height) else img.resize((nw, nh), Image.Resampling.BILINEAR)
         if W is not None and H is not None:
             x0, y0 = max(0, px), max(0, py)
