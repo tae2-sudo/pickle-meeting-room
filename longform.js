@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.48 (2026-12-24) 🔄 탭·방 전환·앱 복귀 자동 새로고침(3초 쿨다운 · 스크롤 유지) · 🎙️ 확정 TTS 프리셋에 blend_baeksutal_38 추가 — 기존 blend_baeksutal(2.5)은 그대로, 3.8-flash-tts 변형(Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC · BGM 기본 끔)을 웹 드롭다운에서 선택
    · v3.12.47 (2026-12-24) 🎼 AI 생성 BGM 3차 7곡 추가 — xgb_18_court_verdict ~ xgb_24_hollow_aftermath(내용증명·법정·반전·폭로 심리전·번아웃·허탈·여운 · 총 34곡 = 엑스의 고백·쇼츠 27 + 케이스 404 7) · 「AI 생성 BGM」 탭 34곡
    · v3.12.46 (2026-12-24) 🎼 외부 저작권 BGM 90곡 일괄 삭제 + 『엑스의 고백』 전용 AI BGM 20곡 정식 등록(xgb_01~17 롱폼 · xgs_01~03 쇼츠 · -14.2 LUFS/-1.0 dBTP 리미터 정규화) — 롱폼 기본 BGM ai_music_xgb_02_decline_fade(Decline Fade) · 「AI 생성 BGM」 탭 27곡 · 옛 외부 곡 키는 신규 AI 곡으로 자동 치환
    · v3.12.44 (2026-12-22) ✨ 얄쌍 워잭 v2 시리즈 신규 16종 추가(wojak_slim_* · 주연 6 + 조연 6 + 젊은 조연 4) — v2 애즈펌 기준 원본 화풍 · 평면 검은 옆보기 동공·하이라이트 0 · 여성 짧은 속눈썹 2~3가닥 · 20~30대 이마 주름 0줄 · 합격본 2종 그대로 · 태블릿 8788 프리셋 98→114종과 1:1 · assets/wojak/presets77/wojak_slim_*.webp 16장 추가 · 라벨 「얄쌍 워잭 주연 · …」/「얄쌍 워잭 조연 · …」
@@ -551,6 +552,7 @@
     { id: 'xgoback_main', label: 'Algenib 1.25x · 메인 (썰 톤 · 기본)', short: 'TTS 메인 Algenib 1.25x' },
     { id: 'xgoback_save', label: 'Fenrir 1.25x · 세이브 (백업)', short: 'TTS 세이브 Fenrir 1.25x' },
     { id: 'blend_baeksutal', label: '블렌드 음색 (목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환)', short: 'TTS Puck · 백수탈 연기 톤' },
+    { id: 'blend_baeksutal_38', label: '블렌드 음색 3.8 (Puck · gemini-3.8-flash-tts · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환 · BGM 기본 끔)', short: 'TTS Puck 3.8 · BGM 기본 끔' },
     { id: 'case404_main', label: 'Rasalgethi 1.0x · 케이스 404 (미스터리·미제사건 실화 다큐)', short: 'TTS 케이스 404 Rasalgethi' },
     { id: 'off', label: '기존 기본 음성 (Cloud Chirp3-HD 화자 · 1.1배속)', short: 'TTS 기존 화자 1.1배속' }
   ];
@@ -563,6 +565,7 @@
   function ttsPresetHint(id) {
     if (id === 'off') return '예전 방식 — 아래에서 고른 Google Cloud 화자로 1.1배속 낭독합니다.';
     if (id === 'blend_baeksutal') return 'Puck이 백수탈식 연기 톤(지치고 체념한 듯 빠르게)으로 낭독 → Puck 참고 음성 단독 Seed-VC 변환. 태희님 PC 서버(7861)가 켜져 있어야 함.';
+    if (id === 'blend_baeksutal_38') return 'blend_baeksutal과 같은 Puck·백수탈 연기 톤을 모델만 gemini-3.8-flash-tts로 올린 변형(연기 지시는 speech_metadata로 분리 전송) → Puck 참고 음성 단독 Seed-VC 변환 · 태희님 PC 서버(7861) 필요. BGM은 기본으로 꺼지며, 다른 곡을 고르면 그 곡은 들어감.';
     if (id === 'case404_main') return '케이스 404 확정 톤 — Rasalgethi(gemini-2.5-flash-preview-tts)가 진실을 추적하는 다큐 앵커 톤으로 읽고 → 긴 무음 0.55초 상한 · 배속 1.0(원속도). 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
     return '확정 톤 — 자연 속도로 읽고 → 긴 무음 0.55초 상한 → 1.25배속. 아래 화자 선택은 이 프리셋이 대신합니다(장면별 조연 목소리는 그대로).';
   }

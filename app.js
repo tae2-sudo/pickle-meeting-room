@@ -468,7 +468,7 @@
     var err = res[0].error || res[1].error || res[2].error || res[3].error || res[4].error;
     if (err) {
       setConn('error');
-      toast('데이터를 불러오지 못했습니다: ' + err.message);
+      if (!opts.quiet) toast('데이터를 불러오지 못했습니다: ' + err.message);
       renderAll();
       return false;
     }
@@ -476,7 +476,8 @@
     applyQuotas(res[3].data || [], res[4].data || []);
     ui.loaded = true;
     renderAll();
-    if (!ui.dashboardOpen) { renderChat(); settleAtBottom(); }
+    /* quiet(자동 새로고침)은 채팅을 맨 아래로 끌어내리지 않는다 — 보던 스크롤 위치 유지 */
+    if (!ui.dashboardOpen) { renderChat(); if (!opts.quiet) settleAtBottom(); }
     if (!state.settings.autoLive) setConn('manual');
     return true;
   }
@@ -499,6 +500,72 @@
       return;
     }
     reload(true);
+  }
+
+  /* ── 🔄 자동 새로고침 (v3.12.48) ───────────────────────────────
+     탭·방·하위 화면을 누를 때와 앱으로 돌아올 때(visibilitychange) 지금 보고 있는 화면의
+     최신 데이터만 조용히 다시 읽는다.
+     · 연타 방지: 화면 키별 3초 쿨다운 — 같은 화면을 3초 안에 다시 열면 건너뛴다
+     · 이미 읽는 중(inFlight/loading)이면 건너뛴다 — 중복 호출 없음
+     · 결과 토스트는 띄우지 않는다(수동 새로고침 버튼과 구분) · 채팅 스크롤 위치는 유지
+     · AI-API 사용량(실측 POST)은 자동으로 돌리지 않는다 — DB에 저장된 최신 값만 읽는다 */
+  var AUTO_REFRESH_COOLDOWN_MS = 3000;
+  var autoRefreshAt = {};
+
+  function autoRefreshKey() {
+    if (window.LongformStudio && window.LongformStudio.isOpen && window.LongformStudio.isOpen()) return 'longform';
+    if (ui.officeOpen) return 'office';
+    if (ui.intakeOpen) return 'intake';
+    if (ui.formulaOpen) return 'formula';
+    if (ui.guideOpen) return 'guide';
+    if (ui.realOpen) return 'real';
+    if (ui.shortsOpen) return 'shorts';
+    var room = currentRoom();
+    if (room) {
+      if (room.slug === YT_SLUG) return 'yt:' + (ytState.sub || 'status');
+      if (room.slug === CAL_SLUG) return 'cal';
+      if (room.slug === QUOTA_SLUG) return 'quota';
+      return 'chat:' + room.id + (ui.dashboardOpen ? ':dash' : '');
+    }
+    return 'chat';
+  }
+
+  function autoRefreshVisible() {
+    var key = autoRefreshKey();
+    var now = Date.now();
+    if (now - (autoRefreshAt[key] || 0) < AUTO_REFRESH_COOLDOWN_MS) return;
+    autoRefreshAt[key] = now;
+    if (key === 'longform') return;              /* 롱폼 제작실은 기기 로컬 작업 화면 — 서버 조회 없음 */
+    if (key === 'office') {
+      if (!calState.inFlight) calFetch(true, true).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
+      if (!ytState.inFlight) ytFetch(true, true).then(function () { if (ui.officeOpen) renderOfficeRoom(); }).catch(function () {});
+      return;
+    }
+    if (key === 'intake') {
+      if (!radarState.inFlight && !radarState.loading) radarFetch(true);
+      if (!tabletState.inFlight && !tabletState.loading) tabletFetch(true);
+      if (!tabletRadarState.inFlight && !tabletRadarState.loading) tabletRadarFetch(true);
+      if (!formulaState.inFlight && !formulaState.loading) formulaFetch(false);
+      return;
+    }
+    if (key === 'guide') { if (!guideState.inFlight && !guideState.loading) guideFetch(true); return; }
+    if (key === 'formula') { if (!formulaState.inFlight && !formulaState.loading) formulaFetch(false); return; }
+    if (key === 'real') { if (!ytReal.loading) ytRealFetch(false); return; }
+    if (key === 'shorts') {
+      /* 추천 주제가 10분 넘게 지났으면 새로 뽑고, 태블릿 렌더 서버 상태도 다시 확인 */
+      if (shortsState.open && !shortsState.ideasBusy && shortsState.ideas.length && (Date.now() - shortsState.ideasAt) >= 10 * 60 * 1000) ssLoadIdeas(false);
+      if (shortsState.open && ssRenderMode() !== 'github' && !shortsState.render.busy) ssTabletRenderCheck(false);
+      return;
+    }
+    if (key === 'cal') { if (!calState.inFlight) calFetch(true, true); return; }
+    if (key.indexOf('yt:') === 0) {
+      if (!ytState.inFlight) ytFetch(true, true);
+      /* 🆕 우리 채널 현황은 노션 06 일정을 합쳐 그리므로 캘린더도 함께 읽는다 */
+      if (key === 'yt:status' && !calState.inFlight) calFetch(true, true);
+      return;
+    }
+    if (key === 'quota') { if (sb) loadRemote({ silent: true, quiet: true }); return; }
+    if (sb) loadRemote({ silent: true, quiet: true });
   }
 
   function dbError(err, what) {
@@ -1283,7 +1350,7 @@
     });
   }
 
-  async function calFetch(force) {
+  async function calFetch(force, quiet) {
     var url = CFG.calendarFunctionUrl || '';
     if (calState.inFlight) return;
     calState.inFlight = true;
@@ -1309,7 +1376,7 @@
       calState.error = null;
       if (!calState.selected) calState.selected = calTodayKey();
       if (!calState.month) calState.month = calMonthOf(calState.selected);
-      if (force) toast('노션 일정을 새로 불러왔습니다 · ' + calState.items.length + '건');
+      if (force && !quiet) toast('노션 일정을 새로 불러왔습니다 · ' + calState.items.length + '건');
     } catch (err) {
       calState.error = (err && err.message) || String(err);
       /* 노션은 동시 요청에 429 를 주기도 한다 — 한 번만 4초 뒤 조용히 다시 읽는다 */
@@ -1317,7 +1384,7 @@
         calState.retried = true;
         setTimeout(function () { if (!calState.items.length) calFetch(false); }, 4000);
       }
-      if (force) toast('노션 일정을 불러오지 못했습니다: ' + calState.error);
+      if (force && !quiet) toast('노션 일정을 불러오지 못했습니다: ' + calState.error);
     } finally {
       calState.inFlight = false;
       calState.loading = false;
@@ -1634,7 +1701,7 @@
     return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
 
-  async function ytFetch(force) {
+  async function ytFetch(force, quiet) {
     var url = CFG.youtubeFunctionUrl || '';
     if (!url) { ytState.error = '유튜브 함수 주소가 설정되지 않았습니다.'; renderYoutube(); return; }
     if (ytState.inFlight) return;
@@ -1660,7 +1727,7 @@
           ytState.snapAt = data.snapAt || 0;
           ytState.error = msg;
           ytState.fetchedAt = data.fetchedAt ? (Date.parse(data.fetchedAt) || Date.now()) : Date.now();
-          if (force) toast('일부 채널을 읽지 못했습니다: ' + msg);
+          if (force && !quiet) toast('일부 채널을 읽지 못했습니다: ' + msg);
           return;
         }
         throw new Error(msg);
@@ -1671,7 +1738,7 @@
       ytState.snapAt = data.snapAt || 0;
       ytState.fetchedAt = data.fetchedAt ? (Date.parse(data.fetchedAt) || Date.now()) : Date.now();
       ytState.error = null;
-      if (force) {
+      if (force && !quiet) {
         var sm = data.summary || {};
         toast('유튜브 통계를 새로 읽었습니다 · 구독 ' + ytNum(sm.subscribers) + ' · 미응답 댓글 ' + (sm.unanswered || 0) + '건');
       }
@@ -1683,7 +1750,7 @@
         ytState.fetchedAt = saved.at;
       }
       ytState.error = (err && err.message) || String(err);
-      if (force) toast('유튜브 통계를 불러오지 못했습니다: ' + ytState.error + (saved ? ' · 저장본으로 보여 줍니다' : ''));
+      if (force && !quiet) toast('유튜브 통계를 불러오지 못했습니다: ' + ytState.error + (saved ? ' · 저장본으로 보여 줍니다' : ''));
     } finally {
       ytState.inFlight = false;
       ytState.loading = false;
@@ -5085,6 +5152,7 @@
     if (ssRenderMode() !== 'github') {
       setTimeout(function () { if (shortsState.open) ssTabletRenderCheck(false); }, 600);
     }
+    autoRefreshVisible();
   }
   function closeShortsRoom() {
     shortsState.open = false;
@@ -8293,6 +8361,7 @@
       closeDrawer();
       if (wasTool || wasShorts) renderAll();
     }
+    autoRefreshVisible();
   }
 
   function renderDrawer() {
@@ -9205,8 +9274,8 @@
     $('#settingsBtn').addEventListener('click', openSettings);
     $('#moreBtn').addEventListener('click', function () { openModal('moreModal'); });
 
-    $('#summaryToggle').addEventListener('click', function () { setDashboard(!ui.dashboardOpen); });
-    $('#summaryRight').addEventListener('click', function () { setDashboard(!ui.dashboardOpen); });
+    $('#summaryToggle').addEventListener('click', function () { setDashboard(!ui.dashboardOpen); autoRefreshVisible(); });
+    $('#summaryRight').addEventListener('click', function () { setDashboard(!ui.dashboardOpen); autoRefreshVisible(); });
     $('#dashClose').addEventListener('click', function () { setDashboard(false); });
     $('#dashRefresh').addEventListener('click', function () {
       var btn = $('#dashRefresh');
@@ -9463,23 +9532,20 @@
 
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState !== 'visible') return;
-      /* 🏢 AI 오피스: 돌아오면 지금 값으로 한 번 다시 그린다(재조회는 새로고침 버튼으로) */
-      if (ui.officeOpen) { renderOfficeRoom(); return; }
-      /* 기본(수동) 모드: 화면으로 돌아와도 자동으로 다시 읽거나 다시 그리지 않는다.
-         갱신 시각 문구만 새로 계산해 스크롤이 튀지 않게 한다. */
-      if (!state.settings.autoLive) { renderSummary(); renderTop(); return; }
-      if (connState !== 'live' && navigator.onLine !== false) connectRealtime();
+      /* 🏢 AI 오피스: 돌아오면 지금 값으로 한 번 다시 그린다 */
+      if (ui.officeOpen) renderOfficeRoom();
       renderSummary();
-      if (isQuotaRoom()) { renderTop(); renderQuota(); }
-      else if (isCalendarRoom()) {
-        if ((Date.now() - calState.lastAttempt) > 60 * 1000) calFetch(false);
-        else { renderTop(); renderCalendar(); }
+      renderTop();
+      if (state.settings.autoLive) {
+        if (connState !== 'live' && navigator.onLine !== false) connectRealtime();
+        if (isQuotaRoom()) renderQuota();
+        else if (isCalendarRoom()) renderCalendar();
+        else if (isYoutubeRoom()) renderYoutube();
+        else if (ui.dashboardOpen) renderDashboard();
       }
-      else if (isYoutubeRoom()) {
-        if ((Date.now() - ytState.lastAttempt) > 60 * 1000) ytFetch(false);
-        else { renderTop(); renderYoutube(); }
-      }
-      else if (ui.dashboardOpen) renderDashboard();
+      /* 🔄 앱으로 돌아오면(수동 모드 포함) 지금 보고 있는 화면의 최신 데이터를 조용히 다시 읽는다
+         — 3초 쿨다운 · 이미 읽는 중이면 건너뜀 · 채팅 스크롤 위치는 그대로 둔다 */
+      autoRefreshVisible();
     });
 
     window.addEventListener('online', function () {
@@ -9611,6 +9677,10 @@
   }
 
   function pnGoSub(id) {
+    pnGoSubCore(id);
+    autoRefreshVisible();   /* 하위 화면을 누르면 그 화면의 최신 데이터를 조용히 다시 읽는다 */
+  }
+  function pnGoSubCore(id) {
     if (id === 'real') { pnGo('real'); return; }
     if (id === 'status' || id === 'dash' || id === 'cmp') {
       ytState.sub = id;
@@ -9663,6 +9733,10 @@
 
   /* 탭 이동 — 방 자료가 아직 없으면 pendingSlug 로 이어 받는다 */
   function pnGo(id) {
+    pnGoCore(id);
+    autoRefreshVisible();   /* 탭을 누르면 지금 화면의 최신 데이터를 조용히 다시 읽는다(3초 쿨다운) */
+  }
+  function pnGoCore(id) {
     if (id === 'longform') {
       if (window.LongformStudio) window.LongformStudio.open();
       pnSync();
