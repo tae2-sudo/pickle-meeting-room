@@ -74,9 +74,22 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 QC_DIR = Path(__file__).resolve().parent
 
+# ── 2.5.0 (2026-12-24) — 오디오 끝부분 치직/클리핑·하드컷 자동 FAIL 게이트 ──────
+#   2026-12-24 태희님 지시("신 끝날때 치직 치직 소리 나잖어", "노이즈 검사 엔진에 박아둬 무조건").
+#   ① `check_audio_tail_noise` — 씬별 오디오 파일의 마지막 구간을 실측한다(항상 실행).
+#      · CRITICAL(무조건 FAIL · exit 2 · Auto-Heal 로도 덮지 않음):
+#          마지막 200ms `max|diff|` >= 0.80  OR  마지막 15ms peak >= 0.85  OR  마지막 50ms RMS >= 0.25
+#      · HARD CUT(WARN · strict/job strict_tail_cut → FAIL):
+#          마지막 2ms 평균|sample| >= 0.08  OR  끝 샘플 |a[-1]| >= 0.08 (페이드아웃 없는 절단)
+#      · 전 컷 `qc_report.tail_noise` 에 rows(id·last10ms_pk·rms50·max_jump…) · detected 저장.
+#   ② precheck·postcheck 에 연결(precheck 는 audio 플래그와 무관하게 실행 → verdict FAIL → exit 2).
+#   ③ `tail_noise_fade_wav` — CRITICAL 이 아닌 하드컷에만 쓰는 18ms 코사인 페이드아웃 사본
+#      (render_longform v1.9.9 가 사용 · 치직 노이즈는 페이드로 숨기지 않고 차단한다).
+#   ④ CLI `python3 longform_qc.py tailnoise --job job.json | --dir <tts폴더>`.
+#
 # ── 2.3.0 (2026-12-23) — 2차 엔진 패치: 시각·배경·배역 하드 게이트 ────────────
 #   ① `check_background_reuse` — 같은 장소 라벨(location/location_id/bg_group)을 공유하는
 #      장면들이 서로 다른 배경 원본 파일(다른 md5/파일명)을 쓰면 WARN, job "strict_bg_reuse":true
@@ -2062,6 +2075,273 @@ def check_audio_trim(job: dict, mp4: str | None = None) -> dict:
 
 
 # ════════════════════════════════════════════════════════════════════════
+# 5-2b. 오디오 끝부분 치직·클리핑·하드컷 게이트 (v2.5.0 · 2026-12-24)
+#   EP16 「나락호프」에서 gemini-3.8-flash-tts 조연 9컷(S02·S09·S10·S13·S33·S35·S41·S50·S56)
+#   끝에 풀스케일 화이트노이즈 버스트(치직)가 붙어 나왔다 — 실측 last10ms_pk 0.909~1.000 ·
+#   rms50 0.342~0.392 · max_jump(last200ms) 1.805~1.834. 같은 사고를 자동으로 막는다.
+#   · CRITICAL(무조건 FAIL): 마지막 200ms max|diff| >= 0.80 OR 마지막 15ms peak >= 0.85
+#       OR 마지막 50ms RMS >= 0.25
+#   · HARD CUT(WARN · strict → FAIL): 마지막 2ms 평균|sample| >= 0.08 OR |a[-1]| >= 0.08
+#   ※ 치직 노이즈는 페이드로 숨기지 않는다(무조건 FAIL). 페이드는 CRITICAL 이 아닌
+#     일반 하드컷에만 render_longform v1.9.9 가 18ms 코사인으로 적용한다.
+# ══════════════════════════════════════════════════════════════════════
+TAIL_NOISE_RULE_VERSION = "1.0"
+TAIL_CRIT_WIN_MS = 200
+TAIL_CRIT_MAX_JUMP = 0.80
+TAIL_CRIT_LAST15_PEAK = 0.85
+TAIL_CRIT_RMS50 = 0.25
+TAIL_CUT_WIN_MS = 2
+TAIL_CUT_MEAN_ABS = 0.08
+TAIL_CUT_END_ABS = 0.08
+TAIL_NOISE_THRESHOLDS = {
+    "max_jump_200ms": TAIL_CRIT_MAX_JUMP,
+    "last15ms_peak": TAIL_CRIT_LAST15_PEAK,
+    "rms50": TAIL_CRIT_RMS50,
+    "mean_abs_2ms": TAIL_CUT_MEAN_ABS,
+    "end_abs": TAIL_CUT_END_ABS,
+}
+TAIL_NOISE_NOTE = (
+    "CRITICAL(FAIL): last200ms max|diff|>=0.80 OR last15ms peak>=0.85 OR last50ms RMS>=0.25 · "
+    "HARD_CUT(WARN, strict→FAIL): last2ms mean|a|>=0.08 OR |a[-1]|>=0.08"
+)
+
+
+def _tail_read_wav(path) -> tuple | None:
+    """16-bit PCM WAV → (channels: list[list[float]], rate). 마지막 400ms 만 읽는다."""
+    import array as _array
+    import wave as _wave
+    try:
+        with _wave.open(str(path), "rb") as wf:
+            ch = max(1, wf.getnchannels())
+            sw = wf.getsampwidth()
+            rate = wf.getframerate()
+            n = wf.getnframes()
+            if sw != 2 or n <= 0 or rate <= 0:
+                return None
+            take = min(n, max(1, int(rate * 0.4)))
+            wf.setpos(n - take)
+            raw = wf.readframes(take)
+    except Exception:  # noqa: BLE001
+        return None
+    a = _array.array("h")
+    a.frombytes(raw)
+    if sys.byteorder != "little":
+        a.byteswap()
+    frames = len(a) // ch
+    if frames <= 0:
+        return None
+    chans: list[list[float]] = []
+    for c in range(ch):
+        chans.append([a[i * ch + c] / 32768.0 for i in range(frames)])
+    return chans, rate
+
+
+def tail_noise_metrics(path) -> dict | None:
+    """오디오 파일 끝부분 실측 — 치직(FAIL) · 하드컷(WARN) 판정. 읽기 실패는 None.
+
+    반환 키: status(FAIL/WARN/PASS) · last10ms_pk · last15ms_pk · rms50 · max_jump ·
+    end_abs · mean_abs_2ms · critical(list) · hard_cut(list) · window_s · rate
+    """
+    import math as _math
+    got = _tail_read_wav(path)
+    if got is None:
+        return None
+    chans, rate = got
+    worst = {"l10": 0.0, "l15": 0.0, "r50": 0.0, "jump": 0.0, "end": 0.0, "ma2": 0.0}
+
+    def _k(ms: int, n: int) -> int:
+        return max(1, min(n, int(round(rate * ms / 1000.0))))
+
+    for x in chans:
+        n = len(x)
+        k10, k15, k50 = _k(10, n), _k(15, n), _k(50, n)
+        k200, k2 = _k(200, n), _k(2, n)
+        l10 = max((abs(v) for v in x[-k10:]), default=0.0)
+        l15 = max((abs(v) for v in x[-k15:]), default=0.0)
+        seg50 = x[-k50:]
+        r50 = _math.sqrt(sum(v * v for v in seg50) / max(1, len(seg50)))
+        seg = x[-k200:]
+        jump = max((abs(seg[i] - seg[i - 1]) for i in range(1, len(seg))), default=0.0)
+        seg2 = x[-k2:]
+        ma2 = sum(abs(v) for v in seg2) / max(1, len(seg2))
+        end = abs(x[-1])
+        worst["l10"] = max(worst["l10"], l10)
+        worst["l15"] = max(worst["l15"], l15)
+        worst["r50"] = max(worst["r50"], r50)
+        worst["jump"] = max(worst["jump"], jump)
+        worst["end"] = max(worst["end"], end)
+        worst["ma2"] = max(worst["ma2"], ma2)
+    critical: list[str] = []
+    if worst["jump"] >= TAIL_CRIT_MAX_JUMP:
+        critical.append(f"max_jump_200ms {worst['jump']:.3f} >= {TAIL_CRIT_MAX_JUMP:.2f}")
+    if worst["l15"] >= TAIL_CRIT_LAST15_PEAK:
+        critical.append(f"last15ms_peak {worst['l15']:.3f} >= {TAIL_CRIT_LAST15_PEAK:.2f}")
+    if worst["r50"] >= TAIL_CRIT_RMS50:
+        critical.append(f"rms50ms {worst['r50']:.3f} >= {TAIL_CRIT_RMS50:.2f}")
+    hard_cut: list[str] = []
+    if worst["ma2"] >= TAIL_CUT_MEAN_ABS:
+        hard_cut.append(f"mean_abs_2ms {worst['ma2']:.3f} >= {TAIL_CUT_MEAN_ABS:.2f}")
+    if worst["end"] >= TAIL_CUT_END_ABS:
+        hard_cut.append(f"end_abs {worst['end']:.3f} >= {TAIL_CUT_END_ABS:.2f}")
+    return {
+        "status": "FAIL" if critical else ("WARN" if hard_cut else "PASS"),
+        "last10ms_pk": round(worst["l10"], 4),
+        "last15ms_pk": round(worst["l15"], 4),
+        "rms50": round(worst["r50"], 4),
+        "max_jump": round(worst["jump"], 4),
+        "end_abs": round(worst["end"], 4),
+        "mean_abs_2ms": round(worst["ma2"], 4),
+        "critical": critical,
+        "hard_cut": hard_cut,
+        "window_s": round(len(chans[0]) / float(rate), 3),
+        "rate": rate,
+    }
+
+
+def check_audio_tail_noise(job: dict | None = None, paths: list | None = None,
+                           strict: bool = False) -> dict:
+    """씬별 오디오 끝부분 치직/클리핑·하드컷 게이트 (2026-12-24 v2.5.0).
+
+    job 의 `job.audio` · `scenes[].audio` 또는 `paths=[(index, id, Path) …]` 를 본다.
+    CRITICAL(치직/클리핑) → errors → precheck/postcheck FAIL(exit 2). 절대 페이드로 숨기지 않는다.
+    HARD CUT(페이드 없는 절단) → warnings(엔진이 18ms 페이드아웃 자동 적용) · strict=True 면 errors.
+    """
+    errors, warns, info = [], [], []
+    job = job or {}
+    no_audio_rows: list[dict] = []
+    if paths is None:
+        pairs = _audio_paths(job)
+        _have = {i for i, _, _ in pairs}
+        _sc_all = job.get(job.get("_scenes_key") or "scenes") or []
+        no_audio_rows = [{"scene": i + 1, "id": str((sc or {}).get("id") or f"scene {i + 1}"),
+                          "file": "", "path": "", "status": "SKIP", "note": "no audio"}
+                         for i, sc in enumerate(_sc_all) if i not in _have]
+    else:
+        pairs = []
+        for k, it in enumerate(paths or []):
+            if isinstance(it, (tuple, list)) and len(it) >= 3:
+                pairs.append((int(it[0]), str(it[1]), Path(it[2]).expanduser()))
+            elif isinstance(it, (tuple, list)) and len(it) == 2:
+                pairs.append((k, str(it[0]), Path(it[1]).expanduser()))
+            elif it:
+                pairs.append((k, Path(str(it)).stem, Path(str(it)).expanduser()))
+    rows: list[dict] = []
+    detected: list[dict] = []
+    hard_cuts: list[dict] = []
+    missing = unreadable = analyzed = 0
+    base_ret = {"thresholds": dict(TAIL_NOISE_THRESHOLDS), "rule_version": TAIL_NOISE_RULE_VERSION,
+                "note": TAIL_NOISE_NOTE}
+    if not pairs:
+        info.append("오디오 파일 목록(job.audio · scenes[].audio)이 없어 끝부분 노이즈 검사를 건너뜀")
+        return {"status": "SKIP", "errors": [], "warnings": [], "info": info, "rows": [],
+                "detected": [], "hard_cuts": [],
+                "counts": {"checked": 0, "detected": 0, "hard_cut": 0, "missing": 0, "unreadable": 0},
+                **base_ret}
+    for i, sid, p in pairs:
+        base = {"scene": i + 1, "id": sid, "file": p.name, "path": str(p)}
+        if not p.exists():
+            missing += 1
+            rows.append({**base, "status": "SKIP", "note": "missing"})
+            continue
+        m = tail_noise_metrics(str(p))
+        if m is None:
+            unreadable += 1
+            rows.append({**base, "status": "SKIP", "note": "unreadable(16bit PCM WAV 아님)"})
+            continue
+        analyzed += 1
+        rows.append({**base, **m})
+        if m["status"] == "FAIL":
+            item = {"type": "audio_tail_noise", "field": sid, "file": str(p),
+                    "last10ms_pk": m["last10ms_pk"], "last15ms_pk": m["last15ms_pk"],
+                    "rms50": m["rms50"], "max_jump": m["max_jump"], "end_abs": m["end_abs"],
+                    "mean_abs_2ms": m["mean_abs_2ms"], "reasons": m["critical"],
+                    "message": (f"{sid} 오디오 끝부분 치직/클리핑 노이즈 — last10ms_pk "
+                                f"{m['last10ms_pk']:.3f} · rms50 {m['rms50']:.3f} · max_jump "
+                                f"{m['max_jump']:.3f} (" + "; ".join(m["critical"]) + ")")}
+            errors.append(item)
+            detected.append({k: item[k] for k in ("field", "file", "last10ms_pk", "last15ms_pk",
+                                                  "rms50", "max_jump", "end_abs", "mean_abs_2ms",
+                                                  "reasons")})
+        elif m["status"] == "WARN":
+            item = {"type": "audio_tail_cut", "field": sid, "file": str(p),
+                    "last10ms_pk": m["last10ms_pk"], "rms50": m["rms50"], "max_jump": m["max_jump"],
+                    "end_abs": m["end_abs"], "mean_abs_2ms": m["mean_abs_2ms"], "reasons": m["hard_cut"],
+                    "message": (f"{sid} 오디오 끝이 페이드아웃 없이 잘림(하드컷) — |a[-1]| "
+                                f"{m['end_abs']:.3f} · last2ms 평균|a| {m['mean_abs_2ms']:.3f} ("
+                                + "; ".join(m["hard_cut"]) + ")")}
+            (errors if strict else warns).append(item)
+            hard_cuts.append({k: item[k] for k in ("field", "file", "last10ms_pk", "rms50", "max_jump",
+                                                   "end_abs", "mean_abs_2ms", "reasons")})
+    if missing:
+        info.append(f"오디오 파일 {missing}개가 로컬에 없어 끝부분 노이즈 검사 제외")
+    if unreadable:
+        warns.append({"type": "audio_tail_unreadable", "field": "job",
+                      "message": f"끝부분 노이즈를 읽지 못한 오디오 {unreadable}개(16bit PCM WAV 아님)"})
+    if no_audio_rows:
+        rows.extend(no_audio_rows)
+        rows.sort(key=lambda r: (r.get("scene") is None, r.get("scene") or 0))
+    status = "FAIL" if errors else ("WARN" if warns else ("PASS" if analyzed else "SKIP"))
+    if analyzed:
+        info.append(f"오디오 끝부분 노이즈 검사 {analyzed}컷 — 치직/클리핑 {len(detected)}컷"
+                    + (f" ({', '.join(d['field'] for d in detected[:12])}"
+                       f"{'…' if len(detected) > 12 else ''})" if detected else "")
+                    + f" · 하드컷 {len(hard_cuts)}컷")
+    return {"status": status, "errors": errors, "warnings": warns, "info": info, "rows": rows,
+            "detected": detected, "hard_cuts": hard_cuts,
+            "counts": {"checked": analyzed, "detected": len(detected), "hard_cut": len(hard_cuts),
+                       "missing": missing, "unreadable": unreadable}, **base_ret}
+
+
+def tail_noise_fade_wav(src, dst, fade_ms: float = 18.0) -> dict | None:
+    """일반 말끝 하드컷용 18ms 코사인 페이드아웃 **사본** — 치직(CRITICAL)에는 쓰지 않는다.
+
+    원본은 건드리지 않는다. dst 의 마지막 fade_ms 구간을 0.5*(1+cos(πt)) 로 닫아 마지막 샘플이
+    정확히 0 이 되게 한다. 반환: {src, dst, fade_ms, before, after}. 실패 시 None.
+    """
+    import array as _array
+    import math as _math
+    import wave as _wave
+    src, dst = Path(src), Path(dst)
+    try:
+        with _wave.open(str(src), "rb") as wf:
+            ch = max(1, wf.getnchannels())
+            sw = wf.getsampwidth()
+            rate = wf.getframerate()
+            n = wf.getnframes()
+            raw = wf.readframes(n)
+    except Exception:  # noqa: BLE001
+        return None
+    if sw != 2 or not raw or rate <= 0:
+        return None
+    before = tail_noise_metrics(src)
+    a = _array.array("h")
+    a.frombytes(raw)
+    if sys.byteorder != "little":
+        a.byteswap()
+    frames = len(a) // ch
+    nf = min(frames, max(1, int(round(rate * fade_ms / 1000.0))))
+    for j in range(nf):
+        g = 0.0 if nf <= 1 else 0.5 * (1.0 + _math.cos(_math.pi * j / float(nf - 1)))
+        base = (frames - nf + j) * ch
+        for c in range(ch):
+            a[base + c] = int(a[base + c] * g)
+    if sys.byteorder != "little":
+        a.byteswap()
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with _wave.open(str(dst), "wb") as wf:
+            wf.setnchannels(ch)
+            wf.setsampwidth(sw)
+            wf.setframerate(rate)
+            wf.writeframes(a.tobytes())
+    except Exception:  # noqa: BLE001
+        return None
+    after = tail_noise_metrics(dst)
+    return {"src": str(src), "dst": str(dst), "fade_ms": round(nf * 1000.0 / rate, 2),
+            "before": before, "after": after}
+
+
+# ════════════════════════════════════════════════════════════════════════
 # 5-3. 입 패치(part) 카메라 정합 검사 (2026-12-18)
 #   카메라 변환(중/팬/펀치/아웃·스냅·인서트)이 걸린 프레임 기준으로
 #   ① 패치 박스가 화면 밖으로 잘리는가 ② PNG 실제 크기와 w_ratio/h_ratio 선언이 맞는가
@@ -3453,10 +3733,12 @@ def check_meta_coverage(job: dict) -> dict:
 
 
 def enforce_v2(job: dict, images: bool = True, audio: bool = True,
-               mp4: str | None = None, patch: bool = True) -> dict:
+               mp4: str | None = None, patch: bool = True, tail_noise: bool = True) -> dict:
     """v2.0.0 강제 규칙 5개 + 분량 + 2026-12-14 지침서 강제 규칙을 한 번에 검사한다.
 
     2026-12-18 — `patch` 추가: 입 패치(parts) 카메라 정합 검사(check_patch_camera).
+    2026-12-24 v2.5.0 — `tail_noise` 추가: 오디오 끝부분 치직/클리핑·하드컷 게이트
+      (precheck/postcheck 는 이 결과를 따로 합치므로 tail_noise=False 로 중복을 막는다).
     """
     res = {
         "sub_style": check_sub_style(job),
@@ -3479,6 +3761,10 @@ def enforce_v2(job: dict, images: bool = True, audio: bool = True,
         "voice_age": check_voice_age_match(job),
         # 2026-12-23 v2.4.0 — 다장면 롱폼 잡 메타(location·age·gender) 커버리지 권장 안내(INFO · 비차단)
         "meta_coverage": check_meta_coverage(job),
+        # 2026-12-24 v2.5.0 — 오디오 끝부분 치직/클리핑·하드컷 게이트
+        "tail_noise": check_audio_tail_noise(job) if tail_noise else
+                      {"errors": [], "warnings": [], "info": [], "status": "SKIP",
+                       "rows": [], "detected": [], "hard_cuts": [], "counts": {}},
     }
     errors = [e for r in res.values() for e in r["errors"]]
     warns = [w for r in res.values() for w in r["warnings"]]
@@ -3754,6 +4040,109 @@ def selftest_v24(check) -> None:
           "precheck info 에 '권장(INFO)' 안내 문구 포함")
     check("meta_coverage" in (pg.get("rules_v2") or {}),
           "rules_v2 에 meta_coverage 상태 기록", str((pg.get("rules_v2") or {}).get("meta_coverage")))
+
+
+def selftest_v25(check) -> None:
+    """2026-12-24 v2.5.0 회귀 — 오디오 끝부분 치직/클리핑·하드컷 자동 FAIL 게이트."""
+    import math
+    import random
+    import struct
+    import wave
+
+    tmpd = Path(tempfile.mkdtemp(prefix="qc_v25_"))
+    rate = 24000
+
+    def wr(path: Path, samples) -> None:
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(rate)
+            wf.writeframes(b"".join(
+                struct.pack("<h", max(-32768, min(32767, int(round(v * 32767)))))
+                for v in samples))
+
+    def tone(dur: float, amp: float = 0.2, f: float = 220.0):
+        return [amp * math.sin(2 * math.pi * f * i / rate) for i in range(int(dur * rate))]
+
+    rnd = random.Random(20261224)
+    # EP16 실사고 모양: 말끝 뒤 무음 40ms 다음에 50ms 풀스케일 화이트노이즈 버스트
+    noise_wav = tmpd / "S02_noise.wav"
+    wr(noise_wav, tone(0.25) + [0.0] * int(0.04 * rate)
+       + [rnd.uniform(-0.95, 0.95) for _ in range(int(0.05 * rate))])
+    clean_wav = tmpd / "S01_clean.wav"
+    wr(clean_wav, tone(0.30, amp=0.25) + [0.0] * int(0.15 * rate))
+    cut_wav = tmpd / "S03_cut.wav"                       # 0.301s → 끝 샘플이 0 이 아니다
+    wr(cut_wav, tone(0.301, amp=0.30))
+
+    m = tail_noise_metrics(noise_wav)
+    check(bool(m and m["status"] == "FAIL" and m["last15ms_pk"] >= 0.85 and m["rms50"] >= 0.25
+               and m["max_jump"] >= 0.80),
+          "풀스케일 노이즈 꼬리 → FAIL (last15ms_pk·rms50·max_jump)",
+          f"l10={m['last10ms_pk']} rms50={m['rms50']} jump={m['max_jump']}" if m else "None")
+    mc = tail_noise_metrics(clean_wav)
+    check(bool(mc and mc["status"] == "PASS"), "고요하게 끝나는 정상 컷 → PASS",
+          f"l10={mc['last10ms_pk']} rms50={mc['rms50']} jump={mc['max_jump']}" if mc else "None")
+    mh = tail_noise_metrics(cut_wav)
+    check(bool(mh and mh["status"] == "WARN"
+               and (mh["end_abs"] >= 0.08 or mh["mean_abs_2ms"] >= 0.08)),
+          "페이드 없는 하드컷 → WARN(치직 아님)",
+          f"end={mh['end_abs']} ma2={mh['mean_abs_2ms']}" if mh else "None")
+
+    # 18ms 코사인 페이드는 일반 하드컷만 살린다 — 치직은 페이드 후에도 FAIL 이어야 한다
+    f_cut = tail_noise_fade_wav(cut_wav, tmpd / "cut_faded.wav")
+    check(bool(f_cut and f_cut["before"] and f_cut["before"]["status"] == "WARN"
+               and f_cut["after"] and f_cut["after"]["status"] == "PASS"
+               and f_cut["after"]["end_abs"] == 0.0),
+          "하드컷 + 18ms 코사인 페이드 사본 → PASS (끝 샘플 0)",
+          f"after end={f_cut['after']['end_abs']} status={f_cut['after']['status']}" if f_cut else "None")
+    f_noise = tail_noise_fade_wav(noise_wav, tmpd / "noise_faded.wav")
+    check(bool(f_noise and f_noise["after"] and f_noise["after"]["status"] == "FAIL"),
+          "치직 노이즈는 18ms 페이드로 숨겨지지 않음 → 페이드 후에도 FAIL",
+          f"after status={f_noise['after']['status']}" if f_noise else "None")
+
+    def tail_job(audios: list[str], strict: bool = False) -> dict:
+        return normalize_job({
+            "title": f"{RULE_PROTAGONIST}의 고백", "resolution": "720p", "fps": 24,
+            "sub_style": "underline", "highlight_numbers": True,
+            "speaker_color": RULE_SPEAKER_COLOR, "end_tail_s": 2.0,
+            "strict_tail_cut": strict, "audio": audios,
+            "scenes": [{"id": f"S{i + 1:02d}", "text": f"{i + 1}번째 장면의 대사입니다.",
+                        "seconds": 3.0} for i in range(3)]})
+
+    jbad = tail_job([str(clean_wav), str(noise_wav), ""])
+    rbad = check_audio_tail_noise(jbad)
+    det = [d["field"] for d in rbad["detected"]]
+    check(rbad["status"] == "FAIL" and det == ["S02"] and len(rbad["rows"]) == 3,
+          "job 오디오 S02 치직 → FAIL · detected=[S02] · 전 컷 rows 3개",
+          f"status={rbad['status']} detected={det} rows={len(rbad['rows'])}")
+    dd = rbad["detected"][0] if rbad["detected"] else {}
+    check(all(k in dd for k in ("last10ms_pk", "rms50", "max_jump"))
+          and dd.get("last10ms_pk", 0) >= 0.85,
+          "detected 항목에 last10ms_pk·rms50·max_jump 수치 포함",
+          f"{ {k: dd.get(k) for k in ('last10ms_pk', 'rms50', 'max_jump')} }")
+    pg = precheck(jbad, images=False, audio=False)
+    pte = [e for e in pg["errors"] if e["type"] == "audio_tail_noise"]
+    check(pg["verdict"] == "FAIL" and any(e["field"] == "S02" for e in pte)
+          and (pg.get("tail_noise") or {}).get("detected", [{}])[0].get("field") == "S02",
+          "precheck(audio=False 여도) → verdict FAIL · S02 audio_tail_noise · tail_noise 요약 포함",
+          f"verdict={pg['verdict']} errors={[e['field'] + ':' + e['type'] for e in pte]}")
+    check((pg.get("counts") or {}).get("tail_noise") == 1
+          and "S02" in ((pg.get("counts") or {}).get("tail_noise_scenes") or []),
+          "precheck counts 에 tail_noise=1 · tail_noise_scenes=[S02]")
+
+    jhard = tail_job([str(clean_wav), str(cut_wav), ""])
+    rh = check_audio_tail_noise(jhard)
+    check(not rh["errors"] and any(w["type"] == "audio_tail_cut" for w in rh["warnings"]),
+          "하드컷만 있으면 FAIL 아님 · WARN(audio_tail_cut)", f"status={rh['status']}")
+    rh2 = check_audio_tail_noise(jhard, strict=True)
+    check(any(e["type"] == "audio_tail_cut" for e in rh2["errors"]) and rh2["status"] == "FAIL",
+          "strict=True → 하드컷도 FAIL 승격")
+    jgood = tail_job([str(clean_wav), str(clean_wav), ""])
+    pgood = precheck(jgood, images=False, audio=False)
+    check(pgood["verdict"] != "FAIL" and not any(e["type"] == "audio_tail_noise"
+                                                  for e in pgood["errors"]),
+          "정상 클린 컷만 있는 job → precheck FAIL 아님", f"verdict={pgood['verdict']}")
+
 
 
 def selftest_v2(check) -> None:
@@ -4120,11 +4509,19 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
     warns.extend(expr_res["warnings"])
     info.extend(expr_res["info"])
 
+    # ── v2.5.0 (2026-12-24) 오디오 끝부분 치직/클리핑·하드컷 게이트 — audio 플래그와 무관하게 항상
+    #    (자동 트림 모드에서도 원본 wav 의 끝부분을 그대로 실측한다 · 치직은 무조건 FAIL)
+    tn = check_audio_tail_noise(job, strict=bool(strict or job.get("strict_tail_cut") is True))
+    errors.extend(tn["errors"])
+    warns.extend(tn["warnings"])
+    info.extend(tn["info"])
+
     # ── v2.0.0 강제 규칙 5개 (엑스의 고백 2편 기준 고정)
-    v2 = enforce_v2(job, images=images, audio=audio, mp4=mp4)
+    v2 = enforce_v2(job, images=images, audio=audio, mp4=mp4, tail_noise=False)
     errors.extend(v2["errors"])
     warns.extend(v2["warnings"])
     info.extend(v2["info"])
+    v2["checks"]["tail_noise"] = tn["status"]
 
     # --fix 대상 장면 수 (음성 쪽에 숫자가 남은 장면)
     for i, sc in enumerate(scenes):
@@ -4169,7 +4566,16 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
             "two_line_scenes": sorted(set(two_line_scenes)),
             "max_sub_lines": max(ml) if ml else 0,
             "fix_scenes": fix_needed,
+            "tail_noise": tn["counts"].get("detected", 0),
+            "tail_noise_scenes": [d["field"] for d in (tn.get("detected") or [])],
+            "tail_cut_scenes": [d["field"] for d in (tn.get("hard_cuts") or [])],
         },
+        "tail_noise": {"status": tn["status"], "rule_version": tn.get("rule_version"),
+                       "thresholds": tn.get("thresholds"), "note": tn.get("note"),
+                       "counts": tn.get("counts") or {},
+                       "detected": tn.get("detected") or [],
+                       "hard_cuts": tn.get("hard_cuts") or [],
+                       "rows": tn.get("rows") or []},
         "rules_v2": v2["checks"],
         "meta_coverage": v2.get("meta_coverage") or {},
         "expression_map": expr_res["mappings"],
@@ -4245,6 +4651,12 @@ def print_precheck(rep: dict, verbose: bool = True) -> None:
         _hs = c.get("hangul_scenes") or []
         print(f"  화면 자막 한글 숫자 {c['hangul_numbers']}건 ({len(_hs)}컷: "
               f"{', '.join(str(x) for x in _hs[:20])}{'…' if len(_hs) > 20 else ''}) — FAIL")
+    _tnp = rep.get("tail_noise") or {}
+    if (_tnp.get("counts") or {}).get("checked"):
+        _tn_ids = [str(d.get("field")) for d in (_tnp.get("detected") or [])]
+        print(f"  오디오 끝부분 노이즈: 검사 {_tnp['counts']['checked']}컷 · 치직/클리핑 {len(_tn_ids)}컷"
+              + (f" ({', '.join(_tn_ids[:12])}{'…' if len(_tn_ids) > 12 else ''})" if _tn_ids else "")
+              + f" · 하드컷 {len(_tnp.get('hard_cuts') or [])}컷")
     rv = rep.get("rules_v2") or {}
     if rv:
         print("  지침서 규칙: " + " · ".join(f"{k}={v}" for k, v in rv.items()))
@@ -5115,9 +5527,24 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
                         + f" {len(num_off)}건 — 한 글자 차이(ASR 오독 가능성)")
 
     # ── v2.0.0 강제 규칙 재확인 (렌더 단계에서도 같은 규칙)
-    v2 = enforce_v2(job, images=False, audio=True, mp4=str(mp4))
+    v2 = enforce_v2(job, images=False, audio=True, mp4=str(mp4), tail_noise=False)
     for e in v2["errors"]:
         failures.append(f"[규칙] {e.get('message', '')}")
+
+    # ── v2.5.0 (2026-12-24) 오디오 끝부분 치직/클리핑·하드컷 — 렌더 엔진 리포트가 있으면 우선
+    #    (auto_trim 모드에서 qc_job 의 audio 경로를 비우더라도 엔진이 넘긴 원본 실측을 그대로 쓴다)
+    tn = job.get("_tail_noise_engine") if isinstance(job.get("_tail_noise_engine"), dict) else None
+    if not tn:
+        tn = check_audio_tail_noise(job)
+    if tn.get("status") == "FAIL":
+        _tn_ids = [str(d.get("field") or d.get("id") or "?") for d in (tn.get("detected") or [])]
+        failures.append(f"오디오 끝부분 치직/클리핑 노이즈 {len(_tn_ids)}컷 "
+                        f"({', '.join(_tn_ids[:12])}{'…' if len(_tn_ids) > 12 else ''})")
+    elif tn.get("status") == "WARN":
+        warnings.append(f"오디오 끝 하드컷 {len(tn.get('hard_cuts') or [])}컷 — 페이드아웃 없는 절단 확인")
+    if tn.get("counts", {}).get("checked"):
+        print(f"  · 오디오 끝부분 노이즈: 치직/클리핑 {tn['counts'].get('detected', 0)}컷 · "
+              f"하드컷 {tn['counts'].get('hard_cut', 0)}컷 / {tn['counts'].get('checked', 0)}컷", flush=True)
 
     # 4) report 파일명에 job 이름을 붙여 같은 MP4 이름끼리 덮어쓰지 않게 한다
     if cov < 0.9:
@@ -5177,6 +5604,7 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         "rules_v2": v2["checks"],
         "rules_v2_errors": v2["errors"],
         "gemini_audio_qa": gqa,
+        "tail_noise": tn,
         "failures": failures,
         "warnings": warnings,
         "transcript": tr_text,
@@ -5552,6 +5980,9 @@ def selftest() -> int:
     print("── v2.4.0 다장면 메타(location·age·gender) 커버리지 INFO (2026-12-23 3차) ──")
     selftest_v24(check)
 
+    print("── v2.5.0 오디오 끝부분 치직/클리핑·하드컷 자동 FAIL 게이트 (2026-12-24) ──")
+    selftest_v25(check)
+
     print("── 지침서 스냅샷 · 한글 수 노랑(지침서 ④) ──")
     g = guide_snapshot()
     check(bool(g["version"]) and len(g["items"]) >= 8,
@@ -5762,10 +6193,61 @@ def main() -> int:
 
     sub.add_parser("selftest", help="숫자·자막·대조 로직 회귀 테스트")
 
+    p5 = sub.add_parser("tailnoise", help="장면 오디오 끝부분 치직/클리핑·하드컷 검사 (v2.5.0)")
+    p5.add_argument("--job", help="longform job.json (job.audio · scenes[].audio 검사)")
+    p5.add_argument("--dir", help="wav 폴더를 한 번에 검사 (*.wav)")
+    p5.add_argument("--strict", action="store_true", help="하드컷도 FAIL 로")
+    p5.add_argument("--json", action="store_true")
+    p5.add_argument("--out", help="리포트 JSON 저장 경로")
+
     a = ap.parse_args()
     if not a.cmd:
         ap.print_help()
         return 3
+
+    if a.cmd == "tailnoise":
+        if not a.job and not a.dir:
+            print("--job 또는 --dir 중 하나가 필요합니다", file=sys.stderr)
+            return 3
+        if a.job:
+            try:
+                job = load_job(a.job)
+            except Exception as e:  # noqa: BLE001
+                print(f"입력 오류: {e}", file=sys.stderr)
+                return 3
+            trep = check_audio_tail_noise(job, strict=a.strict)
+            src_label = a.job
+        else:
+            d = Path(a.dir).expanduser()
+            wavs = sorted(d.glob("*.wav")) if d.is_dir() else []
+            trep = check_audio_tail_noise(None, paths=[(k, p.stem, p) for k, p in enumerate(wavs)],
+                                          strict=a.strict)
+            src_label = str(d)
+        if a.json:
+            print(json.dumps(trep, ensure_ascii=False, indent=2))
+        else:
+            icon = {"PASS": "✅ PASS", "WARN": "⚠️ WARN", "FAIL": "❌ FAIL",
+                    "SKIP": "– SKIP"}.get(trep["status"], trep["status"])
+            cnt = trep.get("counts") or {}
+            print(f"[longform tailnoise] {icon} — {src_label} · 검사 {cnt.get('checked', 0)}컷 · "
+                  f"치직/클리핑 {cnt.get('detected', 0)}컷 · 하드컷 {cnt.get('hard_cut', 0)}컷")
+            for x in trep.get("detected") or []:
+                print(f"  ❌ [{x['field']}] {x['file']} last10ms_pk {x['last10ms_pk']:.3f} · "
+                      f"rms50 {x['rms50']:.3f} · max_jump {x['max_jump']:.3f} — " + "; ".join(x["reasons"]))
+            for x in trep.get("hard_cuts") or []:
+                print(f"  ⚠️ [{x['field']}] {x['file']} end_abs {x['end_abs']:.3f} · "
+                      f"mean_abs_2ms {x['mean_abs_2ms']:.3f} — " + "; ".join(x["reasons"]))
+            for x in trep.get("errors") or []:
+                if x.get("type") not in ("audio_tail_noise", "audio_tail_cut"):
+                    print("  ❌", x.get("message"))
+            for x in trep.get("warnings") or []:
+                if x.get("type") != "audio_tail_cut":
+                    print("  ⚠️", x.get("message"))
+        if a.out:
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.out).write_text(json.dumps(trep, ensure_ascii=False, indent=2), encoding="utf-8")
+            print("  → 리포트:", a.out)
+        return {"PASS": 0, "WARN": 1, "FAIL": 2}.get(trep["status"], 0 if trep["status"] == "SKIP" else 3)
 
     if a.cmd == "ttsnum":
         text = " ".join(a.text)
