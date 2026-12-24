@@ -4,7 +4,7 @@
 
 확정 사양
   케이스 404 메인      : gemini-2.5-flash-preview-tts · Rasalgethi · tts_styles/case404_rasalgethi.txt
-                        · tighten 0.55초 · atempo 1.0 (2026-12-21 추가 · EP01 v4 와 같은 STYLE 지침)
+                        · tighten 0.55초 · atempo 1.15 (2026-12-24 확정 · 2026-12-21 추가 · EP01 v4 와 같은 STYLE 지침 · 연기 지시 tts_styles/longform_emotion_chunks.md)
 
   2026-12-23 3차 마감 — gemini-3.8-flash-tts 는 part별 speech_metadata.style 로 지시문을 보낸다(render_shorts 자동).
   blend_baeksutal 은 톤 변화 확인 전까지 2.5 유지(model_keep_reason 참고).
@@ -146,7 +146,7 @@ FALLBACK = {
         "model": "gemini-2.5-flash-preview-tts",
         "voice": "Rasalgethi",
         "style_file": "tts_styles/case404_rasalgethi.txt",
-        "atempo": 1.0,
+        "atempo": 1.15,
         "tighten_max_s": 0.55,
         "tighten_db": -42,
         "batch": True,
