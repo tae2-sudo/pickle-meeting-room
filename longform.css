@@ -377,3 +377,23 @@
 @media (min-width: 381px) and (max-width: 520px) {
   .lf-char-picker { grid-template-columns: minmax(0, 1fr) 150px; }
 }
+
+/* ── v3.12.52 · 상단 채널 전환 탭 (🗣️ 엑스의 고백 ?view=longform | 🕵️ 케이스 404 ?view=case404) ── */
+.lf-chtabs { display: flex; align-items: center; gap: 6px; margin-left: 4px; }
+.lf-chtab {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid #2a3242; background: #151a24; color: #93a1b8;
+  border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700;
+  cursor: pointer; white-space: nowrap; font-family: inherit;
+}
+.lf-chtab span { font-size: 10px; font-weight: 500; opacity: .7; }
+.lf-chtab:hover { background: #1c2330; color: #dbe4f2; }
+.lf-chtab.on {
+  background: linear-gradient(135deg, #2b354b, #1e2536); color: #fff;
+  border-color: #4c6ef5; box-shadow: 0 2px 10px rgba(76,110,245,.22);
+}
+@media (max-width: 860px) { .lf-chtab span { display: none; } }
+@media (max-width: 640px) {
+  .lf-chtabs { margin-left: 0; }
+  .lf-chtab { padding: 5px 9px; font-size: 11px; }
+}

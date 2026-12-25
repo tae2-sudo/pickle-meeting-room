@@ -135,7 +135,8 @@
 /* v185: 🛡️ 소재&접수 저장본 레이더의 옛 채널 키 정리(모르는 채널 → kr) — 드로어 그리기 멈춤 방지 (v3.12.49) */
 /* v186: 🛠️ 회의실 4대 보강(room-boost.js/css) — ① 상단 고정 바(노션 지침서 3링크·엔진 v1.10.2·AI BGM 34곡) ② 편별 상태 보드(채널/단계 칸반 · ⚠ 중복 확인 · 🔒 공개 잠금) ③ 검수·승인 패널(체크리스트 6 · 승인/수정 요청 · 회의실 공유) ④ 미응답 멘션 배지 · 미응답만 보기 (v3.12.50) */
 /* v187: 🎼 AI 생성 BGM 2곡 추가 — xgb_25 Upbeat Montage(신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주 · 1:31) · xgb_26 Ironic Reality Check(자조·현실 자각·씁쓸한 헛웃음 몽타주 · 1:38 · family dry_ironic / slot mid · 볼륨 0.10) — 『엑스의 고백』 전용 29곡(총 36곡) · 「AI 생성 BGM」 탭 36곡 · 회의실 상단 바 36곡 (v3.12.51) */
-const CACHE = 'pickle-meeting-room-v187';
+/* v188: 🕵️ 케이스 404 전용 롱폼 제작소(?view=case404 · case404.js/css) — 상단 채널 전환 탭(엑스의 고백 ↔ 케이스 404) · 노션 마스터 1~10절 규칙 바 · 사건 에피소드 보드(실측 EP01~EP07) · 무누락 4단계 게이트 표(localStorage) · 전용 보이스 · AI BGM 7곡(manifest.json fetch + <audio> 미리듣기 · Lucky 7 제외) · 철제 사물함 엔딩 스탬프 프리뷰 · 태블릿 8788 render_status·체크리스트 4종·QC/렌더 미리보기 모달 (v3.12.52) */
+const CACHE = 'pickle-meeting-room-v188';
 const ASSETS = [
   './',
   './index.html',
@@ -143,15 +144,17 @@ const ASSETS = [
   './shell-v2.css?v=3.2.11',
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
-  './longform.css?v=3.12.37',
+  './longform.css?v=3.12.52',
+  './case404.css?v=3.12.52',
   './room-boost.css?v=3.12.50',
-  './config.js?v=3.12.51',
+  './config.js?v=3.12.52',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.5',
-  './app.js?v=3.12.51',
-  './room-boost.js?v=3.12.51',
-  './longform.js?v=3.12.51',
+  './app.js?v=3.12.52',
+  './room-boost.js?v=3.12.52',
+  './longform.js?v=3.12.52',
+  './case404.js?v=3.12.52',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',

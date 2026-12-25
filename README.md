@@ -8,6 +8,18 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.52 (2026-12-26) — 🕵️ 『케이스 404』 전용 롱폼 제작소 (`?view=case404`) 신설
+
+- 태희님 확정 시안(`downloads/case404_studio_mockup.png` — "합격 이렇게 하자")을 구현. `case404.js` · `case404.css` 별도 파일로 분리하고 `longform.js` · `longform.css` · `index.html` · `sw.js` · `config.js` 만 최소 수정.
+- **채널 전환 탭**: 롱폼 제작실 상단에 `🗣️ 엑스의 고백 (?view=longform)` | `🕵️ 케이스 404 (?view=case404)` 탭. `?view=case404` 직행 URL 로 바로 열린다. 기존 `?view=longform` (『엑스의 고백』 워잭 제작실) 화면·데이터·로직은 변경 없음.
+- **화면 구성**
+  - ① 상단 고정 규칙 바 — 노션 마스터 1~10절 링크(`https://app.notion.com/p/404-44084f0c8f19812f955df30640a567c4`) · 핵심 규칙 칩 4(`테가미풍 로우폴리 3D + 실사`, `Rasalgethi · 1.15x 통배치`, `목표 9~15분`, `EP05+ 10절 적용`) · 금지 칩 4(`빨간 HUD 금지`, `AI생성 라벨 금지`, `EP.XX 표기 금지`, `N 해 읽기 금지`).
+  - ② 사건 에피소드 보드 — 2026-12-26 실측(업로드 캘린더 · YouTube 대시보드): EP01 후쿠야마(9:01) · EP02 나고야(10:37) · EP03 일란성 쌍둥이 38년 미제(10:32) · EP04 도쿄 세타가야(9:36) · EP05 소더 5남매(9:11) 공개 완료 + EP06 1968 일본 3억 엔 사건(자막 재합성 · nosub 대기 · 나라·마지) + EP07 기획 대기. 공개 편은 YouTube 링크 연결.
+  - ③ 무누락 4단계 게이트 표 — 컷별 ① 내레이션 요소 분해 ② 프롬프트 반영 ③ 확대 크롭 O/X ④ 잠금해제. 단계 칩 클릭으로 O/X 토글 · `localStorage` `pickle_case404_gate_v1` 저장 · 전 항목 O 전까지 완료·업로드 잠금.
+  - ④ 전용 보이스 · AI BGM (7곡) — `render/bgm/ai_music/manifest.json` 을 fetch 해 **케이스 404 7곡만** 목록화하고 `<audio>` 미리듣기 연결 (**Lucky 7 절대 제외**) · 메인 내레이터 `Rasalgethi · 1.15x` · `1회 통배치 (최대 2분할)` · 철제 사물함 엔딩 스탬프 프리뷰(`CASE 404` · 구독·좋아요 추가 여부 대기).
+  - ⑤ 태블릿 8788 렌더 · 업로드 게이트 — tablet-bridge `render_status` 실시간 배지(longform-nosub 지원) · 체크리스트 4종(`localStorage` `pickle_case404_rendercheck_v1`) · `🔍 4단계 QC만 실행` / `🎬 렌더 실행 (nosub 포함)` 은 확인·JSON 미리보기 모달만 연다(자동 렌더 발사 없음).
+- 서비스워커 캐시 **v188** · 자산 버전 **3.12.52**.
+
 ## v3.12.51 (2026-12-26) — 🎼 AI 생성 BGM 2곡(`xgb_25`·`xgb_26`) 추가 정식 등록 (총 36곡)
 
 - 사용자 승인("응 등록해") 후 `xgb_25_upbeat_montage`(Upbeat Montage · 신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주 · 1:31 · 기본 볼륨 0.12 · family bright / slot opening)와 `xgb_26_ironic_reality_check`(Ironic Reality Check · 자조·현실 자각·씁쓸한 헛웃음 몽타주 · 1:38 · 기본 볼륨 0.10 · family dry_ironic / slot mid)를 태블릿 · GitHub · 회의실 웹 「AI 생성 BGM」 탭에 정식 등록.

@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.52 (2026-12-26) 🕵️ 케이스 404 전용 롱폼 제작소(?view=case404 · case404.js/css) 진입 탭 추가 — 상단 헤더에 [🗣️ 엑스의 고백 ?view=longform | 🕵️ 케이스 404 ?view=case404] 채널 전환 탭 · 기존 화면·데이터 변경 없음
    · v3.12.51 (2026-12-26) 🎼 AI 생성 BGM 2곡 추가 — xgb_25_upbeat_montage(Upbeat Montage · 신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주 · 1:31 · 볼륨 0.12) · xgb_26_ironic_reality_check(Ironic Reality Check · 자조·현실 자각·씁쓸한 헛웃음 몽타주 · 1:38 · 볼륨 0.10 · family dry_ironic / slot mid) — 『엑스의 고백』 전용 29곡(총 36곡) · 「AI 생성 BGM」 탭 36곡
    · v3.12.51 (2026-12-24) 🎨 정통 워잭 다양화 7종 추가(wojak_var_01·02·03·04·06·07·09) — 2030 다운컷 후드집업·40대 7:3 니트조끼·리프펌 목티·크롭 카키점퍼·반삭 트랙저지·5:5 앞치마·8090 뿔테 체크자켓 · 태블릿 8788 프리셋 84→91종과 1:1 · assets/wojak/wojak22/wojak_var_*.png 7장 · assets/wojak/presets77/wojak_var_*.webp 7장
    · v3.12.48 (2026-12-24) 🔄 탭·방 전환·앱 복귀 자동 새로고침(3초 쿨다운 · 스크롤 유지) · 🎙️ 확정 TTS 프리셋에 blend_baeksutal_38 추가 — 기존 blend_baeksutal(2.5)은 그대로, 3.8-flash-tts 변형(Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC · BGM 기본 끔)을 웹 드롭다운에서 선택
@@ -1243,6 +1244,10 @@
         '<button type="button" class="lf-back" data-lf="close">← 나가기</button>' +
         '<h2>🎬 롱폼 제작실</h2>' +
         '<span class="lf-sub">16:9 · 백수탈 스타일</span>' +
+        '<div class="lf-chtabs" role="tablist" aria-label="롱폼 제작소 채널 전환">' +
+          '<button type="button" class="lf-chtab on" data-lf="chLongform" role="tab" aria-selected="true" aria-current="page">🗣️ 엑스의 고백 <span>?view=longform</span></button>' +
+          '<button type="button" class="lf-chtab" data-lf="chCase404" role="tab" aria-selected="false">🕵️ 케이스 404 <span>?view=case404</span></button>' +
+        '</div>' +
         '<span class="lf-spacer"></span>' +
         '<span class="lf-pill" id="lfTablet" data-state="none">태블릿 확인 중…</span>' +
       '</header>' +
@@ -1936,6 +1941,11 @@
         var act = b.getAttribute('data-lf');
         var i = Number(b.getAttribute('data-i'));
         if (act === 'close') { close(); return; }
+        if (act === 'chLongform') { return; }
+        if (act === 'chCase404') {
+          if (window.Case404Studio && window.Case404Studio.open) window.Case404Studio.open();
+          return;
+        }
         if (act === 'plan') {
           S.script = el('lfScript').value;
           S.scenes = planScenes(S.script, Number(el('lfCount').value));
@@ -2147,6 +2157,7 @@
 
   /* ── 열기/닫기 ─────────────────────────────────────────── */
   function open() {
+    if (window.Case404Studio && window.Case404Studio.hide) window.Case404Studio.hide();
     if (!root) build();
     load();
     hydrate();
