@@ -1,0 +1,126 @@
+{
+  "version": "1.2.0",
+  "project": "엑스의 고백 (@xgoback) — 정통 워잭 자동 검수·재시도 파이프라인",
+  "updated": "2026-12-24",
+  "house_style_truth": {
+    "summary": "#1 골드 스탠다드 = house_refs/ep14_user_gold_standard.png (사용자 직접 제작). 『엑스의 고백』 하우스 스타일 = 프레임 전체가 «거칠고 삐뚤빼뚤한 얇은 MS-Paint 흑선 + 미니멀 플랫 셀 채색 + 납작한 저채도 라이트 쿨그레이 톤». 인물 얼굴·손은 순백 #FFFFFF 무명암, 귀 있음(간단한 손그림 귀), 한국 실사풍 머리·어두운 플랫 옷, 고전 워잭 밈 주름·눈밑·검은 점 동공·과장 표정. 그림자·그라데이션·무드 조명·발광(램프 콘·물웅덩이·글로우)은 인물·배경 모두 금지.",
+    "good_must_pass": [
+      "순백 #FFFFFF 무명암 얼굴·손 (웜/복숭아/베이지 피부 톤·피부 그라데이션·블러시 없음)",
+      "귀 있음 — 간단한 손그림/MS-Paint 귀 (wojak_hero_* 프리셋·EP14 골드와 동일). 귀 없다고 감점·거부하지 말 것",
+      "한국 실사풍 머리 + 어두운 플랫 옷, 고전 워잭 밈 주름·눈밑 그림자·검은 점 동공·과장 표정(능글·식은땀 공포·오열)",
+      "거칠고 삐뚤빼뚤한 얇은 MS-Paint 흑선이 프레임 전체(얼굴·머리·옷·모니터·책상·소품·배경)에 일관되게 — 매끈한 웹툰/벡터 펜선 금지",
+      "미니멀 플랫 셀 채색 + 납작한 저채도 라이트 톤(쿨그레이/탁한 베이지). 그림자·그라데이션·무드 조명·발광 없음",
+      "한 장면에 인물-배경이 같은 선·톤으로 통합 (플로팅 누끼 금지)"
+    ],
+    "bad_must_fail": [
+      "웜/복숭아/베이지 피부 톤 + 부드러운 에어브러시식 피부 명암·그라데이션 (구 v2 샘플 ep_quickflex_v2_sample_S06/S55)",
+      "매끈하고 깔끔한 두꺼운 코믹/웹툰 선 + 그림자·그라데이션·무드 조명·발광(주황 물웅덩이·노란 램프 콘·불빛 번짐) (ep_quickflex_v2_wojak_S06/S55 — 사용자 반려: \"안거칠고 웹툰풍이자나\")",
+      "매끈한 한국 웹툰/만화풍 잘생긴 비율 — 거친 워잭 밈 선·주름이 없는 미화된 얼굴",
+      "광택 하이라이트, 3D/실사 렌더 필터, 얇고 매끈한 벡터풍 펜 선",
+      "투명 PNG 누끼(컷아웃) 합성 — 최종 장면은 배경과 통합된 불투명 1장"
+    ]
+  },
+  "primary_style_refs": {
+    "note": "1차 앵커 — 우리 채널 실사용 프레임/프리셋. 생성 --edit 레퍼런스 보드와 캘리브레이션 기준.",
+    "gold_standard": [
+      "scripts/xgoback_auto/house_refs/ep14_user_gold_standard.png"
+    ],
+    "ep15_gold": [
+      "scripts/xgoback_auto/house_refs/ep15_f25_smug.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f40_happy.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f60_shock.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f90_panic_sweat.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f150_stern.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f180_crying.jpg"
+    ],
+    "ep14_house": [
+      "scripts/xgoback_auto/house_refs/ep14_e01_couch_warm.jpg",
+      "scripts/xgoback_auto/house_refs/ep14_e03_phone.jpg",
+      "scripts/xgoback_auto/house_refs/ep14_e15_distress.jpg",
+      "scripts/xgoback_auto/house_refs/ep14_e20_family.jpg",
+      "scripts/xgoback_auto/house_refs/ep14_e22_hero.jpg"
+    ],
+    "presets_sheet": "scripts/xgoback_auto/house_refs/wojak_presets_sheet.jpg",
+    "hero_heroes": [
+      "scripts/xgoback_auto/house_refs/wojak_hero_01_parted.png",
+      "scripts/xgoback_auto/house_refs/wojak_hero_02_pomade.png",
+      "scripts/xgoback_auto/house_refs/wojak_hero_03_downcut.png",
+      "scripts/xgoback_auto/house_refs/wojak_hero_04_messy_cap.png"
+    ],
+    "hero_quickflex": [
+      "scripts/xgoback_auto/house_refs/hero_hopeful.png",
+      "scripts/xgoback_auto/house_refs/hero_cry.png"
+    ]
+  },
+  "secondary_expression_refs": {
+    "note": "2차 '표정 밈 분위기' 참고 전용(나무위키 Wojak 캡처). 우리 인물/배경 템플릿이 아님 — 민머리·무귀 4chan 원판을 따라 그리라는 앵커로 쓰지 말 것. 우리 캐릭터는 한국 실사풍 머리·귀 있음·옷 있음.",
+    "source": "https://namu.wiki/w/Wojak (2026-12-24 캡처)",
+    "files": [
+      "scripts/xgoback_auto/canon_refs/01_original_feels_guy.png",
+      "scripts/xgoback_auto/canon_refs/02_crying_wojak.png",
+      "scripts/xgoback_auto/canon_refs/03_smug_wojak.png",
+      "scripts/xgoback_auto/canon_refs/04_doomer_wojak.png",
+      "scripts/xgoback_auto/canon_refs/05_boomer_wojak.png"
+    ]
+  },
+  "default_board": {
+    "note": "images CLI 의 --edit 는 입력 이미지 1장만 받으므로, #1 골드 스탠다드 + 1차 앵커를 한 장의 보드로 합쳐 단일 레퍼런스로 넘긴다.",
+    "out": "scripts/xgoback_auto/refs/house_style_board.jpg",
+    "panels": [
+      "scripts/xgoback_auto/house_refs/ep14_user_gold_standard.png",
+      "scripts/xgoback_auto/house_refs/ep15_f25_smug.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f90_panic_sweat.jpg",
+      "scripts/xgoback_auto/house_refs/ep15_f180_crying.jpg",
+      "scripts/xgoback_auto/house_refs/wojak_hero_01_parted.png",
+      "scripts/xgoback_auto/house_refs/wojak_hero_02_pomade.png",
+      "scripts/xgoback_auto/house_refs/wojak_hero_03_downcut.png",
+      "scripts/xgoback_auto/house_refs/wojak_hero_04_messy_cap.png"
+    ],
+    "bg": [188, 190, 194],
+    "pad": 14,
+    "row1_panel_size": [464, 200],
+    "row2_panel_size": [216, 288]
+  },
+  "target_size": [1280, 720],
+  "jpeg_quality": 92,
+  "max_retries": 3,
+  "gate": {
+    "mode_default": "scene",
+    "resolution": {
+      "min_width": 1280,
+      "min_height": 720,
+      "aspect_w": 16,
+      "aspect_h": 9,
+      "aspect_tolerance": 0.02
+    },
+    "alpha_cutout_max": 0.01,
+    "warm_skin_blob_max_pct": 3.0,
+    "warm_skin_flat_min": 0.20,
+    "warm_vivid_sat_min": 0.32,
+    "warm_vivid_share_max": 0.35,
+    "pure_white_blob_min_pct": 0.15,
+    "flat_cel_min": 0.15,
+    "flat_cel_min_bright_ratio": 0.05,
+    "warm_hue": [8.0, 42.0],
+    "warm_sat": [0.09, 0.55],
+    "warm_val_min": 0.45,
+    "white_val_min": 0.90,
+    "white_sat_max": 0.07,
+    "bright_val_min": 0.78,
+    "opening_kernel": 7,
+    "flat_std_max": 0.008,
+    "ink_val_max": 0.16,
+    "ink_min_pct": 0.5,
+    "warn_warm_raw_pct": 1.5,
+    "warn_plate_bg_share": 0.40
+  },
+  "prompt_guard": {
+    "head": "Draw ONE single unified 16:9 hand-drawn scene in OUR Korean Wojak meme house style — copy the EXACT look of the reference sheet from our channel '엑스의 고백' (the flat light-gray desk scene is our #1 gold standard). This is NOT anime, NOT manhwa, NOT webtoon.\nHOUSE STYLE LAW (non-negotiable):\n- LINEWORK: thin, wobbly, shaky, uneven MS-Paint-style BLACK ink outlines across the ENTIRE frame — face, hair, clothes, ears, hands, monitor, desk, mug, folders, furniture, walls, everything. Slightly jittery, hand-drawn, imperfect line weight. NEVER smooth, clean, thick, tapered comic/vector/webtoon outlines.\n- FLAT FLAT FLAT: minimalist flat solid paint-bucket fills only, in a light muted low-saturation palette (pale cool gray, gray-blue, desaturated beige). NO shading, NO gradients, NO soft airbrush, NO glow, NO light cones, NO lamp light, NO puddles of light, NO vignette, NO dark moody lighting, NO colored rim light, NO glossy highlights — neither on characters NOR on the background. Every surface is ONE flat tone.\n- SKIN: every character's face and hands are PURE FLAT #FFFFFF white with ZERO skin tone (no peach, beige, pink, tan, blush), ZERO shading or gradient on skin.\n- EARS: our characters DO have simple hand-drawn white ears (plain flat white ears with a couple of rough black strokes, matching the reference heroes) — always draw simple ears.\n- CHARACTERS: Korean realistic dark hair (parted, pomade, downcut, messy under a baseball cap), flat dark clothes (black/charcoal tee, dark suit, navy work vest, hoodie, jacket). Classic Wojak meme face grammar: crude uneven eyes with small solid black pupils (no sparkling anime eyes), wobbly nose, crude mouth, exaggerated meme wrinkles, eye bags, sweat drops or tears; for crying — red sclera, solid sky-blue blocky tears, blocky gritted teeth (Crying Wojak vibe). No handsome polished manhwa faces — raw crude Wojak meme proportions.\n- BACKGROUND: plain muted 2D Korean everyday interior/exterior (office cubicle, small room, desk, shelves, monitor) drawn with the same rough wobbly black line and the same flat light gray/gray-blue fills. No lighting effects.\n- ONE integrated scene, character and background share the same rough ink lines and flat palette. ZERO text, letters, numbers, speech bubbles, captions, logos, brand signage, watermarks, UI, panel borders, cutout edges or sticker look.",
+    "tail": "NEGATIVE (must not appear): anime style, Korean webtoon style, manhwa style, smooth clean lineart, thick clean comic outlines, vector lines, line-weight tapering, shading, soft shading, gradients, airbrush, glow, glow halo, light cone, lamp light beam, orange puddle, warm lighting, dark moody lighting, vignette, glossy highlight, warm peach/beige/pink skin, skin shading, skin gradient, blush, 3D render, photorealistic, handsome polished manhwa face, floating PNG cutout, sticker outline, transparent background, multiple panels, comic page layout, speech bubble, any text or letters or numbers, logo, watermark.",
+    "retry_escalations": [
+      "RETRY FIX (attempt 2): The previous attempt looked too smooth/webtoon-like. Redo with the #1 gold standard look: thin wobbly shaky MS-Paint black ink lines everywhere in the frame, completely flat light muted gray fills everywhere (no shading, no gradients, no glow, no lamp cone, no orange puddles, no dark moody lighting), pure flat #FFFFFF white faces and hands, simple hand-drawn ears, crude Wojak wrinkles and solid black pupils, flat dark clothes, plain light-gray office/room background, one integrated 16:9 scene, zero text.",
+      "RETRY FIX (attempt 3 — stricter): Think 'clumsy 1998 MS-Paint mouse drawing of a Wojak meme character standing in a plain flat light-gray Korean room'. Lines must be thin, wobbly, jittery and rough from corner to corner (also furniture and props). Every area is ONE flat unshaded color — light cool gray / gray-blue / dark charcoal only; NO shadows, NO gradients, NO lighting effects, NO warm colors, NO glow. Face and hands pure #FFFFFF white with zero skin tone; simple hand-drawn ears; crude Wojak wrinkles, eye bags, solid black pupils; no smooth vector lines; no anime eyes; no handsome manhwa proportions; no text/logos/bubbles.",
+      "RETRY FIX (attempt 4 — maximum enforcement): STRICT flat house style: remove ALL lighting, shadows, gradients, glows, warm colors and shading from both character and background. Background = plain flat light muted cool-gray shapes outlined with thin wobbly MS-Paint black lines. Face and hands = pure flat #FFFFFF white. Simple hand-drawn ears. Crude Wojak meme face with wrinkles, eye bags, solid black pupils; flat dark clothes; rough wobbly black outlines everywhere; one full-bleed 16:9 integrated scene; zero text, zero speech bubbles, zero logos, zero cutout/sticker edges."
+    ]
+  }
+}

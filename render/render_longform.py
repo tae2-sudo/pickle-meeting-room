@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.10.3 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.11.0 — 태블릿 8788 워커용.
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -27,6 +27,28 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
       postcheck PASS/WARN 직후 자동 생성(--no-preview 로 생략) · longform_qc_540p.mp4 링크 동시
     · 자막 숫자 강조는 guide_numhl.py 공용 토큰(아라비아 + 한글 수사) · #FFD400
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
+
+v1.11.0 (2026-12-26) — 8대 통합 패치 (0원 코드 입 3단 · 코드 눈 깜빡임 · 증분 재렌더 · 버그 수정)
+    · ① 0원 코드 입 3단(mouth_half) — scene parts 의 `mouth` 패치(mouth_open PNG)마다 입 구멍
+      bbox+4px 만 premultiplied alpha 로 세로 52% 수직 리샘플한 half 패치를 코드로 만든다
+      (wattasi_fx.make_mouth_half). 타이밍은 열림만 1프레임 선행(half 를 앞 프레임에) · 닫힘 0f 유지.
+      울부짖음 컷(part `wail:true` · scene `mouth_wail:true` · `mouth_mode:"2"` 또는 base 입 구멍이
+      이미 어둡게 차 있음)은 half = base(2단). off: `"mouth_code": false`(part/job) · `half_scale` 로 55%.
+    · ② 코드 눈 깜빡임 — `blink` part 가 정적 `*_blink_*.png` 를 가리키면 기본은 코드 모드로:
+      그 박스(x/y/w/h_ratio) 안의 base 이미지에서 눈 연결요소(fill-holes)를 찾아 스킨색으로 타이트하게
+      덮고 선 두께 max(2.0, round(h*0.10,1)) · 가로 w*0.36~0.40 · 곡선 진폭 h*0.08~0.10 의
+      아래로 볼록한 먹선을 그린다(wattasi_fx.make_code_blink · half/closed).
+      명시적 레거시 플래그(part `legacy:true` / `blink_mode:"legacy"` / job `blink_mode:"legacy_png"`)만 구방식 PNG.
+      scene 에 `blink_box`/`blink`(x/y/w/h_ratio)만 있어도 코드 깜빡임 part 를 자동 생성한다.
+    · ③ 렌더 완료 뒤 실제 프레임 번호로 눈검수 시트 자동 추출 — blink_qc.jpg(최대 3컷 base|half|closed),
+      mouth_qc.jpg(mouth_half/mouth_open 대표 4~6컷), qc_grid_1s.jpg(전편 1초 그리드),
+      lipsync_qc.jpg(기존) · 검수용 540p MP4(기존 make_preview540 · --no-preview 로 생략).
+    · ④ 원클릭 증분 재렌더 `--only-scenes S76` / `--only-scenes S55,S58` (=`--rebuild-scenes`):
+      고른 컷만 장면 캐시를 무시하고 다시 굽고 나머지는 캐시 재사용 → 아웃트로 병합 · AI BGM 믹스까지 한 번에.
+    · ⑤ 버그 수정 — `_overlay_box()` w_ratio·h_ratio 동시 지정 · `--preset xgoback` 이 job 의
+      `scene_gap` 을 0.45 로 덮어쓰던 문제(명시값 존중) · 모든 AAC 인코딩에 `-aac_coder fast` 기본 적용.
+    · ⑥ precheck 연동(별도 모듈 longform_qc v2.6.0) — tts_korean_gate · Groq 3키 로테이션 ·
+      배경 돌려막기 차단 · 화풍 게이트(wojak_style_gate) · 외부 BGM/Lucky 7 차단 · upload_checklist 보강.
 
 v1.10.3 (2026-12-25) — parts_follow_camera 레거시 kenburns(in/out/left/right) 추종 패치
     · 지금까지 `kenburns: "in"/"out"/"left"/"right"`(레거시) 컷에 `parts_follow_camera: true` 를
@@ -254,7 +276,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.10.3"          # 2026-12-25 — parts_follow_camera 레거시 kenburns 추종 (wattasi_fx v1.2.0)
+VERSION = "1.11.0"          # 2026-12-26 — 8대 통합 패치 (코드 입 3단·코드 눈 깜빡임·증분 재렌더·버그 수정)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -488,8 +510,8 @@ def _enc_vargs() -> List[str]:
 def _enc_aargs() -> List[str]:
     """오디오 인자 — 검수(qc)는 용량·속도를 위해 96k."""
     if ENCODE_SPEED == "qc":
-        return ["-c:a", "aac", "-b:a", "96k"]
-    return ["-c:a", "aac", "-b:a", "192k"]
+        return ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "96k"]
+    return ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k"]
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -590,7 +612,7 @@ def is_xgoback_job(job: dict) -> bool:
 #   · 다른 채널(c404 등)과 preview_sample 렌더는 build_upload_checklist() 가 None → 영향 0.
 # ════════════════════════════════════════════════════════════════════════════
 def build_upload_checklist(job: dict) -> Optional[dict]:
-    """『엑스의 고백』(xgoback) 업로드 필수 체크리스트 객체 (v1.10.1). 타 채널이면 None."""
+    """『엑스의 고백』(xgoback) 업로드 필수 체크리스트 객체 (v1.11.0). 타 채널이면 None."""
     if not is_xgoback_job(job):
         return None
     if job.get("preview_sample") or job.get("preview"):
@@ -612,6 +634,17 @@ def build_upload_checklist(job: dict) -> Optional[dict]:
         "end_screen_automation_hint": ("편집기 요소 클릭만 하면 포커스가 다이얼로그에 남음. 반드시 내부 "
                                        ".ytp-ce-element에 .focus() 후 키보드 Arrow 키(1회=8 CSS px ≈ 21.4px @1280x720)로 이동. "
                                        "구독 요소는 추가 직후 기본 20초이므로 시작 시간을 반드시 아웃트로 마지막 8초(박스 등장 프레임)로 수정!"),
+        # ── v1.11.0 (2026-12-26) — 2026-12-26 확정 규칙 3종(나라 노션 §9 · 회의실 공지) ──
+        "endscreen_fingertip": {
+            "placed_in": "아웃트로 프레임(영상 끝 5~8초 전) — 박스 등장 프레임에 배치",
+            "align": "구독 배지 중심을 검지 손끝 높이(y≈340.5 @1280×720)에 정렬 — 간격 ~35px",
+            "reload_eyeball_required": True,
+            "start_time_check": "구독 시작 시각이 본편을 덮지 않도록 아웃트로 시작 시각(영상 끝 8초)을 확인",
+        },
+        "thumb_crop_check": ("A/B 원본(1280×720)을 직접 열어 모자·머리·턱 잘림 0건 확인 — "
+                             "1건이라도 잘렸으면 반려·재제작"),
+        "private_first_review": ("최종 확인 전 public 전환·삭제·완료 공지 금지 — "
+                                 "비공개(뜨는 예약 비공개) 검수 후 승인 뒤에만 공개"),
         "pinned_comment": "현실 질문 + 맨 끝 구독 유도 1줄 필수",
         "bgm_credit": "AI 생성 BGM 사용 시 외부 출처 표기 금지",
     }
@@ -619,13 +652,15 @@ def build_upload_checklist(job: dict) -> Optional[dict]:
 
 XGOBACK_UPLOAD_CHECKLIST_BANNER = "\n".join([
     "================ [XGOBACK UPLOAD CHECKLIST — MANDATORY] ================",
-    "1. 공개 범위: 전체 공개 (public) — 일부 공개 금지",
+    "1. 공개 범위: 전체 공개 (public) — 일부 공개 금지 · 단 최종 확인 전 public 전환·삭제 금지(비공개 검수 후 승인 뒤 공개)",
     "2. 제목 공식: '고백' 제외(썸네일 배지로 대체) · 30~35자 압축 · 앞 20자 숫자+결론",
-    "3. 썸네일 A/B: A(완전 오열) / B('/' 대각선 해피 vs 오열 · 기울기 · 숫자만 #FFD400 · 좌상단 빨간 '엑스의 고백' 배지)",
+    "3. 썸네일 A/B: A(완전 오열) / B('/' 대각선 해피 vs 오열 · 기울기 · 숫자만 #FFD400 · 좌상단 빨간 '엑스의 고백' 배지) · A/B 원본 1280×720 모자·머리·턱 잘림 0건 확인",
     "4. 최종 화면(End Screen, 마지막 8초): 왼쪽 손 가리키는 곳 구독 원형 프로필 + 오른쪽 위아래 추천 영상 2칸 (위 x704-1151 y91-342 / 아래 x704-1151 y365-616)",
+    "   ※ 손끝 정렬: 구독 배지 중심을 검지 손끝 높이(y≈340.5, 간격 ~35px @1280×720)에 — 재로딩 눈검수 필수 · 시작 시각이 본편을 덮지 않게 아웃트로 시작(영상 끝 8초) 확인",
     "   ※ 자동화 팁: .ytp-ce-element 에 .focus() 후 Arrow 키 이동(1회≈21.4px). 구독 기본 20초→마지막 8초로 반드시 수정!",
     "5. 고정 댓글: 질문 + 맨 끝 구독 유도 1줄 필수",
     "6. BGM 출처: AI 생성 BGM이므로 설명란 외부 출처 표기 금지",
+    "7. 비공개 검수 우선: 최종 확인 전 public 전환·삭제·완료 공지 금지 — 비공개 검수 후 승인 시에만 공개",
     "========================================================================",
 ])
 
@@ -946,7 +981,7 @@ def autoheal_loudness(mp4: Path, tag: str = "", max_tries: int = 2) -> dict:
             r = subprocess.run(
                 ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
                  "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", af,
-                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                 "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                  "-movflags", "+faststart", str(tmp)],
                 capture_output=True, text=True, timeout=1200)
         except Exception as e:  # noqa: BLE001
@@ -1035,10 +1070,14 @@ def apply_preset(job: dict) -> dict:
     """job["preset"] 이 있으면 그 프리셋의 고정 규격을 **강제로 덮어쓴다**.
 
     프리셋 값이 job 이 준 값보다 항상 이긴다(규격이 흔들리면 편마다 달라진다).
+    단 2026-12-26 v1.11.0 — job JSON 이 `scene_gap` 을 **명시**했으면 그 값을 존중한다
+    (예전엔 --preset xgoback 이 0.45 로 덮어썼다 — 고질 버그).
     `scene_gap` 은 concat_wavs 가 쓰는 전역 SCENE_TAIL 에도 반영한다.
     """
     global SCENE_TAIL
     name = str(job.get("preset") or "").strip().lower()
+    _own_gap = job.get("scene_gap")
+    _own_gap_ok = _own_gap not in (None, "") and str(_own_gap).strip() != ""
     if name in PRESETS:
         p = PRESETS[name]
         for k, v in p.items():
@@ -1048,13 +1087,22 @@ def apply_preset(job: dict) -> dict:
                 merged = dict(cur)
                 merged.update(v)
                 job["bgm"] = merged
+            elif k == "scene_gap" and _own_gap_ok:
+                # v1.11.0 — job 이 명시한 scene_gap 은 0.45 로 덮어쓰지 않는다(사용자 지정값 존중)
+                continue
             else:
                 job[k] = dict(v) if isinstance(v, dict) else v
         job["font"] = str(p.get("sub_font") or job.get("font") or "Pretendard-Bold.otf")
         job["preset"] = name
+        try:
+            _eff_gap = float(job.get("scene_gap", p.get("scene_gap", 0.45)))
+        except (TypeError, ValueError):
+            _eff_gap = float(p.get("scene_gap", 0.45))
+        if _own_gap_ok:
+            log(f"[preset] scene_gap={_own_gap} — job 명시값 존중(프리셋 0.45 로 덮어쓰지 않음)")
         log(f"[preset] {name} — 고정 규격 강제 적용 " + ("+ 와따씨 확장 " if p.get("sub_theme") else "") +
             f"(1280x720@{p.get('fps', DEFAULT_FPS)} · underline · sub_scale 1.19 · speaker #8A3E4A · "
-            "BGM 0.1/덕킹없음 · end_tail 2.0 · scene_gap 0.45)")
+            f"BGM 0.1/덕킹없음 · end_tail 2.0 · scene_gap {_eff_gap:g})")
     elif name and name not in ("none", "off", "default"):
         log(f"[warn] 알 수 없는 preset '{name}' — 무시합니다(사용 가능: {', '.join(PRESETS)})")
     normalize_characters(job)
@@ -1877,7 +1925,7 @@ def normalize_loudness(mp4: Path) -> Optional[dict]:
             r = subprocess.run(
                 ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
                  "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", af,
-                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                 "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                  "-movflags", "+faststart", str(tmp)],
                 capture_output=True, text=True, timeout=1200)
         except Exception as e:  # noqa: BLE001
@@ -1911,7 +1959,7 @@ def make_preview540(mp4: Path, out_dir: Path) -> Optional[Path]:
         r = subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
              "-vf", "scale=960:540:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast",
-             "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+             "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "96k",
              "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(p)],
             capture_output=True, text=True, timeout=900)
     except Exception as e:  # noqa: BLE001
@@ -2111,10 +2159,10 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
             cmd += ["-f", "lavfi", "-i", f"anullsrc=r={a_rate}:cl={'mono' if a_ch == 1 else 'stereo'}"]
         cmd += ["-vf", vf, *venc]
         if has_audio and not outro_silent:
-            cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+            cmd += ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
         elif outro_silent:
             cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest",
-                    "-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+                    "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
         else:
             cmd += ["-an"]
         cmd += ["-movflags", "+faststart", str(matched)]
@@ -2165,7 +2213,7 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
             cmd2 = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4), "-i", str(outro),
                     "-filter_complex", fc, "-map", "[v]"]
             if has_audio:
-                cmd2 += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+                cmd2 += ["-map", "[a]", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
             else:
                 cmd2 += ["-an"]
             cmd2 += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
@@ -2629,6 +2677,16 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         "tts_leak_guard": QCCTX.get("tts_leak_guard") or [],
         # v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑·하드컷 게이트 결과(전 컷 수치)
         "tail_noise": tn,
+        # v1.11.0 (2026-12-26) — 0원 코드 입 3단 · 코드 눈 깜빡임 · 실제 프레임 눈검수 시트 · precheck 게이트
+        "mouth_code": QCCTX.get("mouth_code") or [],
+        "blink_code": QCCTX.get("blink_code") or [],
+        "blink_legacy": QCCTX.get("blink_legacy") or [],
+        "blink_failed": QCCTX.get("blink_failed") or [],
+        "frame_qc_sheets": QCCTX.get("frame_qc_sheets") or {},
+        "tts_korean_gate": (pre or {}).get("tts_korean") or {},
+        "bg_dup": (pre or {}).get("bg_dup") or {},
+        "style_gate": (pre or {}).get("style_gate") or {},
+        "bgm_policy": (pre or {}).get("bgm_policy") or {},
     }
     # v1.10.0 (2026-12-24) — 『엑스의 고백』 렌더 결과 JSON 에 업로드 필수 체크리스트 포함(FAIL 제외)
     _upl = build_upload_checklist(job)
@@ -2665,7 +2723,9 @@ def render_qc_summary_html(report: dict) -> str:
     if _upl:
         row("업로드 필수 체크리스트", "① 전체 공개(일부 공개 금지) · ② 제목 공식('고백' 제외 · 30~35자 · 앞 20자 숫자+결론) · "
             "③ 썸네일 A/B(오열 단독 / '/' 대각선) · ④ 최종 화면(마지막 8초) 구독 프로필 + 위아래 추천 2칸 · "
-            "⑤ 고정 댓글 질문+구독 유도 1줄 · ⑥ BGM 외부 출처 표기 금지")
+            "⑤ 고정 댓글 질문+구독 유도 1줄 · ⑥ BGM 외부 출처 표기 금지 · "
+            "⑦ 최종 화면 손끝 정렬(구독 배지 중심 y≈340.5 · 간격 ~35px @1280×720 · 재로딩 눈검수 · 본편 안 덮게 아웃트로 시작 시각 확인) · "
+            "⑧ 썸네일 A/B 원본 모자·머리·턱 잘림 0건 · ⑨ 비공개 검수 우선(최종 확인 전 public 전환·삭제 금지)")
     row("precheck", f"{_html_escape(pre.get('verdict'))} · 오류 {len(pre.get('errors') or [])} · 경고 {len(pre.get('warnings') or [])}")
     row("postcheck", f"{_html_escape(post.get('verdict'))} · 실패 {len(post.get('failures') or [])} · 경고 {len(post.get('warnings') or [])}")
     row("라우드니스/TP", f"I={_html_escape(i_val)} LUFS · TP={_html_escape(tp_val)} dBFS "
@@ -3917,17 +3977,32 @@ def _hex_rgb(v, default=(255, 255, 255)) -> Tuple[int, int, int]:
 
 
 def _overlay_box(spec: dict, iw: int, ih: int, W: int, H: int) -> Tuple[int, int, int, int]:
-    """오버레이 목표 사각형 (x, y, w, h) — pos 프리셋 또는 x_ratio/y_ratio 직접 지정."""
+    """오버레이 목표 사각형 (x, y, w, h) — pos 프리셋 또는 x_ratio/y_ratio 직접 지정.
+
+    v1.11.0 (2026-12-26) — `w_ratio`·`h_ratio` 를 **동시에** 지정해도 죽지 않도록 분기를
+    명시적으로 나눴다(예전엔 h_ratio 만 있는 경로에서 w, w_ratio 만 있는 경로에서 h 가
+    할당되지 않아 UnboundLocalError — 서버가 w_ratio 기본 0.32 를 채워 함께 오면 바로 터졌다).
+      · 둘 다 있음 → w = W*w_ratio, h = H*h_ratio (지정한 그대로 — 비율 무시)
+      · w_ratio 만 → w = W*w_ratio, h = w * ih/iw (이미지 비율 유지)
+      · h_ratio 만 → h = H*h_ratio, w = h * iw/ih (이미지 비율 유지)
+      · 둘 다 없음 → w = W*0.32, h = w * ih/iw (기본)
+    """
     margin = max(0.0, min(0.25, float(spec.get("margin") if spec.get("margin") is not None else 0.03)))
     mx, my = int(W * margin), int(H * margin)
-    h_ratio = spec.get("h_ratio")
-    w_ratio = spec.get("w_ratio")
-    if w_ratio in (None, "") and h_ratio not in (None, ""):
-        h = max(16, int(H * float(h_ratio)))
+    has_w = spec.get("w_ratio") not in (None, "")
+    has_h = spec.get("h_ratio") not in (None, "")
+    if has_w and has_h:
+        w = max(16, int(W * float(spec["w_ratio"])))
+        h = max(16, int(H * float(spec["h_ratio"])))
+    elif has_w:
+        w = max(16, int(W * float(spec["w_ratio"])))
+        h = max(16, int(w * ih / max(1, iw)))
+    elif has_h:
+        h = max(16, int(H * float(spec["h_ratio"])))
         w = max(16, int(h * iw / max(1, ih)))
     else:
-        w = max(16, int(W * float(w_ratio if w_ratio not in (None, "") else 0.32)))
-        h = max(16, int(H * float(h_ratio))) if h_ratio not in (None, "") else max(16, int(w * ih / max(1, iw)))
+        w = max(16, int(W * 0.32))
+        h = max(16, int(w * ih / max(1, iw)))
     w, h = min(w, W), min(h, H)
     pos = str(spec.get("pos") or spec.get("position") or "top_right").strip().lower()
     hx, hy = OVERLAY_POS.get(pos, ("right", "top"))
@@ -5332,6 +5407,497 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
 
 
 # ──────────────────────────── 본체 ────────────────────────────
+# ════════════════════════════════════════════════════════════════════════════
+# v1.11.0 (2026-12-26) — 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임
+#   2026-12-25 나라 확정 표준(노션 §9):
+#     · mouth_half — mouth_open 패치의 가장 진한 입 구멍 bbox+4px 만 세로 52% 수직 리샘플
+#       · 열림만 1프레임 선행(half 를 앞 프레임에) · 닫힘 0f 유지 · 울부짖음 컷은 half=base(2단)
+#     · 코드 눈 깜빡임 — 정적 *_blink_*.png 대신 기본 코드 모드(명시적 레거시 플래그만 구방식)
+# ════════════════════════════════════════════════════════════════════════════
+_MOUTH_OFF_VALS = ("0", "false", "off", "none", "no", "아니오")
+_MOUTH_2STATE_VALS = ("2", "two", "2state", "2단", "closed_open", "open_closed", "twostate")
+_BLINK_LEGACY_VALS = ("legacy", "png", "legacy_png", "image", "static", "레거시")
+
+
+def _code_mouth_enabled(job: dict, spec: dict) -> bool:
+    """코드 3단 입 사용 여부 — part/job 의 `mouth_code:false` · part `code:false` 로 끈다."""
+    for src, keys in ((spec, ("mouth_code", "code", "code_mouth")), (job, ("mouth_code",))):
+        for k in keys:
+            v = src.get(k)
+            if v is None:
+                continue
+            if v is False or str(v).strip().lower() in _MOUTH_OFF_VALS:
+                return False
+    return True
+
+
+def _is_wail_cut(job: dict, sc: dict, spec: dict) -> bool:
+    """울부짖음 컷(2단 · half=base) 플래그 판정 — part/scene/job 의 wail·mouth_wail·mouth_mode:"2"."""
+    for src in (spec, sc, job):
+        if not isinstance(src, dict):
+            continue
+        if src.get("wail") is True or src.get("mouth_wail") is True or src.get("is_wail") is True:
+            return True
+        if src.get("mouth_half") is False:
+            return True
+        if str(src.get("mouth_mode") or "").strip().lower() in _MOUTH_2STATE_VALS:
+            return True
+    return False
+
+
+def _blink_is_legacy(job: dict, spec: dict) -> bool:
+    """명시적 레거시 플래그만 구방식(정적 *_blink_*.png) 허용 — 그 외에는 코드 모드."""
+    for k in ("legacy", "legacy_png", "legacy_blink_png"):
+        if spec.get(k) is True:
+            return True
+        if job.get(k) is True:
+            return True
+    for k in ("blink_mode", "mode"):
+        if str(spec.get(k) or "").strip().lower() in _BLINK_LEGACY_VALS:
+            return True
+    if str(job.get("blink_mode") or "").strip().lower() in _BLINK_LEGACY_VALS:
+        return True
+    return False
+
+
+def _blink_box_px(spec: dict, W: int, H: int) -> Optional[Tuple[int, int, int, int]]:
+    """눈 상자 스펙(x_ratio·y_ratio·w_ratio·h_ratio) → 프레임 px (x, y, w, h)."""
+    try:
+        wr, hr = spec.get("w_ratio"), spec.get("h_ratio")
+        if wr in (None, "") or hr in (None, ""):
+            return None
+        xr = float(spec.get("x_ratio") if spec.get("x_ratio") is not None else 0.0)
+        yr = float(spec.get("y_ratio") if spec.get("y_ratio") is not None else 0.0)
+        bw = max(8, int(round(W * float(wr))))
+        bh = max(8, int(round(H * float(hr))))
+    except (TypeError, ValueError):
+        return None
+    bx = int(round(W * xr))
+    by = int(round(H * yr))
+    bx = max(0, min(max(0, W - bw), bx))
+    by = max(0, min(max(0, H - bh), by))
+    return bx, by, bw, bh
+
+
+def _norm_blink_spec(raw) -> Optional[dict]:
+    """scene 의 `blink`/`blink_box` → 상자 dict ({x_ratio,y_ratio,w_ratio,h_ratio,...})."""
+    if isinstance(raw, dict):
+        return raw if (raw.get("w_ratio") not in (None, "") and raw.get("h_ratio") not in (None, "")) else None
+    if isinstance(raw, (list, tuple)) and len(raw) == 4:
+        try:
+            return {"x_ratio": float(raw[0]), "y_ratio": float(raw[1]),
+                    "w_ratio": float(raw[2]), "h_ratio": float(raw[3])}
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict, idx: int,
+                        dur: float, nframes: int, tailf: int, fps: int,
+                        bg_img, blinks: List[Tuple[float, float]], W: int, H: int,
+                        job: dict) -> Tuple[List[dict], dict]:
+    """장면 parts 에 0원 코드 3단 입(mouth_half)·코드 눈 깜빡임을 반영한다.
+
+    · mouth : mouth_open 패치마다 half 패치를 코드로 만들고 — 열림만 1프레임 선행(half),
+      닫힘 0f 유지 · 울부짖음 컷(wail)은 half=base(2단).
+    · blink : 기본 코드 모드 — part 상자 안의 base 이미지에서 눈을 찾아 half·closed 패치를
+      그리고 blink_times(dur) 시간표(또는 spec["times"])로 variant 를 만든다.
+      명시적 레거시 플래그(_blink_is_legacy)일 때만 준비된 PNG variant 를 그대로 쓴다.
+    반환: (parts_prep, report) — report = {"mouth": [...], "blink": [...], ...}
+    """
+    rep: Dict[str, list] = {"mouth": [], "blink": []}
+    if WFX is None or not hasattr(WFX, "make_mouth_half"):
+        return parts_prep, rep
+    sid = str(sc.get("id") or f"scene {idx + 1}")
+    total_frames = max(1, nframes + tailf)
+    specs = [sp for sp in (part_specs or []) if isinstance(sp, dict)]
+    specs_by_tag: Dict[str, dict] = {}
+    for sp in specs:
+        specs_by_tag.setdefault(str(sp.get("id") or sp.get("name") or "part"), sp)
+    blink_spec = specs_by_tag.get("blink")
+    if blink_spec is None:
+        blink_spec = _norm_blink_spec(sc.get("blink")) or _norm_blink_spec(sc.get("blink_box"))
+    out_parts: List[dict] = []
+
+    def _t_of_frame(f: int) -> float:
+        return (f if f < nframes else max(0, nframes - 1)) / float(fps)
+
+    def _build_code_blink(spec: dict) -> Optional[Tuple[dict, dict]]:
+        box = _blink_box_px(spec, W, H)
+        if box is None or bg_img is None:
+            return None
+        bx, by, bw, bh = box
+        crop = bg_img.crop((bx, by, bx + bw, by + bh)).convert("RGBA")
+        res = WFX.make_code_blink(crop, bw, bh)
+        if not res:
+            return None
+        # 시간표 — spec["times"] 가 있으면 그 창(초), 없으면 엔진 blink_times(dur) 창을 쓴다.
+        times: List[Tuple[float, float]] = []
+        raw_times = spec.get("times")
+        if isinstance(raw_times, list):
+            for it in raw_times:
+                if isinstance(it, (list, tuple)) and len(it) >= 2:
+                    try:
+                        times.append((float(it[0]), float(it[1])))
+                    except (TypeError, ValueError):
+                        continue
+        if not times:
+            times = list(blinks or [])
+        if not times and dur >= 0.8:
+            # 짧은 컷 — blink_times 첫 창(1.2~2.8s)이 컷 밖이면 컷 앞쪽(≈1.0s)에 1회 보장
+            t0 = min(1.2, max(0.3, dur * 0.45))
+            times = [(t0, min(dur, t0 + 0.12))]
+        if not times:
+            return None
+        state: List[Optional[str]] = [None] * max(1, nframes)
+        for (a, b) in times:
+            fa = max(0, min(nframes - 1, int(round(a * fps))))
+            fb = max(fa + 1, min(nframes, int(round(b * fps))))
+            for f in range(fa, fb):
+                state[f] = "closed"
+            if fa - 1 >= 0 and state[fa - 1] is None:
+                state[fa - 1] = "half"
+            if fb < nframes and state[fb] is None:
+                state[fb] = "half"
+        half_img, closed_img = res["half"], res["closed"]
+        new_vars: List[dict] = []
+        cur = None
+        for f in range(nframes):
+            st = state[f]
+            if st is None:
+                if cur is not None:
+                    new_vars.append(cur)
+                    cur = None
+                continue
+            if cur is not None and cur.get("_st") == st:
+                cur["to"] = (f + 1) / float(fps)
+                continue
+            if cur is not None:
+                new_vars.append(cur)
+            cur = {"img": half_img if st == "half" else closed_img, "x": bx, "y": by,
+                   "from": f / float(fps), "to": (f + 1) / float(fps), "_st": st}
+        if cur is not None:
+            new_vars.append(cur)
+        closed_frames = [f for f in range(nframes) if state[f] == "closed"]
+        half_frames = [f for f in range(nframes) if state[f] == "half"]
+        if not closed_frames and not half_frames:
+            return None
+        for v in new_vars:
+            v.pop("_st", None)
+        part = {"variants": new_vars, "start": 0.0, "end": None, "fade": 0.0, "blend": 0.0,
+                "opacity": 1.0, "pop": 0.0, "pop_dur": 0.22, "tag": "blink"}
+        row = {"scene": sid, "scene_index": idx + 1, "box": [bx, by, bw, bh],
+               "metrics": res["metrics"], "times": [[round(a, 3), round(b, 3)] for a, b in times],
+               "closed_frames": closed_frames, "half_frames": half_frames,
+               "variant_count": len(new_vars)}
+        return part, row
+
+    for part in parts_prep:
+        tag = str(part.get("tag") or "")
+        if tag == "blink":
+            if _blink_is_legacy(job, specs_by_tag.get("blink") or blink_spec or {}):
+                out_parts.append(part)          # 명시적 레거시 플래그 — 구방식 PNG 그대로
+                rep.setdefault("blink_legacy", []).append({"scene": sid})
+            # 코드 모드면 아래에서 spec 기준으로 다시 만든다(이 PNG part 는 버린다)
+            continue
+        if tag == "mouth":
+            spec = specs_by_tag.get("mouth") or {}
+            if not _code_mouth_enabled(job, spec) or not part.get("variants"):
+                out_parts.append(part)
+                continue
+            try:
+                scale = float(spec.get("half_scale", job.get("mouth_half_scale", WFX.MOUTH_HALF_SCALE)))
+            except (TypeError, ValueError):
+                scale = WFX.MOUTH_HALF_SCALE
+            scale = max(0.30, min(0.90, scale))
+            wail = _is_wail_cut(job, sc, spec)
+            halves: Dict[int, Optional[dict]] = {}
+            for k, v in enumerate(part["variants"]):
+                h = WFX.make_mouth_half(v["img"], scale=scale, margin=WFX.MOUTH_HALF_MARGIN)
+                halves[k] = h
+                if h is None or wail or bg_img is None:
+                    continue
+                # 자동 울부짖음 판정은 opt-in(job mouth_half_auto_wail=true) — 기본은 플래그(wail/mouth_wail)만
+                if job.get("mouth_half_auto_wail") is True and hasattr(WFX, "looks_like_wail"):
+                    try:
+                        x0, y0 = int(round(v["x"])), int(round(v["y"]))
+                        bw_, bh_ = v["img"].size
+                        bc = bg_img.crop((x0, y0, x0 + bw_, y0 + bh_)).convert("RGBA")
+                        if WFX.looks_like_wail(bc, h["hole_bbox"], int(h["hole_area"])):
+                            wail = True
+                    except Exception:  # noqa: BLE001
+                        pass
+            # 프레임별 상태 — 원래 variant 가 활성인 프레임 = open, 그 1프레임 앞 = half(열림 선행)
+            state: List[Optional[int]] = [None] * total_frames
+            for f in range(total_frames):
+                t = _t_of_frame(f)
+                for k, v in enumerate(part["variants"]):
+                    if t >= v["from"] and (v["to"] is None or t < v["to"]):
+                        state[f] = k          # part_frames_at 과 같은 규칙 — 마지막 매치가 이긴다
+            half_frames: List[int] = []
+            open_frames: List[int] = []
+            if not wail:
+                for f in range(total_frames):
+                    if state[f] is None and f + 1 < nframes and state[f + 1] is not None \
+                            and halves.get(state[f + 1]) is not None:
+                        state[f] = -1 - state[f + 1]        # 음수 인덱스 = half
+            new_vars: List[dict] = []
+            cur = None
+            for f in range(total_frames):
+                st = state[f]
+                if st is None:
+                    if cur is not None:
+                        new_vars.append(cur)
+                        cur = None
+                    continue
+                if st >= 0:
+                    vv = part["variants"][st]
+                    key = ("open", st)
+                    img, vx, vy = vv["img"], vv["x"], vv["y"]
+                else:
+                    k2 = -1 - st
+                    hh = halves[k2]
+                    vv = part["variants"][k2]
+                    key = ("half", k2)
+                    img, vx, vy = hh["img"], vv["x"] + hh["dx"], vv["y"] + hh["dy"]
+                if cur is not None and cur.get("_key") == key:
+                    cur["to"] = (f + 1) / float(fps)
+                else:
+                    if cur is not None:
+                        new_vars.append(cur)
+                    cur = {"img": img, "x": vx, "y": vy, "from": f / float(fps),
+                           "to": (f + 1) / float(fps), "_key": key}
+            if cur is not None:
+                new_vars.append(cur)
+            for v in new_vars:
+                v.pop("_key", None)
+            for f in range(total_frames):
+                st = state[f]
+                if st is None:
+                    continue
+                if st >= 0:
+                    open_frames.append(f)
+                else:
+                    half_frames.append(f)
+            h0 = next((halves[k] for k in sorted(halves) if halves.get(k)), None)
+            ov0 = part["variants"][0] if part["variants"] else None
+            part["variants"] = new_vars
+            out_parts.append(part)
+            row = {"scene": sid, "scene_index": idx + 1, "wail": bool(wail), "two_state": bool(wail),
+                   "half_scale": scale, "half_frames": half_frames, "open_frames": open_frames,
+                   "half_count": len(half_frames), "open_count": len(open_frames),
+                   "hole_bbox": list(h0["hole_bbox"]) if h0 else None,
+                   "src_bbox": list(h0["src_bbox"]) if h0 else None,
+                   "src_h": h0["src_h"] if h0 else None, "half_h": h0["half_h"] if h0 else None,
+                   "half_size": [h0["img"].width, h0["img"].height] if h0 else None,
+                   "open_box": [int(round(ov0["x"])), int(round(ov0["y"])),
+                                ov0["img"].width, ov0["img"].height] if ov0 else None,
+                   "variant_count": len(new_vars)}
+            rep["mouth"].append(row)
+            log(f"[code-mouth] scene {idx + 1} {sid} — "
+                + ("울부짖음 2단(half=base)" if wail else f"3단 half {scale * 100:.0f}%")
+                + f" · half {len(half_frames)}f · open {len(open_frames)}f"
+                + (f" · 구멍 {list(h0['hole_bbox'])} → {h0['half_h']}px/{h0['src_h']}px" if h0 else ""))
+            continue
+        out_parts.append(part)
+
+    # blink — 코드 모드(기본) · 명시적 레거시가 아니면 spec(상자) 기준으로 만든다
+    if blink_spec is not None and not _blink_is_legacy(job, blink_spec):
+        built = _build_code_blink(blink_spec)
+        if built is not None:
+            bpart, brow = built
+            out_parts.append(bpart)
+            rep["blink"].append(brow)
+            m = brow.get("metrics") or {}
+            log(f"[code-blink] scene {idx + 1} {sid} — box {brow['box']} · 눈 {len(m.get('eyes') or [])}개 · "
+                f"두께 {m.get('thickness')}px · 가로 {m.get('lengths')} · 진폭 {m.get('amplitude')}px · "
+                f"closed {len(brow['closed_frames'])}f · half {len(brow['half_frames'])}f")
+        else:
+            rep.setdefault("blink_failed", []).append({"scene": sid,
+                                                       "reason": "no_eyes_or_no_box"})
+            log(f"[code-blink] ⚠ scene {idx + 1} {sid} — 코드 깜빡임 생략(눈 미검출·상자 없음 또는 "
+                f"너무 짧은 컷) (box={blink_spec.get('x_ratio')},{blink_spec.get('y_ratio')},"
+                f"{blink_spec.get('w_ratio')}x{blink_spec.get('h_ratio')})")
+    return out_parts, rep
+
+
+def build_frame_qc_sheets(job: dict, out_dir: Path, mp4: Path, fps: int,
+                          mouth_rows: List[dict], blink_rows: List[dict],
+                          max_blink: int = 3, max_mouth: int = 6) -> dict:
+    """v1.11.0 — 렌더된 최종 MP4 의 **실제 프레임 번호**로 눈검수 시트를 자동 추출한다.
+
+    · blink_qc.jpg — 눈 깜빡임 대표 최대 3컷 (base | half | closed)
+    · mouth_qc.jpg — mouth_half/mouth_open 대표 4~6컷 (base | half | open · 이중 턱선 0 확인)
+    · qc_grid_1s.jpg — 전편 1초 그리드
+    · lipsync_qc.jpg · 540p 검수본은 엔진이 이미 따로 만든다(postprocess_output).
+    """
+    out: Dict[str, object] = {"blink_qc": "", "mouth_qc": "", "qc_grid_1s": "", "tiles": {}}
+    if not mp4 or not Path(mp4).exists():
+        return out
+    try:
+        dur = float(probe_duration(str(mp4)) or 0.0)
+    except Exception:  # noqa: BLE001
+        dur = 0.0
+    if dur <= 0:
+        return out
+    tmpd = out_dir / "_qc_frames"
+    tmpd.mkdir(parents=True, exist_ok=True)
+
+    def _grab(frame_no: int) -> Optional[Image.Image]:
+        t = max(0.0, frame_no / float(fps))
+        p = tmpd / f"f_{frame_no:05d}.jpg"
+        if not p.exists():
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(mp4),
+                            "-frames:v", "1", "-q:v", "2", str(p)], capture_output=True)
+        if not p.exists():
+            return None
+        try:
+            return Image.open(p).convert("RGB")
+        except Exception:  # noqa: BLE001
+            return None
+
+    try:
+        _font = ImageFont.truetype(str(FONT_DIR / "Pretendard-Bold.otf"), 18)
+    except Exception:  # noqa: BLE001
+        _font = ImageFont.load_default()
+
+    def _crop_tile(frame_no: int, box: List[int], tw: int, th: int) -> Optional[Image.Image]:
+        im = _grab(frame_no)
+        if im is None:
+            return None
+        x, y, w, h = [int(v) for v in box]
+        x = max(0, min(im.width - 2, x)); y = max(0, min(im.height - 2, y))
+        c = im.crop((x, y, min(im.width, x + max(2, w)), min(im.height, y + max(2, h))))
+        # 비율 유지로 tw×th 안에 맞춘다(확대 OK)
+        s = min(tw / max(1, c.width), th / max(1, c.height))
+        return c.resize((max(2, int(c.width * s)), max(2, int(c.height * s))), Image.Resampling.LANCZOS)
+
+    def _sheet(rows: List[dict], states: List[str], crop_key: str, title: str, out_path: Path) -> str:
+        if not rows:
+            return ""
+        tw, th, cap = 330, 200, 26
+        ncol = len(states)
+        sheet = Image.new("RGB", (ncol * tw, len(rows) * (th + cap) + 30), (18, 18, 18))
+        d = ImageDraw.Draw(sheet)
+        d.text((8, 4), title, fill=(255, 220, 90), font=_font)
+        for r_i, row in enumerate(rows):
+            box = row.get("box")
+            if not box:
+                continue
+            frames = row.get("frames") or {}
+            for c_i, st in enumerate(states):
+                fno = frames.get(st)
+                y0 = 30 + r_i * (th + cap)
+                x0 = c_i * tw
+                d.rectangle((x0, y0, x0 + tw, y0 + th), fill=(40, 40, 40))
+                if fno is None:
+                    continue
+                tile = _crop_tile(int(fno), box, tw - 8, th - 8)
+                if tile is not None:
+                    sheet.paste(tile, (x0 + (tw - tile.width) // 2, y0 + (th - tile.height) // 2))
+                d.text((x0 + 6, y0 + th + 2), f"{row.get('id')} {st} f{fno}", fill=(255, 220, 90), font=_font)
+        try:
+            sheet.save(out_path, quality=88)
+            return str(out_path)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    # ── blink_qc.jpg — 대표 최대 3컷 (base | half | closed)
+    b_rows: List[dict] = []
+    for row in (blink_rows or []):
+        closed, half = row.get("closed_frames") or [], row.get("half_frames") or []
+        if not closed:
+            continue
+        fc = int(closed[len(closed) // 2])
+        fh = next((h for h in half if h == fc - 1), half[0] if half else None)
+        busy = set(closed) | set(half)
+        fb = fc - 3
+        while fb > 0 and fb in busy:
+            fb -= 1
+        if fb < 0:
+            fb = 0
+        b_rows.append({"id": row.get("scene"), "box": row.get("box"),
+                       "frames": {"base": fb, "half": fh, "closed": fc}})
+    b_rows = b_rows[:max_blink]
+    out["tiles"]["blink_qc"] = len(b_rows)
+    out["blink_qc"] = _sheet(b_rows, ["base", "half", "closed"], "box",
+                             "BLINK QC — base | half | closed (real frames)", out_dir / "blink_qc.jpg")
+
+    # ── mouth_qc.jpg — 대표 4~6컷 (base | half | open)
+    m_rows: List[dict] = []
+    cand = [r for r in (mouth_rows or []) if (r.get("open_frames") or [])]
+    # 울부짖음(2단) 컷도 섞이게 — 앞쪽에서 6컷(2단이 있으면 1컷 포함)
+    pick = []
+    wails = [r for r in cand if r.get("wail")]
+    norm = [r for r in cand if not r.get("wail")]
+    if wails:
+        pick.append(wails[0])
+    pick.extend(norm[:max(0, max_mouth - len(pick))])
+    if len(pick) < max_mouth:
+        pick.extend(w for w in wails[1:max_mouth - len(pick) + 1])
+    for row in pick[:max_mouth]:
+        of = row.get("open_frames") or []
+        hf = row.get("half_frames") or []
+        fo = int(of[len(of) // 2])
+        fh = None
+        if hf:
+            fh = next((h for h in hf if h == fo - 1 or h == fo + 1), hf[0])
+        busy = set(of) | set(hf)
+        fb = fo - 3
+        while fb > 0 and fb in busy:
+            fb -= 1
+        if fb < 0:
+            fb = 0
+        m_rows.append({"id": row.get("scene"), "box": row.get("open_box"),
+                       "frames": {"base": fb, "half": fh, "open": fo}})
+    out["tiles"]["mouth_qc"] = len(m_rows)
+    out["mouth_qc"] = _sheet(m_rows, ["base", "half", "open"], "open_box",
+                             "MOUTH QC — base | half(mouth_half) | open(mouth_open)", out_dir / "mouth_qc.jpg")
+
+    # ── qc_grid_1s.jpg — 전편 1초 그리드
+    try:
+        gdir = tmpd / "grid1s"
+        gdir.mkdir(exist_ok=True)
+        for old in gdir.glob("g_*.jpg"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4),
+                        "-vf", "fps=1,scale=320:180", "-q:v", "6", str(gdir / "g_%04d.jpg")],
+                       capture_output=True)
+        files = sorted(gdir.glob("g_*.jpg"))
+        if files:
+            cols = 8
+            tw, th, cap = 320, 180, 22
+            rows_n = (len(files) + cols - 1) // cols
+            grid = Image.new("RGB", (cols * tw, rows_n * (th + cap)), (18, 18, 18))
+            dg = ImageDraw.Draw(grid)
+            try:
+                f_small = ImageFont.truetype(str(FONT_DIR / "Pretendard-Bold.otf"), 15)
+            except Exception:  # noqa: BLE001
+                f_small = _font
+            for k, fp in enumerate(files):
+                r_i, c_i = divmod(k, cols)
+                x0, y0 = c_i * tw, r_i * (th + cap)
+                try:
+                    im = Image.open(fp).convert("RGB").resize((tw, th), Image.Resampling.LANCZOS)
+                    grid.paste(im, (x0, y0))
+                except Exception:  # noqa: BLE001
+                    pass
+                dg.text((x0 + 4, y0 + th + 2), f"{k // 60}:{k % 60:02d}", fill=(255, 220, 90), font=f_small)
+            grid.save(out_dir / "qc_grid_1s.jpg", quality=82)
+            out["qc_grid_1s"] = str(out_dir / "qc_grid_1s.jpg")
+            out["tiles"]["qc_grid_1s"] = len(files)
+        try:
+            shutil.rmtree(gdir, ignore_errors=True)
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as e:  # noqa: BLE001
+        log(f"[frame-qc] ⚠ 1초 그리드 생성 오류: {type(e).__name__}: {e}")
+    return out
+
+
 def render(job: dict, out_dir: Path) -> int:
     t_start = time.time()
     QCCTX.clear()                     # v1.9.6 — 이번 렌더의 QC 리포트 재료 초기화
@@ -5362,6 +5928,22 @@ def render(job: dict, out_dir: Path) -> int:
     if not scenes:
         log("[longform] ❌ scenes 가 비어 있습니다")
         return 2
+
+    # ── v1.11.0 (2026-12-26) 증분 재렌더 — `--only-scenes S76` / `S55,S58` (또는 job only_scenes)
+    #    지정한 컷 ID(또는 1-based 장면 번호)만 장면 캐시를 무시하고 다시 굽는다. 나머지는 캐시 재사용.
+    _only_raw = job.get("only_scenes") or job.get("rebuild_scenes") or []
+    if isinstance(_only_raw, str):
+        _only_raw = [x.strip() for x in _only_raw.replace(" ", ",").split(",") if x.strip()]
+    elif isinstance(_only_raw, (int, float)):
+        _only_raw = [str(int(_only_raw))]
+    _only_ids = {str(x).strip().upper() for x in (_only_raw or []) if str(x).strip()}
+    _only_nums = {int(_x) for _x in _only_ids if _x.isdigit()}
+    if _only_ids:
+        _hit_ids = [str(sc.get("id") or f"{k + 1}") for k, sc in enumerate(scenes)
+                    if str(sc.get("id") or "").strip().upper() in _only_ids or (k + 1) in _only_nums]
+        log(f"[rebuild] only_scenes={','.join(sorted(_only_ids))} — 매칭된 컷 {len(_hit_ids)}개만 "
+            f"장면 캐시를 무시하고 다시 굽습니다({', '.join(_hit_ids[:20]) or '없음'})"
+            + (" · 경고: 매칭된 컷 없음 — 컷 ID를 확인하세요" if not _hit_ids else ""))
 
     # ── 화면 자막 한글 숫자 자동 차단 (v1.9.4 · 2026-12-22) — precheck 실행 조건과 무관하게 항상 게이트
     #    tts_text(한글 독음)는 정상이므로 검사하지 않는다. 예외만 --allow-hangul-numbers.
@@ -6333,6 +6915,12 @@ def render(job: dict, out_dir: Path) -> int:
         # 와따씨 확장 스펙 (2026-12-16 v1.8.0) — 캐시 키에 포함할 해시용
         _stamp_specs = WFX.stamp_specs(sc) if WFX is not None else []
         _part_specs = WFX.part_specs(sc) if WFX is not None else []
+        # v1.11.0 — 코드 눈 깜빡임 상자(blink part 상자 또는 scene `blink`/`blink_box`)
+        _blink_spec = None
+        if WFX is not None:
+            _blink_spec = next((sp for sp in _part_specs
+                                if str(sp.get("id") or sp.get("name") or "") == "blink"), None) \
+                or _norm_blink_spec(sc.get("blink")) or _norm_blink_spec(sc.get("blink_box"))
         _ui_specs = WFX.ui_specs(sc) if WFX is not None else []
         _split_spec = _split_of(sc)
         # 카메라 스펙 — v1.9.0 부터 `"camera":"snap"` 문자열·`"kenburns":"shake"` 도 받는다
@@ -6387,9 +6975,18 @@ def render(job: dict, out_dir: Path) -> int:
             vkey_payload["stamps"] = _hash_obj(_stamp_specs)
         if _part_specs:
             vkey_payload["parts"] = _hash_obj(_part_specs)
+        if _blink_spec:
+            vkey_payload["blinkbox"] = _hash_obj(_blink_spec)
+        if _part_specs or _blink_spec:
+            vkey_payload["codeopts"] = _hash_obj({
+                "v": 1, "mouth_code": job.get("mouth_code", True),
+                "mouth_half_scale": job.get("mouth_half_scale"),
+                "mouth_half_auto_wail": job.get("mouth_half_auto_wail", False),
+                "blink_mode": job.get("blink_mode") or "",
+                "mouth_wail": job.get("mouth_wail")})
         if _ui_specs:
             vkey_payload["ui"] = _hash_obj(_ui_specs)
-        if sc_role or _cam_spec or _stamp_specs or _part_specs or _ui_specs or _wattasi_theme_on or _split_spec:
+        if sc_role or _cam_spec or _stamp_specs or _part_specs or _ui_specs or _wattasi_theme_on or _split_spec or _blink_spec:
             vkey_payload["wfx"] = (getattr(WFX, "CACHE_SIG", getattr(WFX, "VERSION", ""))
                                    if WFX is not None else "")
         # ── 무자막 마스터(2026-12-21) — 자막 번인 전 장면 클립 키(subburn:false, base_mode 키와 같은 규칙)
@@ -6410,6 +7007,11 @@ def render(job: dict, out_dir: Path) -> int:
         # IMG_FP_PATCH — 이미지가 바뀐 장면은 캐시를 버린다(옛 클립 재사용 금지)
         hit = _valid_scene_hit(cache_get(croot, "scene", vkey), i, sc)
         nhit = hit if ns_vkey == vkey else _valid_scene_hit(cache_get(croot, "scene", ns_vkey), i, sc)
+        if _only_ids and (str(sc.get("id") or "").strip().upper() in _only_ids or (i + 1) in _only_nums):
+            # v1.11.0 증분 재렌더 — 고른 컷은 캐시 히트를 무시하고 새로 굽는다(자막본·무자막본 모두)
+            hit = None
+            nhit = None
+            log(f"[rebuild] scene {i+1} {sc.get('id') or ''} — 캐시 무시하고 다시 굽습니다")
         sdir = croot / "scene" / vkey
         nsdir = sdir if ns_vkey == vkey else croot / "scene" / ns_vkey
         if hit and nhit:
@@ -6457,6 +7059,18 @@ def render(job: dict, out_dir: Path) -> int:
         if stamps or parts_prep or ui_prep:
             log(f"[wattasi] scene {i+1} stamps={len(stamps)} parts={len(parts_prep)} "
                 f"ui={[u.get('type') for u in ui_prep]}" + (f" cam={_cam_spec.get('mode')}" if _cam_spec else ""))
+        # ── v1.11.0 (2026-12-26) 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임 (다른 parts 는 그대로 통과)
+        if WFX is not None and hasattr(WFX, "make_mouth_half") and (parts_prep or _blink_spec is not None):
+            try:
+                parts_prep, _code_rep = _codify_scene_parts(
+                    parts_prep, _part_specs, sc, i, dur, nframes, tailf, fps, bg_prepared, blinks, W, H, job)
+                for _ck in ("mouth_code", "blink_code", "blink_legacy", "blink_failed"):
+                    _src_k = {"mouth_code": "mouth", "blink_code": "blink",
+                              "blink_legacy": "blink_legacy", "blink_failed": "blink_failed"}[_ck]
+                    if _code_rep.get(_src_k):
+                        QCCTX.setdefault(_ck, []).extend(_code_rep[_src_k])
+            except Exception as _e_cp:  # noqa: BLE001 — 코드 파츠 오류로 렌더를 망치지 않는다
+                log(f"[code-parts] ⚠ scene {i+1} 코드 입·눈 생성 오류: {type(_e_cp).__name__}: {_e_cp}")
         # 자막은 문구(덩어리)가 바뀔 때만 새로 그린다 — 프레임마다 글자를 다시 그리지 않는다
         sub_layers: Dict[int, tuple] = {}
         # 오버레이 준비 — 장면 시작 전에 한 번(이미지는 완성판, 영상은 디코더)
@@ -6975,6 +7589,25 @@ def render(job: dict, out_dir: Path) -> int:
     if img_fail["n"]:
         log(f"[longform] ⚠ AI 배경 {img_fail['n']}장을 만들지 못해 그라디언트로 그렸습니다 "
             "(Cloudflare 무료 한도면 내일 09:00 KST 리셋 · 업로드 배경을 쓰면 바로 됩니다)")
+    # ── v1.11.0 (2026-12-26) 실제 프레임 번호로 눈검수 시트 자동 추출 ─────────────
+    #    blink_qc.jpg(최대 3컷 base|half|closed) · mouth_qc.jpg(4~6컷 base|half|open) ·
+    #    qc_grid_1s.jpg(전편 1초 그리드) — 최종 MP4 에서 뽑는다. lipsync_qc.jpg·540p 는 이미 만든 것.
+    if not preview and job.get("frame_qc", True) is not False:
+        try:
+            _fq = build_frame_qc_sheets(job, out_dir, out_mp4, fps,
+                                        QCCTX.get("mouth_code") or [], QCCTX.get("blink_code") or [])
+            _fq["lipsync_qc"] = (QCCTX.get("lipsync_qc") or {}).get("path") or ""
+            _fq["preview540"] = post_rep.get("preview540") or ""
+            QCCTX["frame_qc_sheets"] = _fq
+            log("[frame-qc] " + " · ".join(
+                f"{k}={Path(str(_fq.get(k))).name}" for k in ("blink_qc", "mouth_qc", "qc_grid_1s") if _fq.get(k))
+                + f" · tiles={_fq.get('tiles')}")
+            try:
+                write_qc_reports(out_dir, job, None, post_rep)   # frame_qc_sheets 를 qc_report.json 에 반영
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception as _e_fq:  # noqa: BLE001
+            log(f"[frame-qc] ⚠ 눈검수 시트 생성 오류: {type(_e_fq).__name__}: {_e_fq}")
     size_mb = out_mp4.stat().st_size / 1048576
     log(f"[done] longform_final.mp4 ({size_mb:.1f}MB, {video_total:.1f}s"
         f"{' + 아웃트로' if (outro_file is not None and not preview) else ''}"
@@ -6989,11 +7622,12 @@ def render(job: dict, out_dir: Path) -> int:
 def main() -> int:
     """사용법: render_longform.py job.json [--preset xgoback] [--auto-trim]
                                         [--skip-qc] [--no-preview] [--allow-hangul-numbers]
+                                        [--only-scenes S55,S58] [--no-frame-qc]
 
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.10.3")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.11.0")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
@@ -7006,6 +7640,12 @@ def main() -> int:
     ap.add_argument("--no-normalize", action="store_true", help="-14.5 LUFS 정규화 생략")
     ap.add_argument("--no-outro", action="store_true", help="엔딩 아웃트로 자동 병합 생략 (v1.9.3)")
     ap.add_argument("--outro", action="store_true", help="엔딩 아웃트로 강제 병합 — 채널 무관 (v1.9.3)")
+    # v1.11.0 (2026-12-26) — 원클릭 증분 재렌더: 수정한 컷 ID만 다시 구워 아웃트로·AI BGM 까지 한 번에
+    ap.add_argument("--only-scenes", "--rebuild-scenes", dest="only_scenes", default="",
+                    help="증분 재렌더: 지정한 컷 ID 목록(예: S76 또는 S55,S58 — 쉼표)만 장면 캐시를 "
+                         "무시하고 다시 굽는다 · 나머지는 캐시 재사용")
+    ap.add_argument("--no-frame-qc", action="store_true",
+                    help="눈검수 시트(blink_qc·mouth_qc·qc_grid_1s) 자동 추출 생략 (v1.11.0)")
     a = ap.parse_args()
 
     job_path = Path(a.job).expanduser()
@@ -7032,6 +7672,11 @@ def main() -> int:
             j["outro"] = False
         if a.outro:
             j["outro"] = True
+        if a.only_scenes:
+            # v1.11.0 — 증분 재렌더 컷 목록
+            j["only_scenes"] = a.only_scenes
+        if a.no_frame_qc:
+            j["frame_qc"] = False
         return j
 
     job = _load_job()

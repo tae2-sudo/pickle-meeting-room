@@ -74,9 +74,20 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 QC_DIR = Path(__file__).resolve().parent
 
+# ── 2.6.0 (2026-12-26) — 8대 통합 패치: precheck 게이트 4종 + Groq 3키 Whisper 로테이션 ──
+#   ① `check_tts_korean_gate` — xgoback_auto/tts_korean_gate.py 의 pre_tts_lint 직결
+#      (고유어 수사+한자어 단위어 '열한 개월' · sub 개월↔tts 달 불일치 → FAIL · 모듈 없으면 내장 린트)
+#   ② `check_bg_similarity` — 배경 돌려막기 차단(16×9 흑백 썸네일 MSE · 0토큰)
+#      같은 배경 2~4컷 정상 재사용 허용 · 허용 초과 50%+ 또는 한 배경 50%+ → FAIL
+#   ③ `check_style_gate` — xgoback_auto/wojak_style_gate.py 연동(모듈 있고 numpy 있을 때만 · 없으면 SKIP,
+#      기본 WARN · strict_style_gate:true 면 FAIL)
+#   ④ `check_bgm_policy` — 삭제된 외부 BGM·Lucky 7 지정 즉시 FAIL · AI BGM(ai_music_*) 전용 화이트리스트
+#   ⑤ `find_groq_keys` — Groq 3키 풀(groq · groq_4forleaf_1 · groq_fforleaf_1) 자동 로테이션
+#      (환경변수·파일 키 없으면 skip/warn · 키 하드코딩 없음) · transcribe_chunk 가 키별 재시도
+#
 # ── 2.5.0 (2026-12-24) — 오디오 끝부분 치직/클리핑·하드컷 자동 FAIL 게이트 ──────
 #   2026-12-24 태희님 지시("신 끝날때 치직 치직 소리 나잖어", "노이즈 검사 엔진에 박아둬 무조건").
 #   ① `check_audio_tail_noise` — 씬별 오디오 파일의 마지막 구간을 실측한다(항상 실행).
@@ -3732,6 +3743,363 @@ def check_meta_coverage(job: dict) -> dict:
             "location_scenes": loc_hits, "role_meta": role_meta, "scene_meta": scene_meta, "scenes": n}
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# v2.6.0 (2026-12-26) — 8대 통합 패치 precheck 게이트 4종 + Groq 3키 Whisper 로테이션
+#   ① check_tts_korean_gate  — tts_korean_gate.pre_tts_lint 통합(고유어 수사+한자어 단위어 ·
+#                              개월↔달 불일치 → FAIL) · 모듈 없으면 내장 최소 린트
+#   ② check_bg_similarity    — 배경 돌려막기 차단(로컬 16×9 썸네일 MSE · 0토큰)
+#                              같은 배경 2~4컷은 정상 재사용 허용 · 50%+ 돌려막기 즉시 FAIL
+#   ③ check_style_gate       — wojak_style_gate(화풍 게이트) 모듈이 있을 때만 호출(없으면 SKIP)
+#   ④ check_bgm_policy       — 외부 BGM·Lucky 7 지정 즉시 FAIL · AI BGM(ai_music_*) 전용 화이트리스트
+#   ⑤ find_groq_keys()       — Groq 3키 풀(groq · groq_4forleaf_1 · groq_fforleaf_1) 자동 로테이션
+#                              (환경변수/파일 키 없으면 안전하게 skip · 키 하드코딩 없음)
+# ════════════════════════════════════════════════════════════════════════════
+GATE_MOD_CACHE: dict = {}
+
+_TK_NATIVE_NUM = ("스물다섯", "스물네", "스물세", "스물두", "스물한", "서른한", "마흔한", "쉰한",
+                  "열일곱", "열여덟", "열아홉", "열다섯", "열여섯", "열한", "열두", "열세", "열네",
+                  "스무", "스물", "서른", "마흔", "예순", "일흔", "여든", "아흔", "열",
+                  "다섯", "여섯", "일곱", "여덟", "아홉", "한", "두", "세", "네")
+_TK_SINO_UNITS = ("개월", "년", "일", "분", "초", "원", "층", "호", "회", "번지")
+_TK_NATIVE_UNIT_RE = re.compile(
+    r"(?P<num>" + "|".join(sorted(_TK_NATIVE_NUM, key=len, reverse=True)) + r")\s*(?P<unit>"
+    + "|".join(_TK_SINO_UNITS) + r")")
+
+BG_DUP_FAIL_RATIO = 0.50          # 배경 돌려막기 FAIL — 초과 비율 또는 한 배경 비중 50% 이상
+BG_DUP_WARN_RATIO = 0.25          # WARN — 초과 비율 25% 이상
+BG_REUSE_ALLOW = 4                # 같은 배경 2~4컷은 정상 재사용으로 허용
+BG_DUP_MSE_MAX = 0.0025           # 16×9 흑백 썸네일 MSE(0..1) — 이하이면 같은 배경(실측: EP17 서로 다른 컷 최소 0.0035 · 6% 크롭 0.0021)
+AI_BGM_TRACK_RE = re.compile(r"^ai_music_[a-z0-9_]+$")
+BGM_NONE_VALS = ("", "none", "off", "silent", "mute", "auto", "기본", "default")
+
+
+def _gate_module(name: str):
+    """xgoback_auto 게이트 모듈(tts_korean_gate · wojak_style_gate)을 있으면 불러온다.
+
+    찾는 곳: QC_DIR/xgoback_auto · QC_DIR/../render/xgoback_auto · QC_DIR/../xgoback_auto ·
+             QC_DIR/../scripts/xgoback_auto · /workspace/scripts/xgoback_auto.
+    없거나 import 실패(numpy 없음 등) → None(SKIP · 렌더를 막지 않는다).
+    """
+    if name in GATE_MOD_CACHE:
+        return GATE_MOD_CACHE[name]
+    import importlib.util
+    cands = [QC_DIR / "xgoback_auto" / f"{name}.py",
+             QC_DIR.parent / "render" / "xgoback_auto" / f"{name}.py",
+             QC_DIR.parent / "xgoback_auto" / f"{name}.py",
+             QC_DIR.parent / "scripts" / "xgoback_auto" / f"{name}.py",
+             Path("/workspace/scripts/xgoback_auto") / f"{name}.py"]
+    mod = None
+    for p in cands:
+        try:
+            if not p.exists():
+                continue
+            spec = importlib.util.spec_from_file_location(f"_xgate_{name}", str(p))
+            if spec is None or spec.loader is None:
+                continue
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            mod = m
+            break
+        except Exception:  # noqa: BLE001 — numpy 없음 등 → 다음 후보
+            continue
+    GATE_MOD_CACHE[name] = mod
+    return mod
+
+
+def _tk_builtin_lint(cut: dict, allow_dal: bool = False) -> list:
+    """tts_korean_gate 모듈이 없을 때의 내장 최소 PRE-TTS 린트(같은 규칙)."""
+    issues = []
+    tts = str(cut.get("tts_text") or "")
+    sub = str(cut.get("sub_text") or "")
+    for mm in _TK_NATIVE_UNIT_RE.finditer(tts):
+        issues.append({"code": "native_plus_sino_unit", "level": "FAIL", "found": mm.group(0),
+                       "suggest": f"{mm.group('unit')} 앞 수사를 한자어 수사로",
+                       "message": f"고유어 수사 '{mm.group('num')}' + 한자어 단위 '{mm.group('unit')}'"
+                                  f" → 한자어 수사로 통일(예: 열한 개월 → 십일 개월)"})
+    if "개월" in sub and "달" in tts and "개월" not in tts and not allow_dal:
+        issues.append({"code": "sub_tts_month_mismatch", "level": "FAIL", "found": "달", "suggest": "개월",
+                       "message": "sub_text 는 '개월' 인데 tts_text 가 '달' 로 바뀜 → '개월' 로 통일"})
+    return issues
+
+
+def check_tts_korean_gate(job: dict) -> dict:
+    """v2.6.0 ① — tts_korean_gate.pre_tts_lint 를 precheck 에 직결(고유어 수사+한자어 단위어 FAIL).
+
+    장면의 tts_text(없으면 narration_of/text) 로 검사한다. `allow_dal`(scene 또는 job 목록),
+    job `allow_tts_korean: true` · `tts_korean_gate: false` 로 예외.
+    """
+    errors, warns, info = [], [], []
+    rows = []
+    if job.get("allow_tts_korean") is True or job.get("tts_korean_gate") is False:
+        info.append("tts_korean_gate 검사 예외(allow_tts_korean / tts_korean_gate=false) — 건너뜀")
+        return {"errors": [], "warnings": [], "info": info, "status": "SKIP", "rows": [], "failed": 0}
+    mod = _gate_module("tts_korean_gate")
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    allow_dal_list = job.get("allow_dal") if isinstance(job.get("allow_dal"), list) else []
+    nfail = 0
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        sid = str(sc.get("id") or i + 1)
+        tts = str(sc.get("tts_text") or "").strip()
+        if not tts:
+            try:
+                narr, _src = narration_of(sc, job)
+            except Exception:  # noqa: BLE001
+                narr = str(sc.get("text") or "")
+            tts = str(narr or sc.get("text") or "").strip()
+        sub = subtitle_of(sc) or ""
+        cut = {"id": sid, "tts_text": tts, "sub_text": sub,
+               "allow_dal": bool(sc.get("allow_dal")) or (sid in allow_dal_list) or ("ALL" in allow_dal_list)}
+        try:
+            if mod is not None and hasattr(mod, "pre_tts_lint"):
+                issues = mod.pre_tts_lint(cut, allow_dal=bool(cut["allow_dal"]))
+            else:
+                issues = _tk_builtin_lint(cut, allow_dal=bool(cut["allow_dal"]))
+        except Exception as e:  # noqa: BLE001
+            info.append(f"tts_korean_gate 실행 오류 scene {sid}: {type(e).__name__}: {e}")
+            issues = _tk_builtin_lint(cut, allow_dal=bool(cut["allow_dal"]))
+        fails = [x for x in issues if str(x.get("level") or "FAIL").upper() == "FAIL"]
+        for it in issues:
+            item = {"type": "tts_korean_" + str(it.get("code") or "issue"), "field": sid,
+                    "found": it.get("found"), "suggest": it.get("suggest"),
+                    "message": f"{i + 1}번 장면({sid}) {it.get('message')}",
+                    "subtitle": sub, "tts_text": tts}
+            if str(it.get("level") or "FAIL").upper() == "FAIL":
+                errors.append(item)
+            else:
+                warns.append(item)
+        if fails:
+            nfail += 1
+            rows.append({"id": sid, "verdict": "FAIL", "issues": issues,
+                         "tts_text": tts[:200], "sub_text": sub[:200]})
+    info.append(f"tts_korean_gate({getattr(mod, 'VERSION', 'builtin') if mod else 'builtin'}) — "
+                f"PRE-TTS 린트 {len(scenes)}컷 · FAIL {nfail}컷")
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status,
+            "rows": rows[:60], "failed": nfail, "version": getattr(mod, "VERSION", "builtin") if mod else "builtin"}
+
+
+def _bg_thumb(path: Path, tw: int = 16, th: int = 9):
+    """로컬 이미지 → 16×9 흑백 썸네일 bytes(지각 유사도용 · 0토큰)."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.convert("L").resize((tw, th), Image.Resampling.BILINEAR).tobytes()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _thumb_mse(a: bytes, b: bytes) -> float:
+    s = 0.0
+    for x, y in zip(a, b):
+        d = (x - y) / 255.0
+        s += d * d
+    return s / max(1, len(a))
+
+
+def check_bg_similarity(job: dict) -> dict:
+    """v2.6.0 ② — 배경 돌려막기 차단(로컬 지각 유사도 · 0토큰).
+
+    씬 이미지들을 16×9 흑백 썸네일로 줄여 MSE 로 비교 → 비슷한 배경 그룹을 만든다.
+      · 같은 배경 2~4컷은 정상 재사용으로 허용(BG_REUSE_ALLOW=4).
+      · 그룹이 5컷 이상이면 초과분(s-4)을 '돌려막기'로 센다.
+      · 초과 비율 >= 50% 또는 한 배경이 전 컷의 50% 이상 → FAIL
+      · 초과 비율 >= 25% 또는 재사용 컷이 전 컷의 50% 이상 → WARN
+    job: `bg_dup_fail_ratio` · `bg_dup_warn_ratio` · `bg_dup_allow` 로 조정, `bg_dup: false` 로 끔.
+    """
+    errors, warns, info = [], [], []
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    n = len(scenes)
+    if job.get("bg_dup") is False:
+        return {"errors": [], "warnings": [], "info": ["배경 돌려막기 검사 끔(bg_dup=false)"],
+                "status": "SKIP", "groups": [], "counts": {}}
+    if n < 4:
+        return {"errors": [], "warnings": [], "info": ["장면 4컷 미만 — 배경 돌려막기 검사 생략"],
+                "status": "SKIP", "groups": [], "counts": {}}
+    thumbs = []
+    for i, sc in enumerate(scenes):
+        th = None
+        if isinstance(sc, dict):
+            p = _local_media(sc.get("image"))
+            if p is not None and p.exists():
+                th = _bg_thumb(p)
+        thumbs.append(th)
+    avail = [i for i in range(n) if thumbs[i] is not None]
+    if len(avail) < 4:
+        info.append(f"로컬 이미지 {len(avail)}장뿐 — 배경 돌려막기 검사 생략(이미지 없는 장면 {n - len(avail)})")
+        return {"errors": [], "warnings": [], "info": info, "status": "SKIP", "groups": [], "counts": {}}
+    parent = {i: i for i in avail}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for ai in range(len(avail)):
+        for bi in range(ai + 1, len(avail)):
+            i, j = avail[ai], avail[bi]
+            if _thumb_mse(thumbs[i], thumbs[j]) <= BG_DUP_MSE_MAX:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[rj] = ri
+    groups: dict = {}
+    for i in avail:
+        groups.setdefault(find(i), []).append(i)
+    dup_groups = []
+    for _root, idxs in groups.items():
+        if len(idxs) < 2:
+            continue
+        dup_groups.append({"size": len(idxs),
+                           "ids": [str(scenes[i].get("id") or (i + 1)) for i in idxs]})
+    dup_groups.sort(key=lambda g: -g["size"])
+    allow = int(job.get("bg_dup_allow") if job.get("bg_dup_allow") is not None else BG_REUSE_ALLOW)
+    excess = sum(max(0, g["size"] - allow) for g in dup_groups)
+    reused = sum(g["size"] for g in dup_groups)
+    biggest = dup_groups[0]["size"] if dup_groups else 0
+    ratio_excess = excess / float(n)
+    ratio_reused = reused / float(n)
+    ratio_biggest = biggest / float(n)
+    try:
+        fail_ratio = float(job.get("bg_dup_fail_ratio") if job.get("bg_dup_fail_ratio") is not None else BG_DUP_FAIL_RATIO)
+        warn_ratio = float(job.get("bg_dup_warn_ratio") if job.get("bg_dup_warn_ratio") is not None else BG_DUP_WARN_RATIO)
+    except (TypeError, ValueError):
+        fail_ratio, warn_ratio = BG_DUP_FAIL_RATIO, BG_DUP_WARN_RATIO
+    detail = " / ".join(f"{g['size']}컷[{','.join(g['ids'][:6])}{'…' if len(g['ids']) > 6 else ''}]"
+                        for g in dup_groups[:8])
+    counts = {"scenes": n, "with_image": len(avail), "dup_groups": len(dup_groups),
+              "reused_scenes": reused, "excess_scenes": excess, "biggest_group": biggest,
+              "ratio_excess": round(ratio_excess, 3), "ratio_reused": round(ratio_reused, 3),
+              "ratio_biggest": round(ratio_biggest, 3), "fail_ratio": fail_ratio,
+              "warn_ratio": warn_ratio, "allow_per_bg": allow}
+    msg = (f"비슷한 배경 그룹 {len(dup_groups)}개 · 재사용 {reused}컷({ratio_reused * 100:.0f}%) · "
+           f"허용({allow}컷) 초과 {excess}컷({ratio_excess * 100:.0f}%) · 최대 한 배경 {biggest}컷"
+           f"({ratio_biggest * 100:.0f}%)" + (f" — {detail}" if detail else ""))
+    if dup_groups and (ratio_excess >= fail_ratio or ratio_biggest >= fail_ratio):
+        errors.append({"type": "bg_dup", "field": "backgrounds",
+                       "message": (f"배경 돌려막기 차단(FAIL) — {msg} · 같은 배경은 {allow}컷까지 허용 · "
+                                   f"기준 초과 {fail_ratio * 100:.0f}%"),
+                       "groups": dup_groups[:20], "counts": counts})
+    elif dup_groups and (ratio_excess >= warn_ratio or ratio_reused >= 0.5):
+        warns.append({"type": "bg_dup", "field": "backgrounds",
+                      "message": f"배경 재사용 과다 경고(WARN) — {msg}",
+                      "groups": dup_groups[:20], "counts": counts})
+    info.append("배경 돌려막기 검사 — " + (msg if dup_groups else f"비슷한 배경 그룹 없음(검사 {len(avail)}컷)"))
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status,
+            "groups": dup_groups[:20], "counts": counts}
+
+
+def check_style_gate(job: dict) -> dict:
+    """v2.6.0 ③ — wojak_style_gate(화풍 게이트) 연동 — 모듈이 있을 때만 호출(없거나 numpy 없으면 SKIP).
+
+    대상: 『엑스의 고백』 계열(channel jp/xgoback · preset xgoback* · tts_preset xgoback*) 또는 job style_gate=true.
+    기본은 WARN(차단 안 함) · job `strict_style_gate: true` 면 FAIL. `style_gate: false` 로 끈다.
+    """
+    errors, warns, info = [], [], []
+    if job.get("style_gate") is False:
+        return {"errors": [], "warnings": [], "info": ["화풍 게이트 끔(style_gate=false)"],
+                "status": "SKIP", "rows": [], "failed": 0}
+    ch = str(job.get("channel") or "").strip().lower()
+    is_xgb = (_is_xgoback_job(job) or ch in ("jp", "xgoback")
+              or str(job.get("preset") or "").strip().lower() in ("xgoback", "xgoback_wattasi"))
+    if not is_xgb and job.get("style_gate") is not True:
+        return {"errors": [], "warnings": [], "info": ["『엑스의 고백』 잡이 아님 — 화풍 게이트 생략"],
+                "status": "SKIP", "rows": [], "failed": 0}
+    mod = _gate_module("wojak_style_gate")
+    if mod is None or not hasattr(mod, "evaluate"):
+        return {"errors": [], "warnings": [], "info": ["wojak_style_gate 모듈 없음(numpy 미설치 포함) — 화풍 게이트 생략"],
+                "status": "SKIP", "rows": [], "failed": 0}
+    scenes = job.get(job.get("_scenes_key") or "scenes") or []
+    strict = job.get("strict_style_gate") is True or str(job.get("style_gate")).lower() == "strict"
+    rows, failed = [], []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        p = _local_media(sc.get("image"))
+        if p is None or not p.exists():
+            continue
+        sid = str(sc.get("id") or i + 1)
+        try:
+            r = mod.evaluate(str(p), mode="scene")
+        except Exception as e:  # noqa: BLE001
+            rows.append({"id": sid, "verdict": "ERROR", "note": f"{type(e).__name__}: {e}"[:160]})
+            continue
+        v = r.get("verdict") or "?"
+        rows.append({"id": sid, "verdict": v, "failed_checks": r.get("failed_checks") or [],
+                     "reasons": (r.get("reasons") or [])[:3]})
+        if v != "PASS":
+            failed.append({"id": sid, "failed_checks": r.get("failed_checks") or [],
+                           "reasons": (r.get("reasons") or [])[:2]})
+    if not rows:
+        return {"errors": [], "warnings": [], "info": ["로컬 장면 이미지 없음 — 화풍 게이트 생략"],
+                "status": "SKIP", "rows": [], "failed": 0}
+    if failed:
+        msg = (f"화풍 게이트 FAIL {len(failed)}컷/{len(rows)}컷 — "
+               + "; ".join(f"{f['id']}:{','.join(str(x) for x in f['failed_checks'])}" for f in failed[:8]))
+        item = {"type": "style_gate", "field": "images", "message": msg,
+                "failed": failed[:30], "checked": len(rows)}
+        (errors if strict else warns).append(item)
+    info.append(f"화풍 게이트(wojak_style_gate {getattr(mod, 'VERSION', '?')}) — "
+                f"{len(rows) - len(failed)}/{len(rows)} PASS"
+                + (" · strict_style_gate → FAIL" if (strict and failed) else ""))
+    status = "FAIL" if errors else ("WARN" if warns else "PASS")
+    return {"errors": errors, "warnings": warns, "info": info, "status": status,
+            "rows": rows[:60], "failed": len(failed), "checked": len(rows),
+            "version": getattr(mod, "VERSION", "")}
+
+
+def _job_bgm_tracks(job: dict) -> list:
+    out = []
+    bg = job.get("bgm")
+    if isinstance(bg, dict):
+        for k in ("track", "bgm", "bgm_track", "src", "file"):
+            v = bg.get(k)
+            if isinstance(v, str) and v.strip():
+                out.append((f"bgm.{k}", v.strip()))
+    elif isinstance(bg, str) and bg.strip():
+        out.append(("bgm", bg.strip()))
+    for k in ("bgm_track", "bgm_file", "bgm_src"):
+        v = job.get(k)
+        if isinstance(v, str) and v.strip():
+            out.append((k, v.strip()))
+    return out
+
+
+def check_bgm_policy(job: dict) -> dict:
+    """v2.6.0 ④ — 외부 BGM·Lucky 7 precheck 차단 — AI BGM(`ai_music_*`)만 허용.
+
+    삭제된 외부 저작권 BGM(13-lucky7 · The Last Message 등)이나 Lucky 7 이 job 에 지정되면
+    명확한 메시지로 즉시 FAIL. 허용: none/off/빈 값/auto 또는 `ai_music_*`
+    (예: ai_music_xgb_02_decline_fade · ai_music_xgb_25_upbeat_montage).
+    """
+    errors, warns, info = [], [], []
+    tracks = _job_bgm_tracks(job)
+    if not tracks:
+        return {"errors": [], "warnings": [], "info": ["BGM 지정 없음 — 통과"], "status": "PASS", "track": ""}
+    ok_any = False
+    for field, tr in tracks:
+        low = tr.strip().lower()
+        base = Path(low).name
+        if low in BGM_NONE_VALS or base in BGM_NONE_VALS:
+            continue
+        if AI_BGM_TRACK_RE.match(base) or AI_BGM_TRACK_RE.match(low):
+            ok_any = True
+            continue
+        hint = (" — 'Lucky 7' 은 삭제된 외부 BGM 입니다." if "lucky" in low
+                else " — 삭제된 외부 저작권 BGM 이거나 AI BGM 화이트리스트에 없는 트랙입니다.")
+        errors.append({
+            "type": "bgm_policy", "field": field, "track": tr,
+            "message": (f"BGM '{tr}'{hint} AI BGM(ai_music_*) 전용 화이트리스트만 허용합니다 "
+                        f"(예: ai_music_xgb_02_decline_fade). job 의 bgm.track 을 ai_music_* 로 바꾸세요."),
+        })
+    if ok_any and not errors:
+        info.append("BGM 화이트리스트 OK — AI BGM(ai_music_*)")
+    return {"errors": errors, "warnings": warns, "info": info,
+            "status": ("FAIL" if errors else "PASS"), "track": ", ".join(t for _, t in tracks)}
+
+
 def enforce_v2(job: dict, images: bool = True, audio: bool = True,
                mp4: str | None = None, patch: bool = True, tail_noise: bool = True) -> dict:
     """v2.0.0 강제 규칙 5개 + 분량 + 2026-12-14 지침서 강제 규칙을 한 번에 검사한다.
@@ -4516,6 +4884,26 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
     warns.extend(tn["warnings"])
     info.extend(tn["info"])
 
+    # ── v2.6.0 (2026-12-26) — 8대 통합 패치 precheck 게이트 4종 ────────────────
+    #   ① tts_korean_gate(고유어 수사+한자어 단위어 · 개월↔달) ② 배경 돌려막기 차단
+    #   ③ 화풍 게이트(wojak_style_gate 모듈 있을 때만) ④ 외부 BGM·Lucky 7 차단
+    tk = check_tts_korean_gate(job)
+    errors.extend(tk["errors"])
+    warns.extend(tk["warnings"])
+    info.extend(tk["info"])
+    bgsim = check_bg_similarity(job)
+    errors.extend(bgsim["errors"])
+    warns.extend(bgsim["warnings"])
+    info.extend(bgsim["info"])
+    sg = check_style_gate(job)
+    errors.extend(sg["errors"])
+    warns.extend(sg["warnings"])
+    info.extend(sg["info"])
+    bgp = check_bgm_policy(job)
+    errors.extend(bgp["errors"])
+    warns.extend(bgp["warnings"])
+    info.extend(bgp["info"])
+
     # ── v2.0.0 강제 규칙 5개 (엑스의 고백 2편 기준 고정)
     v2 = enforce_v2(job, images=images, audio=audio, mp4=mp4, tail_noise=False)
     errors.extend(v2["errors"])
@@ -4576,6 +4964,15 @@ def precheck(job: dict, strict: bool = False, images: bool = True,
                        "detected": tn.get("detected") or [],
                        "hard_cuts": tn.get("hard_cuts") or [],
                        "rows": tn.get("rows") or []},
+        # v2.6.0 (2026-12-26) — tts_korean_gate · 배경 돌려막기 · 화풍 게이트 · BGM 정책
+        "tts_korean": {"status": tk["status"], "failed": tk.get("failed", 0),
+                       "version": tk.get("version"), "rows": tk.get("rows") or []},
+        "bg_dup": {"status": bgsim["status"], "groups": bgsim.get("groups") or [],
+                   "counts": bgsim.get("counts") or {}},
+        "style_gate": {"status": sg["status"], "failed": sg.get("failed", 0),
+                       "checked": sg.get("checked", 0), "version": sg.get("version", ""),
+                       "rows": sg.get("rows") or []},
+        "bgm_policy": {"status": bgp["status"], "track": bgp.get("track", "")},
         "rules_v2": v2["checks"],
         "meta_coverage": v2.get("meta_coverage") or {},
         "expression_map": expr_res["mappings"],
@@ -4706,14 +5103,68 @@ def print_precheck(rep: dict, verbose: bool = True) -> None:
 # ════════════════════════════════════════════════════════════════════════
 # 7. 오디오 추출 + 청크 분할 + 역전사
 # ════════════════════════════════════════════════════════════════════════
-def find_groq_key() -> str | None:
-    if os.environ.get("GROQ_API_KEY"):
-        return os.environ["GROQ_API_KEY"].strip()
-    cands = [
-        Path.home() / ".groq_key",
+def _groq_keys_from_obj(d) -> list:
+    """keys.json 류 객체에서 Groq 키를 풀 순서대로 — groq_pool.order(groq · groq_4forleaf_1 · groq_fforleaf_1) 우선."""
+    out: list = []
+    if not isinstance(d, dict):
+        return out
+    names: list = []
+    pool = d.get("groq_pool")
+    if isinstance(pool, dict) and isinstance(pool.get("order"), list):
+        names = [str(x) for x in pool["order"] if str(x).strip()]
+    for k in d.keys():
+        ks = str(k)
+        if ks == "groq_pool":
+            continue
+        if ks == "groq" or ks.startswith("groq_"):
+            if ks not in names:
+                names.append(ks)
+    for nm in names:
+        v = d.get(nm)
+        k = None
+        if isinstance(v, dict):
+            k = v.get("api_key") or v.get("key")
+        elif isinstance(v, str):
+            k = v
+        if k and str(k).strip():
+            out.append(str(k).strip())
+    if not out:
+        k = d.get("api_key")
+        if k and str(k).strip():
+            out.append(str(k).strip())
+    return out
+
+
+def find_groq_keys() -> list:
+    """v2.6.0 ⑤ — Groq Whisper 키 풀(자동 로테이션용). 키 하드코딩 없음 · 없으면 빈 리스트.
+
+    순서: 환경변수 GROQ_API_KEY · GROQ_API_KEY_2..4 · GROQ_API_KEYS(쉼표) → ~/.groq_keys.json →
+    AI_API_KEYS_JSON 경로 → /workspace/.secrets/ai-api-keys.json → downloads/api-backup/keys.json →
+    secrets/groq.json → ~/.groq_key.
+    keys.json 은 `groq_pool.order`(groq · groq_4forleaf_1 · groq_fforleaf_1) 순서대로 읽는다.
+    """
+    keys: list = []
+
+    def add(k) -> None:
+        s = str(k or "").strip()
+        if s and s not in keys:
+            keys.append(s)
+
+    for env in ("GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GROQ_API_KEY_4"):
+        add(os.environ.get(env, ""))
+    for env in ("GROQ_API_KEYS", "GROQ_KEYS"):
+        for k in (os.environ.get(env, "") or "").split(","):
+            add(k)
+    _envjson = os.environ.get("AI_API_KEYS_JSON", "").strip()
+    cands = [Path.home() / ".groq_keys.json"]
+    if _envjson:
+        cands.append(Path(_envjson).expanduser())
+    cands += [
+        Path("/workspace/.secrets/ai-api-keys.json"),
         QC_DIR.parent / "downloads/api-backup/keys.json",
         Path.cwd() / "downloads/api-backup/keys.json",
         QC_DIR.parent / "secrets/groq.json",
+        Path.home() / ".groq_key",
     ]
     for p in cands:
         try:
@@ -4721,16 +5172,24 @@ def find_groq_key() -> str | None:
                 continue
             if p.suffix == ".json":
                 d = json.loads(p.read_text(encoding="utf-8"))
-                k = (d.get("groq") or {}).get("api_key") or d.get("api_key")
-                if k:
-                    return str(k).strip()
+                if isinstance(d, list):
+                    for k in d:
+                        if isinstance(k, str):
+                            add(k)
+                else:
+                    for k in _groq_keys_from_obj(d):
+                        add(k)
             else:
-                k = p.read_text(encoding="utf-8").strip()
-                if k:
-                    return k
+                add(p.read_text(encoding="utf-8").strip())
         except Exception:
             continue
-    return None
+    return keys
+
+
+def find_groq_key() -> str | None:
+    """첫 번째 Groq 키(하위 호환) — 풀은 find_groq_keys()."""
+    ks = find_groq_keys()
+    return ks[0] if ks else None
 
 
 def find_gemini_key() -> str | None:
@@ -4876,17 +5335,32 @@ def transcribe_gemini(audio_path: str, key: str, model: str = "gemini-3.5-flash-
 
 
 def transcribe_chunk(audio_path: str, backend: str = "auto", lang: str = "ko") -> dict:
+    """역전사 1청크 — v2.6.0: Groq 키 풀(3키) 자동 로테이션(429/401/403 이면 다음 키로).
+
+    키가 하나도 없으면 조용히 건너뛰고(errors 에 'groq 키 없음(skip)') Gemini 폴백으로 간다.
+    """
     errors = []
     if backend in ("auto", "groq"):
-        key = find_groq_key()
-        if key:
-            for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
-                try:
-                    return transcribe_groq(audio_path, key, model, lang=lang)
-                except Exception as e:  # noqa: BLE001
-                    errors.append(f"groq:{model} → {e}")
+        keys = find_groq_keys()
+        if keys:
+            for ki, key in enumerate(keys):
+                blocked = False
+                for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
+                    try:
+                        d = transcribe_groq(audio_path, key, model, lang=lang)
+                        d["_key_index"] = ki
+                        return d
+                    except Exception as e:  # noqa: BLE001
+                        msg = str(e)
+                        errors.append(f"groq[{ki}]:{model} → {msg[:120]}")
+                        if any(x in msg for x in ("429", "401", "403", "Too Many", "rate limit", "Rate limit")):
+                            blocked = True
+                            break
+                if blocked:
+                    print(f"  · Groq 키[{ki}] 한도/인증 — 다음 키로 로테이션", flush=True)
+                    continue
         else:
-            errors.append("groq 키 없음")
+            errors.append("groq 키 없음(skip)")
     if backend in ("auto", "gemini"):
         key = find_gemini_key()
         if key:
@@ -5630,7 +6104,7 @@ def make_review_540p(mp4: str, out_name: str | None = None) -> str | None:
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
            "-vf", "scale=960:540:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "26", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-ac", "2",
+           "-c:a", "aac", "-aac_coder", "fast", "-b:a", "96k", "-ar", "48000", "-ac", "2",
            "-movflags", "+faststart", str(dst)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)

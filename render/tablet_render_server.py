@@ -9,6 +9,8 @@ GitHub Actions 대신 **태블릿이 직접** FFmpeg 로 쇼츠를 렌더한다.
     POST /render                렌더 요청(토큰 필요) → {ok, job_id, key, status}
     GET  /status/{job_id}       진행 상태·진행률·로그 요약(토큰 필요)
     GET  /output/{job_id}.mp4   완성 MP4 (Range 지원 · 토큰 또는 작업별 key)
+    GET  /output/{job_id}_nosub.mp4       무자막 마스터 out/longform_nosub.mp4 (v1.11.0)
+    GET  /output/{job_id}_preview540.mp4  검수용 540p out/longform_final_preview540.mp4 (v1.11.0)
     GET  /thumb/{job_id}.png    썸네일 (Range 지원 · 토큰 또는 작업별 key)
     GET  /jobs                  최근 작업 목록(토큰 필요)
     ⚡ POST /render 의 speed=normal|hw|fast|qc · base_cache · reuse_base (2026-12-07)
@@ -67,7 +69,9 @@ SERVICE = "tablet-render"
 #   kr/rescenews tts_preset 기본값 오발동 축소, qc_verdict·요약 노출, /health 200 로그 노이즈 제거,
 #   server.log 로테이션, list_presets base 프레임 폴백.
 # 2026-12-24 v1.10.3 — /render-longform top-level audio 배열 화이트리스트 누락 수정(무음 렌더 방지)
-VERSION = "1.10.3"
+# 2026-12-26 v1.11.0 — out/longform_nosub.mp4 노출(/output/<id>_nosub.mp4 · has_nosub 필드),
+#   검수용 540p 노출(/output/<id>_preview540.mp4), 코드 입·눈·화풍·BGM 정책 옵션 화이트리스트 통과
+VERSION = "1.11.0"
 # 2026-12-23 v1.10.2 — 롱폼 기본 fps 20 → 24 (실전 EP15/EP17·가이드 1280×720@24 와 통일 · 명시 fps 는 그대로 존중)
 DEFAULT_LONGFORM_FPS = 24
 
@@ -146,6 +150,16 @@ def _read_qc_meta(job_dir: Path) -> dict:
             "visual_qa": (r.get("visual_qa") or {}).get("status") or "SKIP",
             "hero_style": (r.get("hero_style") or {}).get("verdict") or "SKIP",
             "lipsync_qc": bool((r.get("lipsync_qc") or {}).get("path")),
+            # v1.11.0 (2026-12-26) — 코드 입·눈 · 실제 프레임 눈검수 시트 · 신규 게이트 요약
+            "frame_qc": bool((r.get("frame_qc_sheets") or {}).get("blink_qc")
+                             or (r.get("frame_qc_sheets") or {}).get("mouth_qc")
+                             or (r.get("frame_qc_sheets") or {}).get("qc_grid_1s")),
+            "mouth_code": len(r.get("mouth_code") or []),
+            "blink_code": len(r.get("blink_code") or []),
+            "bg_dup": (r.get("bg_dup") or {}).get("status") or "SKIP",
+            "style_gate": (r.get("style_gate") or {}).get("status") or "SKIP",
+            "tts_korean": (r.get("tts_korean_gate") or {}).get("status") or "SKIP",
+            "bgm_policy": (r.get("bgm_policy") or {}).get("status") or "SKIP",
             "report": f"/jobs/{job_dir.name}/qc_report.json",
             "summary": f"/jobs/{job_dir.name}/qc_summary.html",
         },
@@ -500,6 +514,20 @@ class Store:
                 except Exception:  # noqa: BLE001
                     extra["preview"] = True
             extra.update(_read_qc_meta(d))
+            # v1.11.0 (2026-12-26) — 이미 자동 저장되는 무자막 마스터(out/longform_nosub.mp4) 노출
+            if kind == KIND_LONGFORM:
+                _nosub = d / "out" / "longform_nosub.mp4"
+                if _nosub.exists() and _nosub.stat().st_size > 10000:
+                    extra["has_nosub"] = True
+                    extra["nosub_size"] = _nosub.stat().st_size
+                    extra["nosub_path"] = "out/longform_nosub.mp4"
+                    extra["nosub_url"] = f"/output/{job_id}_nosub.mp4"
+                _p540 = d / "out" / "longform_final_preview540.mp4"
+                if _p540.exists() and _p540.stat().st_size > 10000:
+                    extra["has_preview540"] = True
+                    extra["preview540_size"] = _p540.stat().st_size
+                    extra["preview540_path"] = "out/longform_final_preview540.mp4"
+                    extra["preview540_url"] = f"/output/{job_id}_preview540.mp4"
             self.update(
                 job_id, status="done", progress=100, stage="완료", rc=rc,
                 size=out_mp4.stat().st_size, has_output=True,
@@ -876,6 +904,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(404, {"ok": False, "error": "job_not_found", "job_id": jid})
                 return self.json(200, {"ok": True, **st})
 
+            # v1.11.0 (2026-12-26) — 무자막 마스터(out/longform_nosub.mp4) · 검수용 540p 다운로드 노출
+            m = re.match(r"^/output/([A-Za-z0-9_-]{6,64})_nosub\.mp4$", p)
+            if m:
+                return self._serve_job_file(m.group(1), "out/longform_nosub.mp4", "video/mp4")
+            m = re.match(r"^/output/([A-Za-z0-9_-]{6,64})_preview540\.mp4$", p)
+            if m:
+                return self._serve_job_file(m.group(1), "out/longform_final_preview540.mp4", "video/mp4")
             m = re.match(r"^/output/([A-Za-z0-9_-]{6,64})\.mp4$", p)
             if m:
                 jid = m.group(1)
@@ -1003,7 +1038,10 @@ class Handler(BaseHTTPRequestHandler):
                  # v1.10.2 — 3차 마감: 3.8 TTS speech_metadata·누수 가드·메타 커버리지 INFO·fps 24 기본·Seed-VC 재시도
                  "tts-leak-guard", "speech-metadata-tts", "meta-coverage", "fps24-default", "seedvc-retry",
                  # v1.10.3 — /render-longform top-level audio 배열 통과(화이트리스트 누락 수정 · 무음 렌더 방지)
-                 "longform-audio-array"]
+                 "longform-audio-array",
+                 # v1.11.0 — 무자막 마스터·540p 노출 · 코드 입 3단/코드 눈 깜빡임 · 눈검수 시트 · 정책 게이트
+                 "longform-nosub", "longform-preview540-url", "code-mouth-half", "code-blink",
+                 "frame-qc-sheets", "bg-dup-guard", "style-gate-hook", "tts-korean-gate", "bgm-whitelist"]
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
@@ -1579,6 +1617,25 @@ def _clean_wfx_scene(sc: dict) -> dict:
         out["split"] = sp
     if sc.get("parts_follow_camera") is True:
         out["parts_follow_camera"] = True
+    # v1.11.0 (2026-12-26) — 코드 입 3단(wail·half_scale) · 코드 눈 깜빡임 상자 · 개월 예외 통과
+    for _ck in ("wail", "mouth_wail", "mouth_half"):
+        if isinstance(sc.get(_ck), bool):
+            out[_ck] = sc.get(_ck)
+    for _ck in ("mouth_mode",):
+        if str(sc.get(_ck) or "").strip():
+            out[_ck] = _cap(sc.get(_ck), 20)
+    if sc.get("half_scale") not in (None, ""):
+        _hs = _num_or(sc.get("half_scale"), None, 0.3, 0.9)
+        if _hs is not None:
+            out["half_scale"] = _hs
+    for _bk in ("blink", "blink_box"):
+        _bv = sc.get(_bk)
+        if isinstance(_bv, dict) and _bv and _json_small(_bv, 2000):
+            out[_bk] = _bv
+        elif isinstance(_bv, list) and len(_bv) == 4 and _json_small(_bv, 200):
+            out[_bk] = _bv
+    if sc.get("allow_dal") is True:
+        out["allow_dal"] = True
     # 2026-12-23 v1.10.0 — 장면 id · 순차 1줄 자막 큐 sub_cues 통과(예전엔 웹 경로에서 소실)
     if str(sc.get("id") or "").strip():
         out["id"] = _cap(sc.get("id"), 40)
@@ -1638,7 +1695,12 @@ def build_longform_job(body: dict) -> dict:
               # 2026-12-23 v1.10.2 — 배역 메타(age·gender·role·voice·tts_preset) 자동 파이프 경로 보완
               "cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta",
               # 2026-12-24 v1.10.3 — 컷별 오디오 파일 배열(top-level audio) 통과 — 이 키가 빠져 무음 렌더가 났다
-              "audio"):
+              "audio",
+              # 2026-12-26 v1.11.0 — 코드 입 3단·코드 눈 깜빡임·눈검수 시트·정책 게이트 옵션 통과
+              "mouth_code", "mouth_half_scale", "mouth_half_auto_wail", "mouth_wail", "mouth_mode",
+              "blink_mode", "frame_qc", "allow_tts_korean", "tts_korean_gate", "allow_dal",
+              "bg_dup", "bg_dup_fail_ratio", "bg_dup_warn_ratio", "bg_dup_allow",
+              "style_gate", "strict_style_gate", "strict_tail_cut", "only_scenes"):
         if k in merged and merged[k] not in (None, ""):
             cfg[k] = merged[k]
 
@@ -1789,6 +1851,26 @@ def build_longform_job(body: dict) -> dict:
     for _bk in ("strict_bg_reuse", "strict_visual_qa", "visual_qa", "allow_voice_age_mismatch"):
         if cfg.get(_bk) is not None:
             job[_bk] = _truthy(cfg.get(_bk))
+    # v1.11.0 (2026-12-26) — 코드 입 3단·코드 눈 깜빡임·눈검수 시트·정책 게이트 옵션 보존
+    for _fk in ("mouth_code", "mouth_half_auto_wail", "mouth_wail", "frame_qc", "allow_tts_korean",
+                "tts_korean_gate", "bg_dup", "style_gate", "strict_style_gate", "strict_tail_cut"):
+        if cfg.get(_fk) is not None:
+            job[_fk] = _truthy(cfg.get(_fk)) if not isinstance(cfg.get(_fk), bool) else cfg.get(_fk)
+    for _nk in ("mouth_half_scale", "bg_dup_fail_ratio", "bg_dup_warn_ratio"):
+        if cfg.get(_nk) not in (None, ""):
+            _nv = _num_or(cfg.get(_nk), None, 0.0, 2.0)
+            if _nv is not None:
+                job[_nk] = _nv
+    if cfg.get("bg_dup_allow") not in (None, ""):
+        job["bg_dup_allow"] = int(_num_or(cfg.get("bg_dup_allow"), 4, 0, 120))
+    for _sk in ("mouth_mode", "blink_mode"):
+        if str(cfg.get(_sk) or "").strip():
+            job[_sk] = _cap(cfg.get(_sk), 20)
+    if isinstance(cfg.get("allow_dal"), list):
+        job["allow_dal"] = [_cap(x, 40) for x in cfg["allow_dal"][:120]]
+    if cfg.get("only_scenes") not in (None, "", []):
+        job["only_scenes"] = cfg["only_scenes"] if isinstance(cfg["only_scenes"], list) \
+            else _cap(cfg["only_scenes"], 400)
     # v1.10.2 — 배역 메타(나이·성별·역할·목소리) 딕셔너리/목록도 통째로 보존 (check_voice_age_match 입력)
     for _mk in ("cast", "speakers", "speaker_meta", "voice_cast", "roles", "characters_meta"):
         if cfg.get(_mk) not in (None, "", {}, []):

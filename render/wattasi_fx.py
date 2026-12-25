@@ -27,9 +27,9 @@ import math
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.2.0"      # 2026-12-25 — 레거시 kenburns 카메라 창(legacy_camera_view) 추가
+VERSION = "1.3.0"      # 2026-12-26 — 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임 패치 생성 추가
 # 캐시 서명 — 엔진 장면 캐시 키에 들어간다. 기존 모드(push/punch/in/out/left/right/hold)의
 # 출력이 한 픽셀도 바뀌지 않은 업그레이드라 일부러 1.0.0 을 유지한다 → 기존 와따씨 장면 캐시 재사용.
 # (새 모드는 camera 스펙 자체가 달라 새 키가 되고, split 은 엔진이 따로 해시한다)
@@ -1713,4 +1713,344 @@ def prepare_uis(specs: List[dict], ctx: dict) -> List[dict]:
         u = prepare_ui(s, c)
         if u:
             out.append(u)
+    return out
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.3.0 (2026-12-26) — 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임 (2026-12-25 확정 표준)
+#   · mouth_half : mouth_open 패치에서 가장 진한 입 구멍(어두운 연결요소·채움률 최대) bbox +
+#                  여백 4px 구간만 premultiplied alpha 로 세로 52% 수직 리샘플(옵션 55%).
+#                  턱선·수염·팔자주름·볼 외곽선은 base 픽셀 그대로(전체 패치 압축 금지).
+#   · 눈 깜빡임  : 선 두께 max(2.0, round(h*0.10, 1)) · 가로 w*0.36~0.40 · 곡선 진폭 h*0.08~0.10.
+#                  눈꺼풀 안쪽(흰자·동공)만 타이트하게 스킨색으로 덮고(fill-holes 눈 연결요소)
+#                  아래로 볼록한 곡선 먹선을 그린다 — 눈 주름·안경테·눈썹은 건드리지 않는다.
+#   · numpy 없이 Pillow + 표준 라이브러리만 쓴다(태블릿 Termux 호환).
+# ════════════════════════════════════════════════════════════════════════════
+MOUTH_HALF_SCALE = 0.52            # 입 구멍 세로 52% 수직 리샘플 (기본)
+MOUTH_HALF_SCALE_ALT = 0.55        # 필요 시 해당 컷만 55% 옵션
+MOUTH_HALF_MARGIN = 4              # 입 구멍 bbox + 여백 4px 구간만 리샘플
+MOUTH_HOLE_DARK_MAX = 60           # 입 구멍 = 어두운 연결요소 (lum < 60, alpha >= 128)
+MOUTH_HOLE_MIN_PCT = 0.003         # 패치 면적의 0.3% 미만 연결요소는 점·선으로 보고 제외
+MOUTH_WAIL_DARK_RATIO = 0.35       # base 입 자리에 이미 이만큼 어둡게 차 있으면 울부짖음(2단)
+BLINK_DARK_MAX = 150               # 눈 연결요소 판정 (안티에일리어싱 포함)
+BLINK_THICK_RATIO = 0.10           # 선 두께 max(2.0, round(h*0.10, 1)) — 4.0px 하한·h*0.17 금지
+BLINK_THICK_MIN = 2.0
+BLINK_LEN_RATIO_MIN = 0.36         # 가로 w*0.36 ~ 0.40 (박스 끝 w/2-1.5 금지)
+BLINK_LEN_RATIO_MAX = 0.40
+BLINK_AMP_RATIO = 0.09             # 곡선 진폭 h*0.08 ~ 0.10 (중앙값 0.09 · 완만하게)
+BLINK_AMP_RATIO_MIN = 0.08
+BLINK_AMP_RATIO_MAX = 0.10
+
+
+def _luma_alpha(im: Image.Image) -> Tuple[int, int, bytes, bytes]:
+    """RGBA 이미지 → (w, h, lum bytes, alpha bytes)."""
+    rgba = im.convert("RGBA")
+    return rgba.width, rgba.height, rgba.convert("L").tobytes(), rgba.getchannel("A").tobytes()
+
+
+def _grid_cc(mask, w: int, h: int, conn: int = 8, min_area: int = 1) -> List[dict]:
+    """바이트 마스크(w*h, 1=전경)의 연결요소 → [{area, bbox, fill, pixels}].
+
+    fill = area / bbox 면적(채움률). pixels 는 인덱스(y*w+x) 목록. 순수 파이썬(BFS).
+    """
+    seen = bytearray(w * h)
+    nbr = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)) if conn == 8 \
+        else ((-1, 0), (1, 0), (0, -1), (0, 1))
+    out: List[dict] = []
+    for i in range(w * h):
+        if not mask[i] or seen[i]:
+            continue
+        stack = [i]
+        seen[i] = 1
+        px: List[int] = []
+        while stack:
+            j = stack.pop()
+            px.append(j)
+            x, y = j % w, j // w
+            for dx, dy in nbr:
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h:
+                    k = ny * w + nx
+                    if mask[k] and not seen[k]:
+                        seen[k] = 1
+                        stack.append(k)
+        if len(px) < min_area:
+            continue
+        xs = [p % w for p in px]
+        ys = [p // w for p in px]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs) + 1, max(ys) + 1
+        fill = len(px) / float(max(1, (x1 - x0) * (y1 - y0)))
+        out.append({"area": len(px), "bbox": (x0, y0, x1, y1), "fill": round(fill, 4), "pixels": px})
+    return out
+
+
+def _fill_holes(pixels, w: int, h: int) -> bytearray:
+    """연결요소(어두운 선) 픽셀 + 그 선이 둘러싼 빈 구멍 = 채운 마스크(fill-holes)."""
+    mask = bytearray(w * h)
+    for p in pixels:
+        mask[p] = 1
+    reach = bytearray(w * h)
+    dq: List[int] = []
+    for i in range(w * h):
+        if mask[i]:
+            continue
+        X, Y = i % w, i // w
+        if X == 0 or Y == 0 or X == w - 1 or Y == h - 1:
+            reach[i] = 1
+            dq.append(i)
+    head = 0
+    while head < len(dq):
+        j = dq[head]
+        head += 1
+        X, Y = j % w, j // w
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = X + dx, Y + dy
+            if 0 <= nx < w and 0 <= ny < h:
+                k = ny * w + nx
+                if not mask[k] and not reach[k]:
+                    reach[k] = 1
+                    dq.append(k)
+    filled = bytearray(w * h)
+    for i in range(w * h):
+        if mask[i] or not reach[i]:
+            filled[i] = 1
+    return filled
+
+
+def _dilate(mask: bytearray, w: int, h: int, r: int = 1) -> bytearray:
+    """마스크를 r px 팽창(안티에일리어싱 테두리까지 타이트하게 덮기)."""
+    if r <= 0:
+        return mask
+    out = bytearray(mask)
+    for y in range(h):
+        for x in range(w):
+            if mask[y * w + x]:
+                for dy in range(-r, r + 1):
+                    for dx in range(-r, r + 1):
+                        nx, ny = x + dx, y + dy
+                        if 0 <= nx < w and 0 <= ny < h:
+                            out[ny * w + nx] = 1
+    return out
+
+
+def _premul_resize_rows(crop: Image.Image, new_h: int) -> Image.Image:
+    """premultiplied alpha 로 세로만 new_h 로 리샘플(가로 유지) — 가장자리 색 번짐 방지."""
+    w, h = crop.size
+    r, g, b, a = crop.convert("RGBA").split()
+    pr = ImageChops.multiply(r, a)
+    pg = ImageChops.multiply(g, a)
+    pb = ImageChops.multiply(b, a)
+    pm = Image.merge("RGBA", (pr, pg, pb, a)).resize((w, max(1, int(new_h))), Image.Resampling.LANCZOS)
+    src = pm.load()
+    out = Image.new("RGBA", (w, pm.height))
+    dst = out.load()
+    for y in range(pm.height):
+        for x in range(w):
+            R, G, B, A = src[x, y]
+            if A > 0:
+                dst[x, y] = (min(255, int(round(R * 255.0 / A))), min(255, int(round(G * 255.0 / A))),
+                             min(255, int(round(B * 255.0 / A))), A)
+    return out
+
+
+def find_mouth_hole(patch: Image.Image) -> Optional[dict]:
+    """mouth_open 패치에서 '가장 진한 입 구멍' 연결요소를 찾는다.
+
+    ① lum < 60 & alpha >= 128 (어두운 연결요소) · 면적 >= 패치의 0.3%(점·선 제외)
+    ② 가장 큰 연결요소의 25% 이상인 덩어리만 후보(입술·턱선 조각 같은 작은 선 제외)
+    ③ 후보 중 채움률(fill = area/bbox) 최대 → 같으면 면적 최대
+    """
+    w, h, lum, al = _luma_alpha(patch)
+    dark = bytearray(1 if (lum[i] < MOUTH_HOLE_DARK_MAX and al[i] >= 128) else 0 for i in range(w * h))
+    cs = _grid_cc(dark, w, h, 8, 4)
+    min_area = max(8, int(round(w * h * MOUTH_HOLE_MIN_PCT)))
+    cs = [c for c in cs if c["area"] >= min_area]
+    if not cs:
+        return None
+    big = max(c["area"] for c in cs)
+    cs = [c for c in cs if c["area"] >= max(min_area, int(0.25 * big))]
+    cs.sort(key=lambda c: (-c["fill"], -c["area"]))
+    return cs[0]
+
+
+def make_mouth_half(patch: Image.Image, scale: float = MOUTH_HALF_SCALE,
+                    margin: int = MOUTH_HALF_MARGIN) -> Optional[dict]:
+    """mouth_open 패치 → mouth_half 패치(0원 코드 3단 입).
+
+    입 구멍 bbox + 여백 margin(4px) 구간만 잘라 premultiplied alpha 로 세로 scale(0.52)
+    수직 리샘플한다. 전체 패치를 누르지 않는다 — 턱선·수염·팔자주름·볼 외곽선은 base 보존.
+    반환: {img, dx, dy, hole_bbox, src_bbox, hole_area, hole_fill, scale, src_h, half_h, margin}
+      img 는 (원 구간 폭) × (round(구간 높이 × scale)) RGBA.
+      프레임에는 (패치 x + dx, 패치 y + dy) 에 합성한다 — 입 구멍 중심이 그대로 유지된다.
+    """
+    if patch is None:
+        return None
+    c = find_mouth_hole(patch)
+    if c is None:
+        return None
+    w, h = patch.size
+    x0, y0, x1, y1 = c["bbox"]
+    bx0, by0 = max(0, x0 - margin), max(0, y0 - margin)
+    bx1, by1 = min(w, x1 + margin), min(h, y1 + margin)
+    crop = patch.crop((bx0, by0, bx1, by1)).convert("RGBA")
+    ch = crop.height
+    nh = max(2, int(round(ch * float(scale))))
+    half = _premul_resize_rows(crop, nh)
+    dy = by0 + (ch - nh) // 2
+    return {"img": half, "dx": int(bx0), "dy": int(dy),
+            "hole_bbox": (int(x0), int(y0), int(x1), int(y1)),
+            "src_bbox": (int(bx0), int(by0), int(bx1), int(by1)),
+            "hole_area": int(c["area"]), "hole_fill": float(c["fill"]),
+            "scale": round(float(scale), 3), "src_h": int(ch), "half_h": int(nh), "margin": int(margin)}
+
+
+def looks_like_wail(base_crop: Image.Image, hole_bbox, hole_area: int,
+                    ratio: float = MOUTH_WAIL_DARK_RATIO) -> bool:
+    """base 가 이미 입을 크게 벌린 울부짖음 컷인가(opt-in 자동 판정 · mouth_half_auto_wail).
+
+    입 구멍 bbox 안에서 hole_area 의 ratio(0.35) 이상을 차지하면서 **높이도 입 구멍의 60% 이상**인
+    어두운 연결요소가 있으면 True(2단 · half=base). 다문 입선처럼 얇은 선은 False.
+    base_crop 은 mouth 패치와 같은 좌표계(패치 크기)의 base 이미지 조각.
+    """
+    try:
+        w, h, lum, al = _luma_alpha(base_crop)
+        dark = bytearray(1 if (lum[i] < MOUTH_HOLE_DARK_MAX and al[i] >= 128) else 0 for i in range(w * h))
+        cs = _grid_cc(dark, w, h, 8, 4)
+        x0, y0, x1, y1 = [int(v) for v in hole_bbox]
+        hh = max(1, y1 - y0)
+        for c in cs:
+            bx0, by0, bx1, by1 = c["bbox"]
+            ix0, iy0 = max(x0, bx0), max(y0, by0)
+            ix1, iy1 = min(x1, bx1), min(y1, by1)
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            overlap = (ix1 - ix0) * (iy1 - iy0)
+            if overlap < 0.6 * (bx1 - bx0) * (by1 - by0):
+                continue
+            if c["area"] >= ratio * hole_area and (by1 - by0) >= 0.6 * hh:
+                return True
+        return False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def blink_line_thickness(h_box: float) -> float:
+    """눈 깜빡임 선 두께 — max(2.0, round(h*0.10, 1)) (4.0px 하한·h*0.17 금지)."""
+    return max(BLINK_THICK_MIN, round(float(h_box) * BLINK_THICK_RATIO, 1))
+
+
+def blink_line_length(w_box: float, eye_w: Optional[float] = None,
+                      ratio: Optional[float] = None) -> float:
+    """눈 깜빡임 가로 길이 — w*0.36~0.40 (박스 끝 w/2-1.5 금지). 눈 폭이 있으면 그 안에서 맞춘다."""
+    w = float(w_box)
+    lo, hi = w * BLINK_LEN_RATIO_MIN, w * BLINK_LEN_RATIO_MAX
+    if ratio is not None:
+        return max(lo, min(hi, w * float(ratio)))
+    if eye_w is None:
+        return round(w * 0.38, 2)
+    return round(max(lo, min(hi, float(eye_w))), 2)
+
+
+def blink_curve_amplitude(h_box: float) -> float:
+    """눈 깜빡임 곡선 진폭 — h*0.08~0.10 사이(0.09) 완만하게."""
+    return round(float(h_box) * BLINK_AMP_RATIO, 1)
+
+
+def detect_eyes_in_box(crop: Image.Image, dark_max: int = BLINK_DARK_MAX) -> List[dict]:
+    """눈 상자 안에서 '눈' 연결요소(어두운 눈 테두리+동공 덩어리)를 찾는다 — 최대 2개.
+
+    조건: lum < dark_max (150) · 상자 가장자리에 닿지 않음(안경테·머리칼 제외) ·
+          채움률 >= 0.40 (주름·눈썹 선 제외) · 폭 0.08~0.60 w · 높이 0.12~0.95 h.
+    """
+    w, h, lum, al = _luma_alpha(crop)
+    dark = bytearray(1 if (lum[i] < dark_max and al[i] >= 128) else 0 for i in range(w * h))
+    cs = _grid_cc(dark, w, h, 8, 4)
+    eyes: List[dict] = []
+    for c in cs:
+        x0, y0, x1, y1 = c["bbox"]
+        bw, bh = x1 - x0, y1 - y0
+        if x0 == 0 or y0 == 0 or x1 == w or y1 == h:
+            continue
+        if c["fill"] < 0.40:
+            continue
+        if bw < 0.08 * w or bw > 0.60 * w:
+            continue
+        if bh < 0.12 * h or bh > 0.95 * h:
+            continue
+        eyes.append(c)
+    eyes.sort(key=lambda c: -c["area"])
+    return eyes[:2]
+
+
+def make_code_blink(crop: Image.Image, w_box: Optional[int] = None, h_box: Optional[int] = None,
+                    skin: Optional[Tuple[int, int, int]] = None,
+                    thickness: Optional[float] = None, amplitude: Optional[float] = None,
+                    length_ratio: Optional[float] = None) -> Optional[dict]:
+    """눈 상자(base 이미지 조각) → 코드 눈 깜빡임 패치 2장(half · closed) RGBA.
+
+    · 눈 연결요소(fill-holes) 안쪽(흰자·동공)만 스킨색으로 타이트하게 덮는다(눈 주름·안경테·눈썹 침범 금지).
+    · 그 위에 아래로 볼록한 곡선 먹선을 그린다 — 두께 max(2.0, round(h*0.10,1)),
+      가로 w*0.36~0.40, 진폭 h*0.08~0.10.
+    · half = 눈 위쪽 절반만 덮고 선을 중간 높이에, closed = 눈 전체를 덮고 선을 아래쪽에.
+    반환: {"half": Image, "closed": Image, "metrics": {...}} · 눈을 못 찾으면 None.
+    """
+    if crop is None:
+        return None
+    crop = crop.convert("RGBA")
+    w, h = crop.size
+    wb = int(w_box or w)
+    hb = int(h_box or h)
+    eyes = detect_eyes_in_box(crop)
+    if not eyes:
+        return None
+    T = float(thickness) if thickness is not None else blink_line_thickness(hb)
+    A = float(amplitude) if amplitude is not None else blink_curve_amplitude(hb)
+    # 덮는 색 — 눈 밖의 밝은 피부색(하우스 스타일 순백) 표본, 없으면 흰색
+    eye_masks = [_dilate(_fill_holes(e["pixels"], w, h), w, h, 1) for e in eyes]
+    if skin is None:
+        from collections import Counter
+        cnt: Counter = Counter()
+        px = crop.load()
+        lum = crop.convert("L").tobytes()
+        for y in range(h):
+            for x in range(w):
+                i = y * w + x
+                if any(m[i] for m in eye_masks):
+                    continue
+                if lum[i] >= 225:
+                    cnt[px[x, y][:3]] += 1
+        skin = cnt.most_common(1)[0][0] if cnt else (255, 255, 255)
+    out: Dict[str, object] = {}
+    lengths: List[float] = []
+    for state in ("half", "closed"):
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(layer)
+        for e, fm in zip(eyes, eye_masks):
+            x0, y0, x1, y1 = e["bbox"]
+            ew, eh = x1 - x0, y1 - y0
+            cx = (x0 + x1) / 2.0
+            L = blink_line_length(wb, ew, length_ratio)
+            lengths.append(L)
+            if state == "closed":
+                top = y1 - 0.6 * T - A            # 선이 눈 아래쪽에 — 눈 전체를 덮는다
+            else:
+                top = y0 + eh * 0.30              # 선이 눈 중간보다 위 — 위쪽만 덮는다
+            for i in range(w * h):
+                if not fm[i]:
+                    continue
+                yy, xx = i // w, i % w
+                u = (xx - cx) / max(1e-6, L / 2.0)
+                ay = top + A * (1.0 - u * u) if abs(u) <= 1.0 else top
+                if yy < ay or state == "closed":
+                    layer.putpixel((xx, yy), (int(skin[0]), int(skin[1]), int(skin[2]), 255))
+            pts = []
+            n = max(12, int(round(L)))
+            for k in range(n + 1):
+                u = -1.0 + 2.0 * k / n
+                pts.append((cx + u * L / 2.0, top + A * (1.0 - u * u)))
+            dr.line(pts, fill=(0, 0, 0, 255), width=max(1, int(round(T))), joint="curve")
+        out[state] = layer
+    out["metrics"] = {"thickness": T, "amplitude": A, "lengths": [round(v, 2) for v in lengths],
+                      "eyes": [list(e["bbox"]) for e in eyes], "skin": list(skin),
+                      "box": [wb, hb], "box_ratio": [round(wb / max(1, w), 4), round(hb / max(1, h), 4)]}
     return out
