@@ -1,0 +1,94 @@
+/* ──────────────────────────────────────────────────────────────
+   ai_bgm_pool.css — 🎼 AI 생성 BGM 단일 정본 공용 UI (v3.12.53)
+   롱폼 · 케이스 404 · 쇼츠 제작실 · 회의실 AI BGM 패널이 함께 쓰는 abp-* 스타일.
+   ────────────────────────────────────────────────────────────── */
+.abp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
+.abp-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #2a3448; background: #121826; color: #9aa8bd;
+  font-size: 11.5px; font-weight: 700; font-family: inherit; line-height: 1.2;
+}
+.abp-chip b { font-size: 11px; font-weight: 800; color: #c7d3e6; background: #1b2438; border-radius: 999px; padding: 0 6px; }
+.abp-chip:hover { border-color: #3a4a6b; color: #d7e1f1; }
+.abp-chip.on { color: #eaf1ff; border-color: #3d6ff0; background: #16233f; }
+.abp-chip.on b { color: #eaf1ff; background: #1b3272cc; }
+
+.abp-trimbox {
+  margin-top: 8px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid #26324a; background: #111826;
+  font-size: 11px; color: #a9b6cb; line-height: 1.5;
+}
+.abp-trimbox .abp-trimline { font-size: 11.5px; color: #cfd9ea; }
+.abp-trimbox .abp-trimline b { color: #8fb0ff; }
+.abp-trimrow { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.abp-trimrow label { font-size: 11px; opacity: .8; margin-right: 2px; }
+.abp-trimbtn {
+  padding: 4px 8px; border-radius: 8px; cursor: pointer; font-family: inherit;
+  border: 1px solid #2c3850; background: #151d2d; color: #a9b6cb; font-size: 11px; font-weight: 700;
+}
+.abp-trimbtn:hover { border-color: #3a4a6b; color: #d7e1f1; }
+.abp-trimbtn.on { border-color: #3d6ff0; background: #16233f; color: #eaf1ff; }
+.abp-trimsec {
+  width: 76px; padding: 4px 7px; border-radius: 8px; font-family: inherit; font-size: 11px;
+  border: 1px solid #2c3850; background: #0d1320; color: #dfe7f4;
+}
+.abp-trimsec[disabled] { opacity: .45; }
+
+.abp-tag {
+  display: inline-block; font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid #2f3d57; background: #151d2d; color: #8fa3c2; vertical-align: middle; margin-left: 4px;
+  white-space: nowrap;
+}
+
+/* ── 공용 픽커 모달 (회의실 메인 「🎼 AI BGM」) ─────────────────── */
+.abp-modal {
+  position: fixed; inset: 0; z-index: 9500; display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 7, 12, .74); padding: 20px;
+}
+.abp-modal[hidden] { display: none !important; }
+.abp-modal-box {
+  width: min(820px, 96vw); max-height: 88vh; display: flex; flex-direction: column;
+  background: #0f141f; border: 1px solid #26324a; border-radius: 16px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .6); color: #dfe7f4; overflow: hidden;
+}
+.abp-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px 6px; }
+.abp-modal-title { margin: 0; font-size: 15px; font-weight: 800; color: #eef3fb; }
+.abp-modal-count { font-size: 11px; font-weight: 600; color: #8c9bb5; margin-left: 6px; }
+.abp-x {
+  border: 1px solid #2f3d57; background: #172033; color: #cfd8e8; border-radius: 8px;
+  padding: 5px 10px; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+}
+.abp-x:hover { background: #1f2b44; }
+.abp-modal-chips { padding: 0 16px; }
+.abp-modal-list { flex: 1; min-height: 160px; overflow-y: auto; padding: 4px 16px 10px; display: flex; flex-direction: column; gap: 6px; }
+.abp-modal-foot { border-top: 1px solid #222c40; padding: 10px 16px 12px; background: #0c111b; }
+.abp-footnote { font-size: 11px; color: #93a2ba; margin-top: 4px; }
+.abp-link { border: 0; background: none; color: #8fb0ff; cursor: pointer; font-size: 11px; text-decoration: underline; padding: 0; font-family: inherit; }
+.abp-empty { font-size: 12px; color: #7a889d; padding: 14px; text-align: center; }
+
+.abp-item {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid #1f2940; background: #121a29; cursor: pointer;
+}
+.abp-item:hover { border-color: #3a4a6b; }
+.abp-item.on { border-color: #3d6ff0; background: #16233f; }
+.abp-play {
+  flex: none; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-family: inherit;
+  border: 1px solid #2f3d57; background: #1a2436; color: #dbe3ef; font-size: 12px; line-height: 1; padding: 0;
+}
+.abp-play:hover { background: #24324a; }
+.abp-info { flex: 1; min-width: 0; }
+.abp-title { font-size: 12.5px; font-weight: 800; color: #e8edf5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.abp-meta { font-size: 10.5px; color: #7f8da3; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.abp-pick {
+  flex: none; font-size: 11px; font-weight: 800; color: #9aa7ba;
+  border: 1px solid #2a3548; border-radius: 999px; padding: 4px 8px; background: #171f2e;
+}
+.abp-item.on .abp-pick { color: #eaf1ff; border-color: #3d6ff0; background: #1b3272cc; }
+
+@media (max-width: 640px) {
+  .abp-modal { padding: 8px; }
+  .abp-modal-box { max-height: 92vh; }
+  .abp-chip { font-size: 11px; padding: 5px 8px; }
+}

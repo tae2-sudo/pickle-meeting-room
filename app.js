@@ -1,4 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
+   · v3.12.53 (2026-12-26) 🎼 쇼츠 제작실 AI BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡 · Lucky 7 제외)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 0.8s) · payload bgm_trim
    비서 통합 회의실 — app logic (vanilla JS + Supabase Realtime)
    회의실 · 비서 · 메시지는 Supabase Postgres 에 저장되고
    postgres_changes 로 실시간 동기화됩니다.
@@ -3576,6 +3577,170 @@
   var ssTitleAbort = null;
   var ssTickTimer = null;
 
+  /* ── 🎼 AI 생성 BGM 단일 정본 (v3.12.53 · ai_bgm_pool.js + render/bgm/ai_music/manifest.json) ──
+     쇼츠 제작실 <select id="ssRenderBgm"> 도 롱폼·케이스 404 와 같은 manifest 36곡(Lucky 7 제외)을 쓴다.
+     필터 칩(전체 36 · 케이스 404 7 · 엑스의 고백·쇼츠 29) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade)까지 공용 헬퍼가 계산한다. */
+  var ssBgmFilter = 'all';                          /* all | case404 | xgoback */
+  var ssBgmTrimPref = { mode: 'auto', sec: '' };    /* auto | recommended | custom */
+  var ssBgmPoolReady = false;
+  function ssBgmPool() { return window.AiBgmPool || null; }
+  function ssBgmFallbackList() {
+    /* manifest fetch 전·실패 시에도 36곡 이름을 보여 주는 안전 목록 — SSBgmCredit.DEFAULT_TRACKS(36) 에서 만든다 */
+    var out = [];
+    try {
+      var dt = (window.SSBgmCredit && window.SSBgmCredit.DEFAULT_TRACKS) || {};
+      Object.keys(dt).forEach(function (id) {
+        var name = (dt[id] && dt[id].name) ? dt[id].name : id;
+        var group = String(id).indexOf('case404') >= 0 ? 'case404' : 'xgoback';
+        out.push({ id: id, title: name, mood: '', seconds: 0, file: '', url: '', volume: 0,
+          group: group, groupLabel: group === 'case404' ? '케이스 404' : '엑스의 고백·쇼츠' });
+      });
+    } catch (e) { /* ignore */ }
+    return out;
+  }
+  function ssBgmLib() {
+    var pool = ssBgmPool();
+    var cached = (pool && pool.cached) ? pool.cached() : null;
+    if (cached && cached.length) return cached;
+    return ssBgmFallbackList();
+  }
+  function ssBgmCounts() {
+    var pool = ssBgmPool();
+    if (pool && pool.counts && ssBgmPoolReady) return pool.counts(ssBgmLib());
+    var c = { all: 0, case404: 0, xgoback: 0 };
+    ssBgmLib().forEach(function (t) { c.all++; if (t.group === 'case404') c.case404++; else c.xgoback++; });
+    return c;
+  }
+  function ssBgmFiltered() {
+    var list = ssBgmLib();
+    if (ssBgmFilter === 'all') return list.slice();
+    return list.filter(function (t) { return t.group === ssBgmFilter; });
+  }
+  function ssBgmById(id) {
+    var list = ssBgmLib();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  function ssBgmDuration(sec) {
+    var pool = ssBgmPool();
+    if (pool && pool.fmtDur) return pool.fmtDur(sec);
+    var sv = Math.max(0, Math.round(Number(sec) || 0));
+    return Math.floor(sv / 60) + ':' + ('0' + (sv % 60)).slice(-2);
+  }
+  function ssBgmTrimOpts() {
+    return { shorts: true, videoSec: 40, mode: ssBgmTrimPref.mode || 'auto', startSec: Number(ssBgmTrimPref.sec) || 0 };
+  }
+  function ssBgmTrimObj(track) {
+    var pool = ssBgmPool();
+    var tr = track || null;
+    if (!tr) {
+      var selEl = document.getElementById('ssRenderBgm');
+      tr = ssBgmById(selEl ? String(selEl.value || '') : '');
+    }
+    if (pool && pool.computeTrim) return pool.computeTrim(tr, ssBgmTrimOpts());
+    return { auto_trim: true, start_sec: Number(ssBgmTrimPref.sec) || 0, duration_sec: 'auto', loop_if_short: true, fade_in: 0.3, fade_out: 0.8 };
+  }
+  function ssBgmTrimLineHtml(valBgm) {
+    var pool = ssBgmPool();
+    var tr = ssBgmById(valBgm || '');
+    if (!tr) {
+      return '✂️ <b>자동 트림</b> — BGM 을 고르면 영상 길이에 맞춰 자동 컷 · 짧으면 루프 · 페이드 in 0.3s / out 0.8s 가 적용됩니다.';
+    }
+    var txt = (pool && pool.trimText) ? pool.trimText(tr, ssBgmTrimOpts()) : (ssBgmDuration(tr.seconds) + ' → 영상 길이에 맞춰 자동 컷 · 짧으면 루프 · 페이드 in 0.3s / out 0.8s');
+    return '✂️ <b>자동 트림</b> — ' + esc(txt);
+  }
+  function ssBgmChipsHtml() {
+    var pool = ssBgmPool();
+    if (pool && pool.chipHtml) return pool.chipHtml(ssBgmCounts(), ssBgmFilter, 'data-ss-bgm-chip');
+    return '';
+  }
+  function ssBgmOptionsHtml(defBgm) {
+    var list = ssBgmFiltered();
+    var found = false;
+    var aiHtml = list.map(function (t) {
+      if (t.id === defBgm) found = true;
+      var nm = t.title + (t.mood ? ' (' + String(t.mood).split(' · ')[0] + ')' : '');
+      return '<option value="' + esc(t.id) + '"' + (t.id === defBgm ? ' selected' : '') + '>' +
+        (t.group === 'case404' ? '🕵️ ' : '🎬 ') + esc(nm) + (t.seconds ? (' · ' + esc(ssBgmDuration(t.seconds))) : '') + '</option>';
+    }).join('');
+    /* 지금 고른 곡이 이 필터에 없어도 선택이 풀리지 않게 맨 위에 하나 끼워 둔다 */
+    if (defBgm && defBgm.indexOf('ai_music_') === 0 && !found) {
+      var cur = ssBgmById(defBgm);
+      if (cur) aiHtml = '<option value="' + esc(cur.id) + '" selected>' + (cur.group === 'case404' ? '🕵️ ' : '🎬 ') + esc(cur.title) + ' · ' + esc(ssBgmDuration(cur.seconds)) + '</option>' + aiHtml;
+    }
+    return '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 BGM 자동 선곡 (대본 분위기)</option>' +
+      '<optgroup label="분위기로 고르기">' +
+        '<option value="tension"' + (defBgm === 'tension' ? ' selected' : '') + '>😱 긴장 (어그로·사건)</option>' +
+        '<option value="comic"' + (defBgm === 'comic' ? ' selected' : '') + '>😂 코믹 (황당·실수)</option>' +
+        '<option value="emotional"' + (defBgm === 'emotional' ? ' selected' : '') + '>🥹 감동 (사연·눈물)</option>' +
+        '<option value="trendy"' + (defBgm === 'trendy' ? ' selected' : '') + '>💃 트렌디 (연예·이슈)</option>' +
+        '<option value="calm"' + (defBgm === 'calm' ? ' selected' : '') + '>🌙 잔잔 (정보·설명)</option>' +
+      '</optgroup>' +
+      '<optgroup label="🎵 AI 생성 BGM · 전체 ' + ssBgmCounts().all + '곡 (저작권 0)">' + aiHtml + '</optgroup>' +
+      '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>';
+  }
+  function ssBgmTrimRowHtml(defBgm) {
+    var tr = ssBgmById(defBgm || '');
+    var pool = ssBgmPool();
+    var rec = (tr && pool && pool.recommendedStart) ? pool.recommendedStart(tr) : 0;
+    var mode = ssBgmTrimPref.mode || 'auto';
+    var sec = ssBgmTrimPref.sec === '' ? '' : String(ssBgmTrimPref.sec);
+    return '<div class="abp-trimrow" style="margin-top:2px">' +
+      '<label>✂️ 시작 지점</label>' +
+      '<button type="button" class="abp-trimbtn' + (mode === 'auto' ? ' on' : '') + '" data-ss-bgm-trim="auto" aria-pressed="' + (mode === 'auto') + '">자동 (0초)</button>' +
+      '<button type="button" class="abp-trimbtn' + (mode === 'recommended' ? ' on' : '') + '" data-ss-bgm-trim="recommended" aria-pressed="' + (mode === 'recommended') + '">추천 구간 (' + ssBgmDuration(rec) + ')</button>' +
+      '<button type="button" class="abp-trimbtn' + (mode === 'custom' ? ' on' : '') + '" data-ss-bgm-trim="custom" aria-pressed="' + (mode === 'custom') + '">직접 입력</button>' +
+      '<input type="number" class="abp-trimsec" id="ssBgmTrimSec" min="0" step="1" placeholder="초" value="' + esc(sec) + '"' + (mode === 'custom' ? '' : ' disabled') + ' aria-label="BGM 시작 지점(초)" />' +
+      '<span style="font-size:10.5px;opacity:.7">초</span>' +
+    '</div>';
+  }
+  function ssBgmPlayLabel(defBgm) {
+    var pool = ssBgmPool();
+    return (pool && pool.playingId && pool.playingId() === defBgm) ? '⏸ 정지' : '▶ 미리듣기';
+  }
+  function ssBgmLoad() {
+    var pool = ssBgmPool();
+    if (!pool) return;
+    if (pool.loadTrimPref) ssBgmTrimPref = pool.loadTrimPref('shorts');
+    if (!ssBgmLoad._bound && pool.onPreview) {
+      ssBgmLoad._bound = true;
+      pool.onPreview(function () { ssPaintBgmPlay(); });
+    }
+    if (!pool.load) return;
+    pool.load({}).then(function (list) {
+      if (list && list.length) {
+        ssBgmPoolReady = true;
+        ssBgmRefreshUi();
+      }
+    });
+  }
+  /* 다시 그리지 않고 BGM 칸만 갱신 — URL 입력·다른 선택칸이 날아가지 않게 */
+  function ssBgmRefreshUi() {
+    var sel = document.getElementById('ssRenderBgm');
+    if (sel) {
+      var cur = String(sel.value || 'auto');
+      sel.innerHTML = ssBgmOptionsHtml(cur);
+      if (sel.value !== cur) { try { sel.value = cur; } catch (e) { /* ignore */ } }
+    }
+    var chips = document.getElementById('ssBgmChips');
+    if (chips) chips.innerHTML = ssBgmChipsHtml();
+    var line = document.getElementById('ssBgmTrimLine');
+    if (line) line.innerHTML = ssBgmTrimLineHtml(sel ? sel.value : 'auto');
+    var row = document.getElementById('ssBgmTrimRow');
+    if (row) row.innerHTML = ssBgmTrimRowHtml(sel ? sel.value : 'auto');
+    ssPaintBgmPlay();
+  }
+  function ssPaintBgmPlay() {
+    var btn = document.getElementById('ssBgmPlayBtn');
+    if (!btn) return;
+    var sel = document.getElementById('ssRenderBgm');
+    var val = sel ? String(sel.value || 'auto') : 'auto';
+    var tr = ssBgmById(val);
+    if (!tr || !tr.url) { btn.disabled = true; btn.textContent = '▶ 미리듣기'; return; }
+    btn.disabled = false;
+    btn.textContent = ssBgmPlayLabel(val);
+  }
+
   function ssBusy() {
     return !!(shortsState.running || shortsState.clipsBusy || shortsState.retitleBusy || (shortsState.analyze && shortsState.analyze.busy));
   }
@@ -4873,48 +5038,13 @@
         (an.error ? '<div style="margin-top:6px;font-size:12px;color:#ff8a8a">❌ ' + esc(an.error) + '</div>' : '') +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
           ssVoiceRowHtml() +
+          '<div id="ssBgmChips" class="abp-chips" role="group" aria-label="AI BGM 필터" style="flex-basis:100%;margin:0 0 2px">' + ssBgmChipsHtml() + '</div>' +
           '<select id="ssRenderBgm" aria-label="BGM 선택" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
-            '<option value="auto"' + (defBgm === 'auto' ? ' selected' : '') + '>🎵 BGM 자동 선곡 (대본 분위기)</option>' +
-            '<optgroup label="분위기로 고르기">' +
-              '<option value="tension"' + (defBgm === 'tension' ? ' selected' : '') + '>😱 긴장 (어그로·사건)</option>' +
-              '<option value="comic"' + (defBgm === 'comic' ? ' selected' : '') + '>😂 코믹 (황당·실수)</option>' +
-              '<option value="emotional"' + (defBgm === 'emotional' ? ' selected' : '') + '>🥹 감동 (사연·눈물)</option>' +
-              '<option value="trendy"' + (defBgm === 'trendy' ? ' selected' : '') + '>💃 트렌디 (연예·이슈)</option>' +
-              '<option value="calm"' + (defBgm === 'calm' ? ' selected' : '') + '>🌙 잔잔 (정보·설명)</option>' +
-            '</optgroup>' +
-            '<optgroup label="🎵 AI 생성 BGM (저작권 0)">' +
-              '<option value="ai_music_xgb_01_bright_open"' + (defBgm === 'ai_music_xgb_01_bright_open' ? ' selected' : '') + '>🎵 Bright Open (희망·창업 오프닝)</option>' +
-              '<option value="ai_music_xgb_02_decline_fade"' + (defBgm === 'ai_music_xgb_02_decline_fade' ? ' selected' : '') + '>🎻 Decline Fade (어둡·현실 피아노)</option>' +
-              '<option value="ai_music_xgb_03_tension_crack"' + (defBgm === 'ai_music_xgb_03_tension_crack' ? ' selected' : '') + '>😱 Tension Crack (긴장·의심)</option>' +
-              '<option value="ai_music_xgb_04_calm_recall"' + (defBgm === 'ai_music_xgb_04_calm_recall' ? ' selected' : '') + '>🌙 Calm Recall (회고·잔잔)</option>' +
-              '<option value="ai_music_xgb_05_reveal_pulse"' + (defBgm === 'ai_music_xgb_05_reveal_pulse' ? ' selected' : '') + '>🛸 Reveal Pulse (숫자·폭로 펄스)</option>' +
-              '<option value="ai_music_xgb_06_modern_daily"' + (defBgm === 'ai_music_xgb_06_modern_daily' ? ' selected' : '') + '>🎵 Modern Daily (리듬·일상)</option>' +
-              '<option value="ai_music_xgb_07_aftermath_dawn"' + (defBgm === 'ai_music_xgb_07_aftermath_dawn' ? ' selected' : '') + '>🌅 Aftermath Dawn (여운·엔딩)</option>' +
-              '<option value="ai_music_xgb_08_dark_betrayal"' + (defBgm === 'ai_music_xgb_08_dark_betrayal' ? ' selected' : '') + '>🥀 Dark Betrayal (배신·압류)</option>' +
-              '<option value="ai_music_xgb_09_hollow_ruin"' + (defBgm === 'ai_music_xgb_09_hollow_ruin' ? ' selected' : '') + '>🕳️ Hollow Ruin (폐업·나락)</option>' +
-              '<option value="ai_music_xgb_10_dawn_home"' + (defBgm === 'ai_music_xgb_10_dawn_home' ? ' selected' : '') + '>🏠 Dawn Home (새벽·가족)</option>' +
-              '<option value="ai_music_xgb_11_contract_trap"' + (defBgm === 'ai_music_xgb_11_contract_trap' ? ' selected' : '') + '>📄 Contract Trap (계약 함정)</option>' +
-              '<option value="ai_music_xgb_12_night_office"' + (defBgm === 'ai_music_xgb_12_night_office' ? ' selected' : '') + '>🌃 Night Office (야근·장부)</option>' +
-              '<option value="ai_music_xgb_13_empty_store"' + (defBgm === 'ai_music_xgb_13_empty_store' ? ' selected' : '') + '>🍂 Empty Store (빈 가게)</option>' +
-              '<option value="ai_music_xgb_14_rumor_whisper"' + (defBgm === 'ai_music_xgb_14_rumor_whisper' ? ' selected' : '') + '>👂 Rumor Whisper (소문·수군)</option>' +
-              '<option value="ai_music_xgb_15_debt_call"' + (defBgm === 'ai_music_xgb_15_debt_call' ? ' selected' : '') + '>📞 Debt Call (독촉·이자)</option>' +
-              '<option value="ai_music_xgb_16_fake_friend"' + (defBgm === 'ai_music_xgb_16_fake_friend' ? ' selected' : '') + '>🎭 Fake Friend (가식·동업)</option>' +
-              '<option value="ai_music_xgb_17_rainy_window"' + (defBgm === 'ai_music_xgb_17_rainy_window' ? ' selected' : '') + '>🌧️ Rainy Window (비 오는 날)</option>' +
-              '<option value="ai_music_xgb_18_court_verdict"' + (defBgm === 'ai_music_xgb_18_court_verdict' ? ' selected' : '') + '>⚖️ Court Verdict (내용증명·법정)</option>' +
-              '<option value="ai_music_xgb_19_sudden_twist"' + (defBgm === 'ai_music_xgb_19_sudden_twist' ? ' selected' : '') + '>🌪️ Sudden Twist (진실 발각·반전)</option>' +
-              '<option value="ai_music_xgb_20_silent_burnout"' + (defBgm === 'ai_music_xgb_20_silent_burnout' ? ' selected' : '') + '>🌫️ Silent Burnout (번아웃·현타)</option>' +
-              '<option value="ai_music_xgb_21_scheme_exposed"' + (defBgm === 'ai_music_xgb_21_scheme_exposed' ? ' selected' : '') + '>🕵️ Scheme Exposed (사기·폭로)</option>' +
-              '<option value="ai_music_xgb_22_ironic_reveal"' + (defBgm === 'ai_music_xgb_22_ironic_reveal' ? ' selected' : '') + '>🙃 Ironic Reveal (냉소적 반전)</option>' +
-              '<option value="ai_music_xgb_23_tone_flip"' + (defBgm === 'ai_music_xgb_23_tone_flip' ? ' selected' : '') + '>🔄 Tone Flip (일상→서늘 전환)</option>' +
-              '<option value="ai_music_xgb_24_hollow_aftermath"' + (defBgm === 'ai_music_xgb_24_hollow_aftermath' ? ' selected' : '') + '>🍃 Hollow Aftermath (텅 빈 허탈·여운)</option>' +
-              '<option value="ai_music_xgb_25_upbeat_montage"' + (defBgm === 'ai_music_xgb_25_upbeat_montage' ? ' selected' : '') + '>🎉 Upbeat Montage (신나는 몽타주)</option>' +
-              '<option value="ai_music_xgb_26_ironic_reality_check"' + (defBgm === 'ai_music_xgb_26_ironic_reality_check' ? ' selected' : '') + '>🤨 Ironic Reality Check (자조·헛웃음)</option>' +
-              '<option value="ai_music_xgs_01_news_pulse"' + (defBgm === 'ai_music_xgs_01_news_pulse' ? ' selected' : '') + '>📰 News Pulse (뉴스·이슈)</option>' +
-              '<option value="ai_music_xgs_02_bright_hook"' + (defBgm === 'ai_music_xgs_02_bright_hook' ? ' selected' : '') + '>⚡ Bright Hook (경쾌 오프닝)</option>' +
-              '<option value="ai_music_xgs_03_quirky_twist"' + (defBgm === 'ai_music_xgs_03_quirky_twist' ? ' selected' : '') + '>🤪 Quirky Twist (황당·코믹)</option>' +
-            '</optgroup>' +
-            '<option value="none"' + (defBgm === 'none' ? ' selected' : '') + '>🔇 BGM 없음</option>' +
+            ssBgmOptionsHtml(defBgm) +
           '</select>' +
+          '<button type="button" class="ss-mini" id="ssBgmPlayBtn" data-ss-bgm-play="1" title="지금 고른 AI BGM 미리듣기"' + (ssBgmById(defBgm) && ssBgmById(defBgm).url ? '' : ' disabled') + '>' + ssBgmPlayLabel(defBgm) + '</button>' +
+          '<div id="ssBgmTrimLine" style="flex-basis:100%;font-size:11px;opacity:.8;margin-top:2px">' + ssBgmTrimLineHtml(defBgm) + '</div>' +
+          '<div id="ssBgmTrimRow" style="flex-basis:100%">' + ssBgmTrimRowHtml(defBgm) + '</div>' +
           '<select id="ssRenderDesign" aria-label="디자인 세트 / 3단 프리셋" title="🎞️ 3단 프리셋을 고르면 상·하단 띠까지 시안 디자인으로 바뀝니다. 클래식·배지 스타일은 지금처럼 위아래 검은 띠 고정입니다." ' +
             'style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:inherit;font-size:12px">' +
             '<option value="classic"' + (defDesign === 'classic' ? ' selected' : '') + '>🎬 클래식 — 배지 없음 (기본)</option>' +
@@ -5899,6 +6029,8 @@
       subs: subs,
       source_url: srcForSend,
       bgm: bgm,
+      /* ✂️ 자동 트림 규격 — 영상 길이에 맞춰 자동 컷 · 짧으면 루프 · 페이드 in 0.3s / out 0.8s (쇼츠 길이 비례) */
+      bgm_trim: ssBgmTrimObj(ssBgmById(bgm)),
       start_time: startTime,
       bottom_credit: bottomCredit,
       cuts: cutsPayload,
@@ -5960,7 +6092,7 @@
       busy: true, mode: 'tablet', jobId: '', progress: 0, stage: '태블릿에 요청 중', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
-      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
+      bgm: payload.bgm, bgmTrim: payload.bgm_trim || null, bottomCredit: payload.bottom_credit, theme: payload.theme,
       speed: payload.speed || '', baseCache: payload.base_cache !== false, reuseBase: !!payload.reuse_base,
       voice: payload.voice || '',
       partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
@@ -6079,7 +6211,7 @@
       busy: true, mode: 'github', jobId: '', progress: 0, stage: '', runId: null,
       status: 'dispatching', conclusion: '', htmlUrl: '', mp4Url: '', thumbUrl: '', bridgeVideoUrl: '',
       error: '', sourceUrl: payload.source_url, startTime: payload.start_time,
-      bgm: payload.bgm, bottomCredit: payload.bottom_credit, theme: payload.theme,
+      bgm: payload.bgm, bgmTrim: payload.bgm_trim || null, bottomCredit: payload.bottom_credit, theme: payload.theme,
       speed: '', baseCache: false, reuseBase: false,
       voice: payload.voice || '',
       partsTheme: { title: payload.title_theme || '', stat: payload.stat_theme || '', caption: payload.caption_theme || '' }
@@ -6638,6 +6770,16 @@
           : ('🎙️ 목소리: 채널 기본값(' + ssChannelVoiceDefault().label + ')으로 되돌렸습니다'));
         return;
       }
+      if (t.id === 'ssRenderBgm') {
+        /* 🎼 BGM 을 바꾸면 ✂️ 자동 트림 안내 · 시작 지점 · 미리듣기 버튼만 다시 칠한다 (화면 전체 재렌더 없음) */
+        var bv = String(t.value || 'auto');
+        var tlEl = document.getElementById('ssBgmTrimLine');
+        if (tlEl) tlEl.innerHTML = ssBgmTrimLineHtml(bv);
+        var trRow = document.getElementById('ssBgmTrimRow');
+        if (trRow) trRow.innerHTML = ssBgmTrimRowHtml(bv);
+        ssPaintBgmPlay();
+        return;
+      }
       if (t.id !== 'ssRenderEngine') return;
       var m = String(t.value || 'auto');
       shortsState.renderMode = (m === 'tablet' || m === 'github') ? m : 'auto';
@@ -6648,6 +6790,33 @@
       toast('렌더 엔진: ' + ssRenderModeLabel());
     });
     root.addEventListener('click', function (e) {
+      /* 🎼 AI BGM 공용 풀 — 필터 칩 · 자동 트림 시작 지점 · 미리듣기 */
+      var bgmChip = e.target.closest('[data-ss-bgm-chip]');
+      if (bgmChip) {
+        ssBgmFilter = bgmChip.getAttribute('data-ss-bgm-chip') || 'all';
+        ssBgmRefreshUi();
+        return;
+      }
+      var bgmTrimBtn = e.target.closest('[data-ss-bgm-trim]');
+      if (bgmTrimBtn) {
+        ssBgmTrimPref.mode = bgmTrimBtn.getAttribute('data-ss-bgm-trim') || 'auto';
+        if (ssBgmTrimPref.mode !== 'custom') ssBgmTrimPref.sec = '';
+        if (window.AiBgmPool && window.AiBgmPool.saveTrimPref) window.AiBgmPool.saveTrimPref('shorts', ssBgmTrimPref);
+        ssBgmRefreshUi();
+        if (ssBgmTrimPref.mode === 'custom') { var bts = document.getElementById('ssBgmTrimSec'); if (bts) { try { bts.focus(); } catch (e2) { /* ignore */ } } }
+        return;
+      }
+      var bgmPlayBtn = e.target.closest('[data-ss-bgm-play]');
+      if (bgmPlayBtn) {
+        var selB = document.getElementById('ssRenderBgm');
+        var trkB = ssBgmById(selB ? String(selB.value || '') : '');
+        if (!trkB || !trkB.url) { toast('🎵 AI BGM 곡을 고르면 미리듣기가 됩니다 (manifest 불러오는 중이거나 자동 선곡)'); return; }
+        var poolB = ssBgmPool();
+        if (poolB && poolB.togglePreview) {
+          poolB.togglePreview(trkB).then(function () { ssPaintBgmPlay(); });
+        }
+        return;
+      }
       var btn = e.target.closest('[data-ss]');
       if (!btn) return;
       var act = btn.getAttribute('data-ss');
@@ -6928,6 +7097,14 @@
     });
     root.addEventListener('input', function (e) {
       var id = e.target && e.target.id;
+      if (id === 'ssBgmTrimSec') {
+        ssBgmTrimPref.mode = 'custom';
+        ssBgmTrimPref.sec = String(e.target.value || '').replace(/[^0-9.]/g, '');
+        if (window.AiBgmPool && window.AiBgmPool.saveTrimPref) window.AiBgmPool.saveTrimPref('shorts', ssBgmTrimPref);
+        var tlIn = document.getElementById('ssBgmTrimLine');
+        if (tlIn) tlIn.innerHTML = ssBgmTrimLineHtml(String((document.getElementById('ssRenderBgm') || {}).value || 'auto'));
+        return;
+      }
       var cutAttr = e.target && e.target.getAttribute && e.target.getAttribute('data-ss-cut');
       if (cutAttr) {
         var cp = cutAttr.split(':');
@@ -10049,6 +10226,7 @@
     ytApplyTheme();
     radarLoadStore();
     ssLoad();
+    ssBgmLoad();   /* 🎼 AI BGM 단일 정본(manifest.json 36곡) — 쇼츠 제작실 BGM 칸 공용 풀 */
     bind();
     bindShell();
     bindOffice();

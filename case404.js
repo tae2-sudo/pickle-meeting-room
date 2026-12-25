@@ -4,7 +4,8 @@
    ① 상단 고정 규칙 바 — 노션 마스터 1~10절 링크 + 핵심 규칙 칩 4 · 금지 칩 4
    ② 사건 에피소드 보드 — 실제 노션 업로드 캘린더 · YouTube 실측 기준(EP01~EP05 공개 완료 · EP06 자막 재합성 · EP07 기획 대기)
    ③ 무누락 4단계 게이트 표 — 컷별 ① 분해 ② 프롬프트 ③ 크롭 O/X ④ 잠금해제 · localStorage 저장
-   ④ 전용 보이스 · AI BGM 7곡 — render/bgm/ai_music/manifest.json 을 fetch 해 case404 7곡만 목록화 · <audio> 미리듣기
+   ④ 전용 보이스 · AI BGM — ai_bgm_pool.js(manifest.json 단일 정본 · 36곡) 에서 전체 곡을 로드
+      필터 칩(전체 36 · 케이스 404 7 · 엑스의 고백·쇼츠 29) · <audio> 미리듣기 · 자동 트림(auto_trim·loop·fade)
       (Lucky 7 은 절대 포함하지 않는다) · 철제 사물함 엔딩 스탬프 프리뷰
    ⑤ 태블릿 8788 렌더 · 업로드 게이트 — tablet-bridge render_status 실시간 배지 · 체크리스트 4종(localStorage) ·
       '4단계 QC만 실행' / '렌더 실행 (nosub 포함)' 은 안전한 확인 모달만 연다(자동 렌더 발사 없음)
@@ -17,6 +18,8 @@
   var LS_GATE = 'pickle_case404_gate_v1';
   var LS_CHECK = 'pickle_case404_rendercheck_v1';
   var LS_BGM = 'pickle_case404_bgm_pick_v1';
+  var LS_BGM_TRIM = 'pickle_case404_bgm_trim_v1';
+  var POOL = window.AiBgmPool || null;     /* 🎼 ai_bgm_pool.js — manifest.json 단일 정본 공용 헬퍼 */
   var MASTER_URL = 'https://app.notion.com/p/404-44084f0c8f19812f955df30640a567c4';
   var MANIFEST_PATH = 'render/bgm/ai_music/manifest.json';
   var BGM_DIR = 'render/bgm/ai_music/';
@@ -38,9 +41,9 @@
     { ep: 'EP05', name: '1945 소더 5남매 (81년 미제)', full: '유해가 한 구도 없었다 — 크리스마스에 사라진 5남매 (81년 미제)',
       len: '9:11', stage: 'pub', stageLabel: '공개 완료', nosub: '보관', owner: '마지',
       date: '2026-12-25', url: 'https://www.youtube.com/watch?v=_MI3k_nzXJ8' },
-    { ep: 'EP06', name: '1968 일본 3억 엔 사건', full: '1968 일본 3억 엔 사건 (번인 자막·SRT 한글 숫자 → 아라비아 숫자 재합성 대기)',
-      len: '9:42', stage: 'fix', stageLabel: '자막 재합성', nosub: 'nosub 대기', nosubWait: true, owner: '나라·마지',
-      date: '', url: '' },
+    { ep: 'EP06', name: '1968 일본 3억 엔 사건', full: '1968 일본 3억 엔 사건',
+      len: '8:51', stage: 'pub', stageLabel: '공개 완료', nosub: '보관', owner: '나라',
+      date: '2026-12-26', url: 'https://www.youtube.com/watch?v=A8oC2x5z6Cc' },
     { ep: 'EP07', name: '(다음 해외 블루오션 사건)', full: '다음 해외 블루오션 사건 (기획 대기)',
       len: '목표 9분', stage: 'plan', stageLabel: '기획 대기', nosub: '자동 저장', owner: '미정',
       date: '', url: '' }
@@ -87,9 +90,11 @@
   var root = null;
   var gateState = {};       /* { S01: {s1:true,...}, ... } */
   var checks = {};          /* { nosub:true, ... } */
-  var bgmTracks = [];       /* manifest 에서 불러온 case404 7곡 */
+  var bgmTracks = [];       /* manifest 단일 정본 전체 곡 (36 · Lucky 7 제외) */
   var bgmTotalCount = null; /* manifest 전체 곡 수(36) */
   var bgmSource = '';       /* manifest | fallback */
+  var bgmFilter = 'all';    /* all | case404 | xgoback — 기본 전체 */
+  var bgmTrimPref = { mode: 'auto', sec: '' };   /* ✂️ 자동 트림 시작 지점 — auto | recommended | custom */
   var bgmPlayingId = null;
   var bgmPickId = '';
   var tabletInfo = null;
@@ -161,6 +166,17 @@
     bgmPickId = tryGet(LS_BGM) || '';
   }
   function saveBgmPick() { trySet(LS_BGM, bgmPickId || ''); }
+  function loadBgmTrim() {
+    if (POOL && POOL.loadTrimPref) { bgmTrimPref = POOL.loadTrimPref('case404'); return; }
+    try {
+      var raw = JSON.parse(tryGet(LS_BGM_TRIM) || 'null');
+      if (raw && typeof raw === 'object') bgmTrimPref = { mode: raw.mode || 'auto', sec: raw.sec == null ? '' : String(raw.sec) };
+    } catch (e) { /* ignore */ }
+  }
+  function saveBgmTrim() {
+    if (POOL && POOL.saveTrimPref) { POOL.saveTrimPref('case404', bgmTrimPref); return; }
+    trySet(LS_BGM_TRIM, JSON.stringify(bgmTrimPref));
+  }
 
   /* ── 화면 마크업 ──────────────────────────────────────────── */
   function chipsHtml() {
@@ -184,7 +200,7 @@
         '<span class="c404-spacer"></span>' +
         '<div class="c404-badges">' +
           '<span class="c404-pill" id="c404Tablet" data-state="none">● 태블릿 확인 중…</span>' +
-          '<span class="c404-pill" id="c404BgmBadge">🎼 AI BGM 36곡 · 케이스 404 전용 7곡</span>' +
+          '<span class="c404-pill" id="c404BgmBadge">🎼 AI BGM 36곡 · 전체 사용 가능</span>' +
           '<span class="c404-pill amber">v' + esc(CFG.appVersion || '3.12.52') + '</span>' +
         '</div>' +
       '</header>' +
@@ -222,14 +238,16 @@
             '</div>' +
             /* 오른쪽 열 */
             '<div class="c404-col">' +
-              '<section class="c404-card" aria-label="전용 보이스 · AI BGM 7곡">' +
-                '<h2>🎙️ 전용 보이스 · AI BGM (7곡) <span class="c404-meta">Lucky 7 영구 제외</span></h2>' +
+              '<section class="c404-card" aria-label="전용 보이스 · AI BGM 전체 36곡">' +
+                '<h2>🎙️ 전용 보이스 · AI BGM (전체 36곡) <span class="c404-meta">단일 정본 manifest · Lucky 7 영구 제외</span></h2>' +
                 '<div class="c404-kvbox">' +
                   '<div class="c404-kv"><div class="k">메인 내레이터</div><div class="v">Rasalgethi · 1.15x</div></div>' +
                   '<div class="c404-kv"><div class="k">호출 방식</div><div class="v">1회 통배치 (최대 2분할)</div></div>' +
                 '</div>' +
+                '<div class="abp-chips" id="c404BgmChips" role="group" aria-label="AI BGM 필터"></div>' +
                 '<div class="c404-bgm-list" id="c404BgmList"><div class="c404-bgm-loading">🎼 AI BGM manifest 불러오는 중…</div></div>' +
-                '<div class="c404-bgm-foot" id="c404BgmFoot">render/bgm/ai_music/manifest.json 에서 케이스 404 전용 7곡만 자동 로드</div>' +
+                '<div class="abp-trimbox" id="c404BgmTrim"></div>' +
+                '<div class="c404-bgm-foot" id="c404BgmFoot">render/bgm/ai_music/manifest.json 단일 정본에서 전체 곡을 자동 로드</div>' +
                 '<div class="c404-stampbox">' +
                   '<div class="c404-stamp">CASE 404</div>' +
                   '<div class="c404-stampnote">철제 사물함 엔딩 스탬프 프리뷰<br><span>(구독·좋아요 추가 여부 대기)</span></div>' +
@@ -265,6 +283,7 @@
     renderGate();
     renderChecks();
     loadBgmPick();
+    loadBgmTrim();
     var au = el('c404BgmAudio');
     if (au) {
       au.addEventListener('ended', function () { bgmPlayingId = null; renderBgmList(); });
@@ -378,66 +397,114 @@
   function isLucky7(t) {
     return /lucky\s*7/i.test(String(t && t.id || '') + ' ' + String(t && t.title || '') + ' ' + String(t && t.file || ''));
   }
+  function bgmCounts() {
+    if (POOL && POOL.counts) return POOL.counts(bgmTracks);
+    var c = { all: bgmTracks.length, case404: 0, xgoback: 0 };
+    bgmTracks.forEach(function (t) { if ((t.group || '') === 'case404') c.case404++; else c.xgoback++; });
+    return c;
+  }
+  function bgmVisible() {
+    if (POOL && POOL.filter) return POOL.filter(bgmTracks, bgmFilter);
+    if (bgmFilter === 'all') return bgmTracks.slice();
+    return bgmTracks.filter(function (t) { return (t.group || '') === bgmFilter; });
+  }
+  function bgmPickTrack() {
+    return bgmTracks.filter(function (b) { return b.id === bgmPickId; })[0] || bgmTracks[0] || FALLBACK_BGM[0] || null;
+  }
+  function bgmTrimOpts() {
+    return { shorts: false, mode: bgmTrimPref.mode || 'auto', startSec: Number(bgmTrimPref.sec) || 0 };
+  }
+  function bgmTrimObj() {
+    var tr = bgmPickTrack();
+    if (POOL && POOL.computeTrim) return POOL.computeTrim(tr, bgmTrimOpts());
+    return { auto_trim: true, start_sec: Number(bgmTrimPref.sec) || 0, duration_sec: 'auto', loop_if_short: true, fade_in: 0.3, fade_out: 1.5 };
+  }
+  function bgmTrimText() {
+    var tr = bgmPickTrack();
+    if (POOL && POOL.trimText) return POOL.trimText(tr, bgmTrimOpts());
+    return '';
+  }
   function loadBgm() {
     var box = el('c404BgmList');
     if (box) box.innerHTML = '<div class="c404-bgm-loading">🎼 AI BGM manifest 불러오는 중…</div>';
-    var url;
-    try { url = new URL(MANIFEST_PATH, location.href).href; } catch (e) { url = MANIFEST_PATH; }
-    fetch(url, { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (m) {
-        var tracks = (m && Array.isArray(m.tracks)) ? m.tracks : [];
-        bgmTotalCount = tracks.length;
-        var list = tracks.filter(function (t) { return isCase404Track(t) && !isLucky7(t); });
-        if (!list.length) throw new Error('case404 0곡');
-        bgmTracks = list.map(function (t) {
-          return { id: t.id, file: t.file, title: t.title || t.id, mood: t.mood || '', seconds: t.seconds || 0,
-            label: t.label || '', note: t.note || '' };
-        });
-        bgmSource = 'manifest';
-        if (!bgmPickId || !bgmTracks.some(function (b) { return b.id === bgmPickId; })) {
-          bgmPickId = bgmTracks[0].id;
-        }
-        renderBgmList();
-        renderBgmBadge();
-      })
-      .catch(function () {
-        bgmTracks = FALLBACK_BGM.slice();
-        bgmSource = 'fallback';
-        if (!bgmPickId || !bgmTracks.some(function (b) { return b.id === bgmPickId; })) bgmPickId = bgmTracks[0].id;
-        renderBgmList();
-        renderBgmBadge();
-      });
+    if (!POOL) { bgmUseFallback(); return; }
+    POOL.load({ fallback: FALLBACK_BGM }).then(function (list) {
+      if (!list || !list.length) { bgmUseFallback(); return; }
+      bgmTracks = list;
+      bgmTotalCount = list.length;
+      bgmSource = POOL.source();
+      if (!bgmPickId || !bgmTracks.some(function (b) { return b.id === bgmPickId; })) {
+        bgmPickId = (bgmTracks.filter(function (b) { return b.group === 'case404'; })[0] || bgmTracks[0]).id;
+        saveBgmPick();
+      }
+      renderBgmChips(); renderBgmList(); renderBgmBadge(); renderBgmTrim();
+    });
+  }
+  function bgmUseFallback() {
+    bgmTracks = (POOL && POOL.normalize) ? FALLBACK_BGM.map(POOL.normalize) : FALLBACK_BGM.slice();
+    bgmTracks.forEach(function (t) { if (!t.group) t.group = 'case404'; });
+    bgmSource = 'fallback';
+    bgmTotalCount = bgmTracks.length;
+    if (!bgmPickId || !bgmTracks.some(function (b) { return b.id === bgmPickId; })) bgmPickId = bgmTracks[0].id;
+    renderBgmChips(); renderBgmList(); renderBgmBadge(); renderBgmTrim();
+  }
+  function renderBgmChips() {
+    var host = el('c404BgmChips');
+    if (!host) return;
+    if (POOL && POOL.chipHtml) { host.innerHTML = POOL.chipHtml(bgmCounts(), bgmFilter, 'data-c404-bgm-chip'); return; }
+    host.innerHTML = '';
   }
   function renderBgmBadge() {
     var badge = el('c404BgmBadge');
     if (badge) {
-      badge.textContent = '🎼 AI BGM ' + (bgmTotalCount ? bgmTotalCount + '곡' : '36곡') + ' · 케이스 404 전용 ' + bgmTracks.length + '곡';
+      badge.textContent = '🎼 AI BGM ' + (bgmTotalCount || bgmTracks.length || 36) + '곡 · 전체 사용 가능';
     }
     var foot = el('c404BgmFoot');
     if (foot) {
+      var c = bgmCounts();
       foot.textContent = bgmSource === 'manifest'
-        ? 'manifest.json 실측 로드 · 총 ' + bgmTotalCount + '곡 중 케이스 404 전용 ' + bgmTracks.length + '곡 (Lucky 7 제외) · ▶ 미리듣기 · 행을 누르면 렌더 BGM 선택'
-        : '⚠ manifest 를 불러오지 못해 기본 목록으로 표시합니다 (케이스 404 전용 ' + bgmTracks.length + '곡 · Lucky 7 제외)';
+        ? 'manifest.json 단일 정본 · 전체 ' + c.all + '곡 (케이스 404 ' + c.case404 + ' · 엑스의 고백·쇼츠 ' + c.xgoback + ' · Lucky 7 제외) · ▶ 미리듣기 · 행을 누르면 렌더 BGM 선택 · 모든 곡에 자동 트림 적용'
+        : '⚠ manifest 를 불러오지 못해 기본 목록으로 표시합니다 (' + c.all + '곡 · Lucky 7 제외)';
     }
   }
   function bgmFileUrl(t) {
-    var f = String(t.file || '');
+    if (t && t.url) return t.url;
+    var f = String(t && (t.file || t.path) || '');
     var path = f.indexOf('/') >= 0 ? f : (BGM_DIR + f);
     try { return new URL(path, location.href).href; } catch (e) { return path; }
+  }
+  function renderBgmTrim() {
+    var host = el('c404BgmTrim');
+    if (!host) return;
+    var tr = bgmPickTrack();
+    if (!tr) { host.innerHTML = ''; return; }
+    var rec = (POOL && POOL.recommendedStart) ? POOL.recommendedStart(tr) : 0;
+    var mode = bgmTrimPref.mode || 'auto';
+    var sec = bgmTrimPref.sec === '' ? '' : String(bgmTrimPref.sec);
+    host.innerHTML =
+      '<div class="abp-trimline">✂️ <b>자동 트림</b> — ' + esc(bgmTrimText()) + '</div>' +
+      '<div class="abp-trimrow">' +
+        '<label>시작 지점</label>' +
+        '<button type="button" class="abp-trimbtn' + (mode === 'auto' ? ' on' : '') + '" data-c404-trim="auto" aria-pressed="' + (mode === 'auto') + '">자동 (0초)</button>' +
+        '<button type="button" class="abp-trimbtn' + (mode === 'recommended' ? ' on' : '') + '" data-c404-trim="recommended" aria-pressed="' + (mode === 'recommended') + '">추천 구간 (' + fmtDur(rec) + ')</button>' +
+        '<button type="button" class="abp-trimbtn' + (mode === 'custom' ? ' on' : '') + '" data-c404-trim="custom" aria-pressed="' + (mode === 'custom') + '">직접 입력</button>' +
+        '<input type="number" class="abp-trimsec" id="c404BgmTrimSec" min="0" step="1" placeholder="초" value="' + esc(sec) + '"' + (mode === 'custom' ? '' : ' disabled') + ' aria-label="BGM 시작 지점(초)" />' +
+        '<span style="font-size:10.5px;opacity:.7">초</span>' +
+      '</div>';
   }
   function renderBgmList() {
     var box = el('c404BgmList');
     if (!box) return;
-    if (!bgmTracks.length) { box.innerHTML = '<div class="c404-bgm-loading">케이스 404 전용 AI BGM 이 없습니다.</div>'; return; }
-    box.innerHTML = bgmTracks.map(function (t) {
+    var list = bgmVisible();
+    if (!list.length) { box.innerHTML = '<div class="c404-bgm-loading">이 필터에 곡이 없습니다.</div>'; return; }
+    box.innerHTML = list.map(function (t) {
       var playing = bgmPlayingId === t.id;
       var pick = bgmPickId === t.id;
-      var name = String(t.file || t.id).replace(/\.mp3$/i, '');
       var sub = String(t.label || t.title || '').replace(/^AI 생성 BGM · /, '');
+      var tag = (t.group === 'case404') ? '🕵️ 케이스 404' : '🎬 엑스의 고백·쇼츠';
       return '<div class="c404-bgm-item' + (pick ? ' on' : '') + '" data-bgm-pick="' + esc(t.id) + '" role="button" tabindex="0" aria-pressed="' + (pick ? 'true' : 'false') + '" title="' + esc(t.note || t.title) + '">' +
         '<div class="c404-bgm-info">' +
-          '<div class="c404-bgm-name">🎵 ' + esc(name) + (pick ? ' <span style="color:#8da9ff;font-size:10px">· 선택</span>' : '') + '</div>' +
+          '<div class="c404-bgm-name">🎵 ' + esc(t.title || t.id) + ' <span class="abp-tag">' + esc(tag) + '</span>' + (pick ? ' <span style="color:#8da9ff;font-size:10px">· 선택</span>' : '') + '</div>' +
           '<div class="c404-bgm-sub">' + esc(sub) + (t.mood ? ' · ' + esc(t.mood) : '') + '</div>' +
         '</div>' +
         '<div class="c404-bgm-right">' +
@@ -553,7 +620,8 @@
 
   function renderJobPreview() {
     var sum = gateSummary();
-    var tr = bgmTracks.filter(function (b) { return b.id === bgmPickId; })[0] || bgmTracks[0] || FALLBACK_BGM[0];
+    var tr = bgmPickTrack();
+    var trim = bgmTrimObj();
     var job = {
       mode: 'longform',
       action: 'render_start',
@@ -562,7 +630,8 @@
       voice: 'Rasalgethi',
       speed: 1.15,
       subtitle: true,
-      bgm: { track: tr ? tr.id : 'none', file: tr && tr.file ? tr.file : '', volume: 0.14, duck: false },
+      bgm: { track: tr ? tr.id : 'none', file: tr && tr.file ? tr.file : '', volume: (tr && tr.volume) ? tr.volume : 0.14, duck: false, trim: trim },
+      bgm_trim: trim,
       options: {
         nosub: !!checks.nosub,
         cc_srt_separate: !!checks.srt,
@@ -591,6 +660,7 @@
       banner +
       '<pre id="c404JobJson">' + esc(renderJobPreview()) + '</pre>' +
       '<p class="c404-modal-note">· 채널 <code>c404</code> · <code>tts_preset: case404_main</code>(Rasalgethi · 1.15x 통배치) · 무자막 원본(nosub) 동시 출력 · CC/SRT 아라비아 숫자 별도 · -14.5 LUFS · 분홍 번짐 체크.<br>' +
+      '· ✂️ 자동 트림(<code>bgm_trim</code>): 영상 길이에 맞춰 자동 컷 · 짧으면 루프 · 페이드 in 0.3s / out 1.5s — 시작 지점은 위 목록의 「자동 / 추천 구간 / 직접 입력」에서 고릅니다.<br>' +
       '· 실제 렌더는 태블릿 8788 <code>/render-longform</code> 에서 실행됩니다 — 이 버튼은 JSON 확인용 미리보기만 엽니다.</p>' +
       '<div class="c404-modal-foot">' +
         '<button type="button" class="c404-btn ghost" style="flex:none" data-c404="copyJson">📋 JSON 복사</button>' +
@@ -650,6 +720,20 @@
         return;
       }
 
+      var chipBtn = ev.target.closest('[data-c404-bgm-chip]');
+      if (chipBtn) {
+        bgmFilter = chipBtn.getAttribute('data-c404-bgm-chip') || 'all';
+        renderBgmChips(); renderBgmList();
+        return;
+      }
+      var trimBtn = ev.target.closest('[data-c404-trim]');
+      if (trimBtn) {
+        bgmTrimPref.mode = trimBtn.getAttribute('data-c404-trim') || 'auto';
+        if (bgmTrimPref.mode !== 'custom') bgmTrimPref.sec = '';
+        saveBgmTrim(); renderBgmTrim();
+        if (bgmTrimPref.mode === 'custom') { var siEl = el('c404BgmTrimSec'); if (siEl) { try { siEl.focus(); } catch (e2) { /* ignore */ } } }
+        return;
+      }
       var playBtn = ev.target.closest('[data-bgm-play]');
       if (playBtn) {
         ev.stopPropagation();
@@ -659,10 +743,20 @@
       var pickEl = ev.target.closest('[data-bgm-pick]');
       if (pickEl) {
         bgmPickId = pickEl.getAttribute('data-bgm-pick');
-        saveBgmPick(); renderBgmList();
+        saveBgmPick(); renderBgmList(); renderBgmTrim();
         toast('렌더 BGM 을 「' + ((bgmTracks.filter(function (b) { return b.id === bgmPickId; })[0] || {}).title || bgmPickId) + '」 로 골랐습니다.');
         return;
       }
+    });
+
+    root.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (!t || t.id !== 'c404BgmTrimSec') return;
+      bgmTrimPref.mode = 'custom';
+      bgmTrimPref.sec = String(t.value || '').replace(/[^0-9.]/g, '');
+      saveBgmTrim();
+      var line = root.querySelector('#c404BgmTrim .abp-trimline');
+      if (line) line.innerHTML = '✂️ <b>자동 트림</b> — ' + esc(bgmTrimText());
     });
 
     root.addEventListener('keydown', function (ev) {
@@ -671,7 +765,7 @@
       if (pickEl && ev.target === pickEl) {
         ev.preventDefault();
         bgmPickId = pickEl.getAttribute('data-bgm-pick');
-        saveBgmPick(); renderBgmList();
+        saveBgmPick(); renderBgmList(); renderBgmTrim();
       }
     });
 

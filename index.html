@@ -17,8 +17,9 @@
   <link rel="stylesheet" href="shell-v2.css?v=3.2.11" />
   <link rel="stylesheet" href="office.css?v=2.6.0" />
   <link rel="stylesheet" href="studio.css?v=3.7.2" />
-  <link rel="stylesheet" href="longform.css?v=3.12.52" />
-  <link rel="stylesheet" href="case404.css?v=3.12.52" />
+  <link rel="stylesheet" href="longform.css?v=3.12.53" />
+  <link rel="stylesheet" href="case404.css?v=3.12.53" />
+  <link rel="stylesheet" href="ai_bgm_pool.css?v=3.12.53" />
   <link rel="stylesheet" href="room-boost.css?v=3.12.50" />
 </head>
 <body>
@@ -1056,13 +1057,15 @@
       window.__pnErr.push({ t: 'rejection', m: (r && (r.message || r)) ? String(r.message || r) : '' });
     });
   </script>
-  <script src="config.js?v=3.12.52"></script>
+  <script src="config.js?v=3.12.53"></script>
+  <!-- v3.12.53 · 🎼 AI 생성 BGM 36곡 단일 정본 공용 헬퍼(ai_bgm_pool.js/.css) — render/bgm/ai_music/manifest.json 만 fetch(Lucky 7 제외) · 필터 칩(전체 36 · 케이스 404 7 · 엑스의 고백·쇼츠 29) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s·쇼츠 0.8s · 추천 시작 구간) · 회의실 메인 「🎼 AI BGM」 라이브러리 패널 -->
+  <script src="ai_bgm_pool.js?v=3.12.53"></script>
   <script src="vendor/supabase.js"></script>
   <script src="office.js?v=3.7.5"></script>
   <script src="shorts-bgm-credit.js?v=3.3.5"></script>
-  <script src="app.js?v=3.12.52"></script>
+  <script src="app.js?v=3.12.53"></script>
   <!-- v3.12.50 · 🛠️ 회의실 4대 보강 — ① 상단 고정 바(노션 지침서 3링크·엔진 v1.10.2·AI BGM 34곡) ② 편별 상태 보드(채널/단계 칸반·⚠ 중복 확인·🔒 공개 잠금) ③ 검수·승인 패널(체크리스트 6·승인/수정 요청·회의실 공유) ④ 미응답 멘션 배지·필터 -->
-  <script src="room-boost.js?v=3.12.52"></script>
+  <script src="room-boost.js?v=3.12.53"></script>
   <!-- v3.12.6 · 롱폼 제작실 라운드티(차콜) 의상 추가 — 대머리 베이스 + 바가지 머리 조합 -->
   <!-- v3.12.11 · 직업별 공용 배경 8종·소품 31종 목록·실사운드 12종 추가 (2026-12-12) -->
   <!-- v3.12.12 · 롱폼 제작실 확정 TTS 프리셋 선택(메인 Algenib 1.25x · 세이브 Fenrir 1.25x · off) — job tts_preset 으로 전달 -->
@@ -1100,8 +1103,9 @@
   <!-- v3.12.48 · 🔄 탭·방·하위 화면 전환 및 앱 복귀(visibilitychange) 자동 새로고침 — 화면별 3초 쿨다운 · 로딩 중 중복 호출 방지 · 스크롤 유지 · 새 SW 배포 시 입력 중이면 안전하게 미룸 · 🎙️ 롱폼 TTS 프리셋 blend_baeksutal_38 추가(3.8-flash-tts · BGM 기본 끔) -->
   <!-- v3.12.49 · 🛡️ 소재&접수 탭이 저장본 레이더의 옛 채널 키 때문에 멈추지 않게 저장본 채널 정리(모르는 채널 → kr) · 드로어 방패 표시 안전 처리 -->
   <!-- v3.12.51 · 🎼 AI 생성 BGM 2곡 추가(xgb_25_upbeat_montage · xgb_26_ironic_reality_check — 자조·현실 자각·씁쓸한 헛웃음 몽타주 · -14.4 LUFS / TP -1.3 dBTP) — 『엑스의 고백』 전용 29곡(총 36곡) · 「AI 생성 BGM」 탭 36곡 -->
-  <script src="longform.js?v=3.12.52"></script>
+  <script src="longform.js?v=3.12.53"></script>
   <!-- v3.12.52 · 🕵️ 케이스 404 전용 롱폼 제작소(?view=case404) 신설(case404.js/css) — 상단 채널 전환 탭(엑스의 고백 ?view=longform ↔ 케이스 404 ?view=case404) · 노션 마스터 1~10절 규칙 바 · 사건 에피소드 보드(실측 EP01~EP07) · 무누락 4단계 게이트 표(localStorage) · 전용 보이스 · AI BGM 7곡(manifest.json fetch + <audio> 미리듣기 · Lucky 7 제외) · 철제 사물함 엔딩 스탬프 프리뷰 · 태블릿 8788 render_status · 체크리스트 4종 · 4단계 QC / 렌더 미리보기 모달 -->
-  <script src="case404.js?v=3.12.52"></script>
+  <!-- v3.12.53 · 🎼 AI BGM 36곡 단일 정본 통일 — 롱폼(?view=longform) · 케이스 404(?view=case404) · 쇼츠 제작실(?view=shorts) · 회의실 AI BGM 패널(상단 바 배지) 전부 manifest.json 36곡 공용(전체/케이스 404/엑스의 고백·쇼츠 필터) · ✂️ 자동 트림 규격(bgm_trim) · 케이스 404 EP06 공개 완료(8:51 · A8oC2x5z6Cc) -->
+  <script src="case404.js?v=3.12.53"></script>
 </body>
 </html>

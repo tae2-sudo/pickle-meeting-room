@@ -1,4 +1,5 @@
 /* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
+   · v3.12.53 (2026-12-26) 🎼 AI 생성 BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s · 추천 시작 구간) · payload bgm_trim
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
@@ -779,6 +780,71 @@
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id
+  var AI_BGM_POOL = window.AiBgmPool || null;   /* 🎼 v3.12.53 — manifest.json 단일 정본 공용 헬퍼(ai_bgm_pool.js) */
+  var aiBgmFilter = 'all';       // 공용 풀 필터 — all | case404 | xgoback
+  var aiBgmTrimPref = { mode: 'auto', sec: '' };   // ✂️ 자동 트림 시작 지점 — auto | recommended | custom
+  var aiBgmPoolReady = false;    // manifest fetch 완료 여부
+
+  /* 🎼 v3.12.53 — 위 AI_BGM_OPTIONS 는 manifest fetch 실패 시에만 쓰는 안전 목록.
+     평소엔 AiBgmPool.load() 가 render/bgm/ai_music/manifest.json(36곡 · Lucky 7 제외)을 읽어 이 목록을 채운다. */
+  function poolToOption(t) {
+    return { id: t.id, source: 'ai_music', category: 'ai_music', title: t.title,
+      label: t.title + (t.mood ? ' · ' + t.mood : ''), mood: t.mood || '', use: t.use || '',
+      seconds: t.seconds || 0, createdAt: t.createdAt || '', volume: t.volume || 0,
+      file: t.path, group: t.group, groupLabel: t.groupLabel, desc: t.desc };
+  }
+  function loadAiBgmPool() {
+    if (!AI_BGM_POOL || typeof AI_BGM_POOL.load !== 'function') return;
+    AI_BGM_POOL.load({ fallback: AI_BGM_OPTIONS }).then(function (list) {
+      if (!list || !list.length) return;
+      AI_BGM_OPTIONS = list.map(poolToOption);
+      aiBgmPoolReady = true;
+      var cnt = root && root.querySelector('[data-bgm-tab="ai_music"] b');
+      if (cnt) cnt.textContent = String(AI_BGM_OPTIONS.length);
+      if (bgmTab === AI_BGM_TAB) renderBgmUi();
+      else renderAiBgmList();
+    });
+  }
+  function aiBgmGroup(b) {
+    return b.group || (String(b.id).indexOf('case404') >= 0 ? 'case404' : 'xgoback');
+  }
+  function aiBgmCounts() {
+    if (AI_BGM_POOL && AI_BGM_POOL.counts) return AI_BGM_POOL.counts(AI_BGM_OPTIONS);
+    var c = { all: AI_BGM_OPTIONS.length, case404: 0, xgoback: 0 };
+    AI_BGM_OPTIONS.forEach(function (b) { if (aiBgmGroup(b) === 'case404') c.case404++; else c.xgoback++; });
+    return c;
+  }
+  function aiBgmVisible() {
+    if (aiBgmFilter === 'all') return AI_BGM_OPTIONS;
+    return AI_BGM_OPTIONS.filter(function (b) { return aiBgmGroup(b) === aiBgmFilter; });
+  }
+  function lfVideoEstimateSec() {
+    /* 장면 길이 추정 공식은 buildPayload timeline(글자수/4.6+1) 과 같다 + 엔딩 여운 2초 */
+    var total = 2.0;
+    (S.scenes || []).forEach(function (sc) {
+      total += Math.max(2, Math.min(30, Math.round(String(sc.text || '').length / 4.6) + 1));
+    });
+    return total;
+  }
+  function aiBgmTrimOpts() {
+    return { shorts: false, videoSec: lfVideoEstimateSec(), mode: aiBgmTrimPref.mode || 'auto', startSec: Number(aiBgmTrimPref.sec) || 0 };
+  }
+  function aiBgmTrimObj(track) {
+    var tr = track || aiBgmById(S.bgm) || null;
+    if (AI_BGM_POOL && AI_BGM_POOL.computeTrim) return AI_BGM_POOL.computeTrim(tr, aiBgmTrimOpts());
+    return { auto_trim: true, start_sec: Number(aiBgmTrimPref.sec) || 0, duration_sec: 'auto', loop_if_short: true, fade_in: 0.3, fade_out: 1.5 };
+  }
+  function loadAiBgmTrimPref() {
+    if (AI_BGM_POOL && AI_BGM_POOL.loadTrimPref) { aiBgmTrimPref = AI_BGM_POOL.loadTrimPref('longform'); return; }
+    try {
+      var raw = JSON.parse(localStorage.getItem('pickle_longform_bgm_trim_v1') || 'null');
+      if (raw && typeof raw === 'object') aiBgmTrimPref = { mode: raw.mode || 'auto', sec: raw.sec == null ? '' : String(raw.sec) };
+    } catch (e) { /* ignore */ }
+  }
+  function saveAiBgmTrimPref() {
+    if (AI_BGM_POOL && AI_BGM_POOL.saveTrimPref) { AI_BGM_POOL.saveTrimPref('longform', aiBgmTrimPref); return; }
+    try { localStorage.setItem('pickle_longform_bgm_trim_v1', JSON.stringify(aiBgmTrimPref)); } catch (e) { /* ignore */ }
+  }
 
   function isAiBgm(id) {
     return AI_BGM_OPTIONS.some(function (b) { return b.id === id; });
@@ -805,16 +871,41 @@
       box.innerHTML = '<div class="lf-aibgm-empty">아직 AI 생성 BGM이 없습니다.</div>';
       return;
     }
-    box.innerHTML = AI_BGM_OPTIONS.map(function (b) {
+    var counts = aiBgmCounts();
+    var chips = (AI_BGM_POOL && AI_BGM_POOL.chipHtml)
+      ? '<div class="abp-chips" id="lfAiBgmChips" role="group" aria-label="AI BGM 필터">' + AI_BGM_POOL.chipHtml(counts, aiBgmFilter, 'data-lf-bgm-chip') + '</div>'
+      : '';
+    var list = aiBgmVisible();
+    var items = list.map(function (b) {
       var on = S.bgm === b.id;
       var playing = aiBgmPlaying === b.id;
+      var tag = aiBgmGroup(b) === 'case404' ? '🕵️ 케이스 404' : '🎬 엑스의 고백·쇼츠';
       return '<div class="lf-aibgm' + (on ? ' on' : '') + '" data-bgm-pick="' + esc(b.id) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">' +
         '<button type="button" class="lf-aibgm-play" data-bgm-play="' + esc(b.id) + '" title="미리듣기" aria-label="' + esc(b.title) + ' 미리듣기">' + (playing ? '⏸' : '▶') + '</button>' +
-        '<div class="lf-aibgm-info"><div class="lf-aibgm-title">' + esc(b.label) + '</div>' +
+        '<div class="lf-aibgm-info"><div class="lf-aibgm-title">' + esc(b.label) + ' <span class="abp-tag">' + tag + '</span></div>' +
           '<div class="lf-aibgm-meta">' + esc(b.mood) + (b.use ? ' · 추천: ' + esc(b.use) : '') + ' · ' + bgmDuration(b.seconds) + ' · AI 생성(저작권 0)</div></div>' +
         '<span class="lf-aibgm-pick">' + (on ? '✓ 선택됨' : '선택') + '</span>' +
       '</div>';
-    }).join('');
+    }).join('') || '<div class="lf-aibgm-empty">이 필터에 곡이 없습니다.</div>';
+    var trimHtml;
+    var cur = aiBgmById(S.bgm);
+    if (cur) {
+      var rec = (AI_BGM_POOL && AI_BGM_POOL.recommendedStart) ? AI_BGM_POOL.recommendedStart(cur) : 0;
+      var tmode = aiBgmTrimPref.mode || 'auto';
+      var tsec = aiBgmTrimPref.sec === '' ? '' : String(aiBgmTrimPref.sec);
+      var ttext = (AI_BGM_POOL && AI_BGM_POOL.trimText) ? AI_BGM_POOL.trimText(cur, aiBgmTrimOpts()) : '';
+      trimHtml = '<div class="abp-trimbox" id="lfAiBgmTrim">' +
+        '<div class="abp-trimline">✂️ <b>자동 트림</b> — ' + esc(ttext) + '</div>' +
+        '<div class="abp-trimrow"><label>시작 지점</label>' +
+          '<button type="button" class="abp-trimbtn' + (tmode === 'auto' ? ' on' : '') + '" data-lf-trim="auto" aria-pressed="' + (tmode === 'auto') + '">자동 (0초)</button>' +
+          '<button type="button" class="abp-trimbtn' + (tmode === 'recommended' ? ' on' : '') + '" data-lf-trim="recommended" aria-pressed="' + (tmode === 'recommended') + '">추천 구간 (' + bgmDuration(rec) + ')</button>' +
+          '<button type="button" class="abp-trimbtn' + (tmode === 'custom' ? ' on' : '') + '" data-lf-trim="custom" aria-pressed="' + (tmode === 'custom') + '">직접 입력</button>' +
+          '<input type="number" class="abp-trimsec" id="lfAiBgmTrimSec" min="0" step="1" placeholder="초" value="' + esc(tsec) + '"' + (tmode === 'custom' ? '' : ' disabled') + ' aria-label="BGM 시작 지점(초)" />' +
+          '<span style="font-size:10.5px;opacity:.7">초</span></div></div>';
+    } else {
+      trimHtml = '<div class="abp-trimbox" id="lfAiBgmTrim"><div class="abp-trimline">✂️ <b>자동 트림</b> — AI 생성 BGM 을 고르면 곡 길이→영상 길이 자동 컷 · 짧으면 루프 · 페이드가 적용됩니다.</div></div>';
+    }
+    box.innerHTML = chips + items + trimHtml;
   }
   function renderBgmUi() {
     if (!root) return;
@@ -840,10 +931,13 @@
       sel.value = S.bgm;
     }
     renderAiBgmList();
+    var tabCnt = root.querySelector('[data-bgm-tab="ai_music"] b');
+    if (tabCnt) tabCnt.textContent = String(AI_BGM_OPTIONS.length);
     var hint = el('lfBgmHint');
     if (hint) {
+      var cc = aiBgmCounts();
       hint.textContent = bgmTab === AI_BGM_TAB
-        ? 'music 명령으로 만든 오리지널 BGM(저작권 0 · Content ID 0%)만 모은 탭입니다. 『엑스의 고백』 전용 29곡 + 케이스 404 7곡 — ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
+        ? 'manifest.json 단일 정본 ' + cc.all + '곡(『엑스의 고백·쇼츠』 ' + cc.xgoback + ' + 케이스 404 ' + cc.case404 + ' · 저작권 0 · Content ID 0% · Lucky 7 제외)을 채널 상관없이 모두 씁니다. ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다. 고른 곡은 ✂️ 자동 트림(영상 길이 컷 · 루프 · 페이드)으로 들어갑니다.'
         : '720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다. AI 생성 곡은 「AI 생성 BGM」 탭에 따로 있습니다.';
     }
   }
@@ -1363,6 +1457,8 @@
     document.body.appendChild(root);
     bind();
     hydrate();
+    loadAiBgmTrimPref();
+    loadAiBgmPool();
     var aiAudioEl = el('lfAiBgmAudio');
     if (aiAudioEl) {
       aiAudioEl.addEventListener('ended', function () { aiBgmPlaying = null; renderAiBgmList(); });
@@ -1788,7 +1884,8 @@
       encode_speed: S.encodeSpeed || 'hw',
       base_cache: S.baseCache !== false,
       reuse_base: !!S.reuseBase,
-      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨
+      bgm: { track: S.bgm === 'none' ? 'none' : S.bgm, volume: 0.11, duck: false, trim: aiBgmTrimObj(aiBgmById(S.bgm)) },  // 덕킹 펌핑('띠익') 방지: 일정 볼륨 · ✂️ 자동 트림 규격 포함
+      bgm_trim: aiBgmTrimObj(aiBgmById(S.bgm)),   // ✂️ 자동 트림 — 영상 길이에 맞춰 자동 컷 · 짧으면 루프 · 페이드 in 0.3s / out 1.5s
       character: buildCharSpec(mainPid, S.charSide)
     };
     /* 장면별 캐릭터 — 렌더 서버는 characters{id:{preset|frames,scale,side}} 를 받고,
@@ -1833,6 +1930,7 @@
       tts_preset: S.ttsPreset || DEFAULT_TTS_PRESET,
       voice: S.voice,
       bgm: S.bgm,
+      bgm_trim: aiBgmTrimObj(aiBgmById(S.bgm)),
       origin: 'pickle-meeting-room'
     };
   }
@@ -2028,6 +2126,20 @@
         if (act === 'bulkDelChar') { bulkDeleteSelectedChars(); return; }
       }
       /* 🎵 BGM 분류 탭 · AI 생성 BGM 미리듣기/선택 */
+      var aiChip = ev.target.closest('[data-lf-bgm-chip]');
+      if (aiChip) {
+        aiBgmFilter = aiChip.getAttribute('data-lf-bgm-chip') || 'all';
+        renderAiBgmList();
+        return;
+      }
+      var aiTrimBtn = ev.target.closest('[data-lf-trim]');
+      if (aiTrimBtn) {
+        aiBgmTrimPref.mode = aiTrimBtn.getAttribute('data-lf-trim') || 'auto';
+        if (aiBgmTrimPref.mode !== 'custom') aiBgmTrimPref.sec = '';
+        saveAiBgmTrimPref(); renderAiBgmList();
+        if (aiBgmTrimPref.mode === 'custom') { var tsi = el('lfAiBgmTrimSec'); if (tsi) { try { tsi.focus(); } catch (e2) { /* ignore */ } } }
+        return;
+      }
       var aiPlayBtn = ev.target.closest('[data-bgm-play]');
       if (aiPlayBtn) {
         var pid = aiPlayBtn.getAttribute('data-bgm-play');
@@ -2099,6 +2211,14 @@
 
     root.addEventListener('input', function (ev) {
       var t = ev.target;
+      if (t.id === 'lfAiBgmTrimSec') {
+        aiBgmTrimPref.mode = 'custom';
+        aiBgmTrimPref.sec = String(t.value || '').replace(/[^0-9.]/g, '');
+        saveAiBgmTrimPref();
+        var lfline = root.querySelector('#lfAiBgmTrim .abp-trimline');
+        if (lfline) lfline.innerHTML = '✂️ <b>자동 트림</b> — ' + esc((AI_BGM_POOL && AI_BGM_POOL.trimText) ? AI_BGM_POOL.trimText(aiBgmById(S.bgm), aiBgmTrimOpts()) : '');
+        return;
+      }
       if (t.id === 'lfTitle') S.title = t.value;
       if (t.id === 'lfScript') S.script = t.value;
       var i = t.getAttribute && t.getAttribute('data-i');

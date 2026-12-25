@@ -1,5 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
-   room-boost.js — 🛠️ 회의실 4대 보강 (v3.12.50)
+   room-boost.js — 🛠️ 회의실 4대 보강 (v3.12.50 · v3.12.53 🎼 AI BGM 패널: 상단 바 「AI BGM N곡」 배지 클릭 → ai_bgm_pool.js 공용 라이브러리)
    ① 상단 고정 바 (Compact Pin Bar): 노션 채널별 마스터 지침서 3링크 + 기준 배지
    ② 편별 상태 보드: 채널 필터 · 단계(기획→이미지→렌더→검수→승인→공개) 칸반 ·
       자동 중복 방지 경고(⚠ 중복 확인 · 🔒 공개 잠금)
@@ -45,7 +45,7 @@
   var CHECKS = [
     { key: 'subtitle', label: '자막 규격', hint: '1줄 자동 분할 · 한글 숫자 차단' },
     { key: 'audio', label: '오디오 노이즈', hint: '치직·클리핑 FAIL 게이트' },
-    { key: 'bgm', label: 'AI BGM', hint: '36곡 풀 · 저작권곡 제외' },
+    { key: 'bgm', label: 'AI BGM', hint: '단일 정본 manifest · 전체 36곡 · 저작권곡 제외' },
     { key: 'abtest', label: 'A/B 테스트', hint: '썸네일·제목 2안' },
     { key: 'ending', label: '엔딩 화면', hint: '8초 엔딩 · 고정 댓글 안내' },
     { key: 'pinned', label: '고정 댓글', hint: '계획 댓글 등록·고정 확인' }
@@ -58,8 +58,9 @@
     { key: 'shorts', icon: '📱', label: '쇼츠 3채널', title: '📱 [쇼츠 3채널] 별별해외이슈·방구석테레비·숏까뜨 마스터 규칙 (최신)', url: 'https://www.notion.so/44084f0c8f1981ae97bbe83589f77595' }
   ];
   var PIN_BADGES = [
-    { icon: '⚙️', text: '엔진 v1.10.2' },
-    { icon: '🎼', text: 'AI BGM 36곡' }
+    { key: 'engine', icon: '⚙️', text: '엔진 v1.10.2' },
+    /* 🎼 v3.12.53 — AI 생성 BGM 단일 정본(manifest.json) 곡 수를 그대로 보여 주고, 누르면 공용 라이브러리(전체 36곡)가 열린다 */
+    { key: 'bgm', icon: '🎼', text: 'AI BGM 36곡' }
   ];
 
   /* ④ 미응답 멘션 감시 대상 (회의실 참여 비서 이름과 합친다) */
@@ -362,14 +363,21 @@
         '<span class="rb-pin-ic" aria-hidden="true">' + l.icon + '</span><span>' + esc(l.label) + '</span>' +
         '<span class="rb-pin-ext" aria-hidden="true">↗</span></a>';
     }).join('');
+    var poolTracks = (window.AiBgmPool && window.AiBgmPool.cached) ? window.AiBgmPool.cached() : null;
+    var bgmN = poolTracks ? poolTracks.length : 36;
     var badges = PIN_BADGES.map(function (b) {
+      if (b.key === 'bgm') {
+        return '<button type="button" class="rb-pin-badge" data-rbact="bgmlib" style="cursor:pointer;font-family:inherit" ' +
+          'title="🎼 AI 생성 BGM 라이브러리 열기 — 전체 ' + bgmN + '곡 · 필터 · 미리듣기 · ✂️ 자동 트림" aria-label="AI 생성 BGM 라이브러리 열기 (전체 ' + bgmN + '곡)">' +
+          '<span aria-hidden="true">' + b.icon + '</span>AI BGM ' + bgmN + '곡 <span aria-hidden="true">▸</span></button>';
+      }
       return '<span class="rb-pin-badge"><span aria-hidden="true">' + b.icon + '</span>' + esc(b.text) + '</span>';
     }).join('');
     el.innerHTML =
       '<div class="rb-pin-row" id="rbPinRow" aria-label="채널별 노션 마스터 지침서와 현재 기준">' + links +
         '<span class="rb-pin-sep" aria-hidden="true"></span>' + badges + '</div>' +
       '<button type="button" class="rb-pin-toggle" data-rbact="pin" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="상단 기준 바 접기/펼치기">' +
-        '<span class="rb-pin-open">📌 접기</span><span class="rb-pin-closed">📌 지침서 3 · 엔진 v1.10.2 · AI BGM 36곡</span></button>';
+        '<span class="rb-pin-open">📌 접기</span><span class="rb-pin-closed">📌 지침서 3 · 엔진 v1.10.2 · AI BGM ' + bgmN + '곡</span></button>';
   }
 
   function togglePin() {
@@ -933,6 +941,11 @@
     if (!el) return;
     var act = el.getAttribute('data-rbact');
     if (act === 'pin') { togglePin(); return; }
+    if (act === 'bgmlib') {
+      /* 🎼 회의실 메인 AI BGM 패널 — ai_bgm_pool.js 공용 픽커(전체 36곡 · 필터 · 미리듣기 · 자동 트림 안내) */
+      if (window.AiBgmPool && window.AiBgmPool.openPicker) window.AiBgmPool.openPicker({});
+      return;
+    }
     if (act === 'ch') { board.filter = el.getAttribute('data-v') || 'all'; saveFilter(); renderBoard(); return; }
     if (act === 'stage') { board.stage = el.getAttribute('data-v') || 'all'; saveFilter(); renderBoard(); return; }
     if (act === 'refresh') { refreshBoard(); return; }
@@ -961,6 +974,10 @@
     booted = true;
     loadStore();
     renderPinBar();
+    /* 🎼 AI BGM 단일 정본을 미리 불러와 상단 바 곡 수를 manifest 실제 값으로 맞춘다 */
+    if (window.AiBgmPool && window.AiBgmPool.load) {
+      window.AiBgmPool.load({}).then(function (list) { if (list && list.length) renderPinBar(); });
+    }
     ensureReviewModal();
     ensureCardModal();
     document.addEventListener('click', onDocClick);

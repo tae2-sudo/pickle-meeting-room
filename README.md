@@ -8,6 +8,19 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.53 (2026-12-26) — 🎼 AI 생성 BGM 36곡 단일 정본(SSOT) 통일·배포 + ✂️ 자동 트림 규격
+
+- 태희님 지시("ai bgm 한곳으로 통일해서 모든곳에서 쓸수있게 해줘" · "숏츠채널에서도 이용할수있게해" · "알아서 잘라서 이용하게 만들어")로 **모든 제작실이 `render/bgm/ai_music/manifest.json` 하나(총 36곡 · `Lucky 7` 영구 제외)만 단일 정본으로 읽는다.** 곡이 manifest에 1곡 추가되면 네 화면 전부 자동으로 37곡이 된다.
+- `ai_bgm_pool.js` · `ai_bgm_pool.css` 신규 공용 헬퍼 — ① manifest fetch · Lucky 7 정규식 제외 · 정규화(`group`: `case404` 7 / `xgoback` 29) ② 필터 칩(`전체 36` · `케이스 404 (7)` · `엑스의 고백·쇼츠 (29)`) ③ 공용 미리듣기 ④ ✂️ 자동 트림 계산 ⑤ 회의실 메인 「🎼 AI BGM」 라이브러리 패널.
+- **✂️ 자동 트림(auto-trim) 규격** — `auto_trim: true`(영상보다 긴 BGM은 영상 길이에 맞춰 자동 컷) · `loop_if_short: true`(짧으면 자연스럽게 루프) · `fade_in: 0.3s` · `fade_out: 1.5s`(쇼츠는 `0.8s` · 영상 길이 비례) · 시작 지점(`start_sec`: 자동 0초 / 추천 구간 / 직접 입력). 렌더 페이로드에 `bgm_trim: { auto_trim, start_sec, duration_sec: "auto", loop_if_short, fade_in, fade_out }` 를 싣는다(롱폼은 `bgm.trim` 에도 포함).
+- **통일한 곳**
+  - `case404.js` (`?view=case404`) — 기존 케이스 404 7곡 고정 필터 제거 → 전체 36곡 표시 + 필터 칩(기본 `전체`) · 자동 트림 안내·시작 지점 · 렌더 JSON 에 `bgm_trim`. **EP06 「1968 일본 3억 엔 사건」 공개 완료 최신화**(8:51 · `https://www.youtube.com/watch?v=A8oC2x5z6Cc` · 담당 나라) — 공개 6편.
+  - `longform.js` (`?view=longform` 「AI 생성 BGM」 탭) — 하드코딩 36곡 배열은 manifest fetch 실패 시 안전 목록으로만 남기고, 평소엔 공용 풀에서 로드 · 필터 칩 · 자동 트림(`bgm_trim`, `bgm.trim`) · 시작 지점 UI.
+  - `app.js` 쇼츠 제작실 (`?view=shorts`) — 하드코딩 29곡 `<select id="ssRenderBgm">` → manifest 36곡 공용 풀(케이스 404 7곡 포함) · 필터 칩 · ▶ 미리듣기 · ✂️ 자동 트림(fade_out 0.8s) · payload `bgm_trim`.
+  - `room-boost.js` 회의실 메인 — 상단 고정 바 「🎼 AI BGM 36곡」 배지를 버튼으로 바꿔 누르면 공용 **AI BGM 라이브러리 패널**(전체 36곡 · 필터 · 미리듣기 · 자동 트림 안내 · id 복사)이 열린다. 곡 수는 manifest 실제 값.
+- 서비스워커 캐시 **v189** · 자산 버전 **3.12.53**.
+- 참고(태블릿 8788 엔진 읽기 전용 확인): `render_longform.py` 는 이미 `-stream_loop -1`(루프) + `atrim=0:{영상길이}`(컷) + 최종 믹스 `afade=t=out` 0.8초 — `trim_start`·BGM 전용 페이드인·`bgm_trim` 필드는 아직 읽지 않는다. `render_shorts.py` 는 `-ss 0.0 -stream_loop -1`(루프) + `amix duration=first` + `-t total_dur`(컷) — BGM 페이드는 없다. `work-qc/longform_qc.py` `check_bgm_policy` 는 `^ai_music_[a-z0-9_]+$` 정규식 화이트리스트(채널별 제한 없음 · Lucky 7/외부곡 FAIL). `tablet_render_server.py` `build_longform_job` cfg 화이트리스트에 `bgm_trim` 은 아직 없다(서버 코드는 이번에 건드리지 않음).
+
 ## v3.12.52 (2026-12-26) — 🕵️ 『케이스 404』 전용 롱폼 제작소 (`?view=case404`) 신설
 
 - 태희님 확정 시안(`downloads/case404_studio_mockup.png` — "합격 이렇게 하자")을 구현. `case404.js` · `case404.css` 별도 파일로 분리하고 `longform.js` · `longform.css` · `index.html` · `sw.js` · `config.js` 만 최소 수정.
