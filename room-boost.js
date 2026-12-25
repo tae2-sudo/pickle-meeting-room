@@ -45,7 +45,7 @@
   var CHECKS = [
     { key: 'subtitle', label: '자막 규격', hint: '1줄 자동 분할 · 한글 숫자 차단' },
     { key: 'audio', label: '오디오 노이즈', hint: '치직·클리핑 FAIL 게이트' },
-    { key: 'bgm', label: 'AI BGM', hint: '34곡 풀 · 저작권곡 제외' },
+    { key: 'bgm', label: 'AI BGM', hint: '36곡 풀 · 저작권곡 제외' },
     { key: 'abtest', label: 'A/B 테스트', hint: '썸네일·제목 2안' },
     { key: 'ending', label: '엔딩 화면', hint: '8초 엔딩 · 고정 댓글 안내' },
     { key: 'pinned', label: '고정 댓글', hint: '계획 댓글 등록·고정 확인' }
@@ -59,7 +59,7 @@
   ];
   var PIN_BADGES = [
     { icon: '⚙️', text: '엔진 v1.10.2' },
-    { icon: '🎼', text: 'AI BGM 34곡' }
+    { icon: '🎼', text: 'AI BGM 36곡' }
   ];
 
   /* ④ 미응답 멘션 감시 대상 (회의실 참여 비서 이름과 합친다) */
@@ -369,7 +369,7 @@
       '<div class="rb-pin-row" id="rbPinRow" aria-label="채널별 노션 마스터 지침서와 현재 기준">' + links +
         '<span class="rb-pin-sep" aria-hidden="true"></span>' + badges + '</div>' +
       '<button type="button" class="rb-pin-toggle" data-rbact="pin" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="상단 기준 바 접기/펼치기">' +
-        '<span class="rb-pin-open">📌 접기</span><span class="rb-pin-closed">📌 지침서 3 · 엔진 v1.10.2 · AI BGM 34곡</span></button>';
+        '<span class="rb-pin-open">📌 접기</span><span class="rb-pin-closed">📌 지침서 3 · 엔진 v1.10.2 · AI BGM 36곡</span></button>';
   }
 
   function togglePin() {

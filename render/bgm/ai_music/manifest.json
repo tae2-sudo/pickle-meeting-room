@@ -2,8 +2,8 @@
   "category": "ai_music",
   "source": "ai_music",
   "label": "AI 생성 BGM",
-  "description": "music 명령으로 생성한 오리지널 인스트루멘탈 BGM(저작권 0 · Content ID 0%). 2026-12-24 외부 저작권 BGM(브금대통령·YouTube Audio Library·CC0) 전부 삭제 후 『엑스의 고백』 전용 27곡(xgb_01~24 롱폼 · xgs_01~03 쇼츠)과 케이스 404 7곡, 총 34곡만 유지한다. 기본 BGM 탭과 분리된 롱폼 제작실 「AI 생성 BGM」 탭에서 모아 보여 주고 고른다.",
-  "updatedAt": "2026-12-24",
+  "description": "music 명령으로 생성한 오리지널 인스트루멘탈 BGM(저작권 0 · Content ID 0%). 2026-12-24 외부 저작권 BGM(브금대통령·YouTube Audio Library·CC0) 전부 삭제 후 『엑스의 고백』 전용 29곡(xgb_01~26 롱폼 · xgs_01~03 쇼츠)과 케이스 404 7곡, 총 36곡만 유지한다. 기본 BGM 탭과 분리된 롱폼 제작실 「AI 생성 BGM」 탭에서 모아 보여 주고 고른다.",
+  "updatedAt": "2026-12-26",
   "tracks": [
     {
       "id": "ai_music_case404_epic_suspense",
@@ -541,6 +541,42 @@
       "instrumental": true,
       "createdAt": "2026-12-24",
       "note": "『엑스의 고백』 전용 AI BGM 시리즈 (Content ID 0% · music 명령 생성 순수 연주곡, 보컬 없음). 추천 구간: 모든 게 끝난 뒤의 텅 빈 허탈·조용한 여운 — 희망 억지 없음. 정규화: -14.3 LUFS / -1.4 dBTP (2026-12-24 등록)."
+    },
+    {
+      "id": "ai_music_xgb_25_upbeat_montage",
+      "file": "xgb_25_upbeat_montage.mp3",
+      "title": "Upbeat Montage",
+      "label": "AI 생성 BGM · Upbeat Montage · 신나는 업비트 팝 펑크 (장사·대박·활기찬 몽타주)",
+      "mood": "신나는 업비트 팝 펑크 · 신스 브라스·펑키 베이스·일렉 기타",
+      "use": "장사·대박·활기찬 몽타주 — 매출 상승·손님 붐비는 활기찬 구간",
+      "family": "bright",
+      "slot": "opening",
+      "seconds": 91,
+      "volume": 0.12,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-26",
+      "note": "『엑스의 고백』 전용 AI BGM 시리즈 (Content ID 0% · music 명령 생성 순수 연주곡, 보컬 없음). 추천 구간: 장사·대박·활기찬 몽타주 — 매출 상승·손님 붐비는 활기찬 구간. 정규화: -14.2 LUFS / -1.3 dBTP (2026-12-26 등록)."
+    },
+    {
+      "id": "ai_music_xgb_26_ironic_reality_check",
+      "file": "xgb_26_ironic_reality_check.mp3",
+      "title": "Ironic Reality Check",
+      "label": "AI 생성 BGM · Ironic Reality Check · 자조·현실 자각·씁쓸한 헛웃음 몽타주 (드라이 아이러닉)",
+      "mood": "자조·현실 자각·씁쓸한 헛웃음 몽타주 · 피치카토 현악·로즈 피아노·업라이트 베이스",
+      "use": "자조·현실 자각·씁쓸한 헛웃음 몽타주 — 사기·실패를 깨닫고 헛웃음 나는 구간",
+      "family": "dry_ironic",
+      "slot": "mid",
+      "seconds": 98,
+      "volume": 0.1,
+      "source": "ai_music",
+      "category": "ai_music",
+      "generator": "music",
+      "instrumental": true,
+      "createdAt": "2026-12-26",
+      "note": "『엑스의 고백』 전용 AI BGM 시리즈 (Content ID 0% · music 명령 생성 순수 연주곡, 보컬 없음). 추천 구간: 자조·현실 자각·씁쓸한 헛웃음 몽타주 — 사기·실패를 깨닫고 헛웃음 나는 구간. 정규화: -14.4 LUFS / -1.3 dBTP (2026-12-26 등록)."
     },
     {
       "id": "ai_music_xgs_01_news_pulse",

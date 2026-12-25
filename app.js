@@ -4907,6 +4907,8 @@
               '<option value="ai_music_xgb_22_ironic_reveal"' + (defBgm === 'ai_music_xgb_22_ironic_reveal' ? ' selected' : '') + '>🙃 Ironic Reveal (냉소적 반전)</option>' +
               '<option value="ai_music_xgb_23_tone_flip"' + (defBgm === 'ai_music_xgb_23_tone_flip' ? ' selected' : '') + '>🔄 Tone Flip (일상→서늘 전환)</option>' +
               '<option value="ai_music_xgb_24_hollow_aftermath"' + (defBgm === 'ai_music_xgb_24_hollow_aftermath' ? ' selected' : '') + '>🍃 Hollow Aftermath (텅 빈 허탈·여운)</option>' +
+              '<option value="ai_music_xgb_25_upbeat_montage"' + (defBgm === 'ai_music_xgb_25_upbeat_montage' ? ' selected' : '') + '>🎉 Upbeat Montage (신나는 몽타주)</option>' +
+              '<option value="ai_music_xgb_26_ironic_reality_check"' + (defBgm === 'ai_music_xgb_26_ironic_reality_check' ? ' selected' : '') + '>🤨 Ironic Reality Check (자조·헛웃음)</option>' +
               '<option value="ai_music_xgs_01_news_pulse"' + (defBgm === 'ai_music_xgs_01_news_pulse' ? ' selected' : '') + '>📰 News Pulse (뉴스·이슈)</option>' +
               '<option value="ai_music_xgs_02_bright_hook"' + (defBgm === 'ai_music_xgs_02_bright_hook' ? ' selected' : '') + '>⚡ Bright Hook (경쾌 오프닝)</option>' +
               '<option value="ai_music_xgs_03_quirky_twist"' + (defBgm === 'ai_music_xgs_03_quirky_twist' ? ' selected' : '') + '>🤪 Quirky Twist (황당·코믹)</option>' +

@@ -2,6 +2,7 @@
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
+   · v3.12.51 (2026-12-26) 🎼 AI 생성 BGM 2곡 추가 — xgb_25_upbeat_montage(Upbeat Montage · 신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주 · 1:31 · 볼륨 0.12) · xgb_26_ironic_reality_check(Ironic Reality Check · 자조·현실 자각·씁쓸한 헛웃음 몽타주 · 1:38 · 볼륨 0.10 · family dry_ironic / slot mid) — 『엑스의 고백』 전용 29곡(총 36곡) · 「AI 생성 BGM」 탭 36곡
    · v3.12.51 (2026-12-24) 🎨 정통 워잭 다양화 7종 추가(wojak_var_01·02·03·04·06·07·09) — 2030 다운컷 후드집업·40대 7:3 니트조끼·리프펌 목티·크롭 카키점퍼·반삭 트랙저지·5:5 앞치마·8090 뿔테 체크자켓 · 태블릿 8788 프리셋 84→91종과 1:1 · assets/wojak/wojak22/wojak_var_*.png 7장 · assets/wojak/presets77/wojak_var_*.webp 7장
    · v3.12.48 (2026-12-24) 🔄 탭·방 전환·앱 복귀 자동 새로고침(3초 쿨다운 · 스크롤 유지) · 🎙️ 확정 TTS 프리셋에 blend_baeksutal_38 추가 — 기존 blend_baeksutal(2.5)은 그대로, 3.8-flash-tts 변형(Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC · BGM 기본 끔)을 웹 드롭다운에서 선택
    · v3.12.47 (2026-12-24) 🎼 AI 생성 BGM 3차 7곡 추가 — xgb_18_court_verdict ~ xgb_24_hollow_aftermath(내용증명·법정·반전·폭로 심리전·번아웃·허탈·여운 · 총 34곡 = 엑스의 고백·쇼츠 27 + 케이스 404 7) · 「AI 생성 BGM」 탭 34곡
@@ -657,7 +658,7 @@
       title: 'Ending Memorial Piano', label: 'Ending Memorial Piano · 엔딩 여운 · 추모 피아노 · 사건 마무리/아웃트로용',
       mood: '엔딩 여운/추모 마무리용', seconds: 107, createdAt: '2026-12-22',
       file: 'render/bgm/ai_music/case404_ending_piano_bgm.mp3' },
-    /* ── 🎼 『엑스의 고백』 전용 AI BGM 시리즈 27곡 (2026-12-24 정식 등록 · xgb_01~24 롱폼 · xgs_01~03 쇼츠) ── */
+    /* ── 🎼 『엑스의 고백』 전용 AI BGM 시리즈 29곡 (2026-12-24 정식 등록 · 12-26 xgb_25~26 추가 · xgb_01~26 롱폼 · xgs_01~03 쇼츠) ── */
     { id: 'ai_music_xgb_01_bright_open', source: 'ai_music', category: 'ai_music',
       title: 'Bright Open', label: 'Bright Open · 희망찬 창업 오프닝 팝 (1막 기대·설렘)',
       mood: '희망찬 오프닝 팝 · 103 BPM', use: '1막 창업 기대·설렘 — 인트로', seconds: 179, createdAt: '2026-12-23',
@@ -754,6 +755,14 @@
       title: 'Hollow Aftermath', label: 'Hollow Aftermath · 담담·쓸쓸한 어쿠스틱/펠트 피아노 (끝난 뒤의 텅 빈 허탈·여운)',
       mood: '담담·쓸쓸한 어쿠스틱/펠트 피아노 · 72 BPM', use: '모든 게 끝난 뒤의 텅 빈 허탈·조용한 여운 — 희망 억지 없음', seconds: 202, createdAt: '2026-12-24',
       file: 'render/bgm/ai_music/xgb_24_hollow_aftermath.mp3' },
+    { id: 'ai_music_xgb_25_upbeat_montage', source: 'ai_music', category: 'ai_music',
+      title: 'Upbeat Montage', label: 'Upbeat Montage · 신나는 업비트 팝 펑크 (장사·대박·활기찬 몽타주)',
+      mood: '신나는 업비트 팝 펑크 · 신스 브라스·펑키 베이스·일렉 기타', use: '장사·대박·활기찬 몽타주 — 매출 상승·손님 붐비는 활기찬 구간', seconds: 91, createdAt: '2026-12-26',
+      file: 'render/bgm/ai_music/xgb_25_upbeat_montage.mp3' },
+    { id: 'ai_music_xgb_26_ironic_reality_check', source: 'ai_music', category: 'ai_music',
+      title: 'Ironic Reality Check', label: 'Ironic Reality Check · 자조·현실 자각·씁쓸한 헛웃음 몽타주 (드라이 아이러닉)',
+      mood: '자조·현실 자각·씁쓸한 헛웃음 몽타주 · 피치카토 현악·로즈 피아노·업라이트 베이스', use: '자조·현실 자각·씁쓸한 헛웃음 몽타주 — 사기·실패를 깨닫고 헛웃음 나는 구간', seconds: 98, createdAt: '2026-12-26',
+      file: 'render/bgm/ai_music/xgb_26_ironic_reality_check.mp3' },
     { id: 'ai_music_xgs_01_news_pulse', source: 'ai_music', category: 'ai_music',
       title: 'News Pulse', label: 'News Pulse · 뉴스·이슈 펄스 일렉트로닉 (숏폼 이슈·숫자 폭로)',
       mood: '뉴스·이슈 펄스 일렉트로닉 · 122 BPM', use: '이슈·뉴스 전개, 숫자·사실 폭로 구간', seconds: 117, createdAt: '2026-12-23',
@@ -833,7 +842,7 @@
     var hint = el('lfBgmHint');
     if (hint) {
       hint.textContent = bgmTab === AI_BGM_TAB
-        ? 'music 명령으로 만든 오리지널 BGM(저작권 0 · Content ID 0%)만 모은 탭입니다. 『엑스의 고백』 전용 27곡 + 케이스 404 7곡 — ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
+        ? 'music 명령으로 만든 오리지널 BGM(저작권 0 · Content ID 0%)만 모은 탭입니다. 『엑스의 고백』 전용 29곡 + 케이스 404 7곡 — ▶로 들어 보고 「선택」을 누르면 렌더에 씁니다.'
         : '720p·20fps면 태블릿 렌더가 가장 빠릅니다. 장면 캐시가 있어 BGM만 바꾼 재렌더는 수 초에 끝납니다. AI 생성 곡은 「AI 생성 BGM」 탭에 따로 있습니다.';
     }
   }

@@ -29,12 +29,13 @@ test('groupLabel and siteUrl constants (legacy API kept)', function() {
     assert.strictEqual(credit.siteUrl, 'https://bgmpresident.com');
 });
 
-test('활성 트랙 34곡은 전부 AI 생성 오리지널(credit=false) — 브금대통령 곡 없음', function() {
+test('활성 트랙 36곡은 전부 AI 생성 오리지널(credit=false) — 브금대통령 곡 없음', function() {
     var keys = Object.keys(credit.DEFAULT_TRACKS);
-    assert.strictEqual(keys.length, 34);
+    assert.strictEqual(keys.length, 36);
     ['ai_music_xgb_18_court_verdict', 'ai_music_xgb_19_sudden_twist', 'ai_music_xgb_20_silent_burnout',
      'ai_music_xgb_21_scheme_exposed', 'ai_music_xgb_22_ironic_reveal', 'ai_music_xgb_23_tone_flip',
-     'ai_music_xgb_24_hollow_aftermath'].forEach(function(k) {
+     'ai_music_xgb_24_hollow_aftermath', 'ai_music_xgb_25_upbeat_montage',
+     'ai_music_xgb_26_ironic_reality_check'].forEach(function(k) {
         assert.ok(credit.DEFAULT_TRACKS[k], k);
         assert.strictEqual(credit.DEFAULT_TRACKS[k].credit, false, k);
     });

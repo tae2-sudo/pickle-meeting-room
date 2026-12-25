@@ -8,6 +8,15 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.51 (2026-12-26) — 🎼 AI 생성 BGM 2곡(`xgb_25`·`xgb_26`) 추가 정식 등록 (총 36곡)
+
+- 사용자 승인("응 등록해") 후 `xgb_25_upbeat_montage`(Upbeat Montage · 신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주 · 1:31 · 기본 볼륨 0.12 · family bright / slot opening)와 `xgb_26_ironic_reality_check`(Ironic Reality Check · 자조·현실 자각·씁쓸한 헛웃음 몽타주 · 1:38 · 기본 볼륨 0.10 · family dry_ironic / slot mid)를 태블릿 · GitHub · 회의실 웹 「AI 생성 BGM」 탭에 정식 등록.
+  - `xgb_25`는 태블릿 선등록분(나라 · 2026-12-26 03:21)을 GitHub/웹에도 함께 반영. `xgb_26`은 MP3 48kHz 스테레오 192kbps · -14.4 LUFS / TP -1.3 dBTP(2-pass loudnorm 정규화) · Content ID 0% AI 생성 연주곡(보컬 없음).
+- `render/bgm/ai_music/manifest.json` 36곡(『엑스의 고백』·쇼츠 29곡 = xgb_01~26 롱폼 + xgs_01~03 쇼츠, 케이스 404 7곡 유지) · `render_shorts.BGM_TRACKS` 36곡 · `longform.js` `AI_BGM_OPTIONS` 36곡 · `app.js` 쇼츠 BGM 드롭다운 2곡 추가 · `shorts-bgm-credit.js` `DEFAULT_TRACKS` 36곡 · `room-boost.js` 상단 바 36곡.
+- `render/xgoback_qc/pick_bgm.py`: `AI_TRACK_TAGS` 2곡 추가(`dry_ironic` 신규 family) · `POOLS` 후보 추가(bright.opening `xgb_25`, dark·emotional.opening `xgb_26`) · `selftest.py` 36곡 기준.
+- 기존 자동 선곡 풀 `BGM_MOODS` 는 변경하지 않음.
+- 서비스워커 캐시 **v187** · 자산 버전 **3.12.51** · `shorts-bgm-credit.js` **3.3.5**.
+
 ## v3.12.47 (2026-12-24) — 🎼 AI 생성 BGM 3차 7곡(`xgb_18`~`xgb_24`) 정식 등록 (총 34곡)
 
 - 태쁘님 승인(2026-12-24 07:44) 후 `xgb_18`~`xgb_24` 7곡을 태블릿 · GitHub · 회의실 웹 「AI 생성 BGM」 탭에 정식 등록.

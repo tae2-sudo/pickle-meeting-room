@@ -7,7 +7,7 @@
   · 이야기 분위기(tone/mood)에 맞는 후보 풀에서 **랜덤하게** 오프닝·엔딩·전환 곡을 고른다.
   · 직전 편과 같은 오프닝 곡은 후보에서 먼저 제외한다(풀이 1곡뿐일 때만 허용).
   · 곡 목록의 원본은 `render/bgm/ai_music/manifest.json` — 2026-12-24 외부 저작권 BGM 전면 삭제 후
-    AI 생성 오리지널 34곡(『엑스의 고백』 전용 27곡 + 케이스 404 7곡)만 추천한다.
+    AI 생성 오리지널 36곡(『엑스의 고백』 전용 29곡 + 케이스 404 7곡)만 추천한다.
 
 CLI:
   python3 render/xgoback_qc/pick_bgm.py --tone dark_slate --prev-opening 24-comedy-quirky.mp3
@@ -45,7 +45,7 @@ DARK_TONES = ("dark_slate", "night_neon", "muted_real")
 COMIC_FAMILIES = ("comic", "quirk")
 
 # 2026-12-24: 외부 저작권 BGM 90곡(브금대통령 11 · YouTube Audio Library 39 · CC0 40)을 태블릿·저장소에서
-#   전부 삭제했다(태쁘님 승인 · Content ID 0% AI BGM 27곡으로 전면 교체). 아래 옛 키·파일명은 style_bible 에
+#   전부 삭제했다(태쁘님 승인 · Content ID 0% AI BGM 29곡으로 전면 교체). 아래 옛 키·파일명은 style_bible 에
 #   남아 있으면 FAIL 로 막는다 — pick_bgm.py 로 AI 곡을 골라 교체할 것.
 #   (lucky7 은 2026-12-23 Content ID 저작권 주장 EP11·EP12 로 먼저 제외됐던 곡)
 BANNED_TRACKS = (
@@ -87,7 +87,7 @@ TABLET_ONLY_TRACKS = {
 
 # AI 생성 BGM(7곡)의 성격 — manifest.json 의 note/mood 를 요약한 태그
 AI_TRACK_TAGS = {
-    # 『엑스의 고백』 전용 27곡 (2026-12-24) — manifest 의 family/slot 이 있으면 그 값을 우선한다
+    # 『엑스의 고백』 전용 29곡 (2026-12-24 · 12-26 xgb_25~26 추가) — manifest 의 family/slot 이 있으면 그 값을 우선한다
     "ai_music_xgb_01_bright_open": {"family": "bright", "tags": ["bright", "hope", "opening"]},
     "ai_music_xgb_02_decline_fade": {"family": "calm", "tags": ["calm", "dark", "piano", "opening", "ending"]},
     "ai_music_xgb_03_tension_crack": {"family": "tense", "tags": ["tense", "suspense", "opening", "switch"]},
@@ -112,6 +112,8 @@ AI_TRACK_TAGS = {
     "ai_music_xgb_22_ironic_reveal": {"family": "emotional", "tags": ["emotional", "ironic", "bitter", "switch"]},
     "ai_music_xgb_23_tone_flip": {"family": "tense", "tags": ["tense", "tone", "switch"]},
     "ai_music_xgb_24_hollow_aftermath": {"family": "emotional", "tags": ["emotional", "hollow", "ending"]},
+    "ai_music_xgb_25_upbeat_montage": {"family": "bright", "tags": ["bright", "upbeat", "montage", "opening"]},
+    "ai_music_xgb_26_ironic_reality_check": {"family": "dry_ironic", "tags": ["dry_ironic", "ironic", "bitter", "mid"]},
     "ai_music_xgs_01_news_pulse": {"family": "tense", "tags": ["tense", "news", "shorts"]},
     "ai_music_xgs_02_bright_hook": {"family": "bright", "tags": ["bright", "upbeat", "shorts"]},
     "ai_music_xgs_03_quirky_twist": {"family": "comic", "tags": ["comic", "quirk", "shorts"]},
@@ -125,7 +127,7 @@ AI_TRACK_TAGS = {
 }
 
 # 분위기(mood) → 후보 풀. 모든 id 는 `load_track_pool()` 의 id 로 맞춘다.
-#   2026-12-24: 외부 저작권 BGM 삭제 → AI 생성 오리지널 곡(『엑스의 고백』 27곡 + 케이스 404 7곡)만.
+#   2026-12-24: 외부 저작권 BGM 삭제 → AI 생성 오리지널 곡(『엑스의 고백』 29곡 + 케이스 404 7곡)만.
 #   opening: 본편 오프닝~전반부 지속 곡
 #   ending : 후반 반전·마무리~엔딩 곡 (switch_cut 이후)
 #   switch : switch_cut 직전 빌드업/반전에 얹을 수 있는 짧은 큐(선택)
@@ -137,6 +139,7 @@ POOLS = {
             "ai_music_xgb_17_rainy_window", "ai_music_xgb_09_hollow_ruin",
             "ai_music_xgb_04_calm_recall", "ai_music_case404_dark_eerie",
             "ai_music_xgb_18_court_verdict", "ai_music_xgb_20_silent_burnout",
+            "ai_music_xgb_26_ironic_reality_check",
         ],
         "ending": [
             "ai_music_case404_ending_piano", "ai_music_xgb_04_calm_recall",
@@ -177,6 +180,7 @@ POOLS = {
             "ai_music_xgb_16_fake_friend", "ai_music_xgb_02_decline_fade",
             "ai_music_xgb_10_dawn_home", "ai_music_xgb_07_aftermath_dawn",
             "ai_music_xgb_20_silent_burnout", "ai_music_xgb_22_ironic_reveal",
+            "ai_music_xgb_26_ironic_reality_check",
         ],
         "ending": [
             "ai_music_case404_ending_piano", "ai_music_xgb_07_aftermath_dawn",
@@ -200,7 +204,7 @@ POOLS = {
     "bright": {
         "opening": [
             "ai_music_xgb_01_bright_open", "ai_music_xgb_06_modern_daily",
-            "ai_music_xgs_02_bright_hook",
+            "ai_music_xgs_02_bright_hook", "ai_music_xgb_25_upbeat_montage",
         ],
         "ending": [
             "ai_music_xgb_07_aftermath_dawn", "ai_music_xgb_10_dawn_home",
@@ -279,7 +283,7 @@ def _canonical_id(track: str, pool: dict) -> str | None:
 
 
 def load_track_pool(bgm_dir: Path | None = None) -> dict:
-    """저장소에 실제 파일이 있는 추천 가능 트랙 풀 (AI 생성 오리지널 34곡 — 2026-12-24 외부 곡 전면 삭제)."""
+    """저장소에 실제 파일이 있는 추천 가능 트랙 풀 (AI 생성 오리지널 36곡 — 2026-12-24 외부 곡 전면 삭제)."""
     base = Path(bgm_dir) if bgm_dir else BGM_DIR
     pool: dict[str, dict] = {}
     for tid, meta in LEGACY_TRACKS.items():
