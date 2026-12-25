@@ -1,5 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
-   · v3.12.53 (2026-12-26) 🎼 쇼츠 제작실 AI BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡 · Lucky 7 제외)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 0.8s) · payload bgm_trim
+   · v3.12.54 (2026-12-26) 🎼 쇼츠 제작실 AI BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡 · Lucky 7 제외)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 0.8s) · payload bgm_trim
    비서 통합 회의실 — app logic (vanilla JS + Supabase Realtime)
    회의실 · 비서 · 메시지는 Supabase Postgres 에 저장되고
    postgres_changes 로 실시간 동기화됩니다.
@@ -3577,7 +3577,7 @@
   var ssTitleAbort = null;
   var ssTickTimer = null;
 
-  /* ── 🎼 AI 생성 BGM 단일 정본 (v3.12.53 · ai_bgm_pool.js + render/bgm/ai_music/manifest.json) ──
+  /* ── 🎼 AI 생성 BGM 단일 정본 (v3.12.54 · ai_bgm_pool.js + render/bgm/ai_music/manifest.json) ──
      쇼츠 제작실 <select id="ssRenderBgm"> 도 롱폼·케이스 404 와 같은 manifest 36곡(Lucky 7 제외)을 쓴다.
      필터 칩(전체 36 · 케이스 404 7 · 엑스의 고백·쇼츠 29) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade)까지 공용 헬퍼가 계산한다. */
   var ssBgmFilter = 'all';                          /* all | case404 | xgoback */

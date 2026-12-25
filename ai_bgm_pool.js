@@ -1,5 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
-   ai_bgm_pool.js — 🎼 AI 생성 BGM 단일 정본(SSOT) 공용 헬퍼 · v3.12.53 (2026-12-26)
+   ai_bgm_pool.js — 🎼 AI 생성 BGM 단일 정본(SSOT) 공용 헬퍼 · v3.12.54 (2026-12-26)
    · render/bgm/ai_music/manifest.json 하나만 fetch 해서 곡 목록을 만든다.
      (롱폼 ?view=longform · 케이스 404 ?view=case404 · 쇼츠 제작실 ?view=shorts · 회의실 AI BGM 패널 공용)
    · manifest 는 「render/bgm/ai_music/<file>」 경로와 1:1 — 곡이 1개 추가되면 네 화면 전부 자동으로 N+1곡이 된다.

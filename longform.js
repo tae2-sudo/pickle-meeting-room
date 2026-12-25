@@ -1,5 +1,5 @@
 /* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
-   · v3.12.53 (2026-12-26) 🎼 AI 생성 BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s · 추천 시작 구간) · payload bgm_trim
+   · v3.12.54 (2026-12-26) 🎼 AI 생성 BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s · 추천 시작 구간) · payload bgm_trim
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
    · 태블릿 8788 /render-longform 호출(tablet-bridge 경유) → <video> 미리보기 → 다운로드
@@ -780,12 +780,12 @@
   ];
   var bgmTab = 'default';        // 현재 BGM 분류 탭 — default(기본 BGM) / ai_music(AI 생성 BGM)
   var aiBgmPlaying = null;       // 미리듣기 중인 AI 생성 BGM id
-  var AI_BGM_POOL = window.AiBgmPool || null;   /* 🎼 v3.12.53 — manifest.json 단일 정본 공용 헬퍼(ai_bgm_pool.js) */
+  var AI_BGM_POOL = window.AiBgmPool || null;   /* 🎼 v3.12.54 — manifest.json 단일 정본 공용 헬퍼(ai_bgm_pool.js) */
   var aiBgmFilter = 'all';       // 공용 풀 필터 — all | case404 | xgoback
   var aiBgmTrimPref = { mode: 'auto', sec: '' };   // ✂️ 자동 트림 시작 지점 — auto | recommended | custom
   var aiBgmPoolReady = false;    // manifest fetch 완료 여부
 
-  /* 🎼 v3.12.53 — 위 AI_BGM_OPTIONS 는 manifest fetch 실패 시에만 쓰는 안전 목록.
+  /* 🎼 v3.12.54 — 위 AI_BGM_OPTIONS 는 manifest fetch 실패 시에만 쓰는 안전 목록.
      평소엔 AiBgmPool.load() 가 render/bgm/ai_music/manifest.json(36곡 · Lucky 7 제외)을 읽어 이 목록을 채운다. */
   function poolToOption(t) {
     return { id: t.id, source: 'ai_music', category: 'ai_music', title: t.title,
@@ -819,7 +819,9 @@
     return AI_BGM_OPTIONS.filter(function (b) { return aiBgmGroup(b) === aiBgmFilter; });
   }
   function lfVideoEstimateSec() {
-    /* 장면 길이 추정 공식은 buildPayload timeline(글자수/4.6+1) 과 같다 + 엔딩 여운 2초 */
+    /* 장면 길이 추정 공식은 buildPayload timeline(글자수/4.6+1) 과 같다 + 엔딩 여운 2초.
+       장면이 아직 없으면 0 — 자동 트림 안내는 '영상(0:02)' 같은 잡음 대신 일반 문구로 둔다. */
+    if (!(S.scenes && S.scenes.length)) return 0;
     var total = 2.0;
     (S.scenes || []).forEach(function (sc) {
       total += Math.max(2, Math.min(30, Math.round(String(sc.text || '').length / 4.6) + 1));

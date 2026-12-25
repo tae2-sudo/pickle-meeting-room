@@ -8,7 +8,7 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
-## v3.12.53 (2026-12-26) — 🎼 AI 생성 BGM 36곡 단일 정본(SSOT) 통일·배포 + ✂️ 자동 트림 규격
+## v3.12.54 (2026-12-26) — 🎼 AI 생성 BGM 36곡 단일 정본(SSOT) 통일·배포 + ✂️ 자동 트림 규격
 
 - 태희님 지시("ai bgm 한곳으로 통일해서 모든곳에서 쓸수있게 해줘" · "숏츠채널에서도 이용할수있게해" · "알아서 잘라서 이용하게 만들어")로 **모든 제작실이 `render/bgm/ai_music/manifest.json` 하나(총 36곡 · `Lucky 7` 영구 제외)만 단일 정본으로 읽는다.** 곡이 manifest에 1곡 추가되면 네 화면 전부 자동으로 37곡이 된다.
 - `ai_bgm_pool.js` · `ai_bgm_pool.css` 신규 공용 헬퍼 — ① manifest fetch · Lucky 7 정규식 제외 · 정규화(`group`: `case404` 7 / `xgoback` 29) ② 필터 칩(`전체 36` · `케이스 404 (7)` · `엑스의 고백·쇼츠 (29)`) ③ 공용 미리듣기 ④ ✂️ 자동 트림 계산 ⑤ 회의실 메인 「🎼 AI BGM」 라이브러리 패널.
@@ -18,7 +18,8 @@
   - `longform.js` (`?view=longform` 「AI 생성 BGM」 탭) — 하드코딩 36곡 배열은 manifest fetch 실패 시 안전 목록으로만 남기고, 평소엔 공용 풀에서 로드 · 필터 칩 · 자동 트림(`bgm_trim`, `bgm.trim`) · 시작 지점 UI.
   - `app.js` 쇼츠 제작실 (`?view=shorts`) — 하드코딩 29곡 `<select id="ssRenderBgm">` → manifest 36곡 공용 풀(케이스 404 7곡 포함) · 필터 칩 · ▶ 미리듣기 · ✂️ 자동 트림(fade_out 0.8s) · payload `bgm_trim`.
   - `room-boost.js` 회의실 메인 — 상단 고정 바 「🎼 AI BGM 36곡」 배지를 버튼으로 바꿔 누르면 공용 **AI BGM 라이브러리 패널**(전체 36곡 · 필터 · 미리듣기 · 자동 트림 안내 · id 복사)이 열린다. 곡 수는 manifest 실제 값.
-- 서비스워커 캐시 **v189** · 자산 버전 **3.12.53**.
+- **v3.12.54 픽스(첫 배포 직후 실측)**: ✂️ 자동 트림 「직접 입력」 초 입력칸이 `styles.css` 전역 `input[type="number"]{width:100%;background:#fbfcfd}` 에 밀려 흰색 전체폭으로 보이던 것을 `input.abp-trimsec[type="number"]` 선택자로 바로잡음 · 롱폼 장면이 아직 없을 때 `영상(0:02)` 으로 표시되던 자동 트림 안내를 일반 문구로 수정.
+- 서비스워커 캐시 **v190** · 자산 버전 **3.12.54**.
 - 참고(태블릿 8788 엔진 읽기 전용 확인): `render_longform.py` 는 이미 `-stream_loop -1`(루프) + `atrim=0:{영상길이}`(컷) + 최종 믹스 `afade=t=out` 0.8초 — `trim_start`·BGM 전용 페이드인·`bgm_trim` 필드는 아직 읽지 않는다. `render_shorts.py` 는 `-ss 0.0 -stream_loop -1`(루프) + `amix duration=first` + `-t total_dur`(컷) — BGM 페이드는 없다. `work-qc/longform_qc.py` `check_bgm_policy` 는 `^ai_music_[a-z0-9_]+$` 정규식 화이트리스트(채널별 제한 없음 · Lucky 7/외부곡 FAIL). `tablet_render_server.py` `build_longform_job` cfg 화이트리스트에 `bgm_trim` 은 아직 없다(서버 코드는 이번에 건드리지 않음).
 
 ## v3.12.52 (2026-12-26) — 🕵️ 『케이스 404』 전용 롱폼 제작소 (`?view=case404`) 신설

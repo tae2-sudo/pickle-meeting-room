@@ -1,5 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
-   ai_bgm_pool.css — 🎼 AI 생성 BGM 단일 정본 공용 UI (v3.12.53)
+   ai_bgm_pool.css — 🎼 AI 생성 BGM 단일 정본 공용 UI (v3.12.54)
    롱폼 · 케이스 404 · 쇼츠 제작실 · 회의실 AI BGM 패널이 함께 쓰는 abp-* 스타일.
    ────────────────────────────────────────────────────────────── */
 .abp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
@@ -29,11 +29,16 @@
 }
 .abp-trimbtn:hover { border-color: #3a4a6b; color: #d7e1f1; }
 .abp-trimbtn.on { border-color: #3d6ff0; background: #16233f; color: #eaf1ff; }
-.abp-trimsec {
-  width: 76px; padding: 4px 7px; border-radius: 8px; font-family: inherit; font-size: 11px;
+/* styles.css 의 `input[type="number"] { width:100%; background:#fbfcfd }` (0,1,1) 를 이기려고 선택자를 0,2,1 로 쓴다 */
+input.abp-trimsec[type="number"] {
+  width: 78px; max-width: 78px; height: auto; padding: 4px 7px; border-radius: 8px; font-family: inherit; font-size: 11px;
+  line-height: 1.4; text-align: center; box-shadow: none; transition: none;
   border: 1px solid #2c3850; background: #0d1320; color: #dfe7f4;
 }
-.abp-trimsec[disabled] { opacity: .45; }
+input.abp-trimsec[type="number"]:focus {
+  border-color: #3d6ff0; background: #0d1320; color: #dfe7f4; box-shadow: 0 0 0 2px rgba(61, 111, 240, .18);
+}
+input.abp-trimsec[type="number"]:disabled { opacity: .45; }
 
 .abp-tag {
   display: inline-block; font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
