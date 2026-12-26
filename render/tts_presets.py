@@ -10,9 +10,9 @@
   blend_baeksutal 은 톤 변화 확인 전까지 2.5 유지(model_keep_reason 참고).
   2026-12-24 — blend_baeksutal_38(별칭 blend38) 추가: 기존 blend_baeksutal(2.5 · 그대로 유지)과 별개로
   모델만 gemini-3.8-flash-tts 로 올린 Puck 음색 시험 프리셋. 연기 지시는 speech_metadata.style 분리
-  전송(text 는 한국어 대본만) · Puck 단독 Seed-VC 변환 동일 · BGM 기본 꺼짐(bgm_default=none).
+  전송(text 는 한국어 대본만) 동일 · BGM 기본 꺼짐(bgm_default=none).
   메인(기본 내레이션) : gemini-3.8-flash-tts · Algenib · tts_styles/xgoback_algenib_haera.txt
-                        (= work-tts/gaksital/style_C3.txt) · 무음 0.55초 상한(tighten) · atempo 1.25
+                        (= work-tts/gaksital/style_C3.txt) · stop_silence 0.35 · atempo 1.10 (2026-12-26)
   세이브(보조/백업)   : gemini-3.8-flash-tts · Fenrir · tts_styles/fenrir_haera_save.txt
                         (같은 style_C3) · tighten 0.55초 · atempo 1.25
 
@@ -25,6 +25,9 @@
   python3 tts_presets.py show xgoback_main
 """
 from __future__ import annotations
+
+# 2026-12-26 v1.5.0 — 목소리 변환 단계 폐지·제거.
+#   주인공 목소리 확정: gemini-3.8-flash-tts · Algenib · atempo 1.10 · stop_silence 0.35 직접 사용
 
 import json
 import sys
@@ -49,7 +52,7 @@ ALIASES = {
     "fenrir": "xgoback_save",
     "펜리르": "xgoback_save",
     "펜리어": "xgoback_save",
-    # 2026-12-21 태희님 최종 확정: 목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)
+    # 2026-12-21 태희님 최종 확정: 목소리 Puck · 백수탈식 연기 톤 (기존 백수탈 2 : Puck 1 블렌드 폐기)
     "blend": "blend_baeksutal",
     "블렌드": "blend_baeksutal",
     "블렌드음색": "blend_baeksutal",
@@ -72,13 +75,14 @@ ALIASES = {
 # 프리셋 파일이 없어도 엔진이 도는 기본값(파일 값과 같다)
 FALLBACK = {
     "xgoback_main": {
-        "label": "엑스의 고백 메인",
+        "label": "엑스의 고백 메인 (2026-12-26 확정: Algenib · atempo 1.10 · stop_silence 0.35)",
         "engine": "gemini",
         "model": "gemini-3.8-flash-tts",
         "voice": "Algenib",
         "style_file": "tts_styles/xgoback_algenib_haera.txt",
-        "atempo": 1.25,
-        "tighten_max_s": 0.55,
+        "atempo": 1.10,
+        "stop_silence": 0.35,
+        "tighten_max_s": 0.35,
         "tighten_db": -42,
         "batch": True,
         "batch_max_chars": 1200,
@@ -96,7 +100,7 @@ FALLBACK = {
         "batch_max_chars": 1200,
     },
     "blend_baeksutal": {
-        "label": "블렌드 음색 (목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환)",
+        "label": "블렌드 음색 (목소리 Puck · 백수탈식 연기 톤)",
         "engine": "gemini",
         "model": "gemini-2.5-flash-preview-tts",
         "voice": "Puck",
@@ -107,17 +111,9 @@ FALLBACK = {
         "tighten_db": -42,
         "batch": True,
         "batch_max_chars": 200000,
-        "postprocess": "seedvc",
-        "convert_url": "",
-        "convert_port": 7861,
-        "convert_timeout_s": 900,
-        "convert_retries": 2,          # 2026-12-23 v1.9.8 — 일시 오류 재시도 횟수(후보당)
-        "convert_probe_timeout_s": 10,  # 2026-12-23 v1.9.8 — 업로드 전 생존 확인 타임아웃(초)
-        "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
-        "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
     },
     "blend_baeksutal_38": {
-        "label": "블렌드 음색 3.8 (목소리 Puck · gemini-3.8-flash-tts speech_metadata · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환 · BGM 기본 꺼짐)",
+        "label": "블렌드 음색 3.8 (목소리 Puck · gemini-3.8-flash-tts speech_metadata · 백수탈 연기 톤 · BGM 기본 꺼짐)",
         "engine": "gemini",
         "model": "gemini-3.8-flash-tts",
         "voice": "Puck",
@@ -129,14 +125,6 @@ FALLBACK = {
         "tighten_db": -42,
         "batch": True,
         "batch_max_chars": 200000,
-        "postprocess": "seedvc",
-        "convert_url": "",
-        "convert_port": 7861,
-        "convert_timeout_s": 900,
-        "convert_retries": 2,
-        "convert_probe_timeout_s": 10,
-        "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
-        "seedvc": {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False},
         "bgm_default": "none",
         "base_preset": "blend_baeksutal",
     },
@@ -234,6 +222,11 @@ def resolve(name: str) -> Optional[dict]:
             out[k] = float(out.get(k) if out.get(k) is not None else dflt)
         except (TypeError, ValueError):
             out[k] = float(dflt)
+    try:
+        out["stop_silence"] = float(out.get("stop_silence") if out.get("stop_silence") is not None
+                                    else out.get("tighten_max_s", 0.35))
+    except (TypeError, ValueError):
+        out["stop_silence"] = float(out.get("tighten_max_s") or 0.35)
     out["batch"] = bool(out.get("batch", True))
     out["engine"] = str(out.get("engine") or "gemini")
     out["voice"] = str(out.get("voice") or "Algenib")
@@ -255,7 +248,7 @@ def describe(name: str) -> str:
     post = f" post={p['postprocess']}" if p.get("postprocess") else ""
     bgm = f" bgm_default={p['bgm_default']}" if p.get("bgm_default") else ""
     return (f"{p['name']:18s} {p.get('label', ''):16s} engine={p['engine']} model={p['model'] or 'default'} "
-            f"voice={p['voice']}{temp} atempo={p['atempo']:.2f} tighten<={p['tighten_max_s']:.2f}s "
+            f"voice={p['voice']}{temp} atempo={p['atempo']:.2f} stop_silence<={float(p.get('stop_silence', p['tighten_max_s'])):.2f}s "
             f"style={p.get('style_file') or '-'}({style_len}자) batch={'on' if p['batch'] else 'off'}{post}{bgm}")
 
 

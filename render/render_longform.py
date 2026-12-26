@@ -1,6 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.11.0 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.12.0 — 태블릿 8788 워커용.
+
+v1.12.0 (2026-12-26) — 1·2차 통합 단축 패치 (render_common.py 연동 · 태쁘님 확정)
+    · 목소리 변환 단계 폐지 — 주인공 음성 gemini-3.8-flash-tts · Algenib · atempo=1.10 ·
+      stop_silence=0.35 직접 사용. (tail_noise 선절단·컷별 자동 게이트는 유지)
+    · TTS 직후 컷별 자동 게이트(render_common.tts_cut_gate) + 실패 시 최대 2회 재합성
+    · 씬 해시 캐시 ~/longform_cache/scene 통일 · manifest.json 단일 인덱스 · pin 보호 ·
+      .tmp → os.replace 원자 저장 · ffmpeg concat -c copy 유지
+    · 오디오·BGM·음량 후처리 분리 — 완성본과 longform_nosub.mp4 에 같은 최종 오디오를 -c:v copy 로 결합
+    · longform_nosub.mp4 무자막 원본 전 편 무조건 보존 (postcheck FAIL 이어도 저장 시도)
+    · 8초 아웃트로 고정 세그먼트 캐시(render_common.cached_outro_segment) + concat -c copy
+    · display vs tts_text · 폰트 글리프(□) 게이트 추가(check_display_tts_glyph.audit_job · FAIL→exit 2)
+    · --only-scenes 증분 재렌더 시 changed_scenes.json + 전/후 비교 시트(changed_scenes_diff.py)
+    · 오류 안전장치 5종 유지 · resampler=soxr 금지 · -aac_coder fast · TP ≤ -1.0 dBTP
+
 
 쇼츠 렌더(`render_shorts.py`)는 건드리지 않고, 16:9 롱폼만 따로 그린다.
   · 1920×1080 / 1280×720 가로 캔버스 (검은 띠 없음)
@@ -65,7 +79,7 @@ v1.10.3 (2026-12-25) — parts_follow_camera 레거시 kenburns(in/out/left/righ
 
 v1.10.2 (2026-12-24) — blend_baeksutal_38(별칭 blend38) 3.8 Puck 프리셋 · BGM 기본 꺼짐
     · render/tts_presets.json 의 blend_baeksutal_38 — 모델만 gemini-3.8-flash-tts 로 올린
-      Puck · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환. 연기 지시는 part 별 speech_metadata.style 로
+      Puck · 백수탈 연기 톤. 연기 지시는 part 별 speech_metadata.style 로
       분리 전송되고 text 는 한국어 대본만 나간다(render_shorts.tts_build_payload · 지시문 낭독 0).
       기존 blend_baeksutal(2.5)은 그대로 둔다(한 줄도 바뀌지 않음).
     · 이 프리셋(bgm_default=none)은 job 에 명시 BGM 트랙이 없거나 기본 트랙
@@ -276,7 +290,19 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.11.0"          # 2026-12-26 — 8대 통합 패치 (코드 입 3단·코드 눈 깜빡임·증분 재렌더·버그 수정)
+try:  # v1.12.0 공용 모듈 — 캐시 키·manifest·오디오 가드·아웃트로 캐시
+    import render_common as RC  # type: ignore
+except Exception as _e_rc:  # noqa: BLE001
+    RC = None  # type: ignore
+    print(f"[warn] render_common import 실패: {_e_rc}", flush=True)
+
+try:  # v1.12.0 display vs tts_text · 폰트 글리프 precheck
+    import check_display_tts_glyph as DISPLAY_CHECK  # type: ignore
+except Exception as _e_dc:  # noqa: BLE001
+    DISPLAY_CHECK = None  # type: ignore
+    print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
+
+VERSION = "1.12.0"          # 2026-12-26 — 1·2차 통합 단축 패치 (render_common · stop_silence 0.35 · atempo 1.10 · nosub 보존)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -357,6 +383,7 @@ UA = "Mozilla/5.0 (Linux; Android 13; tablet-render)"
 #   내레이션: Algenib · 슬픔이 묻어나는 중저음 · 1.1배속(피치 유지)
 DEFAULT_VOICE = "ko-KR-Chirp3-HD-Algenib"
 DEFAULT_SPEED = 1.10
+DEFAULT_STOP_SILENCE = 0.35     # v1.12.0 — stop_silence 상한(초) · 태쁘님 확정
 # 2026-12-12 태쁘님 확정 TTS — job["tts_preset"] 이 없어도 preset=xgoback / 채널 jp 면 이 프리셋을 쓴다.
 #   메인 xgoback_main = gemini-3.8-flash-tts · Algenib · style_C3 · 무음 0.55s 상한 · atempo 1.25
 #   세이브 xgoback_save = 같은 조건 · Fenrir
@@ -544,6 +571,7 @@ LOUDNORM_LRA = 11.0
 # v1.9.6 (2026-12-23) — 자동 검수·교정 루프 · 표정 매핑 · 자막 1줄 분할 공용
 # ════════════════════════════════════════════════════════════════════════════
 QCCTX: Dict[str, object] = {}      # 이번 렌더의 QC 리포트 재료(qc_report.json · qc_summary.html)
+_ACTIVE_PIN_JOB: Optional[str] = None   # v1.12.0 — 실행 중 잡 pin(manifest_prune 보호)
 
 # 표정 의미 기반 안전 매핑 — 요청한 표정이 프리셋에 없으면 가장 가까운 보유 표정으로
 # 자동 매핑한다(2026-12-23). 매핑 후보조차 없으면 precheck FAIL 로 차단한다.
@@ -2113,7 +2141,7 @@ def _media_info(path: Path) -> dict:
             "has_audio": bool(a.get("channels")), "a_rate": a_rate, "a_ch": a_ch}
 
 
-def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
+def append_outro(mp4: Path, outro: Path, work: Path, croot: Optional[Path] = None) -> bool:
     """본편 mp4 뒤에 엔딩 아웃트로를 이어 붙인다 (v1.9.3 · 2026-12-22).
 
     본편은 재인코딩하지 않는다 — 아웃트로 8초만 본편 규격(해상도·fps·yuv420p·H.264
@@ -2144,7 +2172,7 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
         layout = "mono" if a_ch == 1 else "stereo"
         work.mkdir(parents=True, exist_ok=True)
 
-        # ① 아웃트로를 본편 규격에 맞춰 짧게 재인코딩(8초)
+        # ① 아웃트로를 본편 규격에 맞춰 짧게 재인코딩(8초) — v1.12.0 고정 세그먼트 캐시 우선
         matched = work / "outro_matched.mp4"
         vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
               f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps={fps_s},setsar=1,format=yuv420p")
@@ -2153,23 +2181,35 @@ def append_outro(mp4: Path, outro: Path, work: Path) -> bool:
         if prof in ("main", "baseline", "constrained baseline"):
             venc = ["-c:v", "libx264", "-profile:v", "baseline" if prof.startswith("base") else "main",
                     "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(outro)]
-        if outro_silent:
-            # 아웃트로에 오디오가 없다 — 길이만 같은 무음 트랙을 붙여 준다(본편 오디오 보존)
-            cmd += ["-f", "lavfi", "-i", f"anullsrc=r={a_rate}:cl={'mono' if a_ch == 1 else 'stereo'}"]
-        cmd += ["-vf", vf, *venc]
-        if has_audio and not outro_silent:
-            cmd += ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
-        elif outro_silent:
-            cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest",
-                    "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
-        else:
-            cmd += ["-an"]
-        cmd += ["-movflags", "+faststart", str(matched)]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        if r.returncode != 0 or not matched.exists() or matched.stat().st_size < 10000:
-            log(f"[outro] ⚠ 아웃트로 규격 맞춤 실패(rc={r.returncode}) — {(r.stderr or '').strip()[-200:]}")
-            return False
+        _aenc = ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", str(a_rate), "-ac", str(a_ch)]
+        _cache_hit = False
+        if RC is not None and has_audio and not outro_silent:
+            try:
+                _cm = RC.cached_outro_segment(outro, W, H, fps_s, work, root=croot,
+                                              vargs=venc, aargs=_aenc)
+                if _cm.exists() and _cm.stat().st_size >= 10000:
+                    matched = _cm
+                    _cache_hit = True
+                    log(f"[outro] 고정 세그먼트 캐시 재사용 — {_cm.name} ({_cm.parent.name[:12]})")
+            except Exception as _eo:  # noqa: BLE001
+                log(f"[outro] ⚠ 고정 세그먼트 캐시 오류({type(_eo).__name__}: {_eo}) — 직접 재인코딩")
+        if not _cache_hit:
+            cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(outro)]
+            if outro_silent:
+                # 아웃트로에 오디오가 없다 — 길이만 같은 무음 트랙을 붙여 준다(본편 오디오 보존)
+                cmd += ["-f", "lavfi", "-i", f"anullsrc=r={a_rate}:cl={'mono' if a_ch == 1 else 'stereo'}"]
+            cmd += ["-vf", vf, *venc]
+            if has_audio and not outro_silent:
+                cmd += _aenc
+            elif outro_silent:
+                cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest"] + _aenc
+            else:
+                cmd += ["-an"]
+            cmd += ["-movflags", "+faststart", str(matched)]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            if r.returncode != 0 or not matched.exists() or matched.stat().st_size < 10000:
+                log(f"[outro] ⚠ 아웃트로 규격 맞춤 실패(rc={r.returncode}) — {(r.stderr or '').strip()[-200:]}")
+                return False
 
         # ② concat demuxer + -c copy — 본편은 그대로 복사하고 아웃트로만 새로 붙는다
         expect = base_dur + outro_dur
@@ -2918,7 +2958,8 @@ def postprocess_output(mp4: Path, out_dir: Path, job: dict,
         if outro is not None:
             log("[outro] postcheck FAIL — 아웃트로를 붙이지 않습니다")
     elif outro is not None:
-        appended = bool(append_outro(mp4, Path(outro), out_dir / "_src"))
+        appended = bool(append_outro(mp4, Path(outro), out_dir / "_src",
+                                     croot=(RC.cache_root(job) if RC is not None else None)))
         rep["outro"] = appended
         if appended and job.get("normalize", True) is not False:
             # ②-c 아웃트로 병합 후 TP/라우드니스가 기준을 벗어나면 고정 게인+alimiter 로 교정
@@ -4219,6 +4260,66 @@ def clean_tts_wav(wav_path: Path) -> None:
 
 
 # ── 확정 TTS (2026-12-12) — 무음 상한 · atempo · 일괄 톤 고정 ────────────────
+def _preset_stop_silence(preset: Optional[dict]) -> float:
+    """v1.12.0 — 프리셋의 stop_silence 상한(초). 없으면 tighten_max_s → 기본 0.35."""
+    if not preset:
+        return float(DEFAULT_STOP_SILENCE)
+    for k in ("stop_silence", "tighten_max_s"):
+        v = preset.get(k)
+        if v not in (None, ""):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                continue
+    return float(DEFAULT_STOP_SILENCE)
+
+
+def _tts_cut_gate(wav_path: Path) -> Dict[str, object]:
+    """v1.12.0 — TTS 직후 컷별 자동 게이트(render_common.tts_cut_gate 래퍼)."""
+    try:
+        if RC is not None:
+            return RC.tts_cut_gate(wav_path)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "reason": f"gate_error:{type(e).__name__}:{e}", "seconds": 0.0}
+    try:
+        ok = wav_path.exists() and wav_path.stat().st_size > 1000
+    except OSError:
+        ok = False
+    return {"ok": ok, "reason": "ok" if ok else "file_missing", "seconds": 0.0}
+
+
+def display_tts_gate(job: dict) -> Optional[dict]:
+    """v1.12.0 — display 자막 vs tts_text 규칙 + 폰트 글리프(□) 검사."""
+    if DISPLAY_CHECK is None:
+        log("[qc] ⚠ check_display_tts_glyph 모듈 없음 — display/tts·글리프 검사를 건너뜁니다")
+        return None
+    font_path = None
+    try:
+        fn = str(job.get("sub_font") or "").strip()
+        if fn:
+            fp = Path(fn).expanduser()
+            if not fp.is_absolute():
+                fp = FONT_DIR / fn
+            if fp.is_file():
+                font_path = str(fp)
+    except Exception:  # noqa: BLE001
+        font_path = None
+    try:
+        rep = DISPLAY_CHECK.audit_job(job, font_path=font_path,
+                                      allow_hangul_numbers=job.get("allow_hangul_numbers") is True)
+    except Exception as e:  # noqa: BLE001
+        log(f"[qc] ❌ display/tts·글리프 검사 오류 — {type(e).__name__}: {e}")
+        return {"verdict": "FAIL", "errors": [{"id": "-", "message": f"display_tts 검사 오류: {e}"}],
+                "warnings": [], "counts": {"errors": 1}}
+    if rep.get("errors"):
+        log(f"[qc] display/tts 검사 verdict=FAIL errors={len(rep.get('errors') or [])} "
+            f"glyph_method={rep.get('glyph_method')}")
+    elif rep.get("warnings"):
+        log(f"[qc] display/tts 검사 verdict=WARN warnings={len(rep.get('warnings') or [])} "
+            f"glyph_method={rep.get('glyph_method')}")
+    return rep
+
+
 def _apply_atempo(wav_path: Path, speed: float) -> bool:
     """피치를 유지한 채 속도만 바꾼다(atempo). 실패하면 원본을 그대로 둔다."""
     try:
@@ -4389,20 +4490,6 @@ def batch_groups(scenes: List[dict], audio_specs: List, max_chars: float = 1200)
     return groups
 
 
-# ── Puck 음색 · 백수탈 연기 톤 (2026-12-21 태희님 최종 확정 · Puck 단독 Seed-VC 변환) ──
-class BlendConvertError(RuntimeError):
-    """블렌드 음색(Puck · 백수탈 연기 톤) 변환 실패 — Puck 원본을 최종본으로 대신 쓰지 않도록 렌더를 중단한다."""
-    pass
-
-
-_SEEDVC_URL_CACHE: Dict[str, str] = {}
-
-
-def _seedvc_needed(preset: Optional[dict]) -> bool:
-    return bool(preset) and str(preset.get("postprocess") or "").strip().lower() in (
-        "seedvc", "seed-vc", "seed_vc", "blend")
-
-
 def _preset_bgm_default_off(preset: Optional[dict]) -> bool:
     """프리셋이 '기본 BGM 꺼짐'을 선언했는가 — blend_baeksutal_38(bgm_default=none)."""
     if not preset:
@@ -4432,303 +4519,6 @@ def resolve_bgm_track(job: dict, preset: Optional[dict], default_track: str = DE
     return raw or default_track
 
 
-def _seedvc_normalize_url(raw: str) -> str:
-    u = str(raw or "").strip()
-    if not u:
-        return ""
-    if not re.match(r"^https?://", u, re.I):
-        u = "http://" + u
-    if not u.rstrip("/").endswith("/convert"):
-        u = u.rstrip("/") + "/convert"
-    return u
-
-
-def _seedvc_local_ip() -> str:
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0.5)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:  # noqa: BLE001
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except Exception:  # noqa: BLE001
-            return ""
-
-
-def _seedvc_tcp_open(host: str, port: int, timeout: float = 0.25) -> bool:
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    try:
-        s.connect((host, int(port)))
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-    finally:
-        try:
-            s.close()
-        except Exception:  # noqa: BLE001
-            pass
-
-
-def _seedvc_discover(port: int) -> List[str]:
-    """같은 Wi-Fi(/24)에서 7861 포트가 열린 PC를 찾는다 — 주소를 몰라도 발견용."""
-    ip = _seedvc_local_ip()
-    if not ip or "." not in ip or ip.startswith("127."):
-        return []
-    prefix = ip.rsplit(".", 1)[0]
-    hosts = [f"{prefix}.{i}" for i in range(1, 255) if f"{prefix}.{i}" != ip]
-
-    def _probe(h: str) -> Optional[str]:
-        return h if _seedvc_tcp_open(h, port, 0.25) else None
-
-    found: List[str] = []
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
-            for hit in ex.map(_probe, hosts):
-                if hit:
-                    found.append(hit)
-    except Exception as e:  # noqa: BLE001
-        log(f"[tts] Seed-VC 서버 자동 탐색 실패({type(e).__name__}) — BLEND_VC_URL 로 주소를 지정하세요")
-    return found
-
-
-def _seedvc_candidate_urls(preset: dict) -> List[str]:
-    urls: List[str] = []
-    for raw in (preset.get("convert_url"), os.environ.get("BLEND_VC_URL"),
-                os.environ.get("SEEDVC_URL"), os.environ.get("SEED_VC_URL")):
-        u = _seedvc_normalize_url(str(raw or ""))
-        if u and u not in urls:
-            urls.append(u)
-    if urls:
-        return urls
-    try:
-        port = int(preset.get("convert_port") or 7861)
-    except (TypeError, ValueError):
-        port = 7861
-    cached = _SEEDVC_URL_CACHE.get("auto")
-    if cached:
-        return [cached]
-    log(f"[tts] Seed-VC 변환 서버 주소 미설정 — 같은 Wi-Fi에서 포트 {port} 자동 탐색")
-    ips = _seedvc_discover(port)
-    auto = [f"http://{h}:{port}/convert" for h in ips]
-    if auto:
-        _SEEDVC_URL_CACHE["auto"] = auto[0]
-        log(f"[tts] Seed-VC 변환 서버 발견 → {auto[0]}")
-    return auto
-
-
-def _seedvc_multipart(wav_path: Path) -> Tuple[str, bytes]:
-    boundary = "----pickleBlend" + uuid.uuid4().hex
-    data = wav_path.read_bytes()
-    head = (f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="audio"; filename="{wav_path.name}"\r\n'
-            "Content-Type: audio/wav\r\n\r\n").encode("utf-8")
-    tail = f"\r\n--{boundary}--\r\n".encode("utf-8")
-    return boundary, head + data + tail
-
-
-def _seedvc_audio_from_json(obj) -> Optional[bytes]:
-    if isinstance(obj, dict):
-        if obj.get("ok") is False or obj.get("error"):
-            raise BlendConvertError(f"PC 변환 서버 오류: {str(obj.get('error') or obj.get('message') or obj)[:300]}")
-        for k in ("audio", "audio_base64", "audio_b64", "b64", "wav", "data", "result"):
-            if k in obj:
-                got = _seedvc_audio_from_json(obj[k])
-                if got:
-                    return got
-        for k in ("url", "audio_url", "download_url"):
-            v = obj.get(k)
-            if isinstance(v, str) and v.startswith(("http://", "https://")):
-                try:
-                    with urllib.request.urlopen(v, timeout=300) as r:
-                        b = r.read()
-                    if len(b) > 1000:
-                        return b
-                except Exception:  # noqa: BLE001
-                    pass
-        for v in obj.values():
-            if isinstance(v, str) and len(v) > 500:
-                got = _seedvc_audio_from_json(v)
-                if got:
-                    return got
-    elif isinstance(obj, str):
-        if len(obj) > 500:
-            s = obj.split(",", 1)[1] if obj.startswith("data:") else obj
-            try:
-                b = base64.b64decode(s)
-                if len(b) > 1000:
-                    return b
-            except Exception:  # noqa: BLE001
-                pass
-    elif isinstance(obj, list):
-        for x in obj:
-            got = _seedvc_audio_from_json(x)
-            if got:
-                return got
-    return None
-
-
-def _seedvc_extract_audio(raw: bytes, ctype: str) -> bytes:
-    if raw[:4] == b"RIFF" or "audio/" in (ctype or "") or "octet-stream" in (ctype or ""):
-        return raw
-    stripped = raw.lstrip()
-    if stripped[:1] in (b"{", b"["):
-        try:
-            j = json.loads(stripped.decode("utf-8", "ignore"))
-        except Exception as e:  # noqa: BLE001
-            raise BlendConvertError(f"PC 변환 서버 JSON 응답 해석 실패: {e}") from e
-        got = _seedvc_audio_from_json(j)
-        if got:
-            return got
-    return b""
-
-
-def _seedvc_probe(url: str, timeout: float = 10.0) -> Tuple[bool, str]:
-    """요청 전 빠른 생존 확인 — 터널 다운·타임아웃이면 큰 업로드로 900초를 매달리지 않고 바로 다음 후보로.
-
-    · 어떤 정상 HTTP 응답(200/404/405/…)이든 서버가 살아 있다는 뜻 → 통과.
-    · 연결 실패·타임아웃, 또는 Cloudflare 터널/게이트웨이 오류(502/503/504/520~530)는 '연결 불가'.
-    """
-    try:
-        req = urllib.request.Request(url, method="GET", headers={"User-Agent": UA})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return True, f"HTTP {getattr(r, 'status', 200)}"
-        except urllib.error.HTTPError as e:
-            if e.code in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530):
-                return False, f"터널/게이트웨이 오류 HTTP {e.code}"
-            return True, f"HTTP {e.code}"
-    except Exception as e:  # noqa: BLE001
-        return False, f"{type(e).__name__}: {str(e)[:160]}"
-
-
-def convert_seedvc_wav(wav_path: Path, preset: dict, tag: str = "") -> Path:
-    """1단계 Gemini TTS(Puck + 백수탈식 연기 지시) WAV → 태희님 PC Seed-VC POST /convert(multipart audio) → 24k WAV.
-
-    PC /convert 는 audio·token 만 받고 참고 음성 선택 파라미터가 없다 — 참고 음성은 PC web_server.py 기본값(Puck 단독)이다.
-
-    안전장치(2026-12-23 v1.9.8):
-      · 호출 전 생존 확인(_seedvc_probe) — 터널 다운이면 업로드 전에 즉시 다음 후보로(빠른 실패).
-      · 일시 오류(타임아웃·연결 끊김·5xx)는 후보당 convert_retries 회(기본 2) 재시도, 4xx 는 재시도 없음.
-      · 명시 후보(BLEND_VC_URL 등)가 전부 실패하면 LAN 자동 탐색(캐시 무효화 후 1회)으로 마지막 기회.
-      · 모두 실패하면 시도 내역을 담은 BlendConvertError 로 렌더를 중단(exit 2) — Puck 원본으로 조용히 대체하지 않는다.
-    """
-    label = f"[{tag}] " if tag else ""
-    try:
-        port = int(preset.get("convert_port") or 7861)
-    except (TypeError, ValueError):
-        port = 7861
-    try:
-        timeout = float(preset.get("convert_timeout_s") or 900)
-    except (TypeError, ValueError):
-        timeout = 900.0
-    try:
-        retries = max(1, min(5, int(preset.get("convert_retries") or 2)))
-    except (TypeError, ValueError):
-        retries = 2
-    try:
-        probe_timeout = float(preset.get("convert_probe_timeout_s") or 10.0)
-    except (TypeError, ValueError):
-        probe_timeout = 10.0
-    urls = _seedvc_candidate_urls(preset)
-    attempts: List[str] = []
-
-    def _attempt(url: str) -> bool:
-        ok_probe, why = _seedvc_probe(url, probe_timeout)
-        if not ok_probe:
-            attempts.append(f"{url} → 연결 불가({why})")
-            log(f"[tts] {label}Seed-VC 연결 불가 → {url}: {why}")
-            return False
-        for k in range(1, retries + 1):
-            try:
-                boundary, body = _seedvc_multipart(wav_path)
-                req = urllib.request.Request(
-                    url, data=body, method="POST",
-                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
-                             "Accept": "audio/wav, application/json, */*"})
-                log(f"[tts] {label}Seed-VC 변환 요청 → {url} ({wav_path.stat().st_size / 1024:.0f}KB)"
-                    + (f" · 시도 {k}/{retries}" if k > 1 else ""))
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    raw = resp.read()
-                    ctype = (resp.headers.get("Content-Type") or "").lower()
-                    status = getattr(resp, "status", 200)
-                if not raw:
-                    raise BlendConvertError(f"PC 변환 서버 빈 응답 (HTTP {status})")
-                audio = _seedvc_extract_audio(raw, ctype)
-                if not audio or len(audio) < 1000:
-                    raise BlendConvertError(
-                        f"PC 변환 서버 응답에서 WAV 오디오를 찾지 못했습니다 "
-                        f"(HTTP {status}, {ctype or 'ctype 없음'}, {len(raw)}B)")
-                raw_path = wav_path.with_suffix(".seedvc_raw.wav")
-                raw_path.write_bytes(audio)
-                ok = to_wav_24k(raw_path, wav_path)
-                try:
-                    raw_path.unlink()
-                except Exception:  # noqa: BLE001
-                    pass
-                if not ok:
-                    raise BlendConvertError("PC 변환 결과를 24kHz 모노 WAV로 정리하지 못했습니다")
-                secs = wav_seconds(wav_path)
-                if secs < 0.2:
-                    raise BlendConvertError(f"PC 변환 결과 오디오가 너무 짧습니다({secs:.2f}s)")
-                log(f"[tts] {label}Seed-VC 변환 완료 — {secs:.2f}s ({url})")
-                return True
-            except BlendConvertError as e:
-                attempts.append(f"{url} → {e}")
-                log(f"[tts] {label}Seed-VC 변환 실패 → {url}: {e}")
-                return False
-            except urllib.error.HTTPError as e:
-                body = ""
-                try:
-                    body = e.read().decode("utf-8", "ignore")[:300]
-                except Exception:  # noqa: BLE001
-                    pass
-                attempts.append(f"{url} → HTTP {e.code} {body}")
-                log(f"[tts] {label}Seed-VC 변환 실패 → {url} (시도 {k}/{retries}): HTTP {e.code} {body}")
-                if e.code in (400, 401, 403, 404, 413, 415, 422):
-                    return False              # 요청 자체가 거부된 것 — 재시도 무의미
-                if k < retries:
-                    time.sleep(1.0 * k)
-            except Exception as e:  # noqa: BLE001
-                attempts.append(f"{url} → {type(e).__name__}: {str(e)[:200]}")
-                log(f"[tts] {label}Seed-VC 변환 실패 → {url} (시도 {k}/{retries}): {type(e).__name__}: {e}")
-                if k < retries:
-                    time.sleep(1.0 * k)
-        return False
-
-    for url in list(urls):
-        if _attempt(url):
-            return wav_path
-    # 명시 후보 소진 — 캐시를 비우고 LAN 자동 탐색으로 마지막 기회
-    _SEEDVC_URL_CACHE.pop("auto", None)
-    extra: List[str] = []
-    try:
-        extra = [f"http://{h}:{port}/convert" for h in _seedvc_discover(port)]
-    except Exception as e:  # noqa: BLE001
-        log(f"[tts] {label}Seed-VC LAN 재탐색 실패: {type(e).__name__}: {e}")
-    for url in extra:
-        if url in urls:
-            continue
-        log(f"[tts] {label}Seed-VC LAN 자동 탐색 후보 → {url}")
-        if _attempt(url):
-            _SEEDVC_URL_CACHE["auto"] = url
-            return wav_path
-    if not urls and not extra:
-        raise BlendConvertError(
-            f"{label}PC Seed-VC 변환 서버(포트 {port})에 연결할 수 없습니다 — "
-            "태희님 PC에서 web_server.py(7861)가 켜져 있는지 확인하세요. "
-            f"같은 Wi-Fi에서 {port} 포트 응답 없음 · BLEND_VC_URL 미설정. "
-            "Puck 원본은 최종본으로 대체 사용하지 않고 이 렌더를 중단합니다(exit 2).")
-    detail = " | ".join(attempts[-5:]) if attempts else "응답 없음"
-    raise BlendConvertError(
-        f"{label}PC Seed-VC 변환 실패 — 시도 {len(attempts)}회 모두 실패: {detail}. "
-        f"태희님 PC의 web_server.py(포트 {port})와 터널(BLEND_VC_URL) 상태를 확인하세요. "
-        "Puck 원본은 최종본으로 대체 사용하지 않고 이 렌더를 중단합니다(exit 2).")
-
-
 def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: Path,
                      preset: dict, voice: str, style: str, atempo: float, model: str,
                      channel: str, auto_num: bool, tts_clean: bool) -> Dict[int, Path]:
@@ -4737,18 +4527,17 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
     실패한 묶음은 조용히 넘겨 컷별 합성(기존 경로)으로 되돌린다.
     """
     out: Dict[int, Path] = {}
-    strict_blend = _seedvc_needed(preset)
     try:
-        max_sil = float(preset.get("tighten_max_s") or 0.55)
+        max_sil = _preset_stop_silence(preset)
         thr = int(float(preset.get("tighten_db") or -42))
         max_chars = float(preset.get("batch_max_chars") or 1200)
     except (TypeError, ValueError):
-        max_sil, thr, max_chars = 0.55, -42, 1200.0
+        max_sil, thr, max_chars = float(DEFAULT_STOP_SILENCE), -42, 1200.0
     groups = batch_groups(scenes, audio_specs, max_chars)
     if not groups:
         return out
     log(f"[tts] 일괄 톤 고정 — 컷 {len(scenes)}개를 묶음 {len(groups)}회로 합성합니다"
-        + (" · 블렌드 음색: 1단계 Gemini TTS Puck(백수탈식 연기 톤) 전체 대본 1회 합성 → 2단계 Puck 단독 Seed-VC 변환" if strict_blend else ""))
+        f" · stop_silence={max_sil:.2f}s · atempo={float(atempo):.2f} · voice={voice}")
     for gi, idxs in enumerate(groups, 1):
         lines = []
         for i in idxs:
@@ -4767,8 +4556,7 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
                           # v2.2 — API 방식(3.8 speech_metadata / 구 prompt) 태그로 구 3.8 누수 캐시와 분리
                           "tts_api": tts_api_tag(model or None),
                           "temperature": preset.get("temperature"),
-                          "postprocess": preset.get("postprocess") or "",
-                          "tighten": round(max_sil, 3), "thr": thr})
+                          "stop_silence": round(max_sil, 3), "tighten": round(max_sil, 3), "thr": thr})
         chunk: Optional[Path] = None
         hit = cache_get(croot, "tts", akey)
         if hit:
@@ -4784,13 +4572,8 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
                 used = synthesize_tts(joined, voice, channel, tmp, trim=False, style=style or None,
                                       speaking_rate=None, gemini_speed=None, model=model or None,
                                       temperature=preset.get("temperature"))
-                if strict_blend and used != "gemini":
-                    raise BlendConvertError(f"블렌드 음색은 Gemini TTS(Puck)로 합성해야 합니다 (사용된 엔진: {used})")
                 if used == "gemini":
                     tighten_silence(tmp, max_sil, thr)
-                    if strict_blend:
-                        # 2단계 — 태희님 PC Seed-VC 변환. 실패하면 Puck 원본을 쓰지 않고 렌더를 중단한다.
-                        convert_seedvc_wav(tmp, preset, tag=f"묶음 {gi}/{len(groups)}")
                     _apply_atempo(tmp, atempo)
                     if tts_clean:
                         clean_tts_wav(tmp)
@@ -4799,33 +4582,20 @@ def synthesize_batch(scenes: List[dict], audio_specs: List, work: Path, croot: P
                 cache_put(croot, "tts", akey, {"tts.wav": tmp},
                           {"seconds": round(wav_seconds(tmp), 3), "voice": voice,
                            "speed": round(atempo, 3), "model": model, "batch": len(idxs),
-                           "postprocess": preset.get("postprocess") or "",
+                           "stop_silence": round(max_sil, 3),
                            "text": joined[:400]})
                 chunk = croot / "tts" / akey / "tts.wav"
-            except BlendConvertError:
-                raise
             except Exception as e:  # noqa: BLE001
-                if strict_blend:
-                    raise BlendConvertError(
-                        f"블렌드 음색 1단계 합성 실패(대본 전체 1회 합성 유지): {type(e).__name__}: {e}") from e
                 log(f"[warn] 일괄 TTS 실패 묶음 {gi}: {type(e).__name__}: {e} → 컷별 합성으로 되돌립니다")
                 continue
         if not chunk or not chunk.exists():
-            if strict_blend:
-                raise BlendConvertError(f"블렌드 음색 묶음 {gi} 결과 오디오가 없습니다")
             continue
         try:
             segs = split_by_silence(chunk, len(idxs))
         except Exception as e:  # noqa: BLE001
-            if strict_blend:
-                raise BlendConvertError(f"블렌드 음색 묶음 {gi} 무음 분리 실패: {type(e).__name__}: {e}") from e
             log(f"[warn] 묶음 {gi} 무음 분리 실패({type(e).__name__}) → 컷별 합성으로 되돌립니다")
             continue
         if not segs or len(segs) != len(idxs) or any((b - a) < 0.15 for a, b in segs):
-            if strict_blend:
-                raise BlendConvertError(
-                    f"블렌드 음색 묶음 {gi} 분리 구간이 컷 수({len(idxs)})와 맞지 않습니다 — "
-                    "대본 전체 1회 합성 결과를 장면별로 나누지 못했습니다")
             log(f"[warn] 묶음 {gi} 분리 구간이 컷 수와 맞지 않아 컷별 합성으로 되돌립니다")
             continue
         ok = 0
@@ -5219,6 +4989,15 @@ def cache_get(root: Path, kind: str, key: str) -> Optional[dict]:
         os.utime(meta, None)
     except Exception:  # noqa: BLE001
         pass
+    if RC is not None:
+        try:
+            RC.manifest_touch(root, kind, key)
+        except Exception:  # noqa: BLE001
+            pass
+    if kind == "scene":
+        _rel_thumb = d / "thumb.png"
+        if _rel_thumb.exists():
+            m.setdefault("thumb", str(_rel_thumb))
     m["dir"] = d
     return m
 
@@ -5239,6 +5018,13 @@ def cache_put(root: Path, kind: str, key: str, files: dict, meta: dict) -> dict:
         m["files"] = list((files or {}).keys()) or ["scene.mp4"]
         m["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         (d / "meta.json").write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+        if RC is not None:
+            try:
+                _sz = sum(f.stat().st_size for f in d.glob("*") if f.is_file())
+                RC.manifest_register(root, kind, key, f"{kind}/{key}", size_bytes=_sz,
+                                     pinned_by=_ACTIVE_PIN_JOB, notes={"files": m.get("files")})
+            except Exception:  # noqa: BLE001
+                pass
         m["dir"] = d
         return m
     except Exception as e:  # noqa: BLE001
@@ -5968,6 +5754,24 @@ def render(job: dict, out_dir: Path) -> int:
             write_qc_reports(out_dir, job, None, {})
             return 2
 
+    # ── v1.12.0 display vs tts_text · 폰트 글리프(□) 게이트 — FAIL 이면 렌더 중단
+    if job.get("subtitle", True) is not False:
+        _disp_rep = display_tts_gate(job)
+        if _disp_rep is not None:
+            QCCTX["display_tts"] = _disp_rep
+            if str(_disp_rep.get("verdict") or "") == "FAIL":
+                for _e in (_disp_rep.get("errors") or [])[:60]:
+                    log(f"[qc] ❌ [{_e.get('id')}] {_e.get('message')}")
+                log(f"[longform] ❌ precheck display/tts·글리프 FAIL "
+                    f"{len(_disp_rep.get('errors') or [])}건 — 렌더를 중단합니다")
+                QCCTX["precheck"] = {"verdict": "FAIL", "counts": _disp_rep.get("counts"),
+                                     "errors": _disp_rep.get("errors"),
+                                     "warnings": _disp_rep.get("warnings") or [],
+                                     "display_tts": _disp_rep}
+                QCCTX["precheck_verdict"] = "FAIL"
+                write_qc_reports(out_dir, job, None, {})
+                return 2
+
     # ── v1.9.6 (2026-12-23) 표정 자동 매핑 · 매핑 불가 하드 차단 ──
     #    cry/nervous/insomnia 처럼 프리셋에 없는 표정은 의미 기반 안전 매핑표로 가장 가까운
     #    보유 표정으로 자동 매핑한다. 후보조차 없으면 조용히 base 로 넘기지 않고 렌더를 막는다.
@@ -6454,7 +6258,6 @@ def render(job: dict, out_dir: Path) -> int:
             log(f"[tts] 알 수 없는 TTS 프리셋 '{preset_name}' — 확정 메인 프리셋으로 대신 합성합니다")
             preset = _resolve_tts_preset(DEFAULT_TTS_PRESET)
     tts_model = ""
-    strict_blend = _seedvc_needed(preset)
     batch_wavs: Dict[int, Path] = {}
     if preset:
         voice = str(preset.get("voice") or voice)
@@ -6467,15 +6270,22 @@ def render(job: dict, out_dir: Path) -> int:
         tts_model = str(preset.get("model") or "")
         log(f"[tts] 프리셋 {preset.get('name', preset_name)} — {preset.get('label', '')} "
             f"model={tts_model or 'default'} voice={voice} atempo={tts_speed:.2f} "
-            f"tighten<={float(preset.get('tighten_max_s') or 0):.2f}s "
+            f"stop_silence<={_preset_stop_silence(preset):.2f}s "
             f"batch={'on' if preset.get('batch') else 'off'}"
             + (f" temperature={preset.get('temperature'):g}" if preset.get("temperature") is not None else "")
-            + (f" api={tts_api_tag(tts_model or None)}" if tts_model else "")
-            + (" postprocess=seedvc" if strict_blend else ""))
+            + (f" api={tts_api_tag(tts_model or None)}" if tts_model else ""))
     log(f"[tts] voice={voice} speed={tts_speed:.2f} engine={tts_engine or 'auto'} "
         f"style={'preset' if (preset and preset.get('style')) else ('custom' if job.get('tts_style') else 'default')} "
         f"auto_num={'on' if auto_num else 'off'}")
     croot = cache_root(job)
+    global _ACTIVE_PIN_JOB
+    _pin_id = str(job.get("job_id") or out_dir.name or "job")
+    _ACTIVE_PIN_JOB = _pin_id
+    if RC is not None:
+        try:
+            RC.manifest_pin(croot, [], _pin_id)
+        except Exception:  # noqa: BLE001
+            pass
     scene_wavs: List[Optional[Path]] = []
     tts_hits = 0
     num_converted = 0
@@ -6544,7 +6354,7 @@ def render(job: dict, out_dir: Path) -> int:
                               # v2.2 — API 방식 태그(구 3.8 누수 캐시와 분리)
                               "tts_api": tts_api_tag(sc_model or None),
                               "temperature": preset.get("temperature") if sc_preset_mode and preset else None,
-                              "postprocess": (preset.get("postprocess") or "") if sc_preset_mode and preset else "",
+                              "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
                               "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
             hit = cache_get(croot, "tts", akey)
             if hit:
@@ -6559,21 +6369,29 @@ def render(job: dict, out_dir: Path) -> int:
                         + (f" model={sc_model}" if sc_model else ""))
                     # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 변환한 한글 발음(tts_src)을 읽는다
                     if sc_preset_mode:
-                        # 확정 사양: 자연 속도로 합성 → 긴 무음 0.55초 상한 → (블렌드) Seed-VC → atempo → 정리
-                        used = synthesize_tts(tts_src, sc_voice, channel, tmp, trim=False,
-                                              style=sc_style or None, speaking_rate=None,
-                                              gemini_speed=None, model=sc_model or None,
-                                              temperature=preset.get("temperature"))
-                        if strict_blend and used != "gemini":
-                            raise BlendConvertError(f"블렌드 음색은 Gemini TTS(Puck)로 합성해야 합니다 (사용된 엔진: {used})")
-                        if used == "gemini":
-                            tighten_silence(tmp, float(preset.get("tighten_max_s") or 0.55),
-                                            int(float(preset.get("tighten_db") or -42)))
-                            if strict_blend:
-                                convert_seedvc_wav(tmp, preset, tag=f"scene {i+1}/{len(scenes)}")
-                            _apply_atempo(tmp, sc_speed)
-                            if tts_clean:
-                                clean_tts_wav(tmp)
+                        # 확정 사양(v1.12.0): Algenib · atempo 1.10 · stop_silence 0.35 직접 사용
+                        #   합성 → stop_silence 선절단 → atempo → 컷별 자동 게이트(실패 시 최대 2회 재합성)
+                        _stop_sil = _preset_stop_silence(preset)
+                        _stop_db = int(float(preset.get("tighten_db") or -42))
+                        _gate: Optional[dict] = None
+                        for _try in range(3):
+                            used = synthesize_tts(tts_src, sc_voice, channel, tmp, trim=False,
+                                                  style=sc_style or None, speaking_rate=None,
+                                                  gemini_speed=None, model=sc_model or None,
+                                                  temperature=preset.get("temperature"))
+                            if used == "gemini":
+                                tighten_silence(tmp, _stop_sil, _stop_db)
+                                _apply_atempo(tmp, sc_speed)
+                                if tts_clean:
+                                    clean_tts_wav(tmp)
+                            _gate = _tts_cut_gate(tmp)
+                            if _gate.get("ok"):
+                                break
+                            log(f"[tts] ⚠ scene {i+1}/{len(scenes)} 컷 자동 게이트 불합격"
+                                f"({_gate.get('reason')}) — 재합성 {_try + 1}/2")
+                        if _gate and not _gate.get("ok"):
+                            log(f"[tts] ⚠ scene {i+1}/{len(scenes)} 컷 자동 게이트 최종 불합격: "
+                                f"{_gate.get('reason')}")
                     else:
                         used = synthesize_tts(tts_src, sc_voice, channel, tmp, style=sc_style,
                                               speaking_rate=sc_speed, gemini_speed=sc_speed,
@@ -6584,20 +6402,13 @@ def render(job: dict, out_dir: Path) -> int:
                         secs = wav_seconds(tmp)
                         cache_put(croot, "tts", akey, {"tts.wav": tmp},
                                   {"seconds": round(secs, 3), "voice": sc_voice,
-                                   "speed": round(sc_speed, 3), "postprocess":
-                                   ((preset.get("postprocess") or "") if sc_preset_mode and preset else ""),
+                                   "speed": round(sc_speed, 3),
+                                   "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
                                    "text": tts_src[:400]})
                         wav = croot / "tts" / akey / "tts.wav"
                     else:
-                        if sc_preset_mode and strict_blend:
-                            raise BlendConvertError(f"블렌드 음색 scene {i+1} 결과 오디오가 없습니다")
                         wav = None
-                except BlendConvertError:
-                    raise
                 except Exception as e:  # noqa: BLE001
-                    if sc_preset_mode and strict_blend:
-                        raise BlendConvertError(
-                            f"블렌드 음색 scene {i+1} 처리 실패: {type(e).__name__}: {e}") from e
                     log(f"[warn] TTS 실패 scene {i+1}: {type(e).__name__}: {e}")
                     wav = None
         scene_wavs.append(wav)
@@ -6997,6 +6808,15 @@ def render(job: dict, out_dir: Path) -> int:
             vkey_payload.update({"sub": bool(job.get("subtitle", True)), "text": " ".join(chunks),
                                  "nsub": len(chunks),
                                  "hl": hl_numbers, "sub_scale": sub_scale, "font": font_name})
+        if RC is not None:
+            try:
+                vkey_payload["ck"] = RC.scene_cache_key(
+                    VERSION, W, H, fps, preset=str(job.get("preset") or ""), encoder=ENCODE_SPEED,
+                    scene_gap=float(job.get("scene_gap") or 0.0),
+                    sub_style=str(sc.get("sub_style") or SUB_STYLE or ""), font=str(font_name or ""),
+                    asset_sha=_img_fp(sc.get("image")))
+            except Exception:  # noqa: BLE001
+                pass
         vkey = _hash_obj(vkey_payload)
         _will_burn = _subs_on and bool(chunks) and not base_mode
         if base_mode or not _will_burn:
@@ -7304,7 +7124,7 @@ def render(job: dict, out_dir: Path) -> int:
             if rc != 0 or not tmp_mp4.exists() or tmp_mp4.stat().st_size < 1000:
                 log(f"[longform] ❌ scene {i+1} 인코딩 실패 rc={rc}")
                 return rc or 3
-            shutil.move(str(tmp_mp4), str(sdir / "scene.mp4"))
+            os.replace(str(tmp_mp4), str(sdir / "scene.mp4"))   # v1.12.0 원자 저장(.tmp → mv)
             cache_put(croot, "scene", vkey, {}, _scene_meta)
             video_parts.append(sdir / "scene.mp4")
             if _shared:
@@ -7320,7 +7140,7 @@ def render(job: dict, out_dir: Path) -> int:
                 nosub_complete = False
                 log(f"[nosub] ⚠ scene {i+1} 무자막 클립 인코딩 실패 rc={rc_ns} — longform_nosub.mp4 를 만들 수 없습니다")
             else:
-                shutil.move(str(tmp_ns_mp4), str(nsdir / "scene.mp4"))
+                os.replace(str(tmp_ns_mp4), str(nsdir / "scene.mp4"))   # v1.12.0 원자 저장
                 cache_put(croot, "scene", ns_vkey, {}, _scene_meta)
                 nosub_parts.append(nsdir / "scene.mp4")
         elif nhit:
@@ -7512,10 +7332,11 @@ def render(job: dict, out_dir: Path) -> int:
 
     # ── 자동 후처리 — -14.5 LUFS 정규화 → postcheck → 아웃트로 → 검수용 540p (2026-12-14 순서 고정)
     post_rep = postprocess_output(out_mp4, out_dir, job, outro=outro_file)
-    if str(post_rep.get("qc_verdict") or "") == "FAIL":
+    _post_fail = str(post_rep.get("qc_verdict") or "") == "FAIL"
+    if _post_fail:
         log("[longform] ❌ postcheck FAIL — 완성본으로 내보내지 않습니다(exit 2). "
-            "썸네일·검수본·업로드 없음. qc_post.json 의 실패 항목을 고쳐 다시 렌더하세요.")
-        return 2
+            "썸네일·검수본·업로드 없음. qc_post.json 의 실패 항목을 고쳐 다시 렌더하세요. "
+            "(v1.12.0: longform_nosub.mp4 무자막 원본은 무조건 보존 규칙에 따라 저장합니다)")
 
     # ── 무자막 마스터 자동 저장 (2026-12-21 · 기본 ON · 옵션 없음) ─────────────
     #    완성본과 같은 장면 클립에서 자막 번인만 뺀 longform_nosub.mp4 를 함께 남긴다.
@@ -7550,7 +7371,7 @@ def render(job: dict, out_dir: Path) -> int:
                     log("[nosub] 정규화 건너뜀(normalize=false)")
                 # v1.9.3 — 완성본과 같은 규칙으로 무자막 마스터에도 아웃트로를 붙인다
                 if outro_file is not None:
-                    append_outro(nosub_mp4, Path(outro_file), out_dir / "_src")
+                    append_outro(nosub_mp4, Path(outro_file), out_dir / "_src", croot=croot)
                 log(f"[nosub] 무자막 마스터 저장 — longform_nosub.mp4 "
                     f"({nosub_mp4.stat().st_size / 1048576:.1f}MB)")
             else:
@@ -7560,6 +7381,16 @@ def render(job: dict, out_dir: Path) -> int:
     else:
         log(f"[nosub] ⚠ 무자막 장면 클립이 일부 빠져 longform_nosub.mp4 를 만들지 못했습니다 "
             f"({len(nosub_parts)}/{len(scenes)}장면)")
+    if _post_fail:
+        _nsg = None
+        try:
+            _nsg = (RC.nosub_guard(out_dir) if RC is not None else None)
+        except Exception:  # noqa: BLE001
+            pass
+        if _nsg is not None:
+            log(f"[nosub] 검증 — {'OK' if _nsg.get('ok') else 'MISSING ' + str(_nsg.get('reason'))} "
+                f"({_nsg.get('size_bytes', 0) / 1048576:.1f}MB)")
+        return 2
     # 썸네일 — 전체 길이의 40% 지점 장면 조각에서 가져온다
     acc, pick = 0.0, 0
     for i, d in enumerate(durations):
@@ -7582,6 +7413,17 @@ def render(job: dict, out_dir: Path) -> int:
     used_keys |= {w.parent.name for w in scene_wavs if w and str(w).startswith(str(croot))}
     prune_cache(croot, int(job.get("cache_max_entries") or CACHE_MAX_ENTRIES),
                 int(job.get("cache_max_mb") or CACHE_MAX_MB) * 1024 * 1024, keep=used_keys)
+    if RC is not None:
+        try:
+            _pr = RC.manifest_prune(croot, max_gb=float(job.get("cache_max_gb") or RC.CACHE_LRU_MAX_GB),
+                                    free_min_gb=float(job.get("cache_free_min_gb") or RC.CACHE_FREE_MIN_GB),
+                                    keep_keys=used_keys)
+            log(f"[cache] manifest LRU 정리 — removed={_pr.get('removed')} "
+                f"freed={_pr.get('freed_bytes', 0) / 1048576:.1f}MB kept={_pr.get('kept')}")
+            RC.manifest_unpin(croot, _pin_id)
+        except Exception as _ep:  # noqa: BLE001
+            log(f"[cache] ⚠ manifest 정리 오류: {type(_ep).__name__}: {_ep}")
+    _ACTIVE_PIN_JOB = None
     if preview:
         (out_dir / "preview.json").write_text(json.dumps(
             {"preview": True, "count": len(scenes), "scenes": preview_scenes}, ensure_ascii=False),
@@ -7614,6 +7456,30 @@ def render(job: dict, out_dir: Path) -> int:
         f", {time.time()-t_start:.0f}s 걸림"
         f"{f' · SFX {len(sfx_items)}' if sfx_items else ''}{' · PREVIEW' if preview else ''})")
     # v1.10.0 (2026-12-24) — 『엑스의 고백』 렌더 완료: 로그 맨 밑에 업로드 필수 체크리스트 배너
+    # ── v1.12.0 증분 재렌더 — 변경 씬 목록(changed_scenes.json) + 전/후 비교 시트
+    if _only_ids and _hit_ids and not preview:
+        try:
+            _changed = []
+            _acc = 0.0
+            for _k, _sc in enumerate(scenes):
+                _d = float(durations[_k]) if _k < len(durations) else 0.0
+                _cid = str(_sc.get("id") or f"{_k + 1}")
+                if _cid in _hit_ids or (_k + 1) in _only_nums:
+                    _changed.append({"id": _cid, "t0": round(_acc, 3), "dur": round(_d, 3)})
+                _acc += _d
+            if RC is not None:
+                RC.write_changed_scenes_manifest(out_dir, _changed)
+            _old = str(job.get("changed_scenes_old") or "").strip()
+            if _old and Path(_old).expanduser().is_file():
+                try:
+                    import changed_scenes_diff as _CSD  # type: ignore
+                    _cs = _CSD.build_sheet(Path(_old).expanduser(), out_mp4, _changed, out_dir)
+                    log(f"[changed] 전/후 비교 시트 — changed_scenes_diff.jpg "
+                        f"({len(_changed)}컷 · 변화 {_cs.get('changed', 0)}컷)")
+                except Exception as _ec:  # noqa: BLE001
+                    log(f"[changed] ⚠ 비교 시트 생성 실패: {type(_ec).__name__}: {_ec}")
+        except Exception as _ec2:  # noqa: BLE001
+            log(f"[changed] ⚠ changed_scenes 기록 실패: {type(_ec2).__name__}: {_ec2}")
     if not preview:
         emit_upload_checklist(job, out_dir)
     return 0
@@ -7627,7 +7493,7 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.11.0")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.12.0")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
@@ -7692,8 +7558,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BlendConvertError as e:
-        log(f"[tts] ❌ {e}")
-        sys.exit(2)
+    sys.exit(main())

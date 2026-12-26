@@ -1,22 +1,23 @@
 {
- "version": "1.4.0",
+ "version": "1.5.0",
  "created": "2026-12-12",
- "updated": "2026-12-24",
- "decided_by": "태쁘님(이레이) 확정 — 2026-12-12 09:43 샘플 확정, 지침서·태블릿 엔진 동시 반영 · 2026-12-21 태희님 최종 확정(음색 방향 변경): blend_baeksutal = 목소리 Puck · 감정·연기 톤 백수탈 · Puck 단독 Seed-VC 변환 (기존 백수탈 2 : Puck 1 블렌드 폐기)",
- "note": "render_longform.py 가 job['tts_preset'] 으로 읽는다. style_file 은 엔진(~/tablet-render/engine) 기준 상대경로. xgoback_main·xgoback_save 의 스타일 파일은 같은 style_C3(가시탈 썰 톤) 원문이다. blend_baeksutal 은 2026-12-21 태희님 최종 확정 — 목소리 Puck · 감정·연기 톤 백수탈(지치고 체념한 듯 빠르게). 1단계 Gemini TTS Puck(temperature 1.0, 전체 대본 1회)에 style_file(tts_styles/puck_baeksutal_act.txt)의 백수탈식 연기 지시문을 붙여 읽고 → 2단계 태희님 PC Seed-VC 변환(POST /convert multipart audio, 포트 7861)을 Puck 단독 참고 음성으로 한다(50스텝 · f0-condition True · auto-f0-adjust False). PC 서버가 꺼져 있으면 변환 실패로 렌더를 중단하고 Puck 원본을 최종본으로 쓰지 않는다. convert_url 이 비면 환경변수 BLEND_VC_URL → 같은 Wi-Fi 7861 포트 자동 탐색 순서로 찾는다. PC /convert 는 audio·token 만 받고 참고 음성 선택 파라미터가 없다 — 참고 음성은 PC web_server.py 기본값이다. 2026-12-21 — case404_main 추가: 케이스 404(@case404kr) 미스터리·미제사건 실화 다큐 롱폼 대표 목소리 Rasalgethi(gemini-2.5-flash-preview-tts · tts_styles/case404_rasalgethi.txt · atempo 1.0). EP01 v4 85컷 Rasalgethi 합성과 같은 STYLE 지침. 2026-12-23(3차 마감) — gemini-3.8-flash-tts 스타일 지시문 낭독 버그(EP17 20261223-161602-8e8b6a) 근본 수정: 3.8 계열은 part별 speech_metadata.style 로 지시문을 보내고 text 는 낭독 대본으로만 쓴다(render_shorts.synthesize_tts 자동, systemInstruction 금지·400). xgoback_main·xgoback_save 는 기존 gemini-3.8-flash-tts 유지(이제 정상 동작 — 실측 누수 0%). blend_baeksutal 은 gemini-2.5-flash-preview-tts 유지(이유: 2026-12-23 실측에서 3.8 speech_metadata 로 바꾸면 Puck f0 중앙값 108.8→160.0Hz 로 톤이 크게 변하고, 확정된 temperature 1.0·백수탈 연기 톤 재검증이 안 됐다 — 목소리 톤 확정 전까지 전환 보류). case404_main 도 2.5 유지(3.8 speech_metadata 호환·누수 0 실측은 완료했으나 채널 톤 확정이 2.5 기준). render_shorts 기본 TTS_MODEL 은 3.8-flash-tts 로 전환(쇼츠 Puck/Umbriel: 모델간 f0 차이가 실행간 변동 범위 내·길이 ±6%). 2026-12-24 — blend_baeksutal_38(별칭 blend38) 추가: 기존 blend_baeksutal(2.5 Puck · 그대로 유지)과 별개로 모델만 gemini-3.8-flash-tts 로 올린 변형. 3.8 은 part 별 speech_metadata.style 로 연기 지시(tts_styles/puck_baeksutal_act.txt 같은 파일)를 분리 전송하고 text 는 한국어 대본만 보낸다(render_shorts.synthesize_tts 자동 · 지시문 낭독 금지 · 누수 가드 유지). temperature 1.0 · atempo 1.0 · batch_max_chars 200000(전체 대본 1회) · Puck 단독 Seed-VC 변환(50스텝 · f0-condition True · auto-f0-adjust False)은 blend_baeksutal 과 같은 값. BGM 기본 꺼짐(bgm_default=none) — job 에 명시 트랙이 없거나 기본 트랙(ai_music_xgb_02_decline_fade·auto)이면 BGM 을 넣지 않는다(다른 프리셋 기본값은 그대로). 2026-12-24 — case404_main atempo 1.0 → 1.15 (이레이 님 최종 확정 사항). 연기 지시는 tts_styles/longform_emotion_chunks.md(7단계 감정 덩어리 Muse 원문, 2026-12-24)를 기준으로 한다. 단서·반전 앞 0.5~0.8초 휴지는 그대로 유지.",
+ "updated": "2026-12-26",
+ "decided_by": "태쁘님(이레이) 확정 — 2026-12-12 09:43 샘플 확정, 지침서·태블릿 엔진 동시 반영 · 2026-12-21 태희님 최종 확정(음색 방향 변경): blend_baeksutal = 목소리 Puck · 감정·연기 톤 백수탈 (기존 백수탈 2 : Puck 1 블렌드 폐기)",
+ "note": "render_longform.py 가 job['tts_preset'] 으로 읽는다. style_file 은 엔진(~/tablet-render/engine) 기준 상대경로. xgoback_main·xgoback_save 의 스타일 파일은 같은 style_C3(가시탈 썰 톤) 원문이다. [2026-12-26 v1.5.0] 목소리 변환 단계 폐지·제거 — 주인공 목소리 확정: gemini-3.8-flash-tts · Algenib · atempo 1.10 · stop_silence 0.35 직접 사용. xgoback_main: atempo 1.25→1.10 · 무음 상한 0.55→stop_silence 0.35. xgoback_save(Fenrir)는 백업용으로 그대로 둔다(atempo 1.25 · tighten 0.55). blend_baeksutal(2.5-flash-preview-tts · Puck · temperature 1.0 · 전체 대본 1회)와 blend_baeksutal_38(3.8-flash-tts · Puck · speech_metadata.style · BGM 기본 꺼짐)은 변환 없이 Puck TTS 를 그대로 쓴다. 3.8 계열은 part별 speech_metadata.style 로 연기 지시(tts_styles/puck_baeksutal_act.txt)를 분리 전송하고 text 는 한국어 대본만 보낸다(render_shorts.synthesize_tts 자동 · 지시문 낭독 금지 · 누수 가드 유지). case404_main: gemini-2.5-flash-preview-tts · Rasalgethi · atempo 1.15 · tighten 0.55 · 연기 지시 tts_styles/longform_emotion_chunks.md(7단계 감정 덩어리). 단서·반전 앞 0.5~0.8초 휴지는 그대로 유지.",
  "default": "xgoback_main",
  "presets": {
   "xgoback_main": {
-   "label": "엑스의 고백 메인",
+   "label": "엑스의 고백 메인 (2026-12-26 확정: Algenib · atempo 1.10 · stop_silence 0.35)",
    "engine": "gemini",
    "model": "gemini-3.8-flash-tts",
    "voice": "Algenib",
    "style_file": "tts_styles/xgoback_algenib_haera.txt",
-   "atempo": 1.25,
-   "tighten_max_s": 0.55,
+   "atempo": 1.1,
+   "tighten_max_s": 0.35,
    "tighten_db": -42,
    "batch": true,
-   "batch_max_chars": 1200
+   "batch_max_chars": 1200,
+   "stop_silence": 0.35
   },
   "xgoback_save": {
    "label": "엑스의 고백 세이브",
@@ -31,7 +32,7 @@
    "batch_max_chars": 1200
   },
   "blend_baeksutal": {
-   "label": "블렌드 음색 (목소리 Puck · 백수탈식 연기 톤 · Puck 단독 Seed-VC 변환)",
+   "label": "블렌드 음색 (목소리 Puck · 백수탈식 연기 톤)",
    "engine": "gemini",
    "model": "gemini-2.5-flash-preview-tts",
    "voice": "Puck",
@@ -42,22 +43,10 @@
    "tighten_db": -42,
    "batch": true,
    "batch_max_chars": 200000,
-   "postprocess": "seedvc",
-   "convert_url": "",
-   "convert_port": 7861,
-   "convert_timeout_s": 900,
-   "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
-   "seedvc": {
-    "diffusion_steps": 50,
-    "f0_condition": true,
-    "auto_f0_adjust": false
-   },
-   "model_keep_reason": "2026-12-23 실측: 3.8 speech_metadata 전환 시 Puck f0 중앙값 108.8→160.0Hz(톤 변화 큼) · 확정 temperature 1.0·백수탈 연기 톤 재검증 전까지 2.5 유지",
-   "convert_retries": 2,
-   "convert_probe_timeout_s": 10
+   "model_keep_reason": "2026-12-23 실측: 3.8 speech_metadata 전환 시 Puck f0 중앙값 108.8→160.0Hz(톤 변화 큼) · 확정 temperature 1.0·백수탈 연기 톤 재검증 전까지 2.5 유지"
   },
   "blend_baeksutal_38": {
-   "label": "블렌드 음색 3.8 (목소리 Puck · gemini-3.8-flash-tts speech_metadata · 백수탈 연기 톤 · Puck 단독 Seed-VC 변환 · BGM 기본 꺼짐)",
+   "label": "블렌드 음색 3.8 (목소리 Puck · gemini-3.8-flash-tts speech_metadata · 백수탈 연기 톤 · BGM 기본 꺼짐)",
    "engine": "gemini",
    "model": "gemini-3.8-flash-tts",
    "voice": "Puck",
@@ -69,18 +58,6 @@
    "tighten_db": -42,
    "batch": true,
    "batch_max_chars": 200000,
-   "postprocess": "seedvc",
-   "convert_url": "",
-   "convert_port": 7861,
-   "convert_timeout_s": 900,
-   "reference_voice": "Puck 단독 참고 음성 (PC web_server.py 기본값 · /convert 는 audio·token 만 받고 target 파라미터 없음)",
-   "seedvc": {
-    "diffusion_steps": 50,
-    "f0_condition": true,
-    "auto_f0_adjust": false
-   },
-   "convert_retries": 2,
-   "convert_probe_timeout_s": 10,
    "bgm_default": "none",
    "base_preset": "blend_baeksutal",
    "note": "기존 blend_baeksutal(2.5)은 한 줄도 바꾸지 않고 유지. 이 프리셋만 모델을 gemini-3.8-flash-tts 로 올려 Puck 음색 변화를 시험한다. 3.8 은 speech_metadata.style 분리(text=한국어 대본만) · BGM 기본 꺼짐."
