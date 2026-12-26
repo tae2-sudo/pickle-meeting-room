@@ -32,12 +32,12 @@
 
 | 파일 | 버전 | md5 (배포 후 기입) | 비고 |
 |---|---|---|---|
-| `render_common.py` | 1.0.0 | — | 신규 · 표준 라이브러리 전용 |
-| `check_display_tts_glyph.py` | 1.0.0 | — | 신규 · display vs tts_text · 글리프(□) |
-| `changed_scenes_diff.py` | 1.0.0 | — | 신규 · 변경 씬 전/후 비교 시트 |
-| `render_longform.py` | 1.12.0 | — | v1.11.0 + 통합 단축 패치 · 백업 `.bak_1226_pre_speedpatch` |
-| `tts_presets.json` | 1.5.0 | — | xgoback_main atempo 1.10 · stop_silence 0.35 · 변환 필드 제거 |
-| `tts_presets.py` | 1.5.0 | — | 위 json 반영 · `resolve()` stop_silence 정규화 |
+| `render_common.py` | 1.0.0 | `761d5639bc22bc1cdd614e955c857bdd` | 신규 · 표준 라이브러리 전용 |
+| `check_display_tts_glyph.py` | 1.0.0 | `8c5fb58e232992d387c78f9b86e627a5` | 신규 · display vs tts_text · 글리프(□) |
+| `changed_scenes_diff.py` | 1.0.0 | `80dcdb0218091b5c16277455032a9564` | 신규 · 변경 씬 전/후 비교 시트 |
+| `render_longform.py` | 1.12.0 | `7f5b2817351e0567da531029373587d1` | v1.11.0 + 통합 단축 패치 · 백업 `.bak_1226_pre_speedpatch` |
+| `tts_presets.json` | 1.5.0 | `dc8ffd433a9bb0f1583c499ccdaf4e87` | xgoback_main atempo 1.10 · stop_silence 0.35 · 변환 필드 제거 |
+| `tts_presets.py` | 1.5.0 | `db279263a7e7a37b1b6e796d377264be` | 위 json 반영 · `resolve()` stop_silence 정규화 |
 
 ## 3. EP18 완료 직후 병렬 착수 순서 (참고 · 이번엔 대기 잠금 해제로 선행 반영)
 
@@ -57,11 +57,15 @@
 - [x] `tests/speedpatch_1226_check.py` → ALL PASS
 - [x] `tests/seedvc_guard_check.py` → 폐지 확인 검사로 대체 · PASS
 - [x] `tests/presets_3tier_check.py` · `tests/longform_silent_patch_check.py` · `tests/tts_leak_guard_check.py` · `tests/tts_ko_numerals_check.py` · `tests/guide_numhl_check.py` → PASS
-- [ ] 8788 업로드·md5 일치·`/health`(render_status `available=true`) — 배포 단계에서 기입
-- [ ] GitHub 커밋 해시 — 커밋 단계에서 기입
+- [x] 8788 업로드 완료(12:04~12:05 KST) · md5 6개 일치 · `/health` `{"ok":true,"service":"tablet-render"}` · render_status `available=true` · `busy=false`
+- [x] GitHub 커밋 `c6194e4a3fa26a0a5caaaa1413b43a04051e7284` (main, 13 files, 2026-12-26 12:06 KST) — GitHub main 원문 md5 3종 일치 확인
+- [x] 8788 백업: `render_longform.py.bak_1226_pre_speedpatch` · `tts_presets.json.bak_1226_pre_speedpatch` · `tts_presets.py.bak_1226_pre_speedpatch`
+- [x] 8788 위임 테스트: `tests_1226/speedpatch_1226_check.py` ALL PASS · `tests_1226/seedvc_guard_check.py` PASS
 
 ## 5. 회의실 공지
 
 - 1차 (11:44 KST): `b416a713-5574-4c28-a3bd-1ac02139a186` — 마지 파트 인수 + EP18 보호 원칙 + 로컬 산출물 예고
 - 2차 (11:48 KST): `6d9300f4-2298-4f56-aec8-1c95db3a7d67` — 루나도 토큰 소진 → 나라가 `render_common.py`+`render_longform.py` 본체 인수
 - 3차 (배포 완료 후): 커밋 해시·md5·테스트 결과 공지 예정
+
+- 3차 (12:06 KST): `2df4d358-cdc6-4500-8900-b54b6dcdcbf6` — 배포 완료(커밋 `c6194e4a` · md5 6종 · 테스트 PASS · 백업 경로 · 충돌 방지 요청)
