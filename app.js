@@ -1,4 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
+   · v3.12.55 (2026-12-26) 🚫 우리 채널 현황에서 예약 영상 숨김 — 유튜브 예약 업로드(privacy scheduled·scheduleAt)와 노션 06 '예약' 일정을 ysRows 에서 제외(공개 영상·'미제작'만)
    · v3.12.54 (2026-12-26) 🎼 쇼츠 제작실 AI BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡 · Lucky 7 제외)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 0.8s) · payload bgm_trim
    비서 통합 회의실 — app logic (vanilla JS + Supabase Realtime)
    회의실 · 비서 · 메시지는 Supabase Postgres 에 저장되고
@@ -2213,7 +2214,8 @@
      🆕 우리 채널 현황 (v3.2.0)
      · YS_CHANNELS 에 한 줄만 추가하면 새 채널 카드가 바로 붙는다
        (백엔드 get-youtube-dashboard 의 CHANNELS 에도 같은 키를 한 줄 추가하면 통계까지 채워짐)
-     · YouTube 최신 5건 + 노션 06 업로드 캘린더(예약·미제작·자막/고정 배지)를 합쳐 보여준다.
+     · YouTube 최신 5건(공개 영상만) + 노션 06 업로드 캘린더(미제작·자막/고정 배지)를 합쳐 보여준다.
+     · ⏳ 예약 영상(비공개 예약 업로드·노션 06 예약 일정)은 넣지 않는다 (v3.12.55 · 2026-12-26 태희님 지시).
      · 쿼터 소진·읽기 실패 때는 기기에 저장한 마지막 자료(localStorage)로 그린다.
      ══════════════════════════════════════════════════════════════ */
   var YS_CHANNELS = [
@@ -2380,6 +2382,12 @@
     '</li>';
   }
 
+  /* 🚫 예약 영상 숨김 (v3.12.55 · 2026-12-26 태희님 지시 "채널 현황에서 예약 영상이 나타나지 않게")
+     · 유튜브 업로드 목록의 비공개 예약(privacy 'scheduled'·scheduleAt 있음)·비공개 영상은 뺀다.
+     · 노션 06 의 '예약' 일정도 뺀다 — 채널 현황에는 공개(public)된 영상과 '미제작' 일정만 보여 준다. */
+  function ysPublicOnly(v) {
+    return !!v && (v.privacy || 'public') === 'public' && !v.scheduleAt;
+  }
   function ysRows(ch, data) {
     var items = ysCalItems(ch.key);
     var byVid = {};
@@ -2388,11 +2396,12 @@
     var vids = (data && data.videos) || [];
     var seen = {};
     vids.forEach(function (v) {
+      if (!ysPublicOnly(v)) return;   /* ⏳ 예약 영상은 채널 현황에 넣지 않는다 */
       seen[v.videoId] = 1;
-      rows.push({ ts: ytParse(v.scheduleAt || v.publishedAt) || 0, html: ysRowHTML(ch, v, byVid[v.videoId]) });
+      rows.push({ ts: ytParse(v.publishedAt) || 0, html: ysRowHTML(ch, v, byVid[v.videoId]) });
     });
     items.forEach(function (it) {
-      if (it.status !== 'scheduled' && it.status !== 'missing') return;
+      if (it.status !== 'missing') return;   /* 노션 06 '예약' 일정도 넣지 않는다 — '미제작'만 */
       var id = ysVideoIdOf(it);
       if (id && seen[id]) return;
       rows.push({ ts: ysStamp(it), html: ysCalRowHTML(ch, it) });
@@ -2499,8 +2508,8 @@
         '</footer>' +
       '</article>';
     }).join('');
-    if (note) note.innerHTML = (calState.error ? '<b class="ys-warn">노션 06을 읽지 못해 예약·미제작 일정이 빠져 있습니다.</b> ' : '') +
-      '예약·미제작 영상은 노션 <b>06 - 업로드 캘린더</b>에서 합쳐 보여 줍니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
+    if (note) note.innerHTML = (calState.error ? '<b class="ys-warn">노션 06을 읽지 못해 미제작 일정이 빠져 있습니다.</b> ' : '') +
+      '공개된 영상만 보여 줍니다(예약 영상은 표시하지 않습니다). 미제작 일정은 노션 <b>06 - 업로드 캘린더</b>에서 합칩니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
   }
 
   function bindYtStatus() {

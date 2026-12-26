@@ -8,6 +8,14 @@
 - 저장소: <https://github.com/tae2-sudo/pickle-meeting-room>
 - 백엔드: Supabase `pickle-meeting-room` 프로젝트 (Northeast Asia · Seoul / `ap-northeast-2`)
 
+## v3.12.55 (2026-12-26) — 🚫 우리 채널 현황에서 예약 영상 숨김
+
+- 태희님 지시(2026-12-26 10:46 KST · 회의실 `@전체` 요청, Muse 전달: "회의실 페이지 채널 현황에서 예약 영상이 나타나지 않게 해주세요")로 **「📺 우리 채널 현황」 카드의 최신 5건 목록에서 예약 영상을 뺐다.**
+- 원인: `get-youtube-dashboard` 가 채널의 업로드 재생목록(소유자 토큰)을 읽으므로 비공개 예약 업로드(`privacy: 'scheduled'`, `scheduleAt`)도 `videos` 에 들어오고, 노션 06 업로드 캘린더의 `scheduled`(예약) 일정도 `ysRows()` 가 합쳐 ⏳ 예약 행으로 보여 주고 있었다.
+- 수정 (`app.js`): `ysPublicOnly(v)` 신설 — `privacy === 'public'` 이고 `scheduleAt` 이 없는 영상만 `ysRows()` 에 넣는다. 노션 06 일정은 `status === 'missing'`(미제작)만 합친다. 안내 문구도 "공개된 영상만 보여 줍니다(예약 영상은 표시하지 않습니다)"로 갱신.
+- 건드리지 않은 곳: `📅 업로드 캘린더` · `📺 유튜브 대시보드` 탭의 예약 표시 · 노션 일정 데이터 자체(서버 함수 미변경). 저장본(localStorage)으로 그릴 때도 같은 필터가 적용된다.
+- 서비스워커 캐시 **v191** · 자산 버전 **3.12.55**.
+
 ## v3.12.54 (2026-12-26) — 🎼 AI 생성 BGM 36곡 단일 정본(SSOT) 통일·배포 + ✂️ 자동 트림 규격
 
 - 태희님 지시("ai bgm 한곳으로 통일해서 모든곳에서 쓸수있게 해줘" · "숏츠채널에서도 이용할수있게해" · "알아서 잘라서 이용하게 만들어")로 **모든 제작실이 `render/bgm/ai_music/manifest.json` 하나(총 36곡 · `Lucky 7` 영구 제외)만 단일 정본으로 읽는다.** 곡이 manifest에 1곡 추가되면 네 화면 전부 자동으로 37곡이 된다.
