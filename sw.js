@@ -138,28 +138,28 @@
 /* v188: 🕵️ 케이스 404 전용 롱폼 제작소(?view=case404 · case404.js/css) — 상단 채널 전환 탭(엑스의 고백 ↔ 케이스 404) · 노션 마스터 1~10절 규칙 바 · 사건 에피소드 보드(실측 EP01~EP07) · 무누락 4단계 게이트 표(localStorage) · 전용 보이스 · AI BGM 7곡(manifest.json fetch + <audio> 미리듣기 · Lucky 7 제외) · 철제 사물함 엔딩 스탬프 프리뷰 · 태블릿 8788 render_status·체크리스트 4종·QC/렌더 미리보기 모달 (v3.12.52) */
 /* v190: 🎼 AI 생성 BGM 36곡 단일 정본 통일(ai_bgm_pool.js/css) — manifest.json 만 fetch(Lucky 7 제외) · 롱폼·케이스 404·쇼츠 제작실·회의실 AI BGM 패널 공용 · 필터 칩(전체 36 · 케이스 404 7 · 엑스의 고백·쇼츠 29) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s·쇼츠 0.8s · 추천 시작 구간 · payload bgm_trim) · 케이스 404 EP06 공개 완료(8:51 · A8oC2x5z6Cc) · v3.12.54 픽스: 자동 트림 초 입력칸 스타일(input.abp-trimsec[type=number]) · 롱폼 장면 0개일 때 영상(0:02) 표시 제거 (v3.12.54) */
 /* v191: 🚫 우리 채널 현황에서 예약 영상 숨김(ysRows) — 유튜브 예약 업로드(privacy 'scheduled'·scheduleAt)·비공개 영상과 노션 06 '예약' 일정을 제외하고 공개(public) 영상·'미제작' 일정만 표시 · 안내 문구 갱신 (v3.12.55) */
-/* v192: 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 (v3.12.56) */
-const CACHE = 'pickle-meeting-room-v192';
+/* v192: 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 (v3.12.57) */
+const CACHE = 'pickle-meeting-room-v193';
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=3.7.2',
-  './shell-v2.css?v=3.2.11',
+  './shell-v2.css?v=3.2.12',
   './office.css?v=2.6.0',
   './studio.css?v=3.7.2',
-  './longform.css?v=3.12.56',
-  './case404.css?v=3.12.56',
-  './ai_bgm_pool.css?v=3.12.56',
+  './longform.css?v=3.12.57',
+  './case404.css?v=3.12.57',
+  './ai_bgm_pool.css?v=3.12.57',
   './room-boost.css?v=3.12.50',
-  './config.js?v=3.12.56',
+  './config.js?v=3.12.57',
   './vendor/supabase.js',
   './office.js?v=3.7.5',
   './shorts-bgm-credit.js?v=3.3.5',
-  './app.js?v=3.12.56',
-  './room-boost.js?v=3.12.56',
-  './longform.js?v=3.12.56',
-  './case404.js?v=3.12.56',
-  './ai_bgm_pool.js?v=3.12.56',
+  './app.js?v=3.12.57',
+  './room-boost.js?v=3.12.57',
+  './longform.js?v=3.12.57',
+  './case404.js?v=3.12.57',
+  './ai_bgm_pool.js?v=3.12.57',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
   './assets/wojak/hair/hair_3_regent.png',
