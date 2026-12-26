@@ -203,7 +203,9 @@ async function handleReply(req: Request, body: Dict): Promise<Response> {
 const CACHE_TTL_MS = 60_000;
 const FORCE_MIN_MS = 5_000;
 const HTTP_TIMEOUT = 20_000;
-const VIDEO_LIMIT = 20;          // 최근 영상 몇 건까지 (15~20)
+const VIDEO_LIMIT = 20;          // 최근 영상 몇 건까지 (15~20) — 대시보드·최신순 기준
+const TOP_VIDEO_LIMIT = 20;      // 인기순(전체 영상 조회수순) 상위 몇 건까지 돌려줄지
+const ALL_VIDEO_CAP = 500;       // 인기순 전체 스캔 상한(채널당) — 업로드 재생목록 페이지네이션 폭주 방지
 const COMMENT_LIMIT = 25;        // 최근 댓글 스레드 몇 건까지
 const REPLY_RECHECK_MAX = 8;     // 답글 전체를 다시 확인할 스레드 상한(Data API 절약)
 const HOT_CAP = 2;               // 채널당 🔥 급상승 최대 개수
@@ -442,6 +444,8 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
     handle: null,
     stats: { subscribers: null, views: null, videos: null, hiddenSubscribers: false },
     videos: [],
+    topVideos: [],        // 전체 공개 영상 중 조회수 상위 (인기순 전용 · 예약/비공개 제외)
+    videosScanned: 0,     // 인기순 전체 스캔에서 읽은 영상 수
     avgViews: 0,
     hotCount: 0,
     comments: { ok: false, scanned: 0, unanswered: 0, items: [], error: null },
@@ -507,26 +511,38 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
   // 2) 최근 업로드 영상 + 통계
   try {
     if (!uploads) throw new Error("업로드 재생목록을 찾지 못했습니다.");
-    const pl = await apiGet(token, `${DATA_API}/playlistItems`, {
-      // status 는 채널 주인에게만 돌려준다 — 공개 조회에서는 뺐다
-      part: owns ? "snippet,contentDetails,status" : "snippet,contentDetails",
-      playlistId: uploads,
-      maxResults: VIDEO_LIMIT,
-    });
-    const ids: string[] = (pl.items || [])
-      .map((i: Dict) => i.contentDetails?.videoId)
-      .filter(Boolean)
-      .slice(0, VIDEO_LIMIT);
+    // 인기순은 최근 20건이 아니라 전체 영상 조회수순이어야 한다(2026-12-26 태희님 재확인).
+    // 업로드 재생목록을 끝까지 페이지네이션해 전체 ID 를 모으고(50건/페이지),
+    // videos 통계도 50건씩 나눠 읽는다. 최근 목록(videos)은 앞 VIDEO_LIMIT 건만 유지한다.
+    const ids: string[] = [];
+    let pageToken = "";
+    do {
+      const pl = await apiGet(token, `${DATA_API}/playlistItems`, {
+        // status 는 채널 주인에게만 돌려준다 — 공개 조회에서는 뺐다
+        part: owns ? "snippet,contentDetails,status" : "snippet,contentDetails",
+        playlistId: uploads,
+        maxResults: 50,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      for (const i of pl.items || []) {
+        const id = i.contentDetails?.videoId;
+        if (id && !ids.includes(id)) ids.push(id);
+        if (ids.length >= ALL_VIDEO_CAP) break;
+      }
+      pageToken = ids.length >= ALL_VIDEO_CAP ? "" : (pl.nextPageToken || "");
+    } while (pageToken);
 
     if (ids.length) {
-      const vids = await apiGet(token, `${DATA_API}/videos`, {
-        part: owns ? "snippet,statistics,status,contentDetails" : "snippet,statistics,contentDetails",
-        id: ids.join(","),
-      });
       const byId: Dict = {};
-      for (const v of vids.items || []) byId[v.id] = v;
+      for (let i = 0; i < ids.length; i += 50) {
+        const vids = await apiGet(token, `${DATA_API}/videos`, {
+          part: owns ? "snippet,statistics,status,contentDetails" : "snippet,statistics,contentDetails",
+          id: ids.slice(i, i + 50).join(","),
+        });
+        for (const v of vids.items || []) byId[v.id] = v;
+      }
 
-      const rows: Dict[] = ids.map((id) => byId[id]).filter(Boolean).map((v: Dict) => {
+      const allRows: Dict[] = ids.map((id) => byId[id]).filter(Boolean).map((v: Dict) => {
         const st = v.statistics || {};
         const status = v.status || {};
         const snippet = v.snippet || {};
@@ -561,7 +577,16 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
         };
       });
 
-      // 평균 대비 조회수가 높은 영상 → 🔥 급상승 (공개 + 조회수 있는 영상 기준)
+      const rows: Dict[] = allRows.slice(0, VIDEO_LIMIT);
+      // 인기순 전용 — 전체 공개 영상(예약·비공개 제외) 조회수 내림차순 상위
+      out.topVideos = allRows
+        .filter((r) => r.privacy === "public" && !r.scheduleAt)
+        .slice()
+        .sort((a, b2) => (b2.views - a.views) || String(b2.publishedAt || "").localeCompare(String(a.publishedAt || "")))
+        .slice(0, TOP_VIDEO_LIMIT);
+      out.videosScanned = allRows.length;
+
+      // 평균 대비 조회수가 높은 영상 → 🔥 급상승 (최근 목록 기준 유지)
       const publics = rows.filter((r) => r.privacy === "public" && r.views > 0).map((r) => r.views);
       const avg = publics.length ? publics.reduce((a, b) => a + b, 0) / publics.length : 0;
       const med = median(publics);
@@ -574,7 +599,7 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
         .forEach((r) => { r.hot = true; });
 
       out.videos = rows;
-      staleByChannel[meta.key] = { at: Date.now(), videos: rows };
+      staleByChannel[meta.key] = { at: Date.now(), videos: rows, topVideos: out.topVideos, videosScanned: out.videosScanned };
       out.avgViews = Math.round(avg);
       out.hotCount = rows.filter((r) => r.hot).length;
       rows.forEach((r) => { videoTitles[r.videoId] = r.title; });
@@ -584,6 +609,8 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
     const old = staleByChannel[meta.key];
     if (old && old.videos && old.videos.length) {
       out.videos = old.videos;
+      out.topVideos = old.topVideos || [];
+      out.videosScanned = old.videosScanned || 0;
       out.videosFromCache = old.at;
       out.videosError = `${out.videosError} · 직전 성공 목록으로 대체`;
     }

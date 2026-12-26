@@ -1,4 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
+   · v3.12.58 (2026-12-26) 📺 우리 채널 현황 인기순=전체 영상 조회수순 — 백엔드 topVideos(전체 스캔) 우선, 없으면 실측 분석 스냅샷 합산
    · v3.12.57 (2026-12-26) 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 추가(예약 숨김 v3.12.55 유지)
    · v3.12.55 (2026-12-26) 🚫 우리 채널 현황에서 예약 영상 숨김 — 유튜브 예약 업로드(privacy scheduled·scheduleAt)와 노션 06 '예약' 일정을 ysRows 에서 제외(공개 영상·'미제작'만)
    · v3.12.54 (2026-12-26) 🎼 쇼츠 제작실 AI BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡 · Lucky 7 제외)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 0.8s) · payload bgm_trim
@@ -517,7 +518,6 @@
   var autoRefreshAt = {};
 
   function autoRefreshKey() {
-    if (window.DuoAnimeStudio && window.DuoAnimeStudio.isOpen && window.DuoAnimeStudio.isOpen()) return 'longform';
     if (window.LongformStudio && window.LongformStudio.isOpen && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
     if (ui.boardOpen) return 'board';
@@ -2219,6 +2219,9 @@
      · YouTube 최신 5건(공개 영상만) + 노션 06 업로드 캘린더(미제작·자막/고정 배지)를 합쳐 보여준다.
      · ⏳ 예약 영상(비공개 예약 업로드·노션 06 예약 일정)은 넣지 않는다 (v3.12.55 · 2026-12-26 태희님 지시).
      · 채널마다 최신순/인기순 정렬 버튼을 둔다 (v3.12.57 · 2026-12-26 태희님 지시).
+     · 인기순은 최근 20건이 아니라 전체 영상 조회수순이다 (v3.12.58 · 태희님 재확인).
+       백엔드 topVideos(업로드 재생목록 전체 스캔 상위)를 쓰고, 아직 없으면
+       태블릿 실측 분석 스냅샷(채널당 최대 60편·매일 수집)과 최근 목록을 합쳐 정렬한다.
      · 쿼터 소진·읽기 실패 때는 기기에 저장한 마지막 자료(localStorage)로 그린다.
      ══════════════════════════════════════════════════════════════ */
   var YS_CHANNELS = [
@@ -2265,6 +2268,7 @@
       var old = (snap.data.channels || []).filter(function (c) { return c.key === ch.key; })[0];
       if (old && old.videos && old.videos.length) {
         ch.videos = old.videos;
+        if (!(ch.topVideos && ch.topVideos.length) && old.topVideos) ch.topVideos = old.topVideos;
         ch.videosFromCache = snap.at;
         used = true;
       }
@@ -2397,7 +2401,32 @@
     var byVid = {};
     items.forEach(function (it) { var id = ysVideoIdOf(it); if (id && !byVid[id]) byVid[id] = it; });
     var rows = [];
+    var popular = ysSortByCh[ch.key] === 'popular';
     var vids = (data && data.videos) || [];
+    if (popular) {
+      /* 인기순 = 전체 영상 조회수순. ① 백엔드 topVideos(전체 스캔) ② 없으면 실측 스냅샷 합산 */
+      if (data && data.topVideos && data.topVideos.length) {
+        vids = data.topVideos;
+      } else {
+        var merged = {};
+        vids.forEach(function (v) { if (v && v.videoId) merged[v.videoId] = v; });
+        var snapVids = (typeof ytReal !== 'undefined' && ytReal && ytReal.data && ytReal.data.videos) || [];
+        snapVids.forEach(function (v) {
+          if (!v || v.channel !== ch.key || !v.videoId || merged[v.videoId]) return;
+          if ((v.privacy || 'public') !== 'public') return;   /* 예약·비공개 제외 유지 */
+          var secs = Number(v.durationSec) || 0;
+          merged[v.videoId] = {
+            videoId: v.videoId, title: v.title || '', publishedAt: v.publishedAt || null,
+            privacy: 'public', scheduleAt: null,
+            views: Number(v.views) || 0, likes: Number(v.likes) || 0, comments: Number(v.comments) || 0,
+            thumbnail: 'https://i.ytimg.com/vi/' + v.videoId + '/mqdefault.jpg',
+            url: (secs > 0 && secs <= 62) ? 'https://www.youtube.com/shorts/' + v.videoId
+                                          : 'https://www.youtube.com/watch?v=' + v.videoId
+          };
+        });
+        vids = Object.keys(merged).map(function (k) { return merged[k]; });
+      }
+    }
     var seen = {};
     vids.forEach(function (v) {
       if (!ysPublicOnly(v)) return;   /* ⏳ 예약 영상은 채널 현황에 넣지 않는다 */
@@ -2407,13 +2436,13 @@
       if (!views && it) views = ysNoteInfo(it.note).views || 0;
       rows.push({ ts: ytParse(v.publishedAt) || 0, views: views, html: ysRowHTML(ch, v, it) });
     });
-    items.forEach(function (it) {
+    if (!popular) items.forEach(function (it) {
       if (it.status !== 'missing') return;   /* 노션 06 '예약' 일정도 넣지 않는다 — '미제작'만 */
       var id = ysVideoIdOf(it);
       if (id && seen[id]) return;
       rows.push({ ts: ysStamp(it), views: ysNoteInfo(it.note).views || 0, html: ysCalRowHTML(ch, it) });
     });
-    if (ysSortByCh[ch.key] === 'popular') {
+    if (popular) {
       rows.sort(function (a, b) { return (b.views - a.views) || (b.ts - a.ts); });
     } else {
       rows.sort(function (a, b) { return b.ts - a.ts; });
@@ -2520,12 +2549,12 @@
         '<ol class="ys-rows">' + (rows || emptyHTML) + '</ol>' +
         '<footer class="ys-cfoot">' +
           '<a href=' + JSON.stringify('https://studio.youtube.com/channel/' + c.channelId + '/videos') + ' target="_blank" rel="noopener noreferrer">스튜디오 채널 열기</a>' +
-          '<span>' + (sortMode === 'popular' ? '인기 5건' : '최신 5건') + ' · 예약 숨김</span>' +
+          '<span>' + (sortMode === 'popular' ? '전체 인기 5건' : '최신 5건') + ' · 예약 숨김</span>' +
         '</footer>' +
       '</article>';
     }).join('');
     if (note) note.innerHTML = (calState.error ? '<b class="ys-warn">노션 06을 읽지 못해 미제작 일정이 빠져 있습니다.</b> ' : '') +
-      '공개된 영상만 보여 줍니다(예약 영상은 표시하지 않습니다). 채널마다 최신순·인기순(조회수순)으로 정렬할 수 있습니다. 미제작 일정은 노션 <b>06 - 업로드 캘린더</b>에서 합칩니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
+      '공개된 영상만 보여 줍니다(예약 영상은 표시하지 않습니다). 채널마다 최신순·인기순(전체 영상 조회수순)으로 정렬할 수 있습니다. 미제작 일정은 노션 <b>06 - 업로드 캘린더</b>에서 합칩니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
   }
 
   function bindYtStatus() {
@@ -2536,6 +2565,14 @@
         if (!b) return;
         ysSortByCh[b.getAttribute('data-ch')] = b.getAttribute('data-ys-sort') === 'popular' ? 'popular' : 'latest';
         renderYtStatus();
+        /* 백엔드 topVideos 가 아직 없으면 실측 스냅샷을 읽어 인기순을 전체에 가깝게 채운다 */
+        if (ysSortByCh[b.getAttribute('data-ch')] === 'popular') {
+          var d0 = ysChData(b.getAttribute('data-ch'));
+          if (!(d0 && d0.topVideos && d0.topVideos.length) &&
+              typeof ytReal !== 'undefined' && ytReal && !ytReal.data && !ytReal.loading) {
+            ytRealFetch(false);
+          }
+        }
       });
     }
     var goals = $('#ytStatusGoals');
@@ -2605,6 +2642,7 @@
           else ytRealAutoMetric();
         }
         renderYtReal();
+        renderYtStatus();
         if (force) toast(ytReal.error ? ('실측 분석: ' + ytReal.error) : '실측 분석을 새로 읽었습니다');
       }, function (err) {
         ytReal.loading = false;
@@ -9876,7 +9914,6 @@
 
   /* 지금 보고 있는 화면 → 셸의 활성 탭 */
   function pnActiveId() {
-    if (window.DuoAnimeStudio && window.DuoAnimeStudio.isOpen && window.DuoAnimeStudio.isOpen()) return 'longform';
     if (window.LongformStudio && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
     if (ui.boardOpen) return 'board';
@@ -9987,10 +10024,6 @@
   }
 
   function pnCloseStudios() {
-    if (window.DuoAnimeStudio && window.DuoAnimeStudio.isOpen && window.DuoAnimeStudio.isOpen()) {
-      window.DuoAnimeStudio.hide();
-      document.body.style.overflow = '';
-    }
     if (ui.officeOpen) ui.officeOpen = false;
     ui.boardOpen = false;
     ui.intakeOpen = false;
