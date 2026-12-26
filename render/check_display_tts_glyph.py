@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from typing import Any, Iterable
 
-CHECKER_VERSION = "1.0.0"
+CHECKER_VERSION = "1.0.1"
 
 SCREEN_TEXT_KEYS = ("text", "subtitle", "sub_text")
 SUB_CUES_KEY = "sub_cues"
@@ -260,8 +260,64 @@ _TTS_NUM_CHUNK_RE = re.compile(
 )
 
 
+# ── v1.0.1 (2026-12-26) — tts 숫자 추출을 어절(토큰) 단위로 고침
+#    · 일반 단어 안의 한자어 글자(이나락이→'이', 회사에서→'사')를 수사로 세던 오탐 제거
+#    · 고유어 수사+단위(한 시간→1·두 시간→2·세 시간→3·열 시→10·열두 시간→12·스무 개→20·한 봉지→1·두 배→2) 지원
+#    · 월 이름(이월→2·삼월→3·유월→6·시월→10) 지원
+_NATIVE_NUM_MAP = {
+    "한": 1, "두": 2, "세": 3, "석": 3, "서": 3, "네": 4, "넉": 4, "너": 4,
+    "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+    "스무": 20, "스물": 20, "열한": 11, "열두": 12, "열세": 13, "열네": 14,
+    "열다섯": 15, "열여섯": 16,
+}
+_NATIVE_COUNTERS = ("시간", "시", "개", "명", "분", "초", "달", "봉지", "배", "살", "해", "번", "잔",
+                    "그릇", "마리", "가지", "푼", "평", "대", "벌", "줄", "판")
+_MONTH_WORDS = {"일월": 1, "이월": 2, "삼월": 3, "사월": 4, "오월": 5, "유월": 6, "육월": 6,
+                "칠월": 7, "팔월": 8, "구월": 9, "시월": 10, "십월": 10, "십일월": 11, "십이월": 12}
+_UNIT_HEADS = tuple(sorted(set(UNITS) | set(_NATIVE_COUNTERS), key=len, reverse=True))
+_PARTICLE_TAIL_RE = re.compile(rf"^(?:{PARTICLES_ALT})")
+
+
+def _tts_tok_counter_like(tok: str) -> bool:
+    """다음 어절이 단위/수관형사 뒤 카운터(예: '개월', '시간이면', '원에', '퍼센트입니다')인지."""
+    t = str(tok or "").strip(PUNCT_STRIP)
+    for u in _UNIT_HEADS:
+        if t == u:
+            return True
+        if t.startswith(u) and len(t) - len(u) <= 3:
+            return True
+    return False
+
+
+def _tts_tok_sino(tok: str) -> list[float]:
+    """어절 하나에서 한자어 수사 값 추출. 어절 전체가 수사(+단위/조사) 꼴일 때만 인정."""
+    t = str(tok or "").strip(PUNCT_STRIP)
+    if not t or t in R1_WHITELIST_WORDS:
+        return []
+    # 끝에 붙은 조사 떼기 (예: '십삼이' → '십삼') — 남은 부분이 모두 한자어 수사 글자일 때만
+    cands = [t]
+    m = re.match(rf"^([{SINO_ALL_CHARS}]+?)(?:{PARTICLES_ALT})$", t)
+    if m:
+        cands.append(m.group(1))
+    # 단위 붙은 꼴: '십삼년' · '천개' 같은 토큰은 수사+단위로 본다
+    m2 = re.match(rf"^([{SINO_ALL_CHARS}]+)(?:{UNITS_ALT})$", t)
+    if m2:
+        cands.append(m2.group(1))
+    vals: list[float] = []
+    for c in cands:
+        if not all(ch in SINO_DIGIT_MAP or ch in SINO_SMALL_UNIT_MAP or ch in SINO_LARGE_UNIT_MAP for ch in c):
+            continue
+        if c == "유월" or c == "시월":
+            vals.append(6.0 if c == "유월" else 10.0)
+            continue
+        v = parse_sino_korean(c)
+        if v is not None:
+            return [v]
+    return vals
+
+
 def numbers_in_tts(text: str) -> list[float]:
-    """tts_text에서 한글 숫자 독음(및 혹시 남은 아라비아 숫자) 값 리스트 반환."""
+    """tts_text에서 한글 숫자 독음(및 혹시 남은 아라비아 숫자) 값 리스트 반환 (어절 단위 · v1.0.1)."""
     if not text:
         return []
     values: list[float] = []
@@ -278,18 +334,44 @@ def numbers_in_tts(text: str) -> list[float]:
     def _overlaps(span: tuple[int, int]) -> bool:
         return any(not (span[1] <= s[0] or span[0] >= s[1]) for s in used_spans)
 
-    # 2) 일반 한글 수사 덩어리
-    for m in _TTS_NUM_CHUNK_RE.finditer(text):
-        if _overlaps(m.span()):
+    toks = [(m.group(0), m.span()) for m in re.finditer(r"\S+", text)]
+    for i, (raw, span) in enumerate(toks):
+        if _overlaps(span):
             continue
-        raw = m.group(0).strip()
-        if raw in R1_WHITELIST_WORDS:
+        tok = raw.strip(PUNCT_STRIP)
+        if not tok or tok in R1_WHITELIST_WORDS:
             continue
-        val = parse_sino_korean(raw)
-        if val is not None:
-            values.append(val)
+        # 2) 월 이름 (삼월·이월·유월·시월 …) — 조사가 붙어도 인정
+        base = tok
+        m = re.match(rf"^(.*?)(?:{PARTICLES_ALT})$", tok)
+        if m and m.group(1) in _MONTH_WORDS:
+            base = m.group(1)
+        base2 = re.sub(r"[은는에도엔부터까지]+$", "", tok)
+        if base not in _MONTH_WORDS and base2 in _MONTH_WORDS:
+            base = base2
+        if base in _MONTH_WORDS:
+            values.append(float(_MONTH_WORDS[base]))
+            continue
+        # 3) 고유어 수사 + 단위/카운터 (한 시간·두 배·열 시·스무 개·한 봉지 …)
+        if tok in _NATIVE_NUM_MAP and i + 1 < len(toks):
+            if _tts_tok_counter_like(toks[i + 1][0]):
+                values.append(float(_NATIVE_NUM_MAP[tok]))
+                continue
+        # 4) 한자어 수사 어절
+        vals = _tts_tok_sino(tok)
+        if len(vals) == 1:
+            c = re.sub(r"[^" + SINO_ALL_CHARS + r"]", "", tok)
+            # 단일 음절 수사(일·이·사·오…)는 바로 뒤 어절이 단위일 때만 (일반어 '이·사' 오탐 방지)
+            if len(c) == 1 and c in SINO_DIGIT_CHARS and c not in ("영",):
+                prev = toks[i - 1][0].strip(PUNCT_STRIP) if i > 0 else ""
+                prev_frac = prev.endswith("분의") or prev.endswith("분에")   # '삼 분의 일'·'일 분에 일' 꼴
+                if not prev_frac and not (i + 1 < len(toks) and _tts_tok_counter_like(toks[i + 1][0])):
+                    continue
+            values.append(vals[0])
+            continue
+        values.extend(vals)
 
-    # 3) tts_text에 아라비아 숫자가 섞여 있는 경우도 비교 대상으로 포함
+    # 5) tts_text에 아라비아 숫자가 섞여 있는 경우도 비교 대상으로 포함
     for v in numbers_in_display(text):
         values.append(v)
 

@@ -302,7 +302,7 @@ except Exception as _e_dc:  # noqa: BLE001
     DISPLAY_CHECK = None  # type: ignore
     print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
 
-VERSION = "1.12.0"          # 2026-12-26 — 1·2차 통합 단축 패치 (render_common · stop_silence 0.35 · atempo 1.10 · nosub 보존)
+VERSION = "1.12.1"          # 2026-12-26 — v1.12.0 + tts_text SHA256 잠금(tts_hash_lock v1.0.0 · 불일치·누락 시 exit 2)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -2717,6 +2717,7 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         "tts_leak_guard": QCCTX.get("tts_leak_guard") or [],
         # v1.9.9 (2026-12-24) — 오디오 끝부분 치직/클리핑·하드컷 게이트 결과(전 컷 수치)
         "tail_noise": tn,
+        "tts_hash_lock": QCCTX.get("tts_hash_lock") or {},
         # v1.11.0 (2026-12-26) — 0원 코드 입 3단 · 코드 눈 깜빡임 · 실제 프레임 눈검수 시트 · precheck 게이트
         "mouth_code": QCCTX.get("mouth_code") or [],
         "blink_code": QCCTX.get("blink_code") or [],
@@ -4288,6 +4289,182 @@ def _tts_cut_gate(wav_path: Path) -> Dict[str, object]:
     return {"ok": ok, "reason": "ok" if ok else "file_missing", "seconds": 0.0}
 
 
+# ── v1.12.1 (2026-12-26) tts_text SHA256 잠금 — 태쁘님 직접 지시("이제 금방이라 걸어도 되는거지")
+#    TTS 텍스트(tts_text)와 WAV 를 SHA256 으로 묶는다. WAV 옆 sidecar `<wav>.sha256`(JSON)에
+#    tts_text_sha256 을 기록하고, 렌더 전(precheck) · 합성 직후 · 캐시 재사용 시 대조해
+#    불일치·누락이면 exit 2 로 하드 차단한다. 긴급 해제는 job tts_hash_lock=false 또는 env TTS_HASH_LOCK=0.
+TTS_HASH_LOCK_VERSION = "1.0.0"
+TTS_HASH_SIDECAR_SUFFIX = ".sha256"
+TTS_HASH_LOCK_ALIASES = ("tts_hash_lock", "tts_text_hash_lock")
+
+
+def tts_hash_lock_enabled(job: dict) -> bool:
+    env = str(os.environ.get("TTS_HASH_LOCK", "") or "").strip().lower()
+    if env in ("0", "off", "false", "no", "skip"):
+        return False
+    for k in TTS_HASH_LOCK_ALIASES:
+        if job.get(k) is False:
+            return False
+    return True
+
+
+def tts_text_sha256(text) -> str:
+    """tts_text 정본 SHA256 — UTF-8 원문 그대로(공백·쉼표 유지)."""
+    return hashlib.sha256(str(text if text is not None else "").encode("utf-8")).hexdigest()
+
+
+def tts_sidecar_path(wav_path) -> Path:
+    p = Path(str(wav_path))
+    return p.with_name(p.name + TTS_HASH_SIDECAR_SUFFIX)
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()
+
+
+def write_tts_sidecar(wav_path, tts_text, extra: Optional[dict] = None) -> Optional[dict]:
+    """WAV 옆에 `<wav>.sha256` sidecar(JSON)를 원자적으로 기록한다."""
+    try:
+        wp = Path(str(wav_path))
+        rec = {"v": 1, "lock": "tts_text_sha256", "lock_version": TTS_HASH_LOCK_VERSION,
+               "tts_text_sha256": tts_text_sha256(tts_text), "tts_text": str(tts_text),
+               "wav_file": wp.name, "wav_bytes": wp.stat().st_size if wp.exists() else 0,
+               "wav_sha256": file_sha256(wp) if wp.exists() else "",
+               "written_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if extra:
+            rec.update(extra)
+        sp = tts_sidecar_path(wp)
+        tmp = sp.with_name(sp.name + ".tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, sp)
+        return rec
+    except Exception as e:  # noqa: BLE001
+        log(f"[tts-hash] ⚠ sidecar 기록 실패 {wav_path}: {type(e).__name__}: {e}")
+        return None
+
+
+def read_tts_sidecar(wav_path) -> Optional[dict]:
+    sp = tts_sidecar_path(wav_path)
+    try:
+        if not sp.is_file():
+            return None
+        raw = sp.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        try:
+            d = json.loads(raw)
+            if isinstance(d, dict):
+                return d
+        except Exception:  # noqa: BLE001
+            pass
+        if re.fullmatch(r"[0-9a-fA-F]{64}", raw):
+            return {"tts_text_sha256": raw.lower(), "v": 0}
+        return {"_bad": True}
+    except Exception:  # noqa: BLE001
+        return {"_bad": True}
+
+
+def tts_sidecar_check(wav_path, tts_text) -> dict:
+    """WAV sidecar ↔ tts_text 해시 대조. ok=True 일 때만 그 WAV 를 쓸 수 있다."""
+    exp = tts_text_sha256(tts_text)
+    side = read_tts_sidecar(wav_path)
+    out = {"wav": str(wav_path), "expected": exp, "sidecar": tts_sidecar_path(wav_path).name}
+    if side is None:
+        out.update(ok=False, reason="sidecar_missing", detail="WAV 옆 .sha256 sidecar 가 없습니다")
+        return out
+    if side.get("_bad"):
+        out.update(ok=False, reason="sidecar_unreadable", detail=".sha256 sidecar 를 읽을 수 없습니다")
+        return out
+    got = str(side.get("tts_text_sha256") or "").strip().lower()
+    out["got"] = got
+    if not got:
+        out.update(ok=False, reason="sidecar_no_hash", detail="sidecar 에 tts_text_sha256 가 없습니다")
+        return out
+    if got != exp:
+        out.update(ok=False, reason="hash_mismatch",
+                   detail=(f"tts_text 해시 불일치: 기대 {exp[:12]}… · sidecar {got[:12]}…"
+                           + (f" (sidecar text: {str(side.get('tts_text'))[:60]!r})"
+                              if side.get("tts_text") is not None else "")))
+        return out
+    out.update(ok=True, reason="ok")
+    return out
+
+
+def _scene_tts_hash_text(sc: dict) -> str:
+    """장면의 TTS 정본 텍스트 — 엔진이 TTS 에 넘기는 tts_text(없으면 text) + 숫자 독음 변환."""
+    if sc.get("tts_text"):
+        t = str(sc.get("tts_text"))
+        try:
+            conv, nc = tts_numerals(t)
+            if nc:
+                t = conv
+        except Exception:  # noqa: BLE001
+            pass
+        return t
+    return str(sc.get("text") or "")
+
+
+def tts_hash_lock_gate(job: dict, scenes: List[dict], audio_specs: List) -> Optional[dict]:
+    """렌더 전 대조 — 넘겨받은 WAV(audio[])의 sidecar 해시 ↔ 장면 tts_text 해시.
+
+    · sidecar 불일치·누락 → FAIL(렌더 중단 exit 2)
+    · WAV 가 아직 없는 장면(엔진이 직접 합성)은 합성 직후 기록·검증한다.
+    """
+    if not tts_hash_lock_enabled(job):
+        log("[tts-hash] ⚠ tts_hash_lock 비활성(job/env) — 해시 잠금 게이트를 건너뜁니다")
+        return {"verdict": "SKIP", "counts": {"checked": 0, "errors": 0, "skipped": 0},
+                "errors": [], "warnings": []}
+    errors: List[dict] = []
+    checked = skipped = 0
+    for i, sc in enumerate(scenes):
+        sid = str(sc.get("id") or f"{i + 1}")
+        if sc.get("silent") is True:
+            skipped += 1
+            continue
+        tts_text = str(sc.get("tts_text") or sc.get("text") or "")
+        if not tts_text.strip():
+            skipped += 1
+            continue
+        wav = None
+        if i < len(audio_specs) and audio_specs[i]:
+            s = str(audio_specs[i])
+            if not s.startswith(("http://", "https://", "data:")):
+                cand = Path(s).expanduser()
+                if cand.is_file():
+                    wav = cand
+        if wav is None and sc.get("audio"):
+            cand = Path(str(sc.get("audio"))).expanduser()
+            if cand.is_file():
+                wav = cand
+        if wav is None:
+            skipped += 1
+            continue
+        checked += 1
+        r = tts_sidecar_check(wav, _scene_tts_hash_text(sc))
+        if not r["ok"]:
+            errors.append({"id": sid, "scene_index": i, "wav": str(wav), "reason": r["reason"],
+                           "detail": r["detail"], "expected": r["expected"], "got": r.get("got", "")})
+    verdict = "FAIL" if errors else "PASS"
+    rep = {"verdict": verdict, "counts": {"checked": checked, "errors": len(errors), "skipped": skipped},
+           "errors": errors, "warnings": [], "lock_version": TTS_HASH_LOCK_VERSION}
+    if errors:
+        log(f"[tts-hash] ❌ tts_text SHA256 잠금 FAIL — {len(errors)}/{checked}컷 불일치/누락")
+        for e in errors[:40]:
+            log(f"[tts-hash] ❌ [{e['id']}] {e['reason']} — {e['detail']} · wav={e['wav']}")
+    elif checked:
+        log(f"[tts-hash] ✅ tts_text SHA256 잠금 PASS — {checked}컷 sidecar 일치(건너뜀 {skipped})")
+    else:
+        log(f"[tts-hash] tts_hash_lock — 사전 WAV 없음(엔진 합성 {skipped}컷은 합성 직후 기록·검증)")
+    return rep
+
+
 def display_tts_gate(job: dict) -> Optional[dict]:
     """v1.12.0 — display 자막 vs tts_text 규칙 + 폰트 글리프(□) 검사."""
     if DISPLAY_CHECK is None:
@@ -5772,6 +5949,20 @@ def render(job: dict, out_dir: Path) -> int:
                 write_qc_reports(out_dir, job, None, {})
                 return 2
 
+    # ── v1.12.1 tts_text SHA256 잠금 게이트 — sidecar 불일치·누락이면 렌더 전에 exit 2 하드 차단
+    _tts_lock_rep = tts_hash_lock_gate(job, scenes, job.get("audio") or [])
+    if _tts_lock_rep is not None:
+        QCCTX["tts_hash_lock"] = _tts_lock_rep
+        if _tts_lock_rep.get("verdict") == "FAIL":
+            log("[longform] ❌ precheck tts_text SHA256 잠금 FAIL — 렌더를 중단합니다(exit 2). "
+                "WAV 옆 .sha256 sidecar 의 tts_text_sha256 을 장면 tts_text 와 맞추거나 WAV 를 다시 합성하세요")
+            QCCTX["precheck"] = {"verdict": "FAIL", "counts": _tts_lock_rep.get("counts"),
+                                 "errors": _tts_lock_rep.get("errors"), "warnings": [],
+                                 "tts_hash_lock": _tts_lock_rep}
+            QCCTX["precheck_verdict"] = "FAIL"
+            write_qc_reports(out_dir, job, None, {})
+            return 2
+
     # ── v1.9.6 (2026-12-23) 표정 자동 매핑 · 매핑 불가 하드 차단 ──
     #    cry/nervous/insomnia 처럼 프리셋에 없는 표정은 의미 기반 안전 매핑표로 가장 가까운
     #    보유 표정으로 자동 매핑한다. 후보조차 없으면 조용히 base 로 넘기지 않고 렌더를 막는다.
@@ -6287,6 +6478,7 @@ def render(job: dict, out_dir: Path) -> int:
         except Exception:  # noqa: BLE001
             pass
     scene_wavs: List[Optional[Path]] = []
+    _tts_origin: Dict[int, str] = {}
     tts_hits = 0
     num_converted = 0
     # 일괄 톤 고정 — 같은 화자·톤의 컷을 문단 묶음으로 1회 합성한 뒤 무음 경계로 나눈다.
@@ -6297,6 +6489,8 @@ def render(job: dict, out_dir: Path) -> int:
                                       tts_speed, tts_model, channel, auto_num, tts_clean)
     for i, sc in enumerate(scenes):
         wav: Optional[Path] = batch_wavs.get(i)
+        if wav is not None:
+            _tts_origin[i] = "batch"
         if i < len(audio_specs) and audio_specs[i]:
             src = resolve_image(audio_specs[i], work, 60 + i, W, H) if str(audio_specs[i]).startswith("data:") else None
             if src is None:
@@ -6310,6 +6504,11 @@ def render(job: dict, out_dir: Path) -> int:
                 wav = work / f"scene_{i:02d}.wav"
                 if not to_wav_24k(src, wav):
                     wav = None
+                else:
+                    _tts_origin[i] = "given"
+        if _tts_origin.get(i) == "batch" and wav is not None and tts_hash_lock_enabled(job):
+            write_tts_sidecar(wav, _scene_tts_hash_text(sc),
+                              {"source": "engine_batch", "scene_id": str(sc.get("id") or "")})
         if wav is None and tts_on and (sc.get("text") or "").strip():
             raw_text = str(sc.get("text") or "")
             if sc.get("tts_text"):
@@ -6357,9 +6556,15 @@ def render(job: dict, out_dir: Path) -> int:
                               "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
                               "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
             hit = cache_get(croot, "tts", akey)
+            if hit and tts_hash_lock_enabled(job):
+                _hchk = tts_sidecar_check(hit["dir"] / "tts.wav", tts_src)
+                if not _hchk["ok"]:
+                    log(f"[tts-hash] ⚠ scene {i+1} 캐시 WAV sidecar {_hchk['reason']} — {_hchk['detail']} → 재합성")
+                    hit = None
             if hit:
                 wav = hit["dir"] / "tts.wav"
                 tts_hits += 1
+                _tts_origin[i] = "cache"
                 log(f"[tts] scene {i+1}/{len(scenes)} 캐시 재사용 ({hit.get('seconds', 0):.2f}s)")
             else:
                 tmp = work / f"tts_{i:02d}.wav"
@@ -6406,12 +6611,44 @@ def render(job: dict, out_dir: Path) -> int:
                                    "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
                                    "text": tts_src[:400]})
                         wav = croot / "tts" / akey / "tts.wav"
+                        if tts_hash_lock_enabled(job):
+                            write_tts_sidecar(wav, tts_src,
+                                              {"source": "engine_synth", "scene_id": str(sc.get("id") or ""),
+                                               "voice": sc_voice, "model": sc_model})
+                        _tts_origin[i] = "synth"
                     else:
                         wav = None
                 except Exception as e:  # noqa: BLE001
                     log(f"[warn] TTS 실패 scene {i+1}: {type(e).__name__}: {e}")
                     wav = None
         scene_wavs.append(wav)
+
+    # ── v1.12.1 tts_text SHA256 잠금 후검증 — 엔진이 합성/캐시한 WAV 도 sidecar 대조(불일치 exit 2)
+    if tts_hash_lock_enabled(job):
+        _vl_errors: List[dict] = []
+        _vl_checked = 0
+        for i, sc in enumerate(scenes):
+            if _tts_origin.get(i) not in ("synth", "cache", "batch"):
+                continue
+            w = scene_wavs[i] if i < len(scene_wavs) else None
+            if not w or not Path(w).is_file():
+                continue
+            _vl_checked += 1
+            r = tts_sidecar_check(w, _scene_tts_hash_text(sc))
+            if not r["ok"]:
+                _vl_errors.append({"id": str(sc.get("id") or i + 1), "reason": r["reason"],
+                                   "detail": r["detail"], "wav": str(w)})
+        _vl = dict(QCCTX.get("tts_hash_lock") or {})
+        _vl["post_synth"] = {"checked": _vl_checked, "errors": _vl_errors}
+        QCCTX["tts_hash_lock"] = _vl
+        if _vl_errors:
+            for e in _vl_errors[:40]:
+                log(f"[tts-hash] ❌ [{e['id']}] {e['reason']} — {e['detail']}")
+            log(f"[longform] ❌ 합성 후 tts_text SHA256 잠금 FAIL {len(_vl_errors)}컷 — 렌더를 중단합니다(exit 2)")
+            write_qc_reports(out_dir, job, None, {})
+            return 2
+        if _vl_checked:
+            log(f"[tts-hash] ✅ 합성 후 tts_text SHA256 잠금 PASS — {_vl_checked}컷 sidecar 일치")
 
     # v1.9.8 — TTS 누수 가드 판정 기록(synthesize_tts 가 work/tts_leak_guard.json 에 남긴다)을 QC 리포트로
     try:
@@ -7493,7 +7730,7 @@ def main() -> int:
     기존처럼 `python3 render_longform.py job.json` 한 줄도 그대로 동작한다.
     """
     import argparse
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.12.0")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.12.1 (+tts_text SHA256 잠금)")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
