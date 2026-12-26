@@ -1,5 +1,6 @@
 /* ──────────────────────────────────────────────────────────────
    case404.js — 🕵️ 『케이스 404』 전용 롱폼 제작소 (?view=case404) · v3.12.52 (2026-12-26)
+   · v3.12.58 (2026-12-26) 상단 채널 전환 탭에 [🎬 2인 애니 ?view=duoanime](duoanime.js/css) 추가 — 기존 화면·데이터 변경 없음
    확정 시안(downloads/case404_studio_mockup.png · 태희님 "합격 이렇게 하자")을 그대로 구현.
    ① 상단 고정 규칙 바 — 노션 마스터 1~10절 링크 + 핵심 규칙 칩 4 · 금지 칩 4
    ② 사건 에피소드 보드 — 실제 노션 업로드 캘린더 · YouTube 실측 기준(EP01~EP05 공개 완료 · EP06 자막 재합성 · EP07 기획 대기)
@@ -210,6 +211,7 @@
           '<div class="c404-chtabs" role="tablist" aria-label="롱폼 제작소 채널 전환">' +
             '<button type="button" class="c404-chtab" role="tab" aria-selected="false" data-c404="tabLongform">🗣️ 엑스의 고백 <span class="sub">?view=longform</span></button>' +
             '<button type="button" class="c404-chtab active" role="tab" aria-selected="true" aria-current="page" data-c404="tabCase404">🕵️ 케이스 404 <span class="sub">?view=case404</span></button>' +
+            '<button type="button" class="c404-chtab" role="tab" aria-selected="false" data-c404="tabDuoAnime">🎬 2인 애니 <span class="sub">?view=duoanime</span></button>' +
             '<span class="c404-chtab-note">← 상단 탭으로 채널 전환 (주소 ?view=case404 직행 가능)</span>' +
           '</div>' +
           /* 상단 고정 규칙 바 */
@@ -688,6 +690,7 @@
         if (act === 'close') { close(); return; }
         if (act === 'tabLongform') { goLongform(); return; }
         if (act === 'tabCase404') { return; }
+        if (act === 'tabDuoAnime') { goDuoAnime(); return; }
         if (act === 'refreshTablet') { tabletStatus(); return; }
         if (act === 'resetGate') {
           DEFAULT_CUTS.forEach(function (c) { gateState[c.id] = { s1: !!c.steps.s1, s2: !!c.steps.s2, s3: !!c.steps.s3, lock: !!c.steps.lock }; });
@@ -794,6 +797,7 @@
   function open() {
     if (!root) build();
     hideLongformView();
+    if (window.DuoAnimeStudio && window.DuoAnimeStudio.hide) window.DuoAnimeStudio.hide();
     loadGate();
     loadChecks();
     renderGate();
@@ -826,6 +830,15 @@
       window.LongformStudio.open();
     } else {
       try { location.href = location.pathname + '?view=longform'; } catch (e) { /* ignore */ }
+    }
+  }
+  function goDuoAnime() {
+    hide();
+    document.body.style.overflow = '';
+    if (window.DuoAnimeStudio && window.DuoAnimeStudio.open) {
+      window.DuoAnimeStudio.open();
+    } else {
+      try { location.href = location.pathname + '?view=duoanime'; } catch (e) { /* ignore */ }
     }
   }
 

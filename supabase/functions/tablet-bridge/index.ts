@@ -24,6 +24,9 @@
 //      GET  ?action=render_job&id=...    /status/{id} (진행률·로그 요약)
 //      GET  ?action=render_video&id=..&k=..  완성 MP4 (Range 그대로 넘김)
 //      GET  ?action=render_thumb&id=..&k=..  썸네일 PNG
+//      POST { action:"duo_anime_start", job:{…} }  🎬 2인 애니(render_duo_anime.py) 렌더 → 태블릿 8788 POST /render-duo-anime
+//        v1.3.2 (2026-12-26) — job(scenes[]·layers[]·pose_frames[]·hud[]·popups[]·bgm_segments[] …)을 필드 손실 없이 그대로 넘긴다.
+//        금지 규칙 sub_cues 병합은 이 중계에서도 400 으로 거절. 진행 상태·MP4·썸네일은 render_job/render_video/render_thumb 재사용.
 //      POST { tunnel_url, token, service:"render" }  렌더 워커가 새 터널 주소 보고
 //
 //  · 웹: 캐릭터 프리셋(8788) 중계 — 브라우저에 태블릿 토큰 없이도 동작한다
@@ -42,7 +45,7 @@
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -507,6 +510,7 @@ Deno.serve(async (req: Request) => {
         queue: Number(h.queue || 0),
         jobs: h.jobs || null,
         engine: h.engine || null,
+        duo_anime: features.includes("duo-anime"),
         tts_keys: Number(h.tts_keys || 0),
         token_set: !!h.token_set,
         disk_free: h.disk_free || null,
@@ -598,6 +602,81 @@ Deno.serve(async (req: Request) => {
           ok: true,
           mode: "tablet",
           engine: "tablet",
+          jobId: id,
+          key,
+          status: d.status || "queued",
+          queue: d.queue ?? null,
+          videoUrl: renderPublicUrl(prev.url, "output", id, key),
+          thumbUrl: renderPublicUrl(prev.url, "thumb", id, key),
+          bridgeVideoUrl: `${bridgeBase}?action=render_video&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}`,
+          bridgeThumbUrl: `${bridgeBase}?action=render_thumb&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}`,
+          version: VERSION,
+        });
+      } catch (e) {
+        return json(req, 200, {
+          ok: false, error: "tablet_unreachable", mode: "tablet",
+          message: String((e as Error)?.message || e).slice(0, 200),
+        });
+      }
+    }
+
+    // ── 5-1) 웹: 🎬 2인 애니(render_duo_anime.py) 렌더 시작 ──
+    //   POST { action:"duo_anime_start", job:{…} }  →  태블릿 8788 POST /render-duo-anime
+    //   duo 전용 job.json(scenes[]·layers[]·pose_frames[]·hud[]·popups[]·bgm_segments[] …)을 필드 손실 없이 그대로 넘긴다.
+    //   진행 상태·MP4·썸네일은 기존 render_job / render_video / render_thumb 를 그대로 쓴다.
+    if (req.method === "POST" && action === "duo_anime_start") {
+      if (!appKeyOk(req)) return json(req, 401, { ok: false, error: "unauthorized" });
+      const prev = await tabletRenderUrl();
+      if (!prev.url) {
+        return json(req, 200, { ok: false, error: "render_unavailable", reason: "no_render_url", mode: "tablet" });
+      }
+      if (!TABLET_TOKEN) {
+        return json(req, 200, { ok: false, error: "no_tablet_token", mode: "tablet",
+          message: "서버에 TABLET_DL_TOKEN 이 없습니다." });
+      }
+      /* job 은 객체 또는 JSON 문자열로 온다 */
+      let job: Dict = {};
+      if (body.job && typeof body.job === "object" && !Array.isArray(body.job)) {
+        job = body.job;
+      } else {
+        const rawJob = typeof body.job === "string" ? body.job : (typeof body.job_json === "string" ? body.job_json : "");
+        if (rawJob.trim()) {
+          try {
+            const p = JSON.parse(rawJob);
+            if (p && typeof p === "object" && !Array.isArray(p)) job = p;
+          } catch {
+            return json(req, 400, { ok: false, error: "bad_job_json", message: "job JSON 을 읽지 못했습니다." });
+          }
+        }
+      }
+      if (!Array.isArray(job.scenes) || !job.scenes.length) {
+        return json(req, 400, { ok: false, error: "scenes_required", message: "job.scenes[] 가 비어 있습니다 — 대사별 장면이 필요합니다." });
+      }
+      if (job.sub_cues) {
+        return json(req, 400, { ok: false, error: "sub_cues_rejected", message: "sub_cues 병합은 이 렌더러에서 거부됩니다 — 대사별 1:1 자막만 쓰세요." });
+      }
+      job.origin = "pickle-meeting-room";
+      try {
+        const r = await timedFetch(`${prev.url}/render-duo-anime`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-tablet-token": TABLET_TOKEN },
+          body: JSON.stringify(job),
+        }, 30_000);
+        const d = await r.json().catch(() => ({}));
+        const id = renderJobId(d?.job_id || d?.jobId || d?.id);
+        if (!r.ok || !d || !id) {
+          return json(req, 200, {
+            ok: false, error: "tablet_render_rejected", mode: "tablet", http: r.status,
+            message: String(d?.message || d?.error || `태블릿 렌더 거절 (${r.status})`).slice(0, 240),
+          });
+        }
+        const key = String(d.key || "");
+        const self = new URL(req.url);
+        const bridgeBase = `${self.origin}${self.pathname}`;
+        return json(req, 200, {
+          ok: true,
+          mode: "tablet",
+          engine: "duo-anime",
           jobId: id,
           key,
           status: d.status || "queued",
@@ -826,7 +905,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel", "render_status", "render_start", "render_job", "render_video", "render_thumb", "presets_list", "presets_delete", "preset_thumb", "presets_save", "admin_file"] });
+    return json(req, 400, { ok: false, error: "unknown_action", actions: ["status", "radar", "cleanup", "restart", "tunnel", "render_status", "render_start", "duo_anime_start", "render_job", "render_video", "render_thumb", "presets_list", "presets_delete", "preset_thumb", "presets_save", "admin_file"] });
   } catch (e) {
     return json(req, 500, { ok: false, error: "internal", detail: String((e as Error)?.message || e).slice(0, 300) });
   }

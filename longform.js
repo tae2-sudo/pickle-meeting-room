@@ -1,4 +1,5 @@
 /* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
+   · v3.12.58 (2026-12-26) 🎬 2인 애니 전용 롱폼 제작소(?view=duoanime · duoanime.js/css) 진입 탭 추가 — 상단 헤더 채널 전환 탭에 [🎬 2인 애니 ?view=duoanime] 추가(엑스의 고백 ↔ 케이스 404 ↔ 2인 애니) · 기존 화면·데이터 변경 없음
    · v3.12.54 (2026-12-26) 🎼 AI 생성 BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s · 추천 시작 구간) · payload bgm_trim
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
    · 캐릭터(주인공 흰피부 5벌 + 포즈 4종 · 조연 6종 / 직접 업로드) · 확정 TTS 프리셋 · TTS 화자 · 해상도 · BGM
@@ -1343,6 +1344,7 @@
         '<div class="lf-chtabs" role="tablist" aria-label="롱폼 제작소 채널 전환">' +
           '<button type="button" class="lf-chtab on" data-lf="chLongform" role="tab" aria-selected="true" aria-current="page">🗣️ 엑스의 고백 <span>?view=longform</span></button>' +
           '<button type="button" class="lf-chtab" data-lf="chCase404" role="tab" aria-selected="false">🕵️ 케이스 404 <span>?view=case404</span></button>' +
+          '<button type="button" class="lf-chtab" data-lf="chDuoAnime" role="tab" aria-selected="false">🎬 2인 애니 <span>?view=duoanime</span></button>' +
         '</div>' +
         '<span class="lf-spacer"></span>' +
         '<span class="lf-pill" id="lfTablet" data-state="none">태블릿 확인 중…</span>' +
@@ -2046,6 +2048,10 @@
           if (window.Case404Studio && window.Case404Studio.open) window.Case404Studio.open();
           return;
         }
+        if (act === 'chDuoAnime') {
+          if (window.DuoAnimeStudio && window.DuoAnimeStudio.open) window.DuoAnimeStudio.open();
+          return;
+        }
         if (act === 'plan') {
           S.script = el('lfScript').value;
           S.scenes = planScenes(S.script, Number(el('lfCount').value));
@@ -2280,6 +2286,7 @@
   /* ── 열기/닫기 ─────────────────────────────────────────── */
   function open() {
     if (window.Case404Studio && window.Case404Studio.hide) window.Case404Studio.hide();
+    if (window.DuoAnimeStudio && window.DuoAnimeStudio.hide) window.DuoAnimeStudio.hide();
     if (!root) build();
     load();
     hydrate();
