@@ -518,6 +518,7 @@
   var autoRefreshAt = {};
 
   function autoRefreshKey() {
+    if (window.DuoAnimeStudio && window.DuoAnimeStudio.isOpen && window.DuoAnimeStudio.isOpen()) return 'longform';
     if (window.LongformStudio && window.LongformStudio.isOpen && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
     if (ui.boardOpen) return 'board';
@@ -9914,6 +9915,7 @@
 
   /* 지금 보고 있는 화면 → 셸의 활성 탭 */
   function pnActiveId() {
+    if (window.DuoAnimeStudio && window.DuoAnimeStudio.isOpen && window.DuoAnimeStudio.isOpen()) return 'longform';
     if (window.LongformStudio && window.LongformStudio.isOpen()) return 'longform';
     if (ui.officeOpen) return 'office';
     if (ui.boardOpen) return 'board';
@@ -10024,6 +10026,10 @@
   }
 
   function pnCloseStudios() {
+    if (window.DuoAnimeStudio && window.DuoAnimeStudio.isOpen && window.DuoAnimeStudio.isOpen()) {
+      window.DuoAnimeStudio.hide();
+      document.body.style.overflow = '';
+    }
     if (ui.officeOpen) ui.officeOpen = false;
     ui.boardOpen = false;
     ui.intakeOpen = false;

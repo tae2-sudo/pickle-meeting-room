@@ -139,8 +139,9 @@
 /* v190: 🎼 AI 생성 BGM 36곡 단일 정본 통일(ai_bgm_pool.js/css) — manifest.json 만 fetch(Lucky 7 제외) · 롱폼·케이스 404·쇼츠 제작실·회의실 AI BGM 패널 공용 · 필터 칩(전체 36 · 케이스 404 7 · 엑스의 고백·쇼츠 29) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s·쇼츠 0.8s · 추천 시작 구간 · payload bgm_trim) · 케이스 404 EP06 공개 완료(8:51 · A8oC2x5z6Cc) · v3.12.54 픽스: 자동 트림 초 입력칸 스타일(input.abp-trimsec[type=number]) · 롱폼 장면 0개일 때 영상(0:02) 표시 제거 (v3.12.54) */
 /* v191: 🚫 우리 채널 현황에서 예약 영상 숨김(ysRows) — 유튜브 예약 업로드(privacy 'scheduled'·scheduleAt)·비공개 영상과 노션 06 '예약' 일정을 제외하고 공개(public) 영상·'미제작' 일정만 표시 · 안내 문구 갱신 (v3.12.55) */
 /* v192: 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 (v3.12.58) */
+/* v195: 🎬 2인 애니 전용 롱폼 제작소(?view=duoanime · duoanime.js/css) — 상단 채널 전환 탭(엑스의 고백 ↔ 케이스 404 ↔ 2인 애니) · job.json 붙여넣기/파일/샘플 + 스키마 검증 · 스키마 가이드 · 태블릿 8788 duo-anime 라이브 배지 · POST /render-duo-anime (tablet-bridge duo_anime_start 중계 / 직접 토큰 모드) · render_job 폴링 · MP4 미리보기·다운로드·QC/manifest JSON (v3.12.58) */
 /* v194: 📺 우리 채널 현황 인기순=전체 영상 조회수순 (v3.12.58) */
-const CACHE = 'pickle-meeting-room-v194';
+const CACHE = 'pickle-meeting-room-v195';
 const ASSETS = [
   './',
   './index.html',
@@ -150,6 +151,7 @@ const ASSETS = [
   './studio.css?v=3.7.2',
   './longform.css?v=3.12.58',
   './case404.css?v=3.12.58',
+  './duoanime.css?v=3.12.58',
   './ai_bgm_pool.css?v=3.12.58',
   './room-boost.css?v=3.12.50',
   './config.js?v=3.12.58',
@@ -160,6 +162,7 @@ const ASSETS = [
   './room-boost.js?v=3.12.58',
   './longform.js?v=3.12.58',
   './case404.js?v=3.12.58',
+  './duoanime.js?v=3.12.58',
   './ai_bgm_pool.js?v=3.12.58',
   './manifest.webmanifest?v=3.2.9',
   './assets/wojak/hair/hair_2_bangs.png',
