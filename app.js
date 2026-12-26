@@ -1,4 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
+   · v3.12.56 (2026-12-26) 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 추가(예약 숨김 v3.12.55 유지)
    · v3.12.55 (2026-12-26) 🚫 우리 채널 현황에서 예약 영상 숨김 — 유튜브 예약 업로드(privacy scheduled·scheduleAt)와 노션 06 '예약' 일정을 ysRows 에서 제외(공개 영상·'미제작'만)
    · v3.12.54 (2026-12-26) 🎼 쇼츠 제작실 AI BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡 · Lucky 7 제외)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · 미리듣기 · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 0.8s) · payload bgm_trim
    비서 통합 회의실 — app logic (vanilla JS + Supabase Realtime)
@@ -2216,6 +2217,7 @@
        (백엔드 get-youtube-dashboard 의 CHANNELS 에도 같은 키를 한 줄 추가하면 통계까지 채워짐)
      · YouTube 최신 5건(공개 영상만) + 노션 06 업로드 캘린더(미제작·자막/고정 배지)를 합쳐 보여준다.
      · ⏳ 예약 영상(비공개 예약 업로드·노션 06 예약 일정)은 넣지 않는다 (v3.12.55 · 2026-12-26 태희님 지시).
+     · 채널마다 최신순/인기순 정렬 버튼을 둔다 (v3.12.56 · 2026-12-26 태희님 지시).
      · 쿼터 소진·읽기 실패 때는 기기에 저장한 마지막 자료(localStorage)로 그린다.
      ══════════════════════════════════════════════════════════════ */
   var YS_CHANNELS = [
@@ -2230,6 +2232,7 @@
     { key: 'c404', name: '케이스 404', flag: '🕵️', channelId: 'UCIFWbYmOG1zy--elh5_kAcA', keyword: '케이스 404', target: 1 }
   ];
   var YT_SNAP_KEY = 'pickle.ytSnap.v3';
+  var ysSortByCh = {}; /* 채널별 정렬: 'latest'(최신순) | 'popular'(인기순=조회수순) */
 
   function ytSnapSave(data) {
     try { localStorage.setItem(YT_SNAP_KEY, JSON.stringify({ at: Date.now(), data: data })); } catch (e) { /* 사생활 보호 모드 */ }
@@ -2398,15 +2401,22 @@
     vids.forEach(function (v) {
       if (!ysPublicOnly(v)) return;   /* ⏳ 예약 영상은 채널 현황에 넣지 않는다 */
       seen[v.videoId] = 1;
-      rows.push({ ts: ytParse(v.publishedAt) || 0, html: ysRowHTML(ch, v, byVid[v.videoId]) });
+      var it = byVid[v.videoId];
+      var views = Number(v.views) || 0;
+      if (!views && it) views = ysNoteInfo(it.note).views || 0;
+      rows.push({ ts: ytParse(v.publishedAt) || 0, views: views, html: ysRowHTML(ch, v, it) });
     });
     items.forEach(function (it) {
       if (it.status !== 'missing') return;   /* 노션 06 '예약' 일정도 넣지 않는다 — '미제작'만 */
       var id = ysVideoIdOf(it);
       if (id && seen[id]) return;
-      rows.push({ ts: ysStamp(it), html: ysCalRowHTML(ch, it) });
+      rows.push({ ts: ysStamp(it), views: ysNoteInfo(it.note).views || 0, html: ysCalRowHTML(ch, it) });
     });
-    rows.sort(function (a, b) { return b.ts - a.ts; });
+    if (ysSortByCh[ch.key] === 'popular') {
+      rows.sort(function (a, b) { return (b.views - a.views) || (b.ts - a.ts); });
+    } else {
+      rows.sort(function (a, b) { return b.ts - a.ts; });
+    }
     return rows.slice(0, 5).map(function (r) { return r.html; }).join('');
   }
 
@@ -2448,7 +2458,7 @@
         if (ytState.error) bits.push('일부 채널은 읽기 실패 — 저장본·노션 06으로 보완');
         if (calState.error) bits.push('노션 06 읽기 실패(예약·미제작 누락)');
         if (ytState.snapAt) bits.push('저장본 ' + esc(ytClock(ytState.snapAt)) + ' 보완');
-        bits.push('채널당 최신 5건');
+        bits.push('채널당 5건 · 예약 숨김');
         meta.innerHTML = bits.join(' · ');
       } else if (ytState.error) meta.textContent = '읽기 실패 · ' + ytState.error;
       else meta.textContent = '아직 읽은 자료가 없습니다. 새로고침을 눌러 주세요.';
@@ -2495,24 +2505,38 @@
           ? '<li class="ys-empty">📺 아직 읽은 자료가 없습니다 · 새로고침을 누르면 최근 업로드·조회수가 채워집니다.<br>' +
             '<a class="ys-studio" href="https://studio.youtube.com/channel/' + esc(c.channelId) + '/videos" target="_blank" rel="noopener noreferrer">유튜브 스튜디오 열기 ↗</a></li>'
           : '<li class="ys-empty">최근 업로드가 없습니다 · 노션 06 일정도 비어 있습니다</li>');
+      var sortMode = ysSortByCh[c.key] === 'popular' ? 'popular' : 'latest';
       return '<article class="ys-card" data-chcard="' + esc(c.key) + '">' +
         '<header class="ys-chead">' +
           '<span class="ys-flag" aria-hidden="true">' + c.flag + '</span>' +
           '<span class="ys-cname"><b>' + esc(c.name) + '</b><small>' + esc(bits.join(' · ')) + '</small></span>' +
+          '<span class="ys-sort" role="group" aria-label="' + esc(c.name) + ' 정렬">' +
+            '<button type="button" data-ys-sort="latest" data-ch="' + esc(c.key) + '" aria-pressed="' + (sortMode === 'latest') + '" class="' + (sortMode === 'latest' ? 'on' : '') + '">최신순</button>' +
+            '<button type="button" data-ys-sort="popular" data-ch="' + esc(c.key) + '" aria-pressed="' + (sortMode === 'popular') + '" class="' + (sortMode === 'popular' ? 'on' : '') + '">인기순</button>' +
+          '</span>' +
           '<span class="ys-cgoal ' + cls + '">' + esc(txt) + '</span>' +
         '</header>' +
         '<ol class="ys-rows">' + (rows || emptyHTML) + '</ol>' +
         '<footer class="ys-cfoot">' +
           '<a href=' + JSON.stringify('https://studio.youtube.com/channel/' + c.channelId + '/videos') + ' target="_blank" rel="noopener noreferrer">스튜디오 채널 열기</a>' +
-          '<span>최신 5건</span>' +
+          '<span>' + (sortMode === 'popular' ? '인기 5건' : '최신 5건') + ' · 예약 숨김</span>' +
         '</footer>' +
       '</article>';
     }).join('');
     if (note) note.innerHTML = (calState.error ? '<b class="ys-warn">노션 06을 읽지 못해 미제작 일정이 빠져 있습니다.</b> ' : '') +
-      '공개된 영상만 보여 줍니다(예약 영상은 표시하지 않습니다). 미제작 일정은 노션 <b>06 - 업로드 캘린더</b>에서 합칩니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
+      '공개된 영상만 보여 줍니다(예약 영상은 표시하지 않습니다). 채널마다 최신순·인기순(조회수순)으로 정렬할 수 있습니다. 미제작 일정은 노션 <b>06 - 업로드 캘린더</b>에서 합칩니다. 제목을 누르면 영상이, 스튜디오·드라이브는 각각 편집 화면과 원본 파일로 바로 갑니다.';
   }
 
   function bindYtStatus() {
+    var grid = $('#ytStatusGrid');
+    if (grid) {
+      grid.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-ys-sort]');
+        if (!b) return;
+        ysSortByCh[b.getAttribute('data-ch')] = b.getAttribute('data-ys-sort') === 'popular' ? 'popular' : 'latest';
+        renderYtStatus();
+      });
+    }
     var goals = $('#ytStatusGoals');
     if (goals) {
       goals.addEventListener('click', function (e) {
