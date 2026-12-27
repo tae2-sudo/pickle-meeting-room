@@ -71,7 +71,7 @@ try:
     got = RL._acting_tts_keys()
     check("20개 환경변수 → 20키 (순서 유지)", got == want, f"{len(got)}개 {got[:2]}…")
     check("GEMINI_TTS_KEY_11..20 포함", got[10:20] == want[10:20], str(got[10:20]))
-    check("VERSION 1.13.3", RL.VERSION == "1.13.3", RL.VERSION)
+    check("VERSION 1.13.3", RL.VERSION == "1.13.4", RL.VERSION)
 
     print("── 2. GEMINI_TTS_KEYS(쉼표) 우선 + 중복 제거")
     os.environ["GEMINI_TTS_KEYS"] = f"{want[1]}, {want[2]}, {want[0]}, {want[2]}"

@@ -23,7 +23,8 @@ from typing import Any
 # ---------------------------------------------------------------------------
 # 상수 (2026-12-26 태쁘님 확정)
 # ---------------------------------------------------------------------------
-COMMON_VERSION = "1.2.0"   # v1.2.0 (2026-12-27) — TTS 연기 프로브 선행 영수증(probe_ok) · 컷별 ASR 누수 검사 규칙 추가
+COMMON_VERSION = "1.3.0"   # v1.3.0 (2026-12-28) — gemini-3.8-* 전용 style_mode=speech_metadata 정식 허용(짧은 한글 스타일 ≤80자 · style_in_metadata · 전송 part 해시 · 2.5 모델 차단)
+                           # v1.2.0 (2026-12-27) — TTS 연기 프로브 선행 영수증(probe_ok) · 컷별 ASR 누수 검사 규칙 추가
                            # v1.1.0 (2026-12-27) — TTS 연기(acting) 게이트 공용 규칙 추가
 TTS_MODEL_DEFAULT = "gemini-3.8-flash-tts"
 TTS_VOICE_DEFAULT = "Algenib"
@@ -713,11 +714,18 @@ def nosub_guard(out_dir: str | Path, min_bytes: int = 10000) -> dict[str, Any]:
 #   · 이 게이트는 job 옵션 · 환경변수 · CLI 플래그 어느 것으로도 끌 수 없다(하드 락).
 #     기존 tts_hash_lock=false / TTS_HASH_LOCK=0 같은 우회 흔적이 보이면 그 자체로 반려(FAIL)한다.
 # ---------------------------------------------------------------------------
-ACTING_GATE_VERSION = "1.0.0"
+ACTING_GATE_VERSION = "1.0.0"          # v1.3.0 에서도 기준값·하한 불변(F0 2.4/3.35) — 모드만 추가
 ACTING_SIDECAR_LOCK = "tts_acting_gate"
-ACTING_STYLE_MODE_PASS = "prompt_inline"          # 유일하게 통과하는 연기 전달 방식
+ACTING_STYLE_MODE_INLINE = "prompt_inline"
+ACTING_STYLE_MODE_METADATA = "speech_metadata"    # v1.3.0 — gemini-3.8-* 전용 정식 모드(text=대사만 + speech_metadata.style=짧은 한글)
+ACTING_STYLE_MODE_PASS = ACTING_STYLE_MODE_INLINE  # 기존 이름 호환 — 기본 통과값은 prompt_inline
+ACTING_STYLE_MODES_ALLOWED = (ACTING_STYLE_MODE_INLINE, ACTING_STYLE_MODE_METADATA)
+ACTING_METADATA_MODEL_PREFIX = "gemini-3.8-"      # speech_metadata 는 3.8 모델만! 2.5 모델은 prompt_inline 필수
+ACTING_METADATA_STYLE_MAX_CHARS = 80              # 짧은 한글 스타일 길이 상한(공백 정규화 후 · 900자 영문 페르소나 문단 차단)
+ACTING_METADATA_STYLE_MIN_HANGUL = 1              # 한글 스타일만 허용(영문 지시문 차단)
 ACTING_PROMPT_INLINE_TEMPLATE = "[{style}] {script}"
-ACTING_REQUIRED_FIELDS = ("tts_style", "style_mode", "tts_prompt_sha256", "style_in_prompt")
+ACTING_REQUIRED_FIELDS = ("tts_style", "style_mode", "tts_prompt_sha256", "style_in_prompt")          # prompt_inline 계약(기존)
+ACTING_METADATA_REQUIRED_FIELDS = ("tts_style", "style_mode", "tts_prompt_sha256", "style_in_metadata")  # speech_metadata 계약(v1.3.0)
 
 # ── F0(피치) 억양 변동 객관 지표 — YIN(누적평균정규화 차분) 추정 ────────────────
 #   · 16kHz 모노 · 프레임 40ms · 홉 10ms · 탐색 65~350Hz · 유성 프레임만(에너지 > -42dB,
@@ -816,8 +824,67 @@ def acting_prompt_sha256(prompt: str) -> str:
     return hashlib.sha256(str(prompt or "").encode("utf-8")).hexdigest()
 
 
+def acting_metadata_model_allowed(model) -> bool:
+    """style_mode=speech_metadata 는 gemini-3.8-* 모델만 정식 허용(v1.3.0) — 2.5 모델은 prompt_inline 필수."""
+    return str(model or "").strip().lower().startswith(ACTING_METADATA_MODEL_PREFIX)
+
+
+def acting_speech_metadata_part(style: str, script: str) -> dict:
+    """3.8 speech_metadata 전송 part 정본 — text=대사만 · speech_metadata.style=짧은 한글 지시문."""
+    s = " ".join(str(style or "").split())
+    t = " ".join(str(script or "").split())
+    return {"text": t, "speech_metadata": {"style": s}}
+
+
+def acting_metadata_prompt_text(style: str, script: str) -> str:
+    """speech_metadata part 의 정본 JSON 문자열(키 정렬·공백 없음) — 해시 대상."""
+    part = acting_speech_metadata_part(style, script)
+    return json.dumps(part, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def acting_metadata_payload_sha256(style: str, script: str) -> str:
+    """실제로 API 에 보낸 speech_metadata part(전송 페이로드)의 SHA256(UTF-8)."""
+    return hashlib.sha256(acting_metadata_prompt_text(style, script).encode("utf-8")).hexdigest()
+
+
+def acting_style_short_korean_problems(style: str) -> list[str]:
+    """speech_metadata.style 상한 — 짧은 한글 지시문만(긴 영문 페르소나 문단 같은 과다 지시 차단)."""
+    raw = str(style or "")
+    s = " ".join(raw.split())
+    if not s:
+        return ["tts_style_missing"]
+    probs: list[str] = []
+    if any(c in raw for c in "\r\n\t"):
+        probs.append("style_multiline")
+    if len(s) > ACTING_METADATA_STYLE_MAX_CHARS:
+        probs.append(f"style_too_long:{len(s)}>{ACTING_METADATA_STYLE_MAX_CHARS}")
+    if len(re.findall(r"[가-힣]", s)) < ACTING_METADATA_STYLE_MIN_HANGUL:
+        probs.append("style_not_korean")
+    return probs
+
+
+def acting_metadata_script_problems(script: str, style: str = "") -> list[str]:
+    """speech_metadata 에서는 text=대사만 — 지시문·괄호 태그 혼입 차단."""
+    t = str(script or "").strip()
+    if not t:
+        return ["script_missing"]
+    probs: list[str] = []
+    ns = _acting_norm_text(style)
+    nt = _acting_norm_text(t)
+    if ns and len(ns) >= 4 and ns in nt:
+        probs.append("script_contains_style")
+    if re.search(r"[\[\]{}]", t):
+        probs.append("script_has_bracket_tag")
+    low = t.lower()
+    for ph in ("speech_metadata", "acting direction", "style prompt", "do not read",
+               "연기 지시", "지시문", "스타일 지시"):
+        if ph in low:
+            probs.append("script_instruction_phrase:" + ph)
+    return probs
+
+
 def acting_sidecar_fields(style: str, script: str, prompt: Optional[str] = None) -> dict:
-    """sidecar(`<wav>.sha256`)에 반드시 기록할 연기 증명 필드."""
+    """sidecar(`<wav>.sha256`)에 반드시 기록할 연기 증명 필드 — prompt_inline(기본)."""
     s = " ".join(str(style or "").split())
     p = str(prompt) if prompt else acting_prompt_inline(s, script)
     return {
@@ -826,9 +893,33 @@ def acting_sidecar_fields(style: str, script: str, prompt: Optional[str] = None)
         "tts_style": s,
         "style_mode": ACTING_STYLE_MODE_PASS,
         "style_in_prompt": True,
+        "style_in_metadata": False,
         "tts_prompt_sha256": acting_prompt_sha256(p),
         "tts_prompt": p,
         "style_prompt": p,
+    }
+
+
+def acting_sidecar_fields_metadata(style: str, script: str, model: str) -> dict:
+    """v1.3.0 — 3.8 speech_metadata 전용 sidecar 필드.
+
+    text=대사만 · style 은 speech_metadata.style 로만 전송 · tts_prompt_sha256=전송 part 정본 JSON 해시.
+    """
+    s = " ".join(str(style or "").split())
+    p = acting_metadata_prompt_text(s, script)
+    return {
+        "lock": ACTING_SIDECAR_LOCK,
+        "acting_gate_version": ACTING_GATE_VERSION,
+        "tts_style": s,
+        "style_mode": ACTING_STYLE_MODE_METADATA,
+        "style_in_metadata": True,
+        "style_in_prompt": False,
+        "style_sent_via": ACTING_STYLE_MODE_METADATA,
+        "speech_metadata": {"style": s},
+        "tts_prompt_sha256": acting_metadata_payload_sha256(s, script),
+        "tts_prompt": p,
+        "style_prompt": p,
+        "model": str(model or "").strip(),
     }
 
 
@@ -837,7 +928,13 @@ def _acting_norm_text(s: str) -> str:
 
 
 def acting_sidecar_problems(side: Optional[dict], scene: Optional[dict] = None) -> list[str]:
-    """연기 증명 sidecar 검사 — 문제 목록(빈 목록이면 합격)."""
+    """연기 증명 sidecar 검사 — 문제 목록(빈 목록이면 합격).
+
+    v1.3.0 — style_mode 두 가지:
+      · prompt_inline  : `[연기지시] 대사` 프롬프트 인라인(기본 · 모든 모델)
+      · speech_metadata: gemini-3.8-* 전용. text=대사만 + speech_metadata.style=짧은 한글(≤80자).
+                         style_in_metadata=true · tts_prompt_sha256=전송 part 정본 JSON 해시.
+    """
     if side is None:
         return ["sidecar_missing"]
     if not isinstance(side, dict) or side.get("_bad"):
@@ -850,43 +947,83 @@ def acting_sidecar_problems(side: Optional[dict], scene: Optional[dict] = None) 
     sc_style = str((scene or {}).get("tts_style") or "").strip()
     if style and sc_style and " ".join(style.split()) != " ".join(sc_style.split()):
         probs.append("tts_style_mismatch")
-    # ② style_mode — prompt_inline 만 통과. speech_metadata 전용은 무조건 반려
+    # ② style_mode — prompt_inline(기본) 또는 3.8 전용 speech_metadata
     mode = str(side.get("style_mode") or "").strip().lower()
     if not mode:
         probs.append("style_mode_missing")
-    elif mode != ACTING_STYLE_MODE_PASS:
-        probs.append("style_mode_not_prompt_inline:" + mode)
-        if "speech_metadata" in mode or "metadata" in mode:
+        mode = ACTING_STYLE_MODE_INLINE
+    if mode not in ACTING_STYLE_MODES_ALLOWED:
+        probs.append("style_mode_invalid:" + mode)
+        if "metadata" in mode:
             probs.append("speech_metadata_only_style")
-    for k in ("speech_metadata", "speech_metadata_style"):
-        if side.get(k):
-            probs.append("speech_metadata_only_style")
-    sv = str(side.get("style_sent_via") or "").strip().lower()
-    if sv and sv != "prompt_inline":
-        probs.append("style_sent_via_not_prompt_inline:" + sv)
-    # ③ style_in_prompt — 프롬프트 본문에 들어갔다는 증명 불리언
-    if side.get("style_in_prompt") is not True:
-        probs.append("style_in_prompt_not_true")
-    # ④ tts_prompt_sha256 — 실제로 보낸 프롬프트 전문 해시
-    ph = str(side.get("tts_prompt_sha256") or "").strip().lower()
-    if not ph:
-        probs.append("tts_prompt_sha256_missing")
-    elif not re.fullmatch(r"[0-9a-f]{64}", ph):
-        probs.append("tts_prompt_sha256_invalid")
-    # 프롬프트 전문이 sidecar 에 있으면 해시·지시문·대사 포함 여부까지 대조
-    prompt = str(side.get("tts_prompt") or side.get("style_prompt") or "")
-    if prompt:
-        if ph and re.fullmatch(r"[0-9a-f]{64}", ph) and acting_prompt_sha256(prompt) != ph:
-            probs.append("tts_prompt_sha256_mismatch")
-        np_ = _acting_norm_text(prompt)
-        if style and _acting_norm_text(style) not in np_:
-            probs.append("prompt_missing_style")
+        mode = ""
+    if mode == ACTING_STYLE_MODE_INLINE:
+        for k in ("speech_metadata", "speech_metadata_style"):
+            if side.get(k):
+                probs.append("speech_metadata_only_style")
+        sv = str(side.get("style_sent_via") or "").strip().lower()
+        if sv and sv != ACTING_STYLE_MODE_INLINE:
+            probs.append("style_sent_via_not_prompt_inline:" + sv)
+        if side.get("style_in_metadata") is True:
+            probs.append("style_in_metadata_in_prompt_inline")
+        # ③ style_in_prompt — 프롬프트 본문에 들어갔다는 증명 불리언
+        if side.get("style_in_prompt") is not True:
+            probs.append("style_in_prompt_not_true")
+        # ④ tts_prompt_sha256 — 실제로 보낸 프롬프트 전문 해시
+        ph = str(side.get("tts_prompt_sha256") or "").strip().lower()
+        if not ph:
+            probs.append("tts_prompt_sha256_missing")
+        elif not re.fullmatch(r"[0-9a-f]{64}", ph):
+            probs.append("tts_prompt_sha256_invalid")
+        # 프롬프트 전문이 sidecar 에 있으면 해시·지시문·대사 포함 여부까지 대조
+        prompt = str(side.get("tts_prompt") or side.get("style_prompt") or "")
+        if prompt:
+            if ph and re.fullmatch(r"[0-9a-f]{64}", ph) and acting_prompt_sha256(prompt) != ph:
+                probs.append("tts_prompt_sha256_mismatch")
+            np_ = _acting_norm_text(prompt)
+            if style and _acting_norm_text(style) not in np_:
+                probs.append("prompt_missing_style")
+            script = str(side.get("tts_text") or (scene or {}).get("tts_text") or (scene or {}).get("text") or "")
+            ns = _acting_norm_text(script)
+            if ns and ns not in np_:
+                probs.append("prompt_missing_script")
+        elif side.get("style_in_prompt") is True and not ph:
+            probs.append("tts_prompt_sha256_missing")
+    elif mode == ACTING_STYLE_MODE_METADATA:
+        # ⑤ v1.3.0 — 3.8 전용 speech_metadata: 모델 제한 · 짧은 한글 스타일 상한 · 대사만 · style_in_metadata
+        model = str(side.get("model") or side.get("tts_model") or (scene or {}).get("tts_model") or "").strip()
+        if not model:
+            probs.append("model_missing")
+        elif not acting_metadata_model_allowed(model):
+            probs.append("speech_metadata_model_not_allowed:" + model)
+        probs.extend(acting_style_short_korean_problems(style or sc_style))
+        if side.get("style_in_metadata") is not True:
+            probs.append("style_in_metadata_not_true")
+        if side.get("style_in_prompt") is True:
+            probs.append("speech_metadata_style_in_prompt_conflict")
+        sv = str(side.get("style_sent_via") or "").strip().lower()
+        if sv and sv not in (ACTING_STYLE_MODE_METADATA, "speech_metadata.style"):
+            probs.append("style_sent_via_not_speech_metadata:" + sv)
+        sm = side.get("speech_metadata")
+        if not isinstance(sm, dict) or not str(sm.get("style") or "").strip():
+            probs.append("speech_metadata_missing")
+        elif " ".join(str(sm.get("style")).split()) != " ".join((style or sc_style).split()):
+            probs.append("speech_metadata_style_mismatch")
         script = str(side.get("tts_text") or (scene or {}).get("tts_text") or (scene or {}).get("text") or "")
-        ns = _acting_norm_text(script)
-        if ns and ns not in np_:
-            probs.append("prompt_missing_script")
-    elif side.get("style_in_prompt") is True and not ph:
-        probs.append("tts_prompt_sha256_missing")
+        sc_text = str((scene or {}).get("tts_text") or (scene or {}).get("text") or "").strip()
+        if side.get("tts_text") and sc_text and " ".join(str(side.get("tts_text")).split()) != " ".join(sc_text.split()):
+            probs.append("sidecar_tts_text_mismatch")
+        probs.extend(acting_metadata_script_problems(script, style or sc_style))
+        ph = str(side.get("tts_prompt_sha256") or "").strip().lower()
+        if not ph:
+            probs.append("tts_prompt_sha256_missing")
+        elif not re.fullmatch(r"[0-9a-f]{64}", ph):
+            probs.append("tts_prompt_sha256_invalid")
+        elif style and script and acting_metadata_payload_sha256(style, script) != ph:
+            probs.append("tts_prompt_sha256_mismatch")
+        prompt = str(side.get("tts_prompt") or side.get("style_prompt") or "")
+        if prompt and style and script and prompt != acting_metadata_prompt_text(style, script):
+            probs.append("tts_prompt_mismatch")
     return probs
 
 
@@ -1278,15 +1415,25 @@ def acting_probe_prompt_sha(style: str, script: str) -> str:
     return acting_prompt_sha256(acting_prompt_inline(style, script))
 
 
+def acting_probe_sha_for(style: str, script: str, fmt: str = ACTING_STYLE_MODE_INLINE) -> str:
+    """v1.3.0 — 프롬프트 형식별 정본 프롬프트 해시(prompt_inline=[지시] 대사 · speech_metadata=전송 part JSON)."""
+    if str(fmt or "").strip().lower() == ACTING_STYLE_MODE_METADATA:
+        return acting_metadata_payload_sha256(style, script)
+    return acting_probe_prompt_sha(style, script)
+
+
 def acting_probe_receipt_problems(receipt: Optional[dict], scenes: Optional[list], model: Optional[str] = None,
-                                  now: Optional[float] = None, script_for=None, style_for=None) -> list[str]:
+                                  now: Optional[float] = None, script_for=None, style_for=None,
+                                  expected_style_mode: Optional[str] = None) -> list[str]:
     """프로브 영수증(`probe_ok.json`) 검사 — 문제 목록(빈 목록이면 합격).
 
-    · 없음/읽기불가 · verdict != PASS · gate 이름 · prompt_format != prompt_inline · model 불일치
+    · 없음/읽기불가 · verdict != PASS · gate 이름 · prompt_format 이상 · model 불일치
     · 컷 수 < ACTING_PROBE_MIN_CUTS(2) · 컷별 통과 시각 누락 · 유효기간(24h) 만료
     · 컷별: job 에 없는 컷 · 프롬프트 해시(지시문·대사가 그대로인지) 불일치 · ASR 누수 0 아님 ·
             F0 표준편차 < 하한(2.4) · 컷 verdict != PASS
     · 서로 다른 감정(지시문) 수 — job 에 여러 지시문이 있으면 프로브도 서로 달라야 한다.
+    · v1.3.0 — prompt_format: prompt_inline(모든 모델) 또는 speech_metadata(gemini-3.8-* 만!).
+      speech_metadata 영수증은 컷별 style_in_metadata=true · 짧은 한글 스타일(≤80자) · 전송 part 해시를 요구한다.
     script_for(scene)->str / style_for(scene)->str 을 넘기면 엔진의 숫자 독음 변환·기본 지시문까지
     같은 프롬프트를 재계산한다.
     """
@@ -1299,14 +1446,20 @@ def acting_probe_receipt_problems(receipt: Optional[dict], scenes: Optional[list
         probs.append("gate_name_invalid:" + str(receipt.get("gate") or "")[:40])
     if str(receipt.get("verdict") or "").upper() != "PASS":
         probs.append("receipt_verdict_not_pass:" + str(receipt.get("verdict") or "")[:40])
-    fmt = str(receipt.get("prompt_format") or "").strip().lower()
-    if fmt != ACTING_PROBE_STYLE_MODE:
-        probs.append("prompt_format_not_prompt_inline:" + (fmt or "missing"))
     rmodel = str(receipt.get("model") or "").strip()
+    fmt = str(receipt.get("prompt_format") or "").strip().lower()
+    if fmt not in ACTING_STYLE_MODES_ALLOWED:
+        probs.append("prompt_format_invalid:" + (fmt or "missing"))
     if not rmodel:
         probs.append("model_missing")
     elif model and rmodel != str(model).strip():
         probs.append("model_mismatch:" + rmodel + "!=" + str(model).strip())
+    if fmt == ACTING_STYLE_MODE_METADATA and rmodel and not acting_metadata_model_allowed(rmodel):
+        probs.append("prompt_format_speech_metadata_model_not_allowed:" + rmodel)
+    if expected_style_mode:
+        exp_fmt = str(expected_style_mode).strip().lower()
+        if exp_fmt and fmt in ACTING_STYLE_MODES_ALLOWED and fmt != exp_fmt:
+            probs.append(f"prompt_format_mismatch:{fmt}!={exp_fmt}")
     cuts = receipt.get("cuts")
     if not isinstance(cuts, list):
         cuts = []
@@ -1374,7 +1527,18 @@ def acting_probe_receipt_problems(receipt: Optional[dict], scenes: Optional[list
                 cprobs.append("tts_style_mismatch")
         elif style:
             probe_styles.add(_acting_norm_text(style))
-        exp_sha = acting_probe_prompt_sha(style, script) if (style and script) else ""
+        if fmt == ACTING_STYLE_MODE_METADATA:
+            # v1.3.0 — speech_metadata 영수증: 짧은 한글 스타일 상한 · style_in_metadata=true · 전송 part 해시
+            cprobs.extend(acting_style_short_korean_problems(style))
+            if c.get("style_in_metadata") is not True:
+                cprobs.append("style_in_metadata_not_true")
+            if c.get("style_in_prompt") is True:
+                cprobs.append("speech_metadata_style_in_prompt_conflict")
+        fmt_cut = str(c.get("style_mode") or c.get("prompt_format") or fmt).strip().lower()
+        if fmt_cut and fmt in ACTING_STYLE_MODES_ALLOWED and fmt_cut != fmt:
+            cprobs.append("cut_style_mode_mismatch:" + fmt_cut)
+        exp_sha = acting_probe_sha_for(style, script, fmt if fmt in ACTING_STYLE_MODES_ALLOWED else "") \
+            if (style and script) else ""
         got_sha = str(c.get("prompt_sha256") or "").strip().lower()
         if not got_sha:
             cprobs.append("prompt_sha256_missing")
@@ -1577,10 +1741,40 @@ def _selftest() -> int:
         sc_t = {"id": "S01", "tts_text": "천 원 빵을 팔았습니다.", "tts_style": "낮고 담담하게"}
         bad = dict(fld, tts_text="천 원 빵을 팔았습니다.")
         bad["style_mode"] = "speech_metadata"
-        check("acting_sidecar_problems speech_metadata FAIL",
-              "style_mode_not_prompt_inline:speech_metadata" in acting_sidecar_problems(bad, sc_t))
+        p_bad = acting_sidecar_problems(bad, sc_t)
+        check("acting_sidecar_problems metadata 필드 없는 sidecar FAIL",
+              "model_missing" in p_bad and "style_in_metadata_not_true" in p_bad, str(p_bad))
         fld2 = dict(fld, tts_text="천 원 빵을 팔았습니다.")
         check("acting_sidecar_problems 정상 PASS", acting_sidecar_problems(fld2, sc_t) == [])
+        # v1.3.0 — 3.8 전용 speech_metadata 정식 허용 / 차단
+        meta_script = "천 원 빵을 팔았습니다."
+        mf = acting_sidecar_fields_metadata("낮고 담담하게", meta_script, "gemini-3.8-flash-tts")
+        mf_s = dict(mf, tts_text=meta_script)
+        check("speech_metadata 3.8 정상 sidecar PASS", acting_sidecar_problems(mf_s, sc_t) == [],
+              str(acting_sidecar_problems(mf_s, sc_t)))
+        mf25 = dict(mf, tts_text=meta_script, model="gemini-2.5-flash-preview-tts")
+        check("speech_metadata 2.5 모델 차단",
+              any(p.startswith("speech_metadata_model_not_allowed") for p in acting_sidecar_problems(mf25, sc_t)))
+        long_style = "아주 " * 40 + "길게"
+        mfl = dict(mf, tts_text=meta_script, tts_style=long_style)
+        mfl["speech_metadata"] = {"style": long_style}
+        mfl["tts_prompt_sha256"] = acting_metadata_payload_sha256(long_style, meta_script)
+        mfl["tts_prompt"] = acting_metadata_prompt_text(long_style, meta_script)
+        check("speech_metadata 긴 스타일(>80자) 차단",
+              any("style_too_long" in p for p in acting_sidecar_problems(mfl, dict(sc_t, tts_style=long_style))))
+        mf_en = acting_sidecar_fields_metadata("Speak like a low narrator", meta_script, "gemini-3.8-flash-tts")
+        check("speech_metadata 영문 스타일 차단",
+              "style_not_korean" in acting_sidecar_problems(dict(mf_en, tts_text=meta_script),
+                                                           dict(sc_t, tts_style="Speak like a low narrator")))
+        mf_sh = dict(mf, tts_text=meta_script, tts_prompt_sha256="0" * 64)
+        check("speech_metadata 전송 part 해시 불일치 차단",
+              "tts_prompt_sha256_mismatch" in acting_sidecar_problems(mf_sh, sc_t))
+        sc_inj = dict(sc_t, tts_text="[낮고 담담하게] 천 원 빵을 팔았습니다.")
+        mf_inj = dict(mf, tts_text=sc_inj["tts_text"], tts_prompt_sha256=acting_metadata_payload_sha256("낮고 담담하게", sc_inj["tts_text"]),
+                      tts_prompt=acting_metadata_prompt_text("낮고 담담하게", sc_inj["tts_text"]))
+        p_inj = acting_sidecar_problems(mf_inj, sc_inj)
+        check("speech_metadata 지시문·괄호 혼입 tts_text 차단",
+              "script_contains_style" in p_inj and "script_has_bracket_tag" in p_inj, str(p_inj))
         check("acting_bypass_violations",
               bool(acting_bypass_violations(job={"tts_hash_lock": False}, env={}, argv=[]))
               and bool(acting_bypass_violations(job={}, env={"TTS_HASH_LOCK": "0"}, argv=[]))
@@ -1622,9 +1816,35 @@ def _selftest() -> int:
               any("f0_flat" in p for p in acting_probe_receipt_problems(rc_flat, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
         rc_meta = json.loads(json.dumps(rc_good))
         rc_meta["prompt_format"] = "speech_metadata.style"
-        check("acting_probe_receipt_problems speech_metadata 형식 FAIL",
-              any("prompt_format_not_prompt_inline" in p
+        check("acting_probe_receipt_problems 이상한 prompt_format FAIL",
+              any("prompt_format_invalid" in p
                   for p in acting_probe_receipt_problems(rc_meta, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
+        # v1.3.0 — speech_metadata 영수증: 3.8 허용 · 2.5 차단 · style_in_metadata/스타일 상한/전송 part 해시
+        rc_m38 = {"gate": ACTING_PROBE_GATE_NAME, "version": ACTING_PROBE_VERSION, "verdict": "PASS",
+                  "model": "gemini-3.8-flash-tts", "prompt_format": "speech_metadata",
+                  "created_at": datetime.datetime.fromtimestamp(now_ts - 60, datetime.timezone.utc).isoformat(),
+                  "created_ts": now_ts - 60, "cuts": []}
+        for sc_i in scs[:2]:
+            rc_m38["cuts"].append({"cut_id": sc_i["id"], "model": "gemini-3.8-flash-tts",
+                                   "prompt_sha256": acting_metadata_payload_sha256(sc_i["tts_style"], sc_i["tts_text"]),
+                                   "style_in_metadata": True, "asr_text": sc_i["tts_text"], "leak_hits": [],
+                                   "f0_std_semi": 3.6, "f0_ok": True, "verdict": "PASS",
+                                   "passed_at": datetime.datetime.fromtimestamp(now_ts - 60, datetime.timezone.utc).isoformat()})
+        p_m38 = acting_probe_receipt_problems(rc_m38, scs, model="gemini-3.8-flash-tts", now=now_ts,
+                                              expected_style_mode="speech_metadata")
+        check("speech_metadata 영수증 3.8 PASS", p_m38 == [], str(p_m38))
+        rc_m25 = json.loads(json.dumps(rc_m38)); rc_m25["model"] = "gemini-2.5-flash-preview-tts"
+        for cc in rc_m25["cuts"]: cc["model"] = "gemini-2.5-flash-preview-tts"
+        p_m25 = acting_probe_receipt_problems(rc_m25, scs, model="gemini-2.5-flash-preview-tts", now=now_ts)
+        check("speech_metadata 영수증 2.5 모델 차단",
+              any("prompt_format_speech_metadata_model_not_allowed" in p for p in p_m25), str(p_m25))
+        rc_m38_nm = json.loads(json.dumps(rc_m38)); rc_m38_nm["cuts"][0].pop("style_in_metadata")
+        check("speech_metadata 영수증 style_in_metadata 누락 차단",
+              any("style_in_metadata_not_true" in p for p in acting_probe_receipt_problems(
+                  rc_m38_nm, scs, model="gemini-3.8-flash-tts", now=now_ts)), str(rc_m38_nm["cuts"][0]))
+        check("prompt_format 기대값 불일치 차단",
+              any("prompt_format_mismatch" in p for p in acting_probe_receipt_problems(
+                  rc_good, scs, model=TTS_MODEL_DEFAULT, now=now_ts, expected_style_mode="speech_metadata")))
         rc_exp = json.loads(json.dumps(rc_good))
         check("acting_probe_receipt_problems 만료 FAIL",
               any("probe_expired" in p for p in acting_probe_receipt_problems(rc_exp, scs, model=TTS_MODEL_DEFAULT,

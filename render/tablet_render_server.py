@@ -1733,6 +1733,8 @@ def build_longform_job(body: dict) -> dict:
               "font", "title", "speed", "tts_style", "fps", "tts", "speaker_color", "sub_scale",
               "highlight_numbers", "auto_tts_numbers", "retry_missing_images", "end_tail_s",
               "sub_style", "subtitle_style", "tts_preset", "tts_engine", "tts_batch",
+              # 2026-12-28 v1.13.4 — 3.8 전용 연기 전달 모드(prompt_inline | speech_metadata) 통과
+              "tts_style_mode",
               # v1.8.0~v1.9.0 와따씨 확장·카메라 워킹 (2026-12-17) — 설정 JSON 그대로 통과
               "preset", "sub_theme", "speaker_colors", "caption_roles", "min_scene_s",
               # 2026-12-23 v1.10.0 — QC 2단 게이트·아웃트로·트림·예외 옵션 통과
@@ -1854,6 +1856,10 @@ def build_longform_job(body: dict) -> dict:
         "tts_engine": _cap(str(cfg.get("tts_engine") or ""), 20),
         "origin": _cap(merged.get("origin") or "app", 40),
     }
+    # 2026-12-28 v1.13.4 — 3.8 전용 연기 전달 모드(prompt_inline | speech_metadata). 빈 값은 뺀다(엔진 기본 prompt_inline).
+    _tsm = _cap(str(cfg.get("tts_style_mode") or "").strip().lower(), 24)
+    if _tsm:
+        job["tts_style_mode"] = _tsm
     # ── 2026-12-24 v1.10.3 — 컷별 오디오 파일 배열(top-level audio) 통과 ──
     #    render_longform.py 는 job["audio"][i] 가 있으면 i번 장면의 TTS 대신 그 wav 를 쓴다.
     #    화이트리스트에 "audio" 가 없어 웹/브리지가 보낸 배열이 통째로 빠지고 무음 렌더가 났다.

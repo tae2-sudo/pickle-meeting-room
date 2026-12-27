@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""2026-12-27 TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 (render_longform v1.13.3 · render_common v1.2.0) 단위 검사.
+"""2026-12-28 TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 (render_longform v1.13.4 · render_common v1.3.0) 단위 검사.
 
     python3 tests/acting_probe_gate_check.py
 
@@ -91,8 +91,8 @@ def good_side(wav: Path, script: str, style: str, scene_id: str) -> None:
 
 
 print("── 1. 버전·상수")
-check("render_longform VERSION 1.13.3", RL.VERSION == "1.13.3", RL.VERSION)
-check("render_common COMMON_VERSION 1.2.0", RC.COMMON_VERSION == "1.2.0", RC.COMMON_VERSION)
+check("render_longform VERSION 1.13.4", RL.VERSION == "1.13.4", RL.VERSION)
+check("render_common COMMON_VERSION 1.3.0", RC.COMMON_VERSION == "1.3.0", RC.COMMON_VERSION)
 check("ACTING_PROBE_VERSION 1.0.0", RL.ACTING_PROBE_VERSION == "1.0.0" and RC.ACTING_PROBE_VERSION == "1.0.0")
 check("프로브 최소 2컷", RC.ACTING_PROBE_MIN_CUTS == 2)
 check("프로브 최대 3컷", RC.ACTING_PROBE_MAX_CUTS == 3)
@@ -107,7 +107,7 @@ check("job probe_receipt 명시 경로 우선", str(RL.acting_probe_receipt_path
       and [str(c) for c in RL.acting_probe_receipt_candidates({"probe_receipt": "/tmp/x.json"}, "/tmp/o")] == ["/tmp/x.json"])
 
 
-def build_receipt(scenes, cut_ids=None, now_ts=None, model=None, **over) -> dict:
+def build_receipt(scenes, cut_ids=None, now_ts=None, model=None, fmt="prompt_inline", **over) -> dict:
     now_ts = now_ts if now_ts is not None else time.time()
     model = model or "gemini-3.8-flash-tts"
     cut_ids = cut_ids or [s["id"] for s in scenes[:2]]
@@ -115,14 +115,18 @@ def build_receipt(scenes, cut_ids=None, now_ts=None, model=None, **over) -> dict
     cuts = []
     for cid in cut_ids:
         sc = by[cid]
-        cuts.append({
+        row = {
             "cut_id": cid, "model": model, "tts_style": sc["tts_style"],
-            "prompt_sha256": RC.acting_probe_prompt_sha(sc["tts_style"], sc["tts_text"]),
+            "prompt_sha256": RC.acting_probe_sha_for(sc["tts_style"], sc["tts_text"], fmt),
             "asr_text": sc["tts_text"], "leak_hits": [], "f0_std_semi": 3.8, "f0_range_semi": 6.0,
             "f0_ok": True, "verdict": "PASS",
-            "passed_at": datetime.datetime.fromtimestamp(now_ts - 60, datetime.timezone.utc).isoformat()})
+            "passed_at": datetime.datetime.fromtimestamp(now_ts - 60, datetime.timezone.utc).isoformat()}
+        if fmt == "speech_metadata":
+            row["style_mode"] = "speech_metadata"
+            row["style_in_metadata"] = True
+        cuts.append(row)
     rc = {"gate": "tts_probe", "version": "1.0.0", "verdict": "PASS", "model": model,
-          "prompt_format": "prompt_inline", "created_at": datetime.datetime.fromtimestamp(
+          "prompt_format": fmt, "created_at": datetime.datetime.fromtimestamp(
               now_ts - 60, datetime.timezone.utc).isoformat(), "created_ts": now_ts - 60, "cuts": cuts}
     rc.update(over)
     return rc
@@ -168,8 +172,32 @@ check("만료(25h) → FAIL", any("probe_expired" in p
 check("모델 불일치 → FAIL", any("model_mismatch" in p
       for p in RC.acting_probe_receipt_problems(good, SCENES, model="gemini-2.5-flash-preview-tts", now=now)))
 r_meta = build_receipt(SCENES, now_ts=now, prompt_format="speech_metadata.style")
-check("speech_metadata.style 형식 → FAIL(스타일 미반영)",
-      any("prompt_format_not_prompt_inline" in p for p in RC.acting_probe_receipt_problems(r_meta, SCENES, now=now)))
+check("speech_metadata.style 형식(정식 모드명 아님) → FAIL",
+      any("prompt_format_invalid" in p for p in RC.acting_probe_receipt_problems(r_meta, SCENES, now=now)))
+# v1.3.0 — speech_metadata 영수증: 3.8 허용 / 2.5 차단 / 긴 스타일 차단 / style_in_metadata 누락 차단
+r_sm38 = build_receipt(SCENES, now_ts=now, fmt="speech_metadata", model="gemini-3.8-flash-tts")
+check("speech_metadata 영수증 3.8 → PASS",
+      RC.acting_probe_receipt_problems(r_sm38, SCENES, model="gemini-3.8-flash-tts", now=now,
+                                       expected_style_mode="speech_metadata") == [],
+      str(RC.acting_probe_receipt_problems(r_sm38, SCENES, model="gemini-3.8-flash-tts", now=now,
+                                            expected_style_mode="speech_metadata")))
+r_sm25 = build_receipt(SCENES, now_ts=now, fmt="speech_metadata", model="gemini-2.5-flash-preview-tts")
+check("speech_metadata 영수증 2.5 → FAIL(모델 제한)",
+      any("prompt_format_speech_metadata_model_not_allowed" in p
+          for p in RC.acting_probe_receipt_problems(r_sm25, SCENES, model="gemini-2.5-flash-preview-tts", now=now)))
+r_sm_nm = build_receipt(SCENES, now_ts=now, fmt="speech_metadata")
+r_sm_nm["cuts"][0].pop("style_in_metadata")
+check("speech_metadata 영수증 style_in_metadata 누락 → FAIL",
+      any("style_in_metadata_not_true" in p for p in RC.acting_probe_receipt_problems(r_sm_nm, SCENES, now=now)))
+sc_long2 = [dict(s) for s in SCENES]
+sc_long2[0]["tts_style"] = "아주 차분하게 " * 15
+r_sm_long = build_receipt(sc_long2, now_ts=now, fmt="speech_metadata")
+check("speech_metadata 영수증 긴 스타일(>80자) → FAIL",
+      any("style_too_long" in p for p in RC.acting_probe_receipt_problems(r_sm_long, sc_long2, now=now)),
+      str(RC.acting_probe_receipt_problems(r_sm_long, sc_long2, now=now)))
+check("prompt_inline 영수증을 speech_metadata 잡 기대값 → FAIL(prompt_format_mismatch)",
+      any("prompt_format_mismatch" in p for p in RC.acting_probe_receipt_problems(
+          build_receipt(SCENES, now_ts=now), SCENES, now=now, expected_style_mode="speech_metadata")))
 r_np = build_receipt(SCENES, now_ts=now)
 r_np["cuts"][0].pop("passed_at")
 check("통과 시각(passed_at) 누락 → FAIL", any("passed_at_missing" in p for p in RC.acting_probe_receipt_problems(r_np, SCENES, now=now)))
@@ -244,12 +272,18 @@ _orig_asr = RL._ACTING_ASR_FN
 FAKE = {"acted": True, "asr_by_id": {}, "asr_override": None, "synth_calls": []}
 
 
-def fake_synth(script, style, voice, out_wav, model=None, temperature=None):
-    FAKE["synth_calls"].append({"style": style, "model": model})
+def fake_synth(script, style, voice, out_wav, model=None, temperature=None, style_mode="prompt_inline"):
+    FAKE["synth_calls"].append({"style": style, "model": model, "style_mode": style_mode})
     synth_wav(Path(out_wav), 2.6, 4.5 if FAKE["acted"] else 0.0)
-    prompt = RC.acting_prompt_inline(style, script)
-    return {"prompt": prompt, "prompt_sha256": RC.acting_prompt_sha256(prompt),
-            "model": model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts", "key_idx": 1}
+    used_model = model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts"
+    if style_mode == "speech_metadata":
+        prompt = RC.acting_metadata_prompt_text(style, script)
+        sha = RC.acting_metadata_payload_sha256(style, script)
+    else:
+        prompt = RC.acting_prompt_inline(style, script)
+        sha = RC.acting_prompt_sha256(prompt)
+    return {"prompt": prompt, "prompt_sha256": sha, "model": used_model, "key_idx": 1,
+            "style_mode": style_mode, "style_in_metadata": style_mode == "speech_metadata"}
 
 
 def fake_asr(p: Path) -> str:
@@ -421,6 +455,64 @@ with tempfile.TemporaryDirectory() as td:
 RL.synthesize_tts_acting = _orig_synth
 RL._ACTING_ASR_FN = _orig_asr
 
+print("── 11-b. v1.13.4 speech_metadata 프로브 — 3.8 허용 / 2.5 차단 / 누수·F0·긴 스타일 차단")
+RL.synthesize_tts_acting = fake_synth
+RL._ACTING_ASR_FN = fake_asr
+with tempfile.TemporaryDirectory() as td:
+    d = Path(td)
+    FAKE["acted"] = True
+    FAKE["asr_override"] = None
+    FAKE["asr_by_id"] = {s["id"]: s["tts_text"] for s in SCENES}
+    FAKE["synth_calls"] = []
+    job38 = dict(make_job(), tts_style_mode="speech_metadata")
+    out_m = d / "out_meta38"
+    RL.QCCTX.clear()
+    RL._ACTING_ASR_CACHE.clear()
+    rc_m = RL.run_acting_probe(job38, out_m, cut_ids=["S01", "S02", "S03"])
+    rcpt_m = json.loads((out_m / "probe_ok.json").read_text(encoding="utf-8")) if (out_m / "probe_ok.json").is_file() else {}
+    check("3.8 speech_metadata 프로브 → exit 0 · 영수증 prompt_format=speech_metadata",
+          rc_m == 0 and rcpt_m.get("prompt_format") == "speech_metadata"
+          and rcpt_m.get("model") == "gemini-3.8-flash-tts", str((rc_m, rcpt_m.get("prompt_format"))))
+    check("speech_metadata 프로브 컷별 style_in_metadata=true · 전송 part 해시",
+          all(c.get("style_in_metadata") is True and c.get("style_mode") == "speech_metadata"
+              and c.get("prompt_sha256") == RC.acting_metadata_payload_sha256(c["tts_style"], SCENES[int(c["cut_id"][1:]) - 1]["tts_text"])
+              for c in rcpt_m.get("cuts") or []), str([(c.get("cut_id"), c.get("style_in_metadata")) for c in rcpt_m.get("cuts") or []]))
+    check("프로브 합성 호출이 speech_metadata 모드로 전달", all(c.get("style_mode") == "speech_metadata" for c in FAKE["synth_calls"]),
+          str(FAKE["synth_calls"][:1]))
+    g_m = RL.acting_probe_gate(job38, SCENES, out_m, "gemini-3.8-flash-tts")
+    check("acting_probe_gate(speech_metadata 잡) → PASS", g_m["verdict"] == "PASS", str(g_m["problems"]))
+    # 2.5 모델 + speech_metadata → 프로브 자체 거부(exit 2) · 영수증 없음
+    out_m25 = d / "out_meta25"
+    job25 = dict(make_job(), tts_style_mode="speech_metadata", tts_preset={"name": "inline", "model": "gemini-2.5-flash-preview-tts",
+                "voice": "Algenib", "style": "낮게", "atempo": 1.0})
+    rc_m25 = RL.run_acting_probe(job25, out_m25, cut_ids=["S01", "S02"])
+    check("2.5 모델 + speech_metadata 프로브 → exit 2 · 영수증 없음", rc_m25 == 2 and not (out_m25 / "probe_ok.json").exists(), str(rc_m25))
+    try:
+        RL.acting_style_mode_for_model(job25, "gemini-2.5-flash-preview-tts")
+        blocked25 = False
+    except RuntimeError:
+        blocked25 = True
+    check("2.5 모델은 acting_style_mode_for_model 이 거부", blocked25)
+    check("3.8 모델은 acting_style_mode_for_model 통과",
+          RL.acting_style_mode_for_model(job38, "gemini-3.8-flash-tts") == "speech_metadata")
+    # speech_metadata 모드 누수 1컷 → exit 2
+    out_ml = d / "out_meta_leak"
+    FAKE["asr_by_id"]["S02"] = "지치고 체념한 한숨을 섞어 십 개월 만에 가게를 접고 빚 천백만 원이 남았습니다."
+    RL._ACTING_ASR_CACHE.clear()
+    rc_ml = RL.run_acting_probe(job38, out_ml, cut_ids=["S01", "S02"])
+    check("speech_metadata 모드 누수 1컷 → exit 2 · 영수증 없음", rc_ml == 2 and not (out_ml / "probe_ok.json").exists(), str(rc_ml))
+    # 프롬프트 인라인 프로브를 speech_metadata 잡이 돌려도 → 영수증 형식 불일치로 FAIL
+    out_il = d / "out_inline_for_meta"
+    FAKE["asr_by_id"] = {s["id"]: s["tts_text"] for s in SCENES}
+    RL._ACTING_ASR_CACHE.clear()
+    job_inl = make_job()  # prompt_inline
+    RL.run_acting_probe(job_inl, out_il, cut_ids=["S01", "S02"])
+    g_mism = RL.acting_probe_gate(job38, SCENES, out_il, "gemini-3.8-flash-tts")
+    check("prompt_inline 영수증은 speech_metadata 잡에서 FAIL(prompt_format_mismatch)",
+          g_mism["verdict"] == "FAIL" and any("prompt_format_mismatch" in p for p in g_mism["problems"]), str(g_mism["problems"]))
+RL.synthesize_tts_acting = _orig_synth
+RL._ACTING_ASR_FN = _orig_asr
+
 print("── 12. 소스 결선 확인")
 src = (ROOT / "render_longform.py").read_text(encoding="utf-8")
 check("CLI --tts-probe / run_acting_probe", '"--tts-probe"' in src and "def run_acting_probe" in src
@@ -437,8 +529,11 @@ check("배치 도중 누수·F0 미달이면 그 자리에서 중단", "합성�
       and "_cl = acting_cut_asr_check(wav, sc, auto_num=auto_num, default_style=tts_style)" in src)
 check("프로브 receipt 기본 파일명 probe_ok.json", 'ACTING_PROBE_RECEIPT_NAME' in src and "probe_ok.json" in src)
 _rcsrc = (ROOT / "render_common.py").read_text(encoding="utf-8")
-check("prompt_inline 전용 · speech_metadata 반려 유지", 'ACTING_STYLE_MODE_PASS = "prompt_inline"' in _rcsrc
-      and "style_mode_not_prompt_inline" in _rcsrc and "speech_metadata_only_style" in _rcsrc)
+check("prompt_inline 기본 유지 · speech_metadata 는 3.8 전용 게이트", 'ACTING_STYLE_MODE_PASS = ACTING_STYLE_MODE_INLINE' in _rcsrc
+      and 'ACTING_METADATA_MODEL_PREFIX = "gemini-3.8-"' in _rcsrc and "speech_metadata_model_not_allowed" in _rcsrc
+      and "style_in_metadata_not_true" in _rcsrc and "speech_metadata_only_style" in _rcsrc)
+check("prompt_inline 잡에는 speech_metadata 형식 영수증 불일치 차단", "prompt_format_mismatch" in _rcsrc
+      and "expected_style_mode" in _rcsrc)
 check("프로브 우회 env 목록(render_common)", '"TTS_PROBE_GATE"' in (ROOT / "render_common.py").read_text(encoding="utf-8"))
 check("qc_report 에 acting_probe·acting_cut_asr 기록", '"acting_probe": QCCTX.get("acting_probe") or {},' in src
       and '"acting_cut_asr": QCCTX.get("acting_cut_asr") or {},' in src)

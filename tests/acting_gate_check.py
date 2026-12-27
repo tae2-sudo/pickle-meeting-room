@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""2026-12-27 TTS 연기(acting) 게이트 하드 차단(render_longform v1.13.0 · render_common v1.1.0) 단위 검사.
+"""2026-12-28 TTS 연기(acting) 게이트 하드 차단(render_longform v1.13.4 · render_common v1.3.0) 단위 검사.
 
     python3 tests/acting_gate_check.py
 
@@ -73,13 +73,21 @@ def good_side(wav: Path, script: str, style: str, scene_id: str = "S01") -> dict
 
 
 print("── 1. 버전·상수")
-check("render_longform VERSION 1.13.3", RL.VERSION == "1.13.3", RL.VERSION)
-check("render_common COMMON_VERSION 1.2.0", RC.COMMON_VERSION == "1.2.0", RC.COMMON_VERSION)
+check("render_longform VERSION 1.13.4", RL.VERSION == "1.13.4", RL.VERSION)
+check("render_common COMMON_VERSION 1.3.0", RC.COMMON_VERSION == "1.3.0", RC.COMMON_VERSION)
 check("ACTING_GATE_VERSION 1.0.0", RL.ACTING_GATE_VERSION == "1.0.0" and RC.ACTING_GATE_VERSION == "1.0.0")
 check("style_mode 통과값 prompt_inline", RC.ACTING_STYLE_MODE_PASS == "prompt_inline")
 check("컷별 F0 하한 2.4", abs(RC.ACTING_F0_STD_MIN_SEMI - 2.4) < 1e-9)
 check("작품 중앙값 하한 3.35", abs(RC.ACTING_F0_MEDIAN_MIN_SEMI - 3.35) < 1e-9)
 check("필수 sidecar 필드 4종", set(RC.ACTING_REQUIRED_FIELDS) == {"tts_style", "style_mode", "tts_prompt_sha256", "style_in_prompt"})
+# v1.13.4 / v1.3.0 — 3.8 전용 speech_metadata 모드 계약
+check("style_mode 상수 prompt_inline·speech_metadata", RC.ACTING_STYLE_MODE_INLINE == "prompt_inline"
+      and RC.ACTING_STYLE_MODE_METADATA == "speech_metadata" and set(RC.ACTING_STYLE_MODES_ALLOWED) == {"prompt_inline", "speech_metadata"})
+check("speech_metadata 모델 접두 gemini-3.8-", RC.ACTING_METADATA_MODEL_PREFIX == "gemini-3.8-")
+check("speech_metadata 스타일 상한 80자", RC.ACTING_METADATA_STYLE_MAX_CHARS == 80)
+check("speech_metadata 필수 sidecar 필드 4종", set(RC.ACTING_METADATA_REQUIRED_FIELDS) == {"tts_style", "style_mode", "tts_prompt_sha256", "style_in_metadata"})
+check("3.8 모델만 metadata 허용", RC.acting_metadata_model_allowed("gemini-3.8-flash-tts")
+      and not RC.acting_metadata_model_allowed("gemini-2.5-flash-preview-tts") and not RC.acting_metadata_model_allowed(""))
 
 print("── 2. F0 지표 — 납작한 WAV vs 억양 있는 WAV")
 with tempfile.TemporaryDirectory() as td:
@@ -118,10 +126,45 @@ with tempfile.TemporaryDirectory() as td:
     s = dict(ok_side); s.pop("style_mode")
     p = RC.acting_sidecar_problems(s, sc)
     check("style_mode 없음 → FAIL", "style_mode_missing" in p, str(p))
-    # ④ speech_metadata 만 → FAIL
+    # ④ speech_metadata 로 표기만 바꾼 sidecar(증명·모델·style_in_metadata 누락) → FAIL
     s2 = dict(ok_side); s2["style_mode"] = "speech_metadata"; s2["speech_metadata"] = {"style": style}
     p2 = RC.acting_sidecar_problems(s2, sc)
-    check("speech_metadata 만 → FAIL", ("style_mode_not_prompt_inline:speech_metadata" in p2) and ("speech_metadata_only_style" in p2), str(p2))
+    check("speech_metadata 표기만 바꾼 sidecar → FAIL", ("style_in_metadata_not_true" in p2) and any("model" in x for x in p2), str(p2))
+    # ④-b v1.3.0 — 3.8 speech_metadata 정상 sidecar → PASS (억양 WAV + PASS)
+    meta_side = dict(RC.acting_sidecar_fields_metadata(style, script, "gemini-3.8-flash-tts"), tts_text=script)
+    check("3.8 speech_metadata 정상 sidecar → PASS", RC.acting_sidecar_problems(meta_side, sc) == [],
+          str(RC.acting_sidecar_problems(meta_side, sc)))
+    check("3.8 speech_metadata 억양 WAV → PASS", RC.acting_cut_check(w, meta_side, sc)["verdict"] == "PASS",
+          str(RC.acting_cut_check(w, meta_side, sc)["reasons"]))
+    check("3.8 speech_metadata 납작한 WAV → FAIL(f0_flat)", RC.acting_cut_check(wf, meta_side, sc)["verdict"] == "FAIL")
+    # ④-c 2.5 모델은 speech_metadata 차단 (prompt_inline 필수)
+    m25 = dict(meta_side, model="gemini-2.5-flash-preview-tts")
+    p25 = RC.acting_sidecar_problems(m25, sc)
+    check("2.5 모델 + speech_metadata → FAIL", any(x.startswith("speech_metadata_model_not_allowed") for x in p25), str(p25))
+    check("2.5 speech_metadata 억양 WAV → FAIL", RC.acting_cut_check(w, m25, sc)["verdict"] == "FAIL")
+    # ④-d 긴 스타일(>80자) · 영문 페르소나 · 지시문 혼입 · 해시 불일치 · style_in_metadata 누락 → FAIL
+    long_style = "아주 차분하게 " * 15
+    sc_long = {"id": "S01", "tts_text": script, "tts_style": long_style}
+    ml = dict(RC.acting_sidecar_fields_metadata(long_style, script, "gemini-3.8-flash-tts"), tts_text=script)
+    pl = RC.acting_sidecar_problems(ml, sc_long)
+    check("긴 스타일(>80자) → FAIL(style_too_long)", any("style_too_long" in x for x in pl) and "style_multiline" not in pl, str(pl))
+    en_style = "You are a Korean male narrator in his mid-40s with a low warm voice telling a cautionary story"
+    sc_en = {"id": "S01", "tts_text": script, "tts_style": en_style}
+    me = dict(RC.acting_sidecar_fields_metadata(en_style, script, "gemini-3.8-flash-tts"), tts_text=script)
+    pe = RC.acting_sidecar_problems(me, sc_en)
+    check("영문 스타일(900자 페르소나 차단) → FAIL(style_not_korean)", "style_not_korean" in pe and "style_too_long" in str(pe), str(pe))
+    sc_inj = {"id": "S01", "tts_text": f"[{style}] {script}", "tts_style": style}
+    mi = dict(RC.acting_sidecar_fields_metadata(style, sc_inj["tts_text"], "gemini-3.8-flash-tts"), tts_text=sc_inj["tts_text"])
+    pi = RC.acting_sidecar_problems(mi, sc_inj)
+    check("tts_text 지시문·괄호 혼입 → FAIL", "script_contains_style" in pi and "script_has_bracket_tag" in pi, str(pi))
+    mh = dict(meta_side, tts_prompt_sha256="0" * 64)
+    check("전송 part 해시 불일치 → FAIL", "tts_prompt_sha256_mismatch" in RC.acting_sidecar_problems(mh, sc))
+    mn = dict(meta_side); mn.pop("style_in_metadata")
+    check("style_in_metadata 누락 → FAIL", "style_in_metadata_not_true" in RC.acting_sidecar_problems(mn, sc))
+    mc = dict(meta_side, style_in_prompt=True)
+    check("style_in_prompt=true 충돌 → FAIL", "speech_metadata_style_in_prompt_conflict" in RC.acting_sidecar_problems(mc, sc))
+    msm = dict(meta_side, speech_metadata={"style": "다른 지시문"})
+    check("speech_metadata.style 불일치 → FAIL", "speech_metadata_style_mismatch" in RC.acting_sidecar_problems(msm, sc))
     # ⑤ style_in_prompt false / 없음 → FAIL
     s3 = dict(ok_side); s3["style_in_prompt"] = False
     check("style_in_prompt False → FAIL", "style_in_prompt_not_true" in RC.acting_sidecar_problems(s3, sc))
@@ -304,11 +347,21 @@ check("합성 후 후검증 호출", 'acting_gate_run(job, scenes, _act_all_wavs
 check("렌더 직전 재검사 호출", 'acting_gate_run(job, scenes, _act_all_wavs, stage="pre_render")' in src)
 check("precheck FAIL → return 2", "precheck TTS 연기 게이트 FAIL" in src)
 check("합성 후 FAIL → return 2", "합성 후 TTS 연기 게이트 FAIL" in src)
+check("v1.13.4 연기 전달 모드 검증이 precheck 에서 exit 2", "연기 전달 모드 설정 불가" in src and "연기 전달 모드 style_mode=" in src)
 check("렌더 직전 FAIL → return 2", "렌더 직전 TTS 연기 게이트 재검사 FAIL" in src)
-check("엔진 합성은 prompt-inline 전용(synthesize_tts_acting)", "synthesize_tts_acting(" in src and "def synthesize_tts_acting" in src)
-check("speech_metadata 전용 전송 코드 없음", '"speech_metadata": {' not in src and "acting_tts_payload(prompt, voice, temperature)" in src)
+check("엔진 합성 synthesize_tts_acting (기본 prompt_inline · v1.13.4 speech_metadata 인자)", "synthesize_tts_acting(" in src
+      and "def synthesize_tts_acting" in src and 'style_mode: str = "prompt_inline"' in src
+      and "acting_tts_payload(prompt, voice, temperature)" in src)
+check("speech_metadata 는 3.8 모델 전용 경로로만 전송", "def acting_tts_payload_metadata" in src
+      and "acting_metadata_model_allowed" in src and "speech_metadata_model_not_allowed" in src
+      and "style_mode=speech_metadata 는 gemini-3.8-* 모델 전용입니다" in src)
+check("blank job style_mode 는 prompt_inline 기본", "def acting_style_mode_from_job" in src
+      and "def acting_style_mode_for_model" in src and "tts_style_mode" in src)
+check("speech_metadata 잡도 probe_ok 영수증 강제(precheck)", "if _job_style_mode == \"speech_metadata\" and _ACTING_GIVEN_WAVS:" in src
+      and "probe_ok 영수증 없음/불합격 — speech_metadata 렌더 차단" in src)
 check("일괄 batch 합성 차단", 'log("[acting] 일괄 합성(batch) 대신 컷별 prompt-inline 합성으로 진행합니다' in src and "if False and preset and _batch_on and tts_on:" in src)
-check("sidecar 에 연기 증명 필드 기록", "RC.acting_sidecar_fields(sc_style, tts_src, _act_info.get(\"prompt\"))" in src)
+check("sidecar 에 연기 증명 필드 기록(모드별 _acting_side_fields)", "_side_extra.update(_acting_side_fields(sc_style, tts_src, _act_info))" in src
+      and "def _acting_side_fields" in src and "acting_sidecar_fields_metadata" in src)
 check("캐시 재사용 시 연기 증명 대조", "캐시 WAV 연기 증명 불합격" in src)
 check("postcheck 누수 게이트 호출", "acting_leak_gate(job, QCCTX.get(\"postcheck\") or {})" in src)
 check("qc_report 에 acting_gate·acting_leak 기록", '"acting_gate": QCCTX.get("acting_gate") or {},' in src and '"acting_leak": QCCTX.get("acting_leak") or {},' in src)

@@ -1,6 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.13.3 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.13.4 — 태블릿 8788 워커용.
+
+v1.13.4 (2026-12-28) — gemini-3.8-* 전용 `tts_style_mode=speech_metadata` 정식 허용 (render_common v1.3.0)
+    · 근거: EP18 v6 프로브(`work/ep18_v6_probe/PROBE_REPORT.md`) — 3.8-flash-tts 는 `prompt_inline`
+      5/5 전부 지시문 낭독(LEAK), `speech_metadata.style`(짧은 한글) + `text`=대사만은 3/3 CLEAN.
+    · `style_mode=speech_metadata` 는 모델이 `gemini-3.8-*` 인 경우에만 정식 허용 — 2.5 모델은
+      여전히 `prompt_inline` 필수(2.5 + speech_metadata 는 exit 2).
+    · speech_metadata 허용 조건(render_common.acting_sidecar_problems): tts_style 비어있지 않음 +
+      짧은 한글 스타일 길이 상한(공백 정규화 후 ≤80자 · 한글 포함 · 줄바꿈 금지) +
+      `tts_prompt_sha256`=실제 전송 part(`{"speech_metadata":{"style":...},"text":...}`) 정본 JSON 해시 +
+      `style_in_metadata: true` · `speech_metadata.style`=tts_style · `tts_text`=대사만(지시문·괄호 태그 혼입 차단).
+    · `--tts-probe` 영수증(prompt_format=speech_metadata · 컷별 style_in_metadata · 전송 part 해시) ·
+      배치 중 컷별 누수/F0 exit 2 · 전수 ASR 누수 검사 · F0 하한(컷 2.4 / 중앙값 3.35) · 우회 차단
+      모두 v1.13.3 그대로 강제한다. speech_metadata 잡은 받은 오디오(given) 렌더로 제출돼도
+      precheck 에서 probe_ok 영수증을 검증한다(영수증 없음/불합격 → exit 2).
+    · v1.13.3(프로브 선행 강제 · 누수 전수 검사) · v1.13.2(코드 눈 깜빡임 v2) · v1.13.1(키 풀 20) ·
+      v1.13.0(acting gate) 그대로.
 
 v1.13.3 (2026-12-27) — TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 (하드 차단 · 태쁘님 지시
     "통째로 테스트 하면 안 된다고" · "그거 렌더에서 강제해")
@@ -12,6 +28,7 @@ v1.13.3 (2026-12-27) — TTS 연기 프로브 선행 강제 · 지시문 누수 
     · ③ ASR 지시문 누수 전수 검사 — 받은 오디오·캐시·합성 전 컷을 컷별 ASR 전사로 검사한다.
       지시문 문구·낱말·부분 일치(LCS ≥ max(5, 지시문 길이 50%))면 FAIL. ASR 실패·빈 전사도 FAIL.
     · ④ speech_metadata.style 전용 형식은 프롬프트 형식 검사에서 반려(스타일 미반영). 우회 불가(하드 락).
+      (v1.13.4 — 단 gemini-3.8-* 모델의 speech_metadata 는 정식 모드로 허용)
     · v1.13.2(코드 눈 깜빡임 v2) · v1.13.1(키 풀 20) · v1.13.0(acting gate) 그대로.
 
 v1.13.2 (2026-12-27) — 코드 눈 깜빡임 v2 이식(사용자 승인 샘플) — 반감음(half) 0프레임 · 2단 하드 스냅
@@ -347,7 +364,7 @@ except Exception as _e_dc:  # noqa: BLE001
     DISPLAY_CHECK = None  # type: ignore
     print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
 
-VERSION = "1.13.3"          # 2026-12-27 — v1.13.2 + TTS 프로브 선행 강제 · 지시문 누수 전수 검사(ASR) 하드 차단
+VERSION = "1.13.4"          # 2026-12-28 — v1.13.3 + gemini-3.8-* 전용 style_mode=speech_metadata 정식 허용(2.5 는 prompt_inline 필수)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -4821,6 +4838,63 @@ def acting_tts_payload(prompt: str, voice: str, temperature=None) -> dict:
     return {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
 
 
+def acting_tts_payload_metadata(style: str, script: str, voice: str, temperature=None) -> dict:
+    """v1.13.4 — 3.8 speech_metadata 요청 본문: text=대사만 · speech_metadata.style=짧은 한글 지시문."""
+    part = (RC.acting_speech_metadata_part(style, script)
+            if RC is not None and hasattr(RC, "acting_speech_metadata_part")
+            else {"text": " ".join(str(script or "").split()),
+                  "speech_metadata": {"style": " ".join(str(style or "").split())}})
+    gen_cfg: dict = {"responseModalities": ["AUDIO"],
+                     "speechConfig": {"voiceConfig": {"voice": voice}}}
+    if temperature is not None:
+        try:
+            gen_cfg["temperature"] = float(temperature)
+        except (TypeError, ValueError):
+            pass
+    return {"contents": [{"role": "user", "parts": [part]}], "generationConfig": gen_cfg}
+
+
+ACTING_STYLE_MODE_JOB_KEYS = ("tts_style_mode", "style_mode")   # v1.13.4 — job 에서 speech_metadata 모드 선택
+
+
+def acting_style_mode_from_job(job: Optional[dict]) -> str:
+    """job 의 연기 전달 모드 — 'prompt_inline'(기본) 또는 'speech_metadata'(3.8 전용)."""
+    raw = ""
+    if isinstance(job, dict):
+        for k in ACTING_STYLE_MODE_JOB_KEYS:
+            v = job.get(k)
+            if v not in (None, ""):
+                raw = str(v).strip().lower()
+                break
+    if raw in ("", "prompt_inline", "inline", "prompt-inline"):
+        return "prompt_inline"
+    if raw in ("speech_metadata", "metadata", "speech_metadata.style", "speech-metadata"):
+        return "speech_metadata"
+    raise RuntimeError(f"알 수 없는 tts_style_mode: {raw!r} (prompt_inline | speech_metadata)")
+
+
+def acting_style_mode_for_model(job: Optional[dict], model: Optional[str]) -> str:
+    """v1.13.4 — 모드 + 모델 검증. speech_metadata 는 gemini-3.8-* 전용(2.5 는 prompt_inline 필수)."""
+    mode = acting_style_mode_from_job(job)
+    if mode == "speech_metadata" and not (RC is not None and hasattr(RC, "acting_metadata_model_allowed")
+                                           and RC.acting_metadata_model_allowed(model)):
+        raise RuntimeError("style_mode=speech_metadata 는 gemini-3.8-* 모델 전용입니다 "
+                           f"(model={model!r} · 2.5 는 prompt_inline 필수)")
+    return mode
+
+
+def _acting_side_fields(style: str, script: str, info: Optional[dict]) -> dict:
+    """sidecar 연기 증명 필드 — 모드에 따라 prompt_inline / speech_metadata 계약을 기록한다."""
+    info = info or {}
+    if str(info.get("style_mode") or "").strip().lower() == "speech_metadata":
+        if RC is None or not hasattr(RC, "acting_sidecar_fields_metadata"):
+            raise RuntimeError("render_common 에 speech_metadata sidecar API 가 없습니다")
+        return RC.acting_sidecar_fields_metadata(style, script, str(info.get("model") or ""))
+    if RC is None or not hasattr(RC, "acting_sidecar_fields"):
+        return {}
+    return RC.acting_sidecar_fields(style, script, info.get("prompt"))
+
+
 def _acting_pcm_to_wav(raw: bytes, rate: int, out: Path) -> None:
     with wave.open(str(out), "wb") as wf:
         wf.setnchannels(1)
@@ -4830,21 +4904,44 @@ def _acting_pcm_to_wav(raw: bytes, rate: int, out: Path) -> None:
 
 
 def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
-                          model: Optional[str] = None, temperature=None) -> dict:
+                          model: Optional[str] = None, temperature=None,
+                          style_mode: str = "prompt_inline") -> dict:
     """v1.13.0 — 프롬프트 인라인(`[연기지시] 대사`)으로 Gemini TTS 합성.
 
-    speech_metadata.style 전용 전송은 연기 지시가 무시되므로(EP18 v2 사고) 쓰지 않는다.
-    반환: {"prompt": 실제로 보낸 프롬프트 전문, "prompt_sha256": ..., "model": ..., "key_idx": n}
+    v1.13.4 — style_mode="speech_metadata" 는 gemini-3.8-* 모델 전용: text=대사만 +
+    speech_metadata.style=짧은 한글 지시문(전송 part 정본 JSON 해시를 sidecar 에 기록).
+    speech_metadata 전송은 2.5 모델 · 긴 스타일 · 지시문 혼입 대사에서는 거부한다.
+    반환: {"prompt": 실제로 보낸 프롬프트 전문(또는 전송 part JSON), "prompt_sha256": ..., "model": ..., "key_idx": n, "style_mode": ...}
     """
     st = " ".join(str(style or "").split())
     if not st:
         raise RuntimeError("연기 지시(tts_style)가 비어 있습니다 — 연기 게이트 통과 불가")
-    prompt = RC.acting_prompt_inline(st, script) if RC is not None else f"[{st}] {script}"
     model_used = str(model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip()
+    mode = str(style_mode or "prompt_inline").strip().lower()
+    if mode == "speech_metadata":
+        if RC is None or not hasattr(RC, "acting_speech_metadata_part"):
+            raise RuntimeError("speech_metadata 모드에 render_common v1.3.0+ 가 필요합니다")
+        if not RC.acting_metadata_model_allowed(model_used):
+            raise RuntimeError(f"style_mode=speech_metadata 는 gemini-3.8-* 모델 전용입니다 (model={model_used})")
+        st_probs = RC.acting_style_short_korean_problems(st)
+        if st_probs:
+            raise RuntimeError("speech_metadata 스타일 조건 위반: " + ",".join(st_probs))
+        sc_probs = RC.acting_metadata_script_problems(script, st)
+        if sc_probs:
+            raise RuntimeError("speech_metadata 대사 조건 위반: " + ",".join(sc_probs))
+        prompt = RC.acting_metadata_prompt_text(st, script)
+        sha = RC.acting_metadata_payload_sha256(st, script)
+        body = acting_tts_payload_metadata(st, script, voice, temperature)
+    elif mode == "prompt_inline":
+        prompt = RC.acting_prompt_inline(st, script) if RC is not None else f"[{st}] {script}"
+        sha = RC.acting_prompt_sha256(prompt) if RC is not None else hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        body = acting_tts_payload(prompt, voice, temperature)
+    else:
+        raise RuntimeError(f"알 수 없는 style_mode: {mode!r}")
     keys = _acting_tts_keys()
     if not keys:
         raise RuntimeError("GEMINI_TTS_KEY(1~20)/GEMINI_TTS_KEYS 가 설정되지 않았습니다")
-    payload = json.dumps(acting_tts_payload(prompt, voice, temperature)).encode("utf-8")
+    payload = json.dumps(body).encode("utf-8")
     last_err: object = None
     timeout = max(90, min(900, 90 + int(len(script) * 0.15)))
     for idx, key in enumerate(keys, 1):
@@ -4870,16 +4967,17 @@ def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
                     else:
                         m = re.search(r"rate=(\d+)", mime)
                         _acting_pcm_to_wav(raw, int(m.group(1)) if m else 24000, out_wav)
-                    sh = RC.acting_prompt_sha256(prompt) if RC is not None else hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-                    return {"prompt": prompt, "prompt_sha256": sh, "model": model_used, "key_idx": idx}
+                    return {"prompt": prompt, "prompt_sha256": sha, "model": model_used,
+                            "key_idx": idx, "style_mode": mode,
+                            "style_in_metadata": mode == "speech_metadata"}
             last_err = RuntimeError("Gemini TTS 응답에 오디오가 없습니다")
         except urllib.error.HTTPError as e:
-            body = ""
+            body_txt = ""
             try:
-                body = e.read().decode("utf-8", "ignore")[:160]
+                body_txt = e.read().decode("utf-8", "ignore")[:160]
             except Exception:  # noqa: BLE001
                 pass
-            last_err = RuntimeError(f"HTTP {e.code} {body}")
+            last_err = RuntimeError(f"HTTP {e.code} {body_txt}")
         except Exception as e:  # noqa: BLE001
             last_err = e
     raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패: {last_err}")
@@ -5012,9 +5110,11 @@ def _acting_tts_context(job: dict) -> dict:
         tts_style = str(preset.get("style") or tts_style)
         tts_model = str(preset.get("model") or "")
     model = (tts_model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip()
+    # v1.13.4 — 연기 전달 모드(prompt_inline | speech_metadata) · 모델 검증(2.5 는 prompt_inline 필수)
+    style_mode = acting_style_mode_for_model(job, model)
     return {"preset": preset, "preset_name": preset_name, "voice": voice, "tts_speed": tts_speed,
             "tts_style": tts_style, "tts_model": tts_model, "tts_engine": tts_engine,
-            "auto_num": auto_num, "tts_clean": tts_clean, "model": model}
+            "auto_num": auto_num, "tts_clean": tts_clean, "model": model, "style_mode": style_mode}
 
 
 def _acting_transcribe_wav(wav) -> str:
@@ -5156,13 +5256,31 @@ def acting_probe_gate(job: dict, scenes: List[dict], out_dir, model: str,
     path = next((c for c in cands if c.is_file()), cands[0])
     rcv = read_acting_probe_receipt(path)
     auto_num = (job or {}).get("auto_tts_numbers", True) is not False
+    # v1.13.4 — job 의 연기 전달 모드(prompt_inline | speech_metadata)와 영수증 prompt_format 일치 강제
+    exp_mode: Optional[str] = None
+    mode_probs: List[str] = []
+    try:
+        exp_mode = acting_style_mode_from_job(job)
+        if exp_mode == "speech_metadata" and not (RC is not None and hasattr(RC, "acting_metadata_model_allowed")
+                                                   and RC.acting_metadata_model_allowed(model)):
+            mode_probs.append("speech_metadata_model_not_allowed:" + str(model))
+    except Exception as e:  # noqa: BLE001
+        mode_probs.append(str(e)[:160])
     if RC is None or not hasattr(RC, "acting_probe_receipt_problems"):
         probs = ["render_common_probe_api_missing"]
     else:
-        probs = RC.acting_probe_receipt_problems(
-            rcv, scenes, model=model, now=now,
-            script_for=lambda sc: _acting_cut_script(sc, auto_num),
-            style_for=lambda sc: str((sc or {}).get("tts_style") or "").strip() or default_style)
+        try:
+            probs = RC.acting_probe_receipt_problems(
+                rcv, scenes, model=model, now=now,
+                script_for=lambda sc: _acting_cut_script(sc, auto_num),
+                style_for=lambda sc: str((sc or {}).get("tts_style") or "").strip() or default_style,
+                expected_style_mode=exp_mode)
+        except TypeError:
+            probs = RC.acting_probe_receipt_problems(
+                rcv, scenes, model=model, now=now,
+                script_for=lambda sc: _acting_cut_script(sc, auto_num),
+                style_for=lambda sc: str((sc or {}).get("tts_style") or "").strip() or default_style)
+    probs = mode_probs + list(probs or [])
     cuts: List[dict] = []
     if isinstance(rcv, dict) and isinstance(rcv.get("cuts"), list):
         cuts = [{"cut_id": c.get("cut_id") or c.get("id"), "prompt_sha256": c.get("prompt_sha256"),
@@ -5181,7 +5299,11 @@ def acting_probe_gate(job: dict, scenes: List[dict], out_dir, model: str,
 def _acting_probe_require(job: dict, scenes: List[dict], out_dir, model: str,
                           default_style: str = "") -> Optional[dict]:
     """첫 TTS 합성 직전 호출 — 영수증 없음/불합격이면 리포트를 돌려준다(호출부가 exit 2)."""
-    key = str(model or "")
+    try:
+        _mode_key = acting_style_mode_from_job(job)
+    except Exception:  # noqa: BLE001
+        _mode_key = "invalid"
+    key = f"{model or ''}|{_mode_key}"
     st = _ACTING_PROBE_STATE
     models = st.get("models") if isinstance(st.get("models"), dict) else {}
     if st.get("checked") and key in models:
@@ -5276,9 +5398,11 @@ def _acting_probe_synth_cut(sc: dict, ctx: dict, probe_dir: Path, auto_num: bool
     out_wav = probe_dir / f"{sid}.wav"
     tmp = probe_dir / f"{sid}.tmp.wav"
     row: dict = {"cut_id": sid, "verdict": "FAIL", "reasons": []}
+    style_mode = str(ctx.get("style_mode") or "prompt_inline")
     try:
         info = synthesize_tts_acting(tts_src, sc_style, sc_voice, tmp, model=sc_model or None,
-                                     temperature=preset.get("temperature") if (sc_preset_mode and preset) else None)
+                                     temperature=preset.get("temperature") if (sc_preset_mode and preset) else None,
+                                     style_mode=style_mode)
         if sc_preset_mode and preset:
             tighten_silence(tmp, _preset_stop_silence(preset), int(float(preset.get("tighten_db") or -42)))
         _apply_atempo(tmp, sc_speed)
@@ -5291,20 +5415,24 @@ def _acting_probe_synth_cut(sc: dict, ctx: dict, probe_dir: Path, auto_num: bool
         row["reasons"] = [f"synth_failed:{type(e).__name__}:{str(e)[:160]}"]
         row["passed_at"] = _acting_now_iso()
         return row
-    side_extra = {"source": "engine_probe", "scene_id": sid, "voice": sc_voice, "model": sc_model,
+    side_extra = {"source": "engine_probe", "scene_id": sid, "voice": sc_voice,
+                  "model": info.get("model") or sc_model,
                   "tts_style_source": ("scene" if str(sc.get("tts_style") or "").strip() else "job_or_preset")}
-    if RC is not None and hasattr(RC, "acting_sidecar_fields"):
-        side_extra.update(RC.acting_sidecar_fields(sc_style, tts_src, info.get("prompt")))
+    side_extra.update(_acting_side_fields(sc_style, tts_src, info))
     write_tts_sidecar(out_wav, tts_src, side_extra)
     side = read_tts_sidecar(out_wav)
     g = acting_cut_check(out_wav, side, sc)
     f0m = g.get("f0") or {}
     a = acting_cut_asr_check(out_wav, sc, auto_num=auto_num, default_style=ctx["tts_style"])
-    psha = info.get("prompt_sha256") or (RC.acting_probe_prompt_sha(sc_style, tts_src) if RC is not None else "")
+    if RC is not None and hasattr(RC, "acting_probe_sha_for"):
+        psha = info.get("prompt_sha256") or RC.acting_probe_sha_for(sc_style, tts_src, style_mode)
+    else:
+        psha = info.get("prompt_sha256") or (RC.acting_probe_prompt_sha(sc_style, tts_src) if RC is not None else "")
     ok = (g.get("verdict") == "PASS" and a.get("verdict") == "PASS")
     row.update({
         "cut_id": sid, "model": info.get("model") or ctx["model"],
         "tts_style": " ".join(sc_style.split()),
+        "style_mode": style_mode, "style_in_metadata": style_mode == "speech_metadata",
         "prompt_sha256": psha, "asr_text": a.get("asr") or "",
         "leak_hits": list(a.get("hits") or []),
         "f0_std_semi": f0m.get("f0_std_semi"), "f0_range_semi": f0m.get("f0_range_semi"),
@@ -5340,7 +5468,14 @@ def run_acting_probe(job: dict, out_dir, cut_ids: Optional[List[str]] = None) ->
     except OSError:
         pass
     scenes = [s for s in (job.get("scenes") or []) if isinstance(s, dict)]
-    ctx = _acting_tts_context(job)
+    try:
+        ctx = _acting_tts_context(job)
+    except Exception as e:  # noqa: BLE001 — 예: 2.5 모델 + speech_metadata 모드(허용 불가)
+        ctx = {"model": str(os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip(),
+               "style_mode": "prompt_inline"}
+        _acting_probe_write_fail(fail_path, [f"style_mode_invalid:{type(e).__name__}:{str(e)[:140]}"], ctx, [])
+        log(f"[acting-probe] ❌ 프로브 설정 불가 — {type(e).__name__}: {e} (exit 2)")
+        return 2
     auto_num = bool(ctx["auto_num"])
     picked: List[dict] = []
     unknown: List[str] = []
@@ -5379,16 +5514,22 @@ def run_acting_probe(job: dict, out_dir, cut_ids: Optional[List[str]] = None) ->
     failed = [r for r in rows if r.get("verdict") != "PASS"]
     passed = (not failed) and len(rows) >= min_cuts
     now_ts = time.time()
+    style_mode = str(ctx.get("style_mode") or "prompt_inline")
+    if style_mode == "speech_metadata":
+        prompt_template = '{"speech_metadata":{"style":"{style}"},"text":"{script}"}'
+    else:
+        prompt_template = (getattr(RC, "ACTING_PROMPT_INLINE_TEMPLATE", "[{style}] {script}") if RC else "[{style}] {script}")
     receipt = {
         "gate": "tts_probe", "version": ACTING_PROBE_VERSION,
         "verdict": "PASS" if passed else "FAIL",
-        "model": ctx["model"], "prompt_format": "prompt_inline",
-        "prompt_template": (getattr(RC, "ACTING_PROMPT_INLINE_TEMPLATE", "[{style}] {script}") if RC else "[{style}] {script}"),
+        "model": ctx["model"], "prompt_format": style_mode,
+        "prompt_template": prompt_template,
         "created_at": _acting_now_iso(now_ts), "created_ts": now_ts,
         "job_title": str(job.get("title") or "")[:120],
         "cut_count": len(rows), "cuts": rows,
         "thresholds": {"f0_std_min_semi": getattr(RC, "ACTING_F0_STD_MIN_SEMI", 2.4) if RC else 2.4,
-                       "leak_max": 0, "min_cuts": min_cuts},
+                       "leak_max": 0, "min_cuts": min_cuts,
+                       "style_max_chars": getattr(RC, "ACTING_METADATA_STYLE_MAX_CHARS", 80) if RC else 80},
     }
     if not passed:
         probs = ["probe_cut_failed:" + str(r.get("cut_id")) for r in failed] or ["probe_not_enough_cuts"]
@@ -6866,6 +7007,22 @@ def render(job: dict, out_dir: Path) -> int:
         write_qc_reports(out_dir, job, None, {})
         return 2
 
+    # ── v1.13.4 연기 전달 모드 검증 — speech_metadata 는 gemini-3.8-* 전용(2.5 는 prompt_inline 필수)
+    _job_style_mode = "prompt_inline"
+    _job_model_ctx = ""
+    try:
+        _ctx_pre = _acting_tts_context(job)
+        _job_style_mode = str(_ctx_pre.get("style_mode") or "prompt_inline")
+        _job_model_ctx = str(_ctx_pre.get("model") or "")
+    except Exception as e:  # noqa: BLE001
+        log(f"[acting] ❌ 연기 전달 모드 설정 불가 — {type(e).__name__}: {e}")
+        QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": 1},
+                             "errors": [{"id": "__style_mode__", "message": str(e)[:200]}], "warnings": []}
+        QCCTX["precheck_verdict"] = "FAIL"
+        write_qc_reports(out_dir, job, None, {})
+        return 2
+    log(f"[acting] 연기 전달 모드 style_mode={_job_style_mode} · model={_job_model_ctx}")
+
     # ── v1.11.0 (2026-12-26) 증분 재렌더 — `--only-scenes S76` / `S55,S58` (또는 job only_scenes)
     #    지정한 컷 ID(또는 1-based 장면 번호)만 장면 캐시를 무시하고 다시 굽는다. 나머지는 캐시 재사용.
     _only_raw = job.get("only_scenes") or job.get("rebuild_scenes") or []
@@ -6962,6 +7119,19 @@ def render(job: dict, out_dir: Path) -> int:
             QCCTX["precheck"] = {"verdict": "FAIL", "counts": _act_asr_pre.get("counts"),
                                  "errors": _act_asr_pre.get("errors"), "warnings": [],
                                  "acting_cut_asr": _act_asr_pre}
+            QCCTX["precheck_verdict"] = "FAIL"
+            write_qc_reports(out_dir, job, None, {})
+            return 2
+
+    # ── v1.13.4 speech_metadata 잡은 받은 오디오(given) 렌더로 제출돼도 probe_ok 영수증을 강제한다
+    if _job_style_mode == "speech_metadata" and _ACTING_GIVEN_WAVS:
+        _probe_pre = _acting_probe_require(job, scenes, out_dir, _job_model_ctx,
+                                           default_style=str(job.get("tts_style") or DEFAULT_TTS_STYLE))
+        if _probe_pre is not None:
+            QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": 1},
+                                 "errors": [{"id": "__probe__",
+                                             "message": "probe_ok 영수증 없음/불합격 — speech_metadata 렌더 차단"}],
+                                 "warnings": [], "acting_probe": _probe_pre}
             QCCTX["precheck_verdict"] = "FAIL"
             write_qc_reports(out_dir, job, None, {})
             return 2
@@ -7471,6 +7641,8 @@ def render(job: dict, out_dir: Path) -> int:
     log(f"[tts] voice={voice} speed={tts_speed:.2f} engine={tts_engine or 'auto'} "
         f"style={'preset' if (preset and preset.get('style')) else ('custom' if job.get('tts_style') else 'default')} "
         f"auto_num={'on' if auto_num else 'off'}")
+    style_mode = _job_style_mode
+    log(f"[acting] TTS 합성 연기 전달 모드 style_mode={style_mode}")
     croot = cache_root(job)
     global _ACTIVE_PIN_JOB
     _pin_id = str(job.get("job_id") or out_dir.name or "job")
@@ -7560,6 +7732,8 @@ def render(job: dict, out_dir: Path) -> int:
                               "model": sc_model,
                               # v2.2 — API 방식 태그(구 3.8 누수 캐시와 분리)
                               "tts_api": tts_api_tag(sc_model or None),
+                              # v1.13.4 — 연기 전달 모드(prompt_inline | speech_metadata) 로 캐시 분리
+                              "style_mode": style_mode,
                               "temperature": preset.get("temperature") if sc_preset_mode and preset else None,
                               "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
                               "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
@@ -7587,6 +7761,7 @@ def render(job: dict, out_dir: Path) -> int:
                 try:
                     log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
                         f"engine={sc_engine or 'auto'} style={'custom' if sc_style else 'default'}"
+                        f" style_mode={style_mode}"
                         + (f" model={sc_model}" if sc_model else ""))
                     # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 변환한 한글 발음(tts_src)을 읽는다
                     # v1.13.0 연기 게이트 — 엔진 합성은 예외 없이 프롬프트 인라인(`[연기지시] 대사`)만 쓴다.
@@ -7614,7 +7789,8 @@ def render(job: dict, out_dir: Path) -> int:
                         for _try in range(3):
                             _act_info = synthesize_tts_acting(tts_src, sc_style, sc_voice, tmp,
                                                               model=sc_model or None,
-                                                              temperature=preset.get("temperature"))
+                                                              temperature=preset.get("temperature"),
+                                                              style_mode=style_mode)
                             tighten_silence(tmp, _stop_sil, _stop_db)
                             _apply_atempo(tmp, sc_speed)
                             if tts_clean:
@@ -7631,7 +7807,8 @@ def render(job: dict, out_dir: Path) -> int:
                         # 비프리셋 잡도 연기 프롬프트 인라인 Gemini 합성만 사용(Cloud TTS 는 지시문을 쓰지 않음)
                         _gv = sc_voice.rsplit("-", 1)[-1] if "-" in sc_voice else sc_voice
                         _act_info = synthesize_tts_acting(tts_src, sc_style, _gv, tmp,
-                                                          model=sc_model or None)
+                                                          model=sc_model or None,
+                                                          style_mode=style_mode)
                         if abs(sc_speed - 1.0) > 0.01:
                             _apply_atempo(tmp, sc_speed)
                         if tts_clean:
@@ -7645,11 +7822,11 @@ def render(job: dict, out_dir: Path) -> int:
                                    "text": tts_src[:400]})
                         wav = croot / "tts" / akey / "tts.wav"
                         _side_extra = {"source": "engine_synth", "scene_id": str(sc.get("id") or ""),
-                                       "voice": sc_voice, "model": sc_model,
+                                       "voice": sc_voice, "model": (_act_info or {}).get("model") or sc_model,
                                        "tts_style_source": ("scene" if str(sc.get("tts_style") or "").strip()
                                                             else "job_or_preset")}
-                        if RC is not None and _act_info and hasattr(RC, "acting_sidecar_fields"):
-                            _side_extra.update(RC.acting_sidecar_fields(sc_style, tts_src, _act_info.get("prompt")))
+                        if _act_info:
+                            _side_extra.update(_acting_side_fields(sc_style, tts_src, _act_info))
                         write_tts_sidecar(wav, tts_src, _side_extra)
                         _tts_origin[i] = "synth"
                         # ── v1.13.3 합성 직후 컷별 연기(F0) · 지시문 누수(ASR) 검사
@@ -8812,7 +8989,7 @@ def main() -> int:
     import argparse
     global _ACTING_CLI_ARGV
     _ACTING_CLI_ARGV = list(sys.argv[1:])
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.13.3 (+TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 · 연기 게이트 하드 차단 · 키 풀 20)")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.13.4 (+3.8 전용 speech_metadata 모드 · TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 · 연기 게이트 하드 차단 · 키 풀 20)")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
