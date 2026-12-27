@@ -341,6 +341,17 @@ function renderPublicUrl(base: string, kind: "output" | "thumb", id: string, key
   return key ? `${base}${file}?k=${encodeURIComponent(key)}` : `${base}${file}`;
 }
 
+/* v1.3.3 — 브리지 공개 주소. Edge Runtime 의 req.url 은 내부 주소(http://<ref>.supabase.co/tablet-bridge)라
+   /functions/v1 경로가 빠져 bridge*Url 이 404 났다. 로컬 시험(localhost·127.0.0.1)이나 이미 /functions/v1/
+   경로가 들어오면 그대로, 아니면 공개 주소 `${SUPABASE_URL}/functions/v1/tablet-bridge` 로 만든다. */
+function publicBridgeBase(req: Request): string {
+  const self = new URL(req.url);
+  if (LOCAL_ORIGIN_RE.test(self.origin) || self.pathname.startsWith("/functions/v1/")) {
+    return `${self.origin}${self.pathname}`;
+  }
+  return `${SUPABASE_URL}/functions/v1/tablet-bridge`;
+}
+
 async function tabletAdmin(url: string, action: "cleanup" | "restart"): Promise<Dict> {
   if (!TABLET_TOKEN) return { ok: false, error: "no_tablet_token" };
   try {
@@ -599,8 +610,7 @@ Deno.serve(async (req: Request) => {
         }
         const id = renderJobId(d.job_id);
         const key = String(d.key || "");
-        const self = new URL(req.url);
-        const bridgeBase = `${self.origin}${self.pathname}`;
+        const bridgeBase = publicBridgeBase(req);
         return json(req, 200, {
           ok: true,
           mode: "tablet",
@@ -674,8 +684,7 @@ Deno.serve(async (req: Request) => {
           });
         }
         const key = String(d.key || "");
-        const self = new URL(req.url);
-        const bridgeBase = `${self.origin}${self.pathname}`;
+        const bridgeBase = publicBridgeBase(req);
         return json(req, 200, {
           ok: true,
           mode: "tablet",
@@ -714,8 +723,7 @@ Deno.serve(async (req: Request) => {
             error: String(d?.error || `status ${r.status}`) });
         }
         const key = String(d.key || "");
-        const self = new URL(req.url);
-        const bridgeBase = `${self.origin}${self.pathname}`;
+        const bridgeBase = publicBridgeBase(req);
         /* v1.3.3 — 무자막본(nosub)·검수용 540p 중계 URL. 태블릿이 nosub_url/preview540_url 을 준 완료 잡에서만 노출.
            render_video 는 id 의 _nosub/_preview540 접미사를 그대로 파일 경로(/output/<id>_nosub.mp4)로 넘김다. */
         const hasNosub = !!d.nosub_url;
