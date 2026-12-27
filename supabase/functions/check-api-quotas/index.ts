@@ -722,7 +722,7 @@ function notionUsage(episodes: NotionEpisode[], now: number): { byProvider: Reco
 
 async function notionSync(): Promise<NotionSync | null> {
   if (!NOTION_KEY) return null;
-  const fetchedAt = iso(nowMs());
+  const fetchedAt = iso(nowMs()) || new Date().toISOString();
   try {
     const { episodes, blocks, truncated } = await collectNotionEpisodes();
     const agg = notionUsage(episodes, nowMs());
@@ -991,7 +991,7 @@ function b64url(bytes: Uint8Array | string): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function pemToPkcs8(pem: string): Uint8Array {
+function pemToPkcs8(pem: string): Uint8Array<ArrayBuffer> {
   const body = pem
     .replace(/-----BEGIN [^-]+-----/g, "")
     .replace(/-----END [^-]+-----/g, "")
@@ -1100,7 +1100,7 @@ async function probeGcloudTts(): Promise<Dict> {
 // ── 제공자 목록 ──
 type Job = { provider: string; run: () => Promise<Dict> };
 
-const JOBS: Job[] = [
+const ALL_JOBS: Job[] = [
   { provider: "openrouter", run: probeOpenRouter },
   { provider: "groq", run: probeGroq },
   { provider: "gemini_pool", run: probeGeminiPool },
@@ -1232,6 +1232,15 @@ const JOBS: Job[] = [
   { provider: "pixabay", run: probePixabay },
   { provider: "gcloud_tts", run: probeGcloudTts },
 ];
+
+/* 숨김(만료) 제공자 — 2026-12-27 사용자 지시: EXAONE 만료 키(HTTP 401)를 사용량 화면·실측에서 숨긴다.
+   실측(JOBS)에서 빠지므로 401 호출이 없어지고, 응답·요약 카운트에도 잡히지 않는다.
+   키(EXAONE_API_KEY)·probe 정의·DEFAULTS 는 그대로 두므로, 재발급 후 이 목록에서 한 줄만
+   지우면 다음 실측부터 원래 카드로 되살아난다(저장된 행도 지우지 않고 prune 대상에서 뺀다). */
+const HIDDEN_PROVIDERS: Record<string, string> = {
+  exaone: "2026-12-19 키 만료(HTTP 401) — EXAONE_API_KEY 재발급 후 HIDDEN_PROVIDERS 에서 지우면 복구",
+};
+const JOBS: Job[] = ALL_JOBS.filter((j) => !(j.provider in HIDDEN_PROVIDERS));
 
 const DEFAULTS: Record<string, [string, string, string]> = {
   openrouter: ["OpenRouter", "🌐", "라우터"],
@@ -1452,7 +1461,7 @@ async function runProbes(): Promise<Dict> {
   const now0 = nowMs();
   for (const prev of prevRows) {
     const name = prev.provider;
-    if (!name) continue;
+    if (!name || name in HIDDEN_PROVIDERS) continue;   // 숨김(만료) 제공자는 실측·이월 모두 제외
     let reset: number | null = null;
     if (prev.reset_at) {
       const t = Date.parse(prev.reset_at);
@@ -1561,7 +1570,7 @@ async function runProbes(): Promise<Dict> {
   };
 
   await writeRows(rows);
-  const pruned = await pruneStaleRows(JOBS.map((j) => j.provider), prevRows);
+  const pruned = await pruneStaleRows(ALL_JOBS.map((j) => j.provider), prevRows);
   if (pruned.removed.length) run.notes += ` · 옛 카드 정리 ${pruned.removed.join(",")}`;
   if (pruned.failed) run.notes += ` · 옛 카드 삭제 실패(${pruned.failed})`;
   await writeRun(run);
@@ -1578,6 +1587,7 @@ async function runProbes(): Promise<Dict> {
     unknown_count: counts.unknown,
     measured: jobs.length,
     skipped,
+    hidden_providers: Object.keys(HIDDEN_PROVIDERS),
     pruned_rows: pruned,
     db_role: preferredWriteKey === SB_ANON ? "anon" : "service_role",
     notion: notion
@@ -1622,7 +1632,7 @@ Deno.serve(async (req: Request) => {
       const lastMs = Date.parse(last.finished_at);
       const elapsed = (nowMs() - lastMs) / 1000;
       if (!Number.isNaN(lastMs) && elapsed >= 0 && elapsed < MIN_INTERVAL_SEC) {
-        const rows = await readCurrent();
+        const rows = (await readCurrent()).filter((r) => !(String(r.provider || "") in HIDDEN_PROVIDERS));
         const counts = summarize(rows);
         let notionInfo: Dict = { ok: false };
         for (const r of rows) {
@@ -1649,6 +1659,7 @@ Deno.serve(async (req: Request) => {
             limited_count: counts.limited,
             error_count: counts.error,
             unknown_count: counts.unknown,
+            hidden_providers: Object.keys(HIDDEN_PROVIDERS),
             notion: notionInfo,
             providers: compact(rows),
           },

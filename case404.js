@@ -1,5 +1,6 @@
 /* ──────────────────────────────────────────────────────────────
    case404.js — 🕵️ 『케이스 404』 전용 롱폼 제작소 (?view=case404) · v3.12.52 (2026-12-26)
+   · v3.12.59 (2026-12-27) 렌더 결과 영역 추가 — 완료된 job id 로 render_job 조회 → MP4·무자막본(nosub)·540p 검수본 다운로드 버튼(URL 있을 때만 표시) · 마지막 job id localStorage 기억
    · v3.12.58 (2026-12-26) 상단 채널 전환 탭에 [🎬 2인 애니 ?view=duoanime](duoanime.js/css) 추가 — 기존 화면·데이터 변경 없음
    확정 시안(downloads/case404_studio_mockup.png · 태희님 "합격 이렇게 하자")을 그대로 구현.
    ① 상단 고정 규칙 바 — 노션 마스터 1~10절 링크 + 핵심 규칙 칩 4 · 금지 칩 4
@@ -268,6 +269,20 @@
                   '<button type="button" class="c404-btn primary" id="c404RenderBtn" data-c404="renderModal">🎬 렌더 실행 (nosub 포함)</button>' +
                 '</div>' +
                 '<div class="c404-renderhint" id="c404RenderHint"></div>' +
+                /* v3.12.59 — 렌더 결과 영역: 완료된 job id 로 render_job 조회 → MP4·무자막본·540p 다운로드(URL 있을 때만 버튼 표시) */
+                '<div class="c404-jobline">' +
+                  '<input type="text" class="c404-jobid" id="c404JobId" placeholder="완료된 렌더 job id" autocomplete="off" spellcheck="false" aria-label="렌더 작업 ID" />' +
+                  '<button type="button" class="c404-mini" data-c404="loadJob">↻ 결과 불러오기</button>' +
+                '</div>' +
+                '<div class="c404-result" id="c404Result" hidden>' +
+                  '<video id="c404Video" controls playsinline></video>' +
+                  '<div class="c404-resultbar">' +
+                    '<a class="c404-btn sub" id="c404Dl" download="case404.mp4" hidden>⬇ MP4</a>' +
+                    '<a class="c404-btn sub" id="c404DlNosub" download="case404_nosub.mp4" hidden>⬇ 무자막본 (nosub)</a>' +
+                    '<a class="c404-btn sub" id="c404Dl540" download="case404_540p.mp4" hidden>⬇ 540p 검수본</a>' +
+                  '</div>' +
+                  '<div class="c404-jobmeta" id="c404JobMeta"></div>' +
+                '</div>' +
               '</section>' +
             '</div>' +
           '</div>' +
@@ -580,6 +595,64 @@
       });
   }
 
+  /* ── 렌더 결과 영역 (v3.12.59) — job id → render_job → MP4·무자막본·540p 다운로드 ── */
+  var LS_JOB = 'pickle_c404_last_job';
+  var jobPolling = null;
+  function setJobDl(id, url, fname) {
+    var a = el(id);
+    if (!a) return;
+    if (url) { a.href = url; a.setAttribute('download', fname); a.hidden = false; }
+    else { a.hidden = true; a.removeAttribute('href'); }
+  }
+  function showJobResult(j) {
+    var box = el('c404Result');
+    var meta = el('c404JobMeta');
+    if (!box) return;
+    if (!j || j.ok === false) {
+      box.hidden = true;
+      if (meta) meta.textContent = '';
+      toast('작업 결과를 불러오지 못했습니다: ' + ((j && (j.message || j.error)) || 'unknown'));
+      return;
+    }
+    var video = j.bridgeVideoUrl || j.videoUrl || '';
+    var nosub = j.bridgeNosubUrl || '';
+    var p540 = j.bridgePreview540Url || '';
+    box.hidden = false;
+    var v = el('c404Video');
+    if (v) {
+      if (video) { v.src = video; v.load(); } else { v.removeAttribute('src'); }
+    }
+    setJobDl('c404Dl', video, 'case404.mp4');
+    setJobDl('c404DlNosub', nosub, 'case404_nosub.mp4');
+    setJobDl('c404Dl540', p540, 'case404_540p.mp4');
+    if (meta) {
+      var bits = ['상태 ' + (j.status || 'unknown')];
+      if (j.progress != null) bits.push(j.progress + '%');
+      bits.push('무자막본 ' + (nosub ? '✓' : '—'));
+      bits.push('540p ' + (p540 ? '✓' : '—'));
+      meta.textContent = bits.join(' · ');
+    }
+  }
+  function loadJob(id) {
+    var input = el('c404JobId');
+    var jid = String(id || (input && input.value) || tryGet(LS_JOB) || '').trim();
+    if (input && jid) input.value = jid;
+    if (!jid) { toast('완료된 렌더 job id 를 입력하세요.'); return; }
+    trySet(LS_JOB, jid);
+    clearTimeout(jobPolling);
+    fetch(bridgeUrl() + '?action=render_job&id=' + encodeURIComponent(jid), { headers: bridgeHeaders(), cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        j = j || {};
+        if (!j.ok) { showJobResult({ ok: false, error: j.error || 'job_not_found' }); return; }
+        showJobResult(j);
+        if (j.status !== 'done' && j.status !== 'error') {
+          jobPolling = setTimeout(function () { loadJob(jid); }, 5000);
+        }
+      })
+      .catch(function () { toast('태블릿 중계 호출 실패 — 잠시 뒤 다시 시도하세요.'); });
+  }
+
   /* ── 모달 ─────────────────────────────────────────────────── */
   function openModal(html) {
     var m = el('c404Modal');
@@ -701,6 +774,7 @@
         if (act === 'renderModal') { openRenderModal(); return; }
         if (act === 'modalClose') { closeModal(); return; }
         if (act === 'copyJson') { copyJobJson(); return; }
+        if (act === 'loadJob') { loadJob(); return; }
       }
       /* 모달 바깥(어두운 배경)을 누르면 닫기 */
       if (ev.target && ev.target.id === 'c404Modal') { closeModal(); return; }
@@ -807,6 +881,9 @@
     try { history.replaceState(null, '', location.pathname + '?view=case404'); } catch (e) { /* ignore */ }
     tabletStatus();
     loadBgm();
+    var jid = tryGet(LS_JOB) || '';
+    var ji = el('c404JobId');
+    if (ji && jid) { ji.value = jid; loadJob(jid); }
   }
   function hide() {
     if (!root) return;

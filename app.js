@@ -1,4 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
+   · v3.12.59 (2026-12-27) 📊 AI-API 사용량: 만료된 EXAONE 키(HTTP 401)를 사용량 화면 카드·위험/오류 집계에서 숨김(QUOTA_HIDDEN_PROVIDERS · 재발급 시 목록에서 지우면 복구)
    · v3.12.58 (2026-12-26) 📺 우리 채널 현황 인기순=전체 영상 조회수순 — 백엔드 topVideos(전체 스캔) 우선, 없으면 실측 분석 스냅샷 합산
    · v3.12.57 (2026-12-26) 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 추가(예약 숨김 v3.12.55 유지)
    · v3.12.55 (2026-12-26) 🚫 우리 채널 현황에서 예약 영상 숨김 — 유튜브 예약 업로드(privacy scheduled·scheduleAt)와 노션 06 '예약' 일정을 ysRows 에서 제외(공개 영상·'미제작'만)
@@ -299,6 +300,10 @@
   /* ── 📊 AI-API-사용량 채널방 (비서 회의실과 분리된 방) ──────── */
   var QUOTA_SLUG = 'api-usage';
   var QUOTA_STATUS_LABEL = { ok: '정상', limited: '한도초과', error: '오류', unknown: '미확인' };
+  /* 2026-12-27 — 사용량 화면에서 숨길 제공자(만료된 키). 키·실측 정의는 그대로 두고 화면의
+     카드·집계(위험/오류 카운트)에서만 뺀다. 재발급 후 이 목록에서 provider 를 지우면 되살아난다.
+     (check-api-quotas 의 HIDDEN_PROVIDERS 와 같은 목록) */
+  var QUOTA_HIDDEN_PROVIDERS = { exaone: true };
 
   /* ── AI 팀장 실사용 순위 (2026-12-03 확정) ──────────────────
      📊 AI-API-사용량 카드에 순위 배지·역할을 붙이고, 카드 순서도 이 순위를 따른다.
@@ -402,7 +407,7 @@
     return latest || null;
   }
   function applyQuotas(quotaRows, runRows) {
-    state.quotas = (quotaRows || []).map(mapQuota);
+    state.quotas = (quotaRows || []).map(mapQuota).filter(function (q) { return !QUOTA_HIDDEN_PROVIDERS[q.provider]; });
     sortQuotas();
     state.quotaRuns = (runRows || []).map(mapRun).sort(function (a, b) {
       return (b.finishedAt || 0) - (a.finishedAt || 0);
@@ -689,6 +694,8 @@
       if (payload.old && payload.old.provider) {
         state.quotas = state.quotas.filter(function (q) { return q.provider !== payload.old.provider; });
       }
+    } else if (QUOTA_HIDDEN_PROVIDERS[row.provider]) {
+      state.quotas = state.quotas.filter(function (q) { return q.provider !== row.provider; });
     } else {
       var mapped = mapQuota(row);
       var i = state.quotas.findIndex(function (q) { return q.provider === mapped.provider; });

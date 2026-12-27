@@ -22,6 +22,9 @@
 //        script 설정에 tts_preset 이 없으면 최상위 tts_preset(≤40자)을 채워 넘긴다.
 //        → blend_baeksutal_38(별칭 blend38) 같은 확정 TTS 프리셋·BGM 기본 꺼짐이 웹 경로에서도 동작.
 //      GET  ?action=render_job&id=...    /status/{id} (진행률·로그 요약)
+//        v1.3.3 (2026-12-27) — 태블릿이 완료 응답에 nosub_url·preview540_url 을 주면
+//        bridgeNosubUrl / bridgePreview540Url 을 함께 노출한다(무자막 마스터·검수용 540p).
+//        → render_video?id=<jobId>_nosub&k=<key> · render_video?id=<jobId>_preview540&k=<key> 로 그대로 중계.
 //      GET  ?action=render_video&id=..&k=..  완성 MP4 (Range 그대로 넘김)
 //      GET  ?action=render_thumb&id=..&k=..  썸네일 PNG
 //      POST { action:"duo_anime_start", job:{…} }  🎬 2인 애니(render_duo_anime.py) 렌더 → 태블릿 8788 POST /render-duo-anime
@@ -45,7 +48,7 @@
 
 type Dict = Record<string, any>;
 
-const VERSION = "1.3.2";
+const VERSION = "1.3.3";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") || "https://fbmgkbspiswuekvlhpth.supabase.co").replace(/\/+$/, "");
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") || "").trim();
@@ -713,6 +716,10 @@ Deno.serve(async (req: Request) => {
         const key = String(d.key || "");
         const self = new URL(req.url);
         const bridgeBase = `${self.origin}${self.pathname}`;
+        /* v1.3.3 — 무자막본(nosub)·검수용 540p 중계 URL. 태블릿이 nosub_url/preview540_url 을 준 완료 잡에서만 노출.
+           render_video 는 id 의 _nosub/_preview540 접미사를 그대로 파일 경로(/output/<id>_nosub.mp4)로 넘김다. */
+        const hasNosub = !!d.nosub_url;
+        const hasPreview540 = !!d.preview540_url;
         return json(req, 200, {
           ...d,
           ok: true,
@@ -721,6 +728,8 @@ Deno.serve(async (req: Request) => {
           thumbUrl: key ? renderPublicUrl(prev.url, "thumb", id, key) : "",
           bridgeVideoUrl: key ? `${bridgeBase}?action=render_video&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}` : "",
           bridgeThumbUrl: key ? `${bridgeBase}?action=render_thumb&id=${encodeURIComponent(id)}&k=${encodeURIComponent(key)}` : "",
+          bridgeNosubUrl: (key && hasNosub) ? `${bridgeBase}?action=render_video&id=${encodeURIComponent(id + "_nosub")}&k=${encodeURIComponent(key)}` : "",
+          bridgePreview540Url: (key && hasPreview540) ? `${bridgeBase}?action=render_video&id=${encodeURIComponent(id + "_preview540")}&k=${encodeURIComponent(key)}` : "",
         });
       } catch (e) {
         return json(req, 200, { ok: false, status: "unknown", error: "tablet_unreachable",
@@ -729,6 +738,8 @@ Deno.serve(async (req: Request) => {
     }
 
     // ── 7) 웹: 완성 MP4 / 썸네일 — Range 그대로 넘긴다 ────────
+    //   v1.3.3 — id 에 _nosub / _preview540 접미사가 붙으면 같은 경로로 태블릿의
+    //   /output/<jobId>_nosub.mp4 · /output/<jobId>_preview540.mp4 를 중계한다(renderJobId 가 _ 를 허용).
     if (action === "render_video" || action === "render_thumb") {
       const id = renderJobId(u.searchParams.get("id") || body.id);
       if (!id) return json(req, 400, { ok: false, error: "bad_job_id" });

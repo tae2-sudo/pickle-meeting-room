@@ -397,3 +397,5 @@
   .lf-chtabs { margin-left: 0; }
   .lf-chtab { padding: 5px 9px; font-size: 11px; }
 }
+
+.lf-btn[hidden] { display: none !important; }

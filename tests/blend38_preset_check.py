@@ -57,10 +57,10 @@ def main() -> int:
           "tired, resigned" in str((p38 or {}).get("style") or "")
           and (p38 or {}).get("style_file") == "tts_styles/puck_baeksutal_act.txt",
           f"{len(str((p38 or {}).get('style') or ''))}자")
-    check("Seed-VC 변환(postprocess=seedvc · 50스텝 · f0_condition · auto_f0_adjust False)",
-          (p38 or {}).get("postprocess") == "seedvc"
-          and RL._seedvc_needed(p38) is True
-          and (p38 or {}).get("seedvc") == {"diffusion_steps": 50, "f0_condition": True, "auto_f0_adjust": False})
+    check("Seed-VC 변환 폐지(v1.12.0) — postprocess·seedvc 없음 · _seedvc_needed 제거",
+          (p38 or {}).get("postprocess") is None
+          and (p38 or {}).get("seedvc") is None
+          and not hasattr(RL, "_seedvc_needed"))
     check("temperature 1.0 · atempo 1.0 · batch_max_chars 200000",
           (p38 or {}).get("temperature") == 1.0 and (p38 or {}).get("atempo") == 1.0
           and (p38 or {}).get("batch_max_chars") == 200000.0)
@@ -78,8 +78,8 @@ def main() -> int:
     check("blend_baeksutal 에 bgm_default 없음(기본 BGM 동작 불변)",
           not (pold or {}).get("bgm_default"))
     raw = json.loads((ROOT / "tts_presets.json").read_text(encoding="utf-8"))
-    check("tts_presets.json 버전 1.4.0 · 다섯 프리셋",
-          raw.get("version") == "1.4.0"
+    check("tts_presets.json 버전 1.5.0 · 다섯 프리셋",
+          raw.get("version") == "1.5.0"
           and list(raw.get("presets", {}).keys()) ==
           ["xgoback_main", "xgoback_save", "blend_baeksutal", "blend_baeksutal_38", "case404_main"],
           f"{raw.get('version')} · {list(raw.get('presets', {}).keys())}")
@@ -137,7 +137,7 @@ def main() -> int:
 
     print("── ⑥ tablet-bridge 롱폼 경로 정적 확인 ──")
     ts = (ROOT.parent / "supabase" / "functions" / "tablet-bridge" / "index.ts").read_text(encoding="utf-8")
-    check("VERSION 1.3.1", 'const VERSION = "1.3.1";' in ts)
+    check("VERSION 1.3.3", 'const VERSION = "1.3.3";' in ts)
     check("롱폼 bgm 객체 통과 (isLongform)",
           "isLongform" in ts and "typeof body.bgm === \"object\"" in ts)
     check("롱폼 tts_preset 최상위 전달(≤40자)", "payload.tts_preset = String(body.tts_preset).slice(0, 40)" in ts)

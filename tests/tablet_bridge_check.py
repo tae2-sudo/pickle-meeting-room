@@ -202,6 +202,49 @@ def main() -> int:
         check("render_video Range → 206 100B", code == 206 and len(raw) == 100 and hget(hd, "content-range").startswith("bytes 0-99/"),
               f"{code} {hget(hd, 'content-range')}")
 
+        # 4-1) v1.3.3 — 무자막본(nosub) · 검수용 540p 중계 (롱폼 완료 잡에 nosub_url/preview540_url 이 있을 때)
+        lf_id = "20261227-113000-nosub1"
+        lf_key = "lfkey123"
+        lf_out = tmp / "jobs" / lf_id / "out"
+        lf_out.mkdir(parents=True)
+        main_bytes = b"\x00\x00\x00\x18ftypisom" + bytes(range(256)) * 500
+        nosub_bytes = b"\x00\x00\x00\x18ftypisom" + bytes(range(255, -1, -1)) * 480
+        p540_bytes = b"\x00\x00\x00\x18ftypisom" + bytes(range(256)) * 400
+        (lf_out / "longform_final.mp4").write_bytes(main_bytes)
+        (lf_out / "longform_nosub.mp4").write_bytes(nosub_bytes)
+        (lf_out / "longform_final_preview540.mp4").write_bytes(p540_bytes)
+        (lf_out / "thumb.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+        store.meta[lf_id] = {
+            "job_id": lf_id, "status": "done", "progress": 100, "stage": "완료", "rc": 0,
+            "kind": srv_mod.KIND_LONGFORM, "key": lf_key, "channel": "jp", "title": "nosub test",
+            "size": len(main_bytes), "has_output": True, "has_thumb": True,
+            "has_nosub": True, "nosub_size": len(nosub_bytes), "nosub_path": "out/longform_nosub.mp4",
+            "nosub_url": f"/output/{lf_id}_nosub.mp4",
+            "has_preview540": True, "preview540_size": len(p540_bytes),
+            "preview540_path": "out/longform_final_preview540.mp4",
+            "preview540_url": f"/output/{lf_id}_preview540.mp4",
+            "created_at": "2026-12-27T02:30:00", "finished_at": "2026-12-27T02:31:00", "error": "",
+        }
+        code, _, raw = req(base + f"/?action=render_job&id={lf_id}")
+        lfst = json.loads(raw)
+        check("render_job 에 bridgeNosubUrl", code == 200 and f"action=render_video&id={lf_id}_nosub&k={lf_key}" in str(lfst.get("bridgeNosubUrl", "")),
+              str(lfst.get("bridgeNosubUrl", ""))[:120])
+        check("render_job 에 bridgePreview540Url", f"action=render_video&id={lf_id}_preview540&k={lf_key}" in str(lfst.get("bridgePreview540Url", "")),
+              str(lfst.get("bridgePreview540Url", ""))[:120])
+        code, hd, raw = req(str(lfst.get("bridgeNosubUrl")))
+        check("bridgeNosubUrl → 200 video/mp4 (무자막본 일치)", code == 200 and raw == nosub_bytes and hget(hd, "content-type").startswith("video/mp4"),
+              f"{code} {len(raw)}B")
+        code, hd, raw = req(str(lfst.get("bridgeNosubUrl")), headers={"Range": "bytes=0-99"})
+        check("bridgeNosubUrl Range → 206 100B", code == 206 and len(raw) == 100 and hget(hd, "content-range").startswith(f"bytes 0-99/{len(nosub_bytes)}"),
+              f"{code} {hget(hd, 'content-range')}")
+        code, hd, raw = req(str(lfst.get("bridgePreview540Url")))
+        check("bridgePreview540Url → 200 video/mp4 (540p 일치)", code == 200 and raw == p540_bytes, f"{code} {len(raw)}B")
+        code, _, raw = req(base + f"/?action=render_job&id={jid}")
+        sh = json.loads(raw)
+        check("nosub 없는 잡은 bridgeNosubUrl·bridgePreview540Url 빈 문자열",
+              ("bridgeNosubUrl" in sh and sh.get("bridgeNosubUrl") == "" and sh.get("bridgePreview540Url") == ""),
+              str(sh.get("bridgeNosubUrl"))[:60])
+
         # 6) 썸네일 · 없는 job
         code, hd, raw = req(str(d.get("bridgeThumbUrl")))
         check("render_thumb 200 image/png", code == 200 and hget(hd, "content-type").startswith("image/png"),

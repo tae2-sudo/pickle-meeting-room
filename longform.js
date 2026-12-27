@@ -1,4 +1,5 @@
 /* 🎬 롱폼 제작실 (?view=longform) — 16:9 백수탈 스타일 롱폼 스튜디오
+   · v3.12.59 (2026-12-27) ⬇ 결과 영역에 무자막본(nosub)·540p 검수본 다운로드 버튼 추가 — tablet-bridge render_job 의 bridgeNosubUrl / bridgePreview540Url 이 있을 때만 표시
    · v3.12.58 (2026-12-26) 🎬 2인 애니 전용 롱폼 제작소(?view=duoanime · duoanime.js/css) 진입 탭 추가 — 상단 헤더 채널 전환 탭에 [🎬 2인 애니 ?view=duoanime] 추가(엑스의 고백 ↔ 케이스 404 ↔ 2인 애니) · 기존 화면·데이터 변경 없음
    · v3.12.54 (2026-12-26) 🎼 AI 생성 BGM 을 ai_bgm_pool.js + render/bgm/ai_music/manifest.json 단일 정본(36곡)으로 통일 — 필터 칩(전체/케이스 404/엑스의 고백·쇼츠) · ✂️ 자동 트림(auto_trim · loop_if_short · fade in 0.3s/out 1.5s · 추천 시작 구간) · payload bgm_trim
    · 주제·대본 → 장면 나누기 → 장면별 배경(AI 생성/업로드) · 표정 선택
@@ -1445,6 +1446,8 @@
             '<video id="lfVideo" controls playsinline></video>' +
             '<div class="lf-result-bar">' +
               '<a class="lf-btn green" id="lfDownload" download="longform.mp4">⬇ MP4 다운로드</a>' +
+              '<a class="lf-btn" id="lfNosub" download="longform_nosub.mp4" hidden>⬇ 무자막본 (nosub)</a>' +
+              '<a class="lf-btn" id="lfPreview540" download="longform_540p.mp4" hidden>⬇ 540p 검수본</a>' +
               '<a class="lf-btn" id="lfYT" target="_blank" rel="noopener">📤 유튜브 스튜디오 열기</a>' +
               '<button type="button" class="lf-btn" data-lf="copyTitle">제목 복사</button>' +
             '</div>' +
@@ -1982,7 +1985,7 @@
         toast('태블릿 렌더 실패 — 상태를 확인하세요.');
         return;
       }
-      S.job = { id: j.jobId, key: j.key, video: j.videoUrl || j.bridgeVideoUrl,
+      S.job = { id: j.jobId, key: j.key, video: j.videoUrl || j.bridgeVideoUrl, nosub: '', preview540: '',
         startedAt: Date.now(), preview: isPreview };
       setProgress(5, isPreview ? '샘플 4장면 렌더 시작 — 발음·자막·배치를 확인하세요…'
         : '렌더 시작 — 장면 배경을 만들고 음성을 합성합니다…');
@@ -2000,6 +2003,11 @@
     jget(bridge() + '?action=render_job&id=' + encodeURIComponent(S.job.id)).then(function (r) {
       var j = r.j || {};
       var st = j.status || 'unknown';
+      /* v3.12.59 — 완료 응답에 섰으면 무자막본·검수용 540p 중계 URL 저장(없으면 빈 값) */
+      if (S.job && (j.bridgeNosubUrl || j.bridgePreview540Url)) {
+        S.job.nosub = j.bridgeNosubUrl || S.job.nosub || '';
+        S.job.preview540 = j.bridgePreview540Url || S.job.preview540 || '';
+      }
       setProgress(j.progress || 3, j.stage || '렌더 중…');
       if (st === 'done') {
         el('lfRender').disabled = false;
@@ -2031,6 +2039,21 @@
     box.hidden = false;
     el('lfDownload').href = S.job.video;
     el('lfDownload').setAttribute('download', (S.title || 'longform') + '.mp4');
+    /* v3.12.59 — 무자막본·540p 검수본 버튼: 중계 URL 이 있을 때만 보인다 */
+    var extra = [['lfNosub', S.job.nosub, (S.title || 'longform') + '_nosub.mp4'],
+      ['lfPreview540', S.job.preview540, (S.title || 'longform') + '_540p.mp4']];
+    extra.forEach(function (it) {
+      var a = el(it[0]);
+      if (!a) return;
+      if (it[1]) {
+        a.href = it[1];
+        a.setAttribute('download', it[2]);
+        a.hidden = false;
+      } else {
+        a.hidden = true;
+        a.removeAttribute('href');
+      }
+    });
     el('lfYT').href = 'https://studio.youtube.com/channel/UC/videos/upload';
     v.load();
   }

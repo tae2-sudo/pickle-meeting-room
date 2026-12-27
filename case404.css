@@ -290,3 +290,17 @@
   .c404-kvbox { grid-template-columns: 1fr; }
   .c404-chtab-note { display: none; }
 }
+
+/* ── v3.12.59 · 렌더 결과 영역 (job id → render_job → MP4 · 무자막본 · 540p) ── */
+.c404-btn[hidden] { display: none !important; }
+.c404-jobline { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.c404-jobid {
+  flex: 1; min-width: 0; background: #141a26; color: #e8edf5; border: 1px solid #2b3854;
+  border-radius: 8px; padding: 7px 10px; font-size: 12px; font-family: inherit;
+}
+.c404-jobid:focus { outline: none; border-color: #4c6ef5; }
+.c404-result { margin-top: 10px; background: #0c111b; border: 1px solid #1d2740; border-radius: 10px; padding: 10px; }
+.c404-result[hidden] { display: none !important; }
+.c404-result video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; object-fit: contain; }
+.c404-resultbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.c404-jobmeta { font-size: 11px; color: #8c9bb5; margin-top: 6px; }
