@@ -1,5 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
-   · v3.12.59 (2026-12-27) 📊 AI-API 사용량: 만료된 EXAONE 키(HTTP 401)를 사용량 화면 카드·위험/오류 집계에서 숨김(QUOTA_HIDDEN_PROVIDERS · 재발급 시 목록에서 지우면 복구)
+   · v3.12.59 (2026-12-27) 📊 AI-API 사용량: 만료된 EXAONE 키(HTTP 401)를 사용량 화면 카드·위험/오류 집계에서 숨김(QUOTA_HIDDEN_PROVIDERS · 재발급 시 목록에서 지우면 복구) · Gemini 풀 1~20호(20키 합산 200회 · fforleaf 10키 합류)
    · v3.12.58 (2026-12-26) 📺 우리 채널 현황 인기순=전체 영상 조회수순 — 백엔드 topVideos(전체 스캔) 우선, 없으면 실측 분석 스냅샷 합산
    · v3.12.57 (2026-12-26) 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 추가(예약 숨김 v3.12.55 유지)
    · v3.12.55 (2026-12-26) 🚫 우리 채널 현황에서 예약 영상 숨김 — 유튜브 예약 업로드(privacy scheduled·scheduleAt)와 노션 06 '예약' 일정을 ysRows 에서 제외(공개 영상·'미제작'만)
@@ -307,10 +307,10 @@
 
   /* ── AI 팀장 실사용 순위 (2026-12-03 확정) ──────────────────
      📊 AI-API-사용량 카드에 순위 배지·역할을 붙이고, 카드 순서도 이 순위를 따른다.
-     Gemini 는 1~10호 키 10개를 한 팀장(풀)으로 묶고, Cloudflare·Requesty / OpenRouter·Z.AI 는 같은 순위다. */
+     Gemini 는 1~20호 키 20개를 한 팀장(풀)으로 묶고, Cloudflare·Requesty / OpenRouter·Z.AI 는 같은 순위다. */
   var AI_RANK = [
     { rank: 1, keys: ['upstage'], name: 'Upstage (Solar)', role: '한국어 대본 · 매운 제목 · 어투 메인' },
-    { rank: 2, keys: ['gemini_pool'], name: 'Gemini (1~10호 풀)', role: '트렌드 · 팩트 리서치 · 오디오 청취 검수 · TTS' },
+    { rank: 2, keys: ['gemini_pool'], name: 'Gemini (1~20호 풀)', role: '트렌드 · 팩트 리서치 · 오디오 청취 검수 · TTS' },
     { rank: 3, keys: ['cohere'], name: 'Cohere', role: '팩트 · 수치 · 유튜브 정책(노란딱지) 교차 검수' },
     { rank: 4, keys: ['exaone'], name: 'EXAONE', role: '한국어 대본 · 발음 보조 감수' },
     { rank: 5, keys: ['cloudflare', 'requesty'], name: 'Cloudflare / Requesty', role: '아이디어 보완 · JSON 구조 검증' },
