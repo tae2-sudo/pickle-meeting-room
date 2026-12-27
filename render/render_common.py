@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import datetime
 import hashlib
 import json
 import math
@@ -22,7 +23,8 @@ from typing import Any
 # ---------------------------------------------------------------------------
 # 상수 (2026-12-26 태쁘님 확정)
 # ---------------------------------------------------------------------------
-COMMON_VERSION = "1.1.0"   # v1.1.0 (2026-12-27) — TTS 연기(acting) 게이트 공용 규칙 추가
+COMMON_VERSION = "1.2.0"   # v1.2.0 (2026-12-27) — TTS 연기 프로브 선행 영수증(probe_ok) · 컷별 ASR 누수 검사 규칙 추가
+                           # v1.1.0 (2026-12-27) — TTS 연기(acting) 게이트 공용 규칙 추가
 TTS_MODEL_DEFAULT = "gemini-3.8-flash-tts"
 TTS_VOICE_DEFAULT = "Algenib"
 TTS_ATEMPO_DEFAULT = 1.10
@@ -753,15 +755,38 @@ ACTING_SHORT_CUT_MAX_SECONDS = 1.6
 # ── 우회 차단 목록 (job · env · CLI) ─────────────────────────────────────────
 ACTING_BYPASS_JOB_KEYS = ("tts_acting_gate", "acting_gate", "tts_acting_lock", "acting_lock",
                           "tts_style_gate", "style_gate", "skip_acting_gate", "no_acting_gate",
-                          "skip_style_gate", "no_style_gate")
+                          "skip_style_gate", "no_style_gate",
+                          # v1.2.0 — 프로브 선행 강제 우회 시도도 흔적 자체로 반려
+                          "tts_probe_gate", "probe_gate", "tts_probe_required", "skip_probe_gate",
+                          "no_probe_gate", "tts_probe_off", "probe_off", "skip_probe", "no_probe")
 ACTING_BYPASS_ENV_KEYS = ("TTS_ACTING_GATE", "ACTING_GATE", "TTS_ACTING_LOCK", "ACTING_LOCK",
-                          "SKIP_ACTING_GATE", "TTS_STYLE_GATE", "STYLE_GATE")
+                          "SKIP_ACTING_GATE", "TTS_STYLE_GATE", "STYLE_GATE",
+                          "TTS_PROBE_GATE", "PROBE_GATE", "TTS_PROBE_REQUIRED", "SKIP_PROBE_GATE",
+                          "TTS_PROBE_OFF", "PROBE_OFF")
 TTS_HASH_BYPASS_JOB_KEYS = ("tts_hash_lock", "tts_text_hash_lock")
 TTS_HASH_BYPASS_ENV_KEYS = ("TTS_HASH_LOCK",)
 ACTING_BYPASS_CLI_PREFIXES = ("--skip-acting", "--no-acting", "--acting-gate", "--acting-lock",
                               "--skip-tts-gate", "--no-tts-gate", "--skip-style-gate",
-                              "--no-style-gate", "--acting=off", "--no-acting-gate")
+                              "--no-style-gate", "--acting=off", "--no-acting-gate",
+                              "--skip-probe", "--no-probe", "--probe-gate", "--skip-tts-probe",
+                              "--no-tts-probe", "--probe-required", "--probe=off")
 _BYPASS_FALSEY = ("0", "off", "false", "no", "skip", "none", "disable", "disabled", "")
+
+# ── v1.2.0 (2026-12-27) 프로브 선행 강제 — 전량 TTS 합성 전에 소수 컷(2~3컷 · 서로 다른 감정) 프로브를
+#    먼저 돌려 (a) ASR 지시문 누수 0 · (b) F0 연기 기준 통과 를 만족한 영수증(`probe_ok.json`)이 있어야
+#    한다. 영수증에는 모델 · 프롬프트 형식(prompt_inline) · 컷별 프롬프트 해시 · 컷 id · 통과 시각이 들어간다.
+#    · `speech_metadata.style` 전용 형식은 프롬프트 형식 검사에서 반려(스타일 미반영).
+#    · 영수증은 프로브 뒤 대사·지시문이 바뀌면 프롬프트 해시 불일치로 반려된다.
+#    · 유효기간 ACTING_PROBE_MAX_AGE_H 시간, 우회 스위치·환경변수로 끌 수 없다.
+ACTING_PROBE_VERSION = "1.0.0"
+ACTING_PROBE_GATE_NAME = "tts_probe"
+ACTING_PROBE_RECEIPT_NAME = "probe_ok.json"
+ACTING_PROBE_MIN_CUTS = 2
+ACTING_PROBE_MAX_CUTS = 3
+ACTING_PROBE_MAX_AGE_H = 24.0
+ACTING_PROBE_STYLE_MODE = ACTING_STYLE_MODE_PASS      # 유일하게 통과하는 프롬프트 형식(prompt_inline)
+ACTING_LEAK_CUT_LCS_MIN = 5             # 지시문 부분 일치(누수) 최소 길이(정규화 글자)
+ACTING_LEAK_CUT_LCS_FRAC = 0.5           # 지시문 길이의 50% 이상 겹치면 누수
 
 # 지시문 낭독(누수) 검출 — ASR 전사에 섞이면 즉시 반려
 ACTING_LEAK_PHRASES = (
@@ -1230,6 +1255,209 @@ def acting_bypass_violations(job: Optional[dict] = None, env=None, argv=None) ->
 # ---------------------------------------------------------------------------
 # 셀프테스트
 # ---------------------------------------------------------------------------
+# ── v1.2.0 프로브 영수증(probe_ok) 검증 · 컷별 ASR 누수 검사 ─────────────────
+def _acting_parse_ts(v) -> Optional[float]:
+    """시각 값(ISO 문자열 · epoch 초) → epoch 초. 해석 불가면 None."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        try:
+            return float(v)
+        except Exception:  # noqa: BLE001
+            return None
+    s = str(v).strip()
+    try:
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt.timestamp()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def acting_probe_prompt_sha(style: str, script: str) -> str:
+    """프로브·합성 공통 프롬프트 인라인(`[지시문] 대사`)의 SHA256."""
+    return acting_prompt_sha256(acting_prompt_inline(style, script))
+
+
+def acting_probe_receipt_problems(receipt: Optional[dict], scenes: Optional[list], model: Optional[str] = None,
+                                  now: Optional[float] = None, script_for=None, style_for=None) -> list[str]:
+    """프로브 영수증(`probe_ok.json`) 검사 — 문제 목록(빈 목록이면 합격).
+
+    · 없음/읽기불가 · verdict != PASS · gate 이름 · prompt_format != prompt_inline · model 불일치
+    · 컷 수 < ACTING_PROBE_MIN_CUTS(2) · 컷별 통과 시각 누락 · 유효기간(24h) 만료
+    · 컷별: job 에 없는 컷 · 프롬프트 해시(지시문·대사가 그대로인지) 불일치 · ASR 누수 0 아님 ·
+            F0 표준편차 < 하한(2.4) · 컷 verdict != PASS
+    · 서로 다른 감정(지시문) 수 — job 에 여러 지시문이 있으면 프로브도 서로 달라야 한다.
+    script_for(scene)->str / style_for(scene)->str 을 넘기면 엔진의 숫자 독음 변환·기본 지시문까지
+    같은 프롬프트를 재계산한다.
+    """
+    probs: list[str] = []
+    if receipt is None:
+        return ["receipt_missing"]
+    if not isinstance(receipt, dict) or receipt.get("_bad"):
+        return ["receipt_unreadable"]
+    if str(receipt.get("gate") or "") != ACTING_PROBE_GATE_NAME:
+        probs.append("gate_name_invalid:" + str(receipt.get("gate") or "")[:40])
+    if str(receipt.get("verdict") or "").upper() != "PASS":
+        probs.append("receipt_verdict_not_pass:" + str(receipt.get("verdict") or "")[:40])
+    fmt = str(receipt.get("prompt_format") or "").strip().lower()
+    if fmt != ACTING_PROBE_STYLE_MODE:
+        probs.append("prompt_format_not_prompt_inline:" + (fmt or "missing"))
+    rmodel = str(receipt.get("model") or "").strip()
+    if not rmodel:
+        probs.append("model_missing")
+    elif model and rmodel != str(model).strip():
+        probs.append("model_mismatch:" + rmodel + "!=" + str(model).strip())
+    cuts = receipt.get("cuts")
+    if not isinstance(cuts, list):
+        cuts = []
+    if len(cuts) < ACTING_PROBE_MIN_CUTS:
+        probs.append(f"probe_cuts_too_few:{len(cuts)}<{ACTING_PROBE_MIN_CUTS}")
+    # 시각 — created_ts/created_at/컷 passed_at 중 가장 최근 값 기준으로 유효기간 확인
+    tss: list[float] = []
+    for v in [receipt.get("created_ts"), receipt.get("created_at")] + [
+            c.get("passed_at") for c in cuts if isinstance(c, dict)]:
+        t = _acting_parse_ts(v)
+        if t is not None:
+            tss.append(t)
+    if not tss:
+        probs.append("created_at_missing")
+    else:
+        now_ts = float(now) if now is not None else time.time()
+        age_h = (now_ts - max(tss)) / 3600.0
+        if age_h < -0.25:
+            probs.append(f"probe_time_in_future:{-age_h:.1f}h")
+        elif age_h > ACTING_PROBE_MAX_AGE_H:
+            probs.append(f"probe_expired:{age_h:.1f}h>{ACTING_PROBE_MAX_AGE_H:g}h")
+    by_id: dict[str, dict] = {}
+    for sc in (scenes or []):
+        if isinstance(sc, dict) and sc.get("id") is not None:
+            by_id[str(sc.get("id"))] = sc
+    # job 이 가진 서로 다른 지시문 수 — 프로브는 가능한 한 서로 다른 감정으로 받아야 한다
+    job_styles: set[str] = set()
+    for sc in (scenes or []):
+        if not isinstance(sc, dict):
+            continue
+        if sc.get("silent") is True or not str(sc.get("tts_text") or sc.get("text") or "").strip():
+            continue
+        sj = str(style_for(sc) if style_for else (sc.get("tts_style") or "")).strip()
+        if sj:
+            job_styles.add(_acting_norm_text(sj))
+    distinct_need = min(ACTING_PROBE_MIN_CUTS, len(job_styles)) if job_styles else ACTING_PROBE_MIN_CUTS
+    probe_styles: set[str] = set()
+    good_cuts = 0
+    for k, c in enumerate(cuts):
+        if not isinstance(c, dict):
+            probs.append(f"cut[{k}]_unreadable")
+            continue
+        cid = str(c.get("cut_id") or c.get("id") or "").strip()
+        tag = cid or f"cut[{k}]"
+        if not cid:
+            probs.append(f"cut_id_missing:cut[{k}]")
+            continue
+        if by_id and cid not in by_id:
+            probs.append(f"cut_not_in_job:{cid}")
+            continue
+        sc = by_id.get(cid) or {}
+        cprobs: list[str] = []
+        if _acting_parse_ts(c.get("passed_at")) is None:
+            cprobs.append("passed_at_missing")
+        style = str(style_for(sc) if style_for else (sc.get("tts_style") or "")).strip()
+        script = str(script_for(sc) if script_for else (sc.get("tts_text") or sc.get("text") or "")).strip()
+        if not style:
+            cprobs.append("scene_style_missing")
+        if not script:
+            cprobs.append("scene_text_missing")
+        rec_style = str(c.get("tts_style") or "").strip()
+        if rec_style:
+            probe_styles.add(_acting_norm_text(rec_style))
+            if style and _acting_norm_text(rec_style) != _acting_norm_text(style):
+                cprobs.append("tts_style_mismatch")
+        elif style:
+            probe_styles.add(_acting_norm_text(style))
+        exp_sha = acting_probe_prompt_sha(style, script) if (style and script) else ""
+        got_sha = str(c.get("prompt_sha256") or "").strip().lower()
+        if not got_sha:
+            cprobs.append("prompt_sha256_missing")
+        elif not re.fullmatch(r"[0-9a-f]{64}", got_sha):
+            cprobs.append("prompt_sha256_invalid")
+        elif exp_sha and got_sha != exp_sha:
+            cprobs.append("prompt_sha256_mismatch")
+        rmodel_cut = str(c.get("model") or "").strip()
+        if rmodel_cut and model and rmodel_cut != str(model).strip():
+            cprobs.append("cut_model_mismatch:" + rmodel_cut)
+        # (a) ASR 지시문 누수 0
+        asr = str(c.get("asr_text") or c.get("asr") or "").strip()
+        if not asr:
+            cprobs.append("asr_empty")
+        lh = c.get("leak_hits")
+        if lh is None:
+            if c.get("leak") is True:
+                cprobs.append("leak_hits_missing")
+        elif not isinstance(lh, list):
+            cprobs.append("leak_hits_invalid")
+        elif lh:
+            cprobs.append("leak:" + str(lh[0])[:60])
+        # (b) F0 연기 기준 통과
+        f0 = c.get("f0_std_semi")
+        try:
+            f0v = float(f0) if f0 is not None else None
+        except (TypeError, ValueError):
+            f0v = None
+        if f0v is None:
+            cprobs.append("f0_std_missing")
+        elif f0v < ACTING_F0_STD_MIN_SEMI:
+            cprobs.append(f"f0_flat:{f0v}<{ACTING_F0_STD_MIN_SEMI}")
+        if "f0_ok" in c and c.get("f0_ok") is not True:
+            cprobs.append("f0_not_ok")
+        if str(c.get("verdict") or "").upper() != "PASS":
+            cprobs.append("cut_verdict_not_pass:" + str(c.get("verdict") or ""))
+        if cprobs:
+            probs.extend(f"{tag}:{p}" for p in cprobs)
+        else:
+            good_cuts += 1
+    if len(probe_styles) < distinct_need:
+        probs.append(f"probe_styles_not_distinct:{len(probe_styles)}<{distinct_need}")
+    if len(cuts) >= ACTING_PROBE_MIN_CUTS and good_cuts < ACTING_PROBE_MIN_CUTS:
+        probs.append(f"probe_good_cuts_too_few:{good_cuts}<{ACTING_PROBE_MIN_CUTS}")
+    return probs
+
+
+def acting_leak_scan_cut(transcript: str, style: str = "", script: str = "") -> dict:
+    """컷 1개 ASR 전사 누수 검사 (v1.2.0 — 전수 검사용).
+
+    · acting_leak_scan_text 의 지시문 어구·낱말·길이비 검사에서, ASR 이 '천 원'↔'1000원'처럼
+      숫자 표기를 달리해 쓰면 오탐하는 문자 정밀도(precision) 규칙만 뺀다.
+    · 지시문 앞부분이 전사에 그대로/부분 일치(LCS ≥ max(5, 지시문 길이의 50%))하면 누수 —
+      ASR 이 지시문을 조금 오인식해도 잡는다(2026-12-27 EP18 v4 43/75 누수 탐지 방식).
+      단, 그 부분 문자열이 대사 원문 안에 이미 있는 말이면 누수로 보지 않는다.
+    """
+    base = acting_leak_scan_text(transcript, style=style, script=script)
+    hits = [h for h in (base.get("hits") or []) if not str(h).startswith("transcript_mismatch:")]
+    nt = _acting_digits_norm(transcript)
+    ns = _acting_digits_norm(style)
+    nscript = _acting_digits_norm(script)
+    if ns and len(ns) >= 4 and ns not in nscript and nt:
+        import difflib
+        head = nt[: len(ns) + 6]
+        sm = difflib.SequenceMatcher(None, head, ns)
+        m = sm.find_longest_match(0, len(head), 0, len(ns))
+        thr = max(ACTING_LEAK_CUT_LCS_MIN, int(len(ns) * ACTING_LEAK_CUT_LCS_FRAC))
+        if m.size >= thr:
+            seg = head[m.a:m.a + m.size]
+            if seg and seg not in nscript:
+                hits.append(f"style_lcs_in_transcript:{m.size}/{len(ns)}")
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for h in hits:
+        if h not in seen:
+            seen.add(h)
+            uniq.append(h)
+    out = dict(base)
+    out["hits"] = uniq
+    out["leak"] = bool(uniq)
+    return out
+
+
 def _make_tone_plus_silence_wav(path: Path, sr: int = AUDIO_SR, tone_s: float = 0.5, sil_s: float = 1.0) -> None:
     samples = array.array("h")
     n_tone = int(sr * tone_s)
@@ -1361,6 +1589,58 @@ def _selftest() -> int:
         check("acting_leak_scan_text",
               acting_leak_scan_text("Acting direction: low tone. 안녕하세요.", style="낮게", script="안녕하세요.")["leak"]
               and not acting_leak_scan_text("안녕하세요 반갑습니다.", style="낮게", script="안녕하세요 반갑습니다.")["leak"])
+
+        # 13. v1.2.0 프로브 영수증(probe_ok) · 컷별 누수 검사
+        scs = [
+            {"id": "S01", "tts_text": "천 원 빵을 천이백 원으로 올린 날 손님이 삼 분의 일로 줄었습니다.", "tts_style": "낮고 담담하게 충격을 전하며"},
+            {"id": "S02", "tts_text": "십 개월 만에 가게를 접고, 빚 천백만 원이 남았습니다.", "tts_style": "지치고 체념한 한숨을 섞어"},
+            {"id": "S03", "tts_text": "천 원 빵이라면서 천이백 원 받는 건 사기입니다.", "tts_style": "배신감에 목소리를 높여 따지며"},
+        ]
+        now_ts = 1800000000.0
+        rcuts = []
+        for sc_i in scs[:2]:
+            rcuts.append({"cut_id": sc_i["id"], "model": TTS_MODEL_DEFAULT,
+                          "prompt_sha256": acting_probe_prompt_sha(sc_i["tts_style"], sc_i["tts_text"]),
+                          "asr_text": sc_i["tts_text"], "leak_hits": [], "f0_std_semi": 3.6, "f0_ok": True,
+                          "verdict": "PASS", "passed_at": datetime.datetime.fromtimestamp(now_ts - 60, datetime.timezone.utc).isoformat()})
+        rc_good = {"gate": ACTING_PROBE_GATE_NAME, "version": ACTING_PROBE_VERSION, "verdict": "PASS",
+                   "model": TTS_MODEL_DEFAULT, "prompt_format": "prompt_inline",
+                   "created_at": datetime.datetime.fromtimestamp(now_ts - 60, datetime.timezone.utc).isoformat(),
+                   "created_ts": now_ts - 60, "cuts": rcuts}
+        check("acting_probe_receipt_problems 정상 PASS",
+              acting_probe_receipt_problems(rc_good, scs, model=TTS_MODEL_DEFAULT, now=now_ts) == [],
+              str(acting_probe_receipt_problems(rc_good, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
+        check("acting_probe_receipt_problems 없음 FAIL",
+              acting_probe_receipt_problems(None, scs, model=TTS_MODEL_DEFAULT, now=now_ts) == ["receipt_missing"])
+        rc_leak = json.loads(json.dumps(rc_good))
+        rc_leak["cuts"][0]["leak_hits"] = ["style_lcs_in_transcript:9/13"]
+        check("acting_probe_receipt_problems 누수 1컷 FAIL",
+              any("leak:" in p for p in acting_probe_receipt_problems(rc_leak, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
+        rc_flat = json.loads(json.dumps(rc_good))
+        rc_flat["cuts"][1]["f0_std_semi"] = 1.8
+        check("acting_probe_receipt_problems F0 미달 FAIL",
+              any("f0_flat" in p for p in acting_probe_receipt_problems(rc_flat, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
+        rc_meta = json.loads(json.dumps(rc_good))
+        rc_meta["prompt_format"] = "speech_metadata.style"
+        check("acting_probe_receipt_problems speech_metadata 형식 FAIL",
+              any("prompt_format_not_prompt_inline" in p
+                  for p in acting_probe_receipt_problems(rc_meta, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
+        rc_exp = json.loads(json.dumps(rc_good))
+        check("acting_probe_receipt_problems 만료 FAIL",
+              any("probe_expired" in p for p in acting_probe_receipt_problems(rc_exp, scs, model=TTS_MODEL_DEFAULT,
+                                                                           now=now_ts + 25 * 3600)))
+        rc_sha = json.loads(json.dumps(rc_good))
+        rc_sha["cuts"][0]["prompt_sha256"] = "0" * 64
+        check("acting_probe_receipt_problems 프롬프트 해시 불일치 FAIL",
+              any("prompt_sha256_mismatch" in p for p in acting_probe_receipt_problems(rc_sha, scs, model=TTS_MODEL_DEFAULT, now=now_ts)))
+        check("acting_leak_scan_cut 정상 전사 → 누수 아님",
+              not acting_leak_scan_cut("천 원 빵을 1000원 빵으로 바꾼 날 손님이 줄었습니다.", style="낮고 담담하게 충격을 전하며",
+                                       script="천 원 빵을 천이백 원으로 올린 날, 손님이 삼 분의 일로 줄었습니다.")["leak"])
+        check("acting_leak_scan_cut 지시문 부분 일치 → 누수",
+              acting_leak_scan_cut("배신감에 목소리를 높여 따지며 천원빵이라면서 1200원 받는 건 사기입니다",
+                                   style="배신감에 목소리를 높여 따지며", script="천 원 빵이라면서 천이백 원 받는 건 사기입니다.")["leak"])
+        check("acting_bypass_violations 프로브 우회 env",
+              bool(acting_bypass_violations(job={}, env={"TTS_PROBE_GATE": "off"}, argv=[])))
 
     print(f"SELFTEST {'PASS' if passed == total else 'FAIL'} {passed}/{total}")
     return 0 if passed == total else 1

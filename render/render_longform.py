@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.13.2 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.13.3 — 태블릿 8788 워커용.
+
+v1.13.3 (2026-12-27) — TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 (하드 차단 · 태쁘님 지시
+    "통째로 테스트 하면 안 된다고" · "그거 렌더에서 강제해")
+    · ① 프로브 선행 강제 — 엔진이 TTS 를 처음 합성하기 전에 같은 모델·같은 프롬프트 형식(prompt_inline)으로
+      소수 컷(2~3컷 · 서로 다른 감정) 프로브를 돌려 (a) ASR 누수 0 · (b) F0 연기 기준 통과를 만족한
+      영수증 `<OUT_DIR>/probe_ok.json`(모델·프롬프트 형식·컷별 프롬프트 해시·컷 id·통과 시각)이 없으면
+      전량 합성을 시작하지 않고 즉시 exit 2. 프로브 실행: `render_longform.py job.json --tts-probe`
+    · ② 배치 도중 중단 — 프로브 통과 뒤에도 합성한 컷이 F0 미달·지시문 누수면 그 자리에서 중단(exit 2).
+    · ③ ASR 지시문 누수 전수 검사 — 받은 오디오·캐시·합성 전 컷을 컷별 ASR 전사로 검사한다.
+      지시문 문구·낱말·부분 일치(LCS ≥ max(5, 지시문 길이 50%))면 FAIL. ASR 실패·빈 전사도 FAIL.
+    · ④ speech_metadata.style 전용 형식은 프롬프트 형식 검사에서 반려(스타일 미반영). 우회 불가(하드 락).
+    · v1.13.2(코드 눈 깜빡임 v2) · v1.13.1(키 풀 20) · v1.13.0(acting gate) 그대로.
 
 v1.13.2 (2026-12-27) — 코드 눈 깜빡임 v2 이식(사용자 승인 샘플) — 반감음(half) 0프레임 · 2단 하드 스냅
     · `_build_code_blink`: 열림(원본) ↔ 감음(closed) 2단 하드 스냅만 만든다 — 창 앞뒤 half 프레임 제거.
@@ -311,6 +323,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -334,7 +347,7 @@ except Exception as _e_dc:  # noqa: BLE001
     DISPLAY_CHECK = None  # type: ignore
     print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
 
-VERSION = "1.13.2"          # 2026-12-27 — v1.13.1 + 코드 눈 깜빡임 v2(반감음 0 · 2단 하드 스냅 · 실측 꺼풀 곡선·굵기·잉크색·4x AA)
+VERSION = "1.13.3"          # 2026-12-27 — v1.13.2 + TTS 프로브 선행 강제 · 지시문 누수 전수 검사(ASR) 하드 차단
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -2699,7 +2712,11 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
                 str((tn or {}).get("status") or ""),
                 # v1.13.0 — TTS 연기(acting) 게이트 · 지시문 누수 검사
                 str((QCCTX.get("acting_gate") or {}).get("verdict") or ""),
-                str((QCCTX.get("acting_leak") or {}).get("verdict") or "")]
+                str((QCCTX.get("acting_leak") or {}).get("verdict") or ""),
+                # v1.13.3 — 프로브 선행 영수증 · 컷별 ASR 누수 전수 검사 · 합성 중단
+                str((QCCTX.get("acting_probe") or {}).get("verdict") or ""),
+                str((QCCTX.get("acting_cut_asr") or {}).get("verdict") or ""),
+                str((QCCTX.get("acting_cut_inline_fail") or {}).get("verdict") or "")]
     if "FAIL" in verdicts:
         qc_verdict = "FAIL"
     elif "WARN" in verdicts or failed:
@@ -2758,6 +2775,10 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         "acting_gate": QCCTX.get("acting_gate") or {},
         "acting_gate_history": QCCTX.get("acting_gate_hist") or [],
         "acting_leak": QCCTX.get("acting_leak") or {},
+        # v1.13.3 (2026-12-27) — 프로브 선행 강제(probe_ok 영수증) · 컷별 ASR 누수 전수 검사 · 합성 중단 기록
+        "acting_probe": QCCTX.get("acting_probe") or {},
+        "acting_cut_asr": QCCTX.get("acting_cut_asr") or {},
+        "acting_cut_inline_fail": QCCTX.get("acting_cut_inline_fail") or {},
         # v1.11.0 (2026-12-26) — 0원 코드 입 3단 · 코드 눈 깜빡임 · 실제 프레임 눈검수 시트 · precheck 게이트
         "mouth_code": QCCTX.get("mouth_code") or [],
         "blink_code": QCCTX.get("blink_code") or [],
@@ -2816,6 +2837,14 @@ def render_qc_summary_html(report: dict) -> str:
             f"FAIL 컷 {len(_ag.get('fail_cuts') or [])}"
             + (f" · 우회 흔적 {len(_ag.get('violations') or [])}" if _ag.get("violations") else "")
             + f" · 누수 {_html_escape((r.get('acting_leak') or {}).get('verdict') or 'SKIP')}")
+    _ap = r.get("acting_probe") or {}
+    _aca = r.get("acting_cut_asr") or {}
+    if _ap or _aca:
+        row("TTS 프로브·누수 전수(v1.13.3)",
+            f"프로브 <b>{_html_escape(_ap.get('verdict') or '-')}</b>"
+            + (f" (모델 {_html_escape(_ap.get('model'))} · 컷 {len(_ap.get('cuts') or [])})" if _ap else "")
+            + f" · 컷별 ASR 누수 {_html_escape(_aca.get('verdict') or '-')}"
+            + (f" ({( _aca.get('counts') or {}).get('pass', 0)}/{( _aca.get('counts') or {}).get('checked', 0)}컷)" if _aca else ""))
     row("라우드니스/TP", f"I={_html_escape(i_val)} LUFS · TP={_html_escape(tp_val)} dBFS "
                          f"(Auto-Heal {sum(1 for h in heals if h.get('attempts'))}회 보정)")
     row("표정 자동 매핑", ", ".join(f"{m.get('id')}: {m.get('requested')}→{m.get('mapped')}"
@@ -4856,6 +4885,531 @@ def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
     raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패: {last_err}")
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# v1.13.3 (2026-12-27) — TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 (하드 차단)
+#   태쁘님 지시: "통째로 테스트 하면 안 된다고" · "그거 렌더에서 강제해"
+#   · ① 프로브 선행 강제 — 엔진이 TTS 를 처음 합성하기 전에, 같은 모델·같은 프롬프트 형식
+#        (`[연기지시] 대사` prompt_inline)으로 소수 컷(2~3컷 · 서로 다른 감정) 프로브를 돌려
+#        (a) ASR 지시문 누수 0 · (b) F0 연기 기준 통과 를 만족한 영수증 `<OUT_DIR>/probe_ok.json`
+#        (모델 · 프롬프트 형식 · 컷별 프롬프트 해시 · 컷 id · 통과 시각)이 없으면
+#        전량 합성을 시작하지 않고 즉시 exit 2.
+#        프로브 실행: `render_longform.py job.json --tts-probe [S03,S19,S20]`
+#   · ② 배치 도중 중단 — 프로브 통과 뒤에도 합성한 컷이 그 자리에서 F0 미달·지시문 누수면
+#        남은 컷을 뽑지 않고 그 시점에 exit 2 (쿼터 소진 방지).
+#   · ③ ASR 지시문 누수 전수 검사 — 컷별 ASR 전사를 전 컷(받은 오디오 · 캐시 · 합성)에 대해
+#        검사한다. 지시문 문구·낱말·부분 일치(LCS ≥ max(5, 지시문 길이 50%))면 FAIL(exit 2).
+#        표본 검사 없음 — ASR 실패·빈 전사도 통과시키지 않는다.
+#   · ④ speech_metadata.style 전용 형식은 프롬프트 형식 검사에서 반려(스타일 미반영 · v1.13.0 그대로).
+#   · 하드 락: job 옵션 · 환경변수 · CLI 로 프로브 게이트를 끌 수 없다(우회 흔적 자체가 exit 2).
+# ════════════════════════════════════════════════════════════════════════════
+ACTING_PROBE_VERSION = getattr(RC, "ACTING_PROBE_VERSION", "1.0.0") if RC is not None else "1.0.0"
+_ACTING_ASR_FN = None              # 테스트 주입용 — callable(Path) -> str ; None 이면 longform_qc ASR
+_ACTING_ASR_CACHE: Dict[str, dict] = {}      # "wav|size|mtime" → {"asr": str, "error": str}
+_ACTING_PROBE_STATE: Dict[str, object] = {"checked": False, "models": {}}
+
+
+def _acting_now_iso(ts: Optional[float] = None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts if ts is not None else time.time()))
+
+
+def _acting_cut_script(sc: dict, auto_num: bool = True) -> str:
+    """엔진이 TTS 에 넘기는 대사 — render 합성 경로와 같은 숫자 독음 변환."""
+    if sc.get("tts_text"):
+        t = str(sc.get("tts_text"))
+        try:
+            conv, nc = tts_numerals(t)
+            if nc:
+                t = conv
+        except Exception:  # noqa: BLE001
+            pass
+        return t
+    raw = str(sc.get("text") or "")
+    if auto_num:
+        try:
+            conv, nc = tts_numerals(raw)
+            if nc:
+                return conv
+        except Exception:  # noqa: BLE001
+            pass
+    return raw
+
+
+def acting_probe_receipt_path(job: dict, out_dir) -> Path:
+    """프로브 영수증 경로 — job `probe_receipt` · env TTS_PROBE_RECEIPT · 기본 `<OUT_DIR>/probe_ok.json`."""
+    p = str((job or {}).get("probe_receipt") or "").strip() or str(os.environ.get("TTS_PROBE_RECEIPT") or "").strip()
+    if p:
+        return Path(p).expanduser()
+    name = getattr(RC, "ACTING_PROBE_RECEIPT_NAME", "probe_ok.json") if RC else "probe_ok.json"
+    return Path(out_dir) / name
+
+
+def acting_probe_receipt_candidates(job: dict, out_dir) -> List[Path]:
+    """영수증 탐색 순서 — 명시 경로가 없을 때만 보조 위치까지 본다(스크린 서버 잡은 OUT_DIR 가
+    제출 뒤에 생기므로, 엔진 폴더(`~/tablet-render/engine/out/probe_ok.json`)에 미리 받은 영수증도 찾는다).
+    """
+    explicit = str((job or {}).get("probe_receipt") or "").strip() or str(os.environ.get("TTS_PROBE_RECEIPT") or "").strip()
+    prim = acting_probe_receipt_path(job, out_dir)
+    if explicit:
+        return [prim]
+    od = Path(out_dir)
+    cands = [prim, od.parent / prim.name, HERE / prim.name, HERE / "out" / prim.name]
+    out: List[Path] = []
+    for c in cands:
+        if c not in out:
+            out.append(c)
+    return out
+
+
+def read_acting_probe_receipt(path) -> Optional[dict]:
+    p = Path(str(path))
+    try:
+        if not p.is_file():
+            return None
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {"_bad": True}
+    except Exception as e:  # noqa: BLE001
+        return {"_bad": True, "error": f"{type(e).__name__}: {e}"}
+
+
+def _acting_tts_context(job: dict) -> dict:
+    """프로브 모드용 TTS 설정 해석 — render() 의 TTS 설정과 같은 규칙(tts_preset → 보이스·모델·스타일·배속)."""
+    voice = str(job.get("voice") or DEFAULT_VOICE)
+    try:
+        tts_speed = float(job.get("speed") or DEFAULT_SPEED)
+    except (TypeError, ValueError):
+        tts_speed = DEFAULT_SPEED
+    tts_speed = max(0.75, min(1.6, tts_speed))
+    tts_style = str(job.get("tts_style") or DEFAULT_TTS_STYLE)
+    auto_num = job.get("auto_tts_numbers", True) is not False
+    tts_clean = job.get("tts_clean", True) is not False
+    tts_engine = str(job.get("tts_engine") or "").strip().lower()
+    preset_name = job.get("tts_preset")
+    preset: Optional[dict] = None
+    if isinstance(preset_name, dict):
+        preset = dict(preset_name)
+        preset_name = str(preset.get("name") or "inline")
+    else:
+        preset_name = str(preset_name or "").strip()
+    if not preset_name and (str(job.get("preset") or "").strip().lower() in ("xgoback", "xgoback_wattasi")
+                            or str(job.get("channel") or "").strip().lower() in ("jp", "xgoback")):
+        preset_name = DEFAULT_TTS_PRESET
+    if str(preset_name).strip().lower() in ("off", "none", "legacy", "original", "예전"):
+        preset_name = ""
+    elif not preset_name:
+        preset_name = DEFAULT_TTS_PRESET
+    if preset is None and preset_name:
+        preset = _resolve_tts_preset(preset_name)
+        if preset is None:
+            preset = _resolve_tts_preset(DEFAULT_TTS_PRESET)
+    tts_model = ""
+    if preset:
+        voice = str(preset.get("voice") or voice)
+        tts_engine = str(preset.get("engine") or "gemini").lower()
+        try:
+            tts_speed = float(preset.get("atempo") or tts_speed)
+        except (TypeError, ValueError):
+            pass
+        tts_style = str(preset.get("style") or tts_style)
+        tts_model = str(preset.get("model") or "")
+    model = (tts_model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip()
+    return {"preset": preset, "preset_name": preset_name, "voice": voice, "tts_speed": tts_speed,
+            "tts_style": tts_style, "tts_model": tts_model, "tts_engine": tts_engine,
+            "auto_num": auto_num, "tts_clean": tts_clean, "model": model}
+
+
+def _acting_transcribe_wav(wav) -> str:
+    """컷 WAV → ASR 전사. longform_qc.transcribe_chunk(Groq whisper → Gemini 폴백) 사용."""
+    if _ACTING_ASR_FN is not None:
+        return str(_ACTING_ASR_FN(Path(str(wav))))
+    import longform_qc as _lq  # 같은 engine 폴더
+    tmpd = Path(tempfile.mkdtemp(prefix="acting_asr_"))
+    try:
+        mp3 = tmpd / "cut.mp3"
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-vn", "-ac", "1",
+                            "-ar", "16000", "-b:a", "48k", str(mp3)], capture_output=True, text=True)
+        if r.returncode != 0 or not mp3.exists() or mp3.stat().st_size <= 0:
+            raise RuntimeError("ffmpeg_wav_to_mp3_failed:" + (r.stderr or "")[-160:])
+        # Groq 무료 한도(분당 요청 수)에 걸리면 429 — 잠깐 쉬었다 다시 시도한다(최대 4회 · 2/4/8초).
+        d = None
+        last_err: Optional[Exception] = None
+        for attempt in range(4):
+            try:
+                d = _lq.transcribe_chunk(str(mp3), backend="auto", lang="ko")
+                last_err = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                if attempt < 3:
+                    time.sleep(2.0 * (2 ** attempt))
+        if last_err is not None:
+            raise last_err
+        txt = str((d or {}).get("text") or "").strip()
+        if not txt:
+            segs = (d or {}).get("segments") or []
+            txt = " ".join(str(s.get("text") or "").strip() for s in segs if isinstance(s, dict)).strip()
+        return txt
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
+
+
+def _acting_asr_cache_key(wav: Path) -> str:
+    try:
+        st = wav.stat()
+        return f"{wav}|{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        return str(wav)
+
+
+def acting_cut_asr_check(wav, sc: dict, auto_num: bool = True, default_style: str = "") -> dict:
+    """컷 1개 ASR 지시문 누수 검사 — (a) ASR 전사 (b) 누수 스캔. ASR 실패·빈 전사도 FAIL."""
+    sid = str((sc or {}).get("id") or "")
+    wp = Path(str(wav))
+    out: dict = {"id": sid, "wav": str(wp), "verdict": "FAIL", "asr": "", "hits": [],
+                 "reasons": []}
+    if not wp.is_file():
+        out["reasons"] = ["wav_missing"]
+        return out
+    key = _acting_asr_cache_key(wp)
+    hit = _ACTING_ASR_CACHE.get(key)
+    if hit is None:
+        try:
+            txt = _acting_transcribe_wav(wp)
+            hit = {"asr": txt, "error": ""}
+        except Exception as e:  # noqa: BLE001
+            hit = {"asr": "", "error": f"{type(e).__name__}: {e}"[:200]}
+        _ACTING_ASR_CACHE[key] = hit
+    asr = str(hit.get("asr") or "").strip()
+    out["asr"] = asr[:400]
+    if hit.get("error"):
+        out["reasons"] = [f"asr_failed:{hit.get('error')}"]
+        return out
+    if not asr:
+        out["reasons"] = ["asr_empty_transcript"]
+        return out
+    style = str((sc or {}).get("tts_style") or "").strip()
+    if not style:
+        side = read_tts_sidecar(wp)
+        style = str((side or {}).get("tts_style") or "").strip()
+    if not style:
+        style = str(default_style or "").strip()
+    script = _acting_cut_script(sc or {}, auto_num)
+    r = (RC.acting_leak_scan_cut(asr, style=style, script=script) if RC is not None
+         else {"leak": True, "hits": ["render_common_missing"]})
+    out["hits"] = list(r.get("hits") or [])
+    out["char_precision"] = r.get("char_precision")
+    out["len_ratio"] = r.get("len_ratio")
+    out["verdict"] = "FAIL" if out["hits"] else "PASS"
+    if out["hits"]:
+        out["reasons"] = ["leak:" + str(out["hits"][0])[:80]]
+    return out
+
+
+def acting_cut_asr_gate(job: dict, scenes: List[dict], wav_map: Dict[int, object], stage: str = "post_synth",
+                        allow_pending: bool = False, default_style: str = "") -> dict:
+    """v1.13.3 — 전 컷 ASR 지시문 누수 전수 검사 게이트. 한 컷이라도 누수/ASR 실패면 FAIL."""
+    auto_num = (job or {}).get("auto_tts_numbers", True) is not False
+    rows: List[dict] = []
+    pending: List[str] = []
+    skipped = 0
+    for i, sc in enumerate(scenes or []):
+        if not _acting_checked_scene(sc):
+            skipped += 1
+            continue
+        sid = str(sc.get("id") or f"{i + 1}")
+        wav = wav_map.get(i) if isinstance(wav_map, dict) else None
+        if not wav or not Path(str(wav)).is_file():
+            if allow_pending:
+                pending.append(sid)
+                continue
+            rows.append({"id": sid, "wav": str(wav or ""), "verdict": "FAIL", "asr": "", "hits": [],
+                         "reasons": ["wav_missing"]})
+            continue
+        rows.append(acting_cut_asr_check(wav, sc, auto_num=auto_num, default_style=default_style))
+    failed = [r for r in rows if r.get("verdict") == "FAIL"]
+    rep = {
+        "gate": "acting_cut_asr", "version": ACTING_PROBE_VERSION, "stage": stage,
+        "verdict": "FAIL" if failed else "PASS",
+        "thresholds": {"style_lcs_min": getattr(RC, "ACTING_LEAK_CUT_LCS_MIN", 5) if RC else 5,
+                       "style_lcs_frac": getattr(RC, "ACTING_LEAK_CUT_LCS_FRAC", 0.5) if RC else 0.5,
+                       "max_len_ratio": getattr(RC, "ACTING_LEAK_MAX_LEN_RATIO", 1.35) if RC else 1.35},
+        "counts": {"checked": len(rows), "pass": len(rows) - len(failed), "fail": len(failed),
+                   "skipped": skipped},
+        "fail_cuts": [r.get("id") for r in failed],
+        "errors": [{"id": r.get("id"), "reasons": r.get("reasons") or r.get("hits") or []} for r in failed],
+        "rows": rows, "pending": pending,
+    }
+    QCCTX["acting_cut_asr"] = rep
+    if rep["verdict"] == "FAIL":
+        log(f"[acting-leak] ❌ 컷별 ASR 지시문 누수 전수 검사 FAIL({stage}) — {len(failed)}/{len(rows)}컷")
+        for e in rep["errors"][:40]:
+            log(f"[acting-leak] ❌ [{e.get('id')}] " + "; ".join(str(x) for x in (e.get("reasons") or [])))
+    else:
+        log(f"[acting-leak] ✅ 컷별 ASR 지시문 누수 전수 검사 PASS({stage}) — 전 {len(rows)}컷 누수 0"
+            + (f" · 합성 예정 {len(pending)}컷" if pending else ""))
+    return rep
+
+
+def acting_probe_gate(job: dict, scenes: List[dict], out_dir, model: str,
+                      default_style: str = "", now: Optional[float] = None) -> dict:
+    """probe_ok 영수증 검증 — PASS 가 아니면 전량 합성 시작 금지(호출부가 exit 2)."""
+    cands = acting_probe_receipt_candidates(job, out_dir)
+    path = next((c for c in cands if c.is_file()), cands[0])
+    rcv = read_acting_probe_receipt(path)
+    auto_num = (job or {}).get("auto_tts_numbers", True) is not False
+    if RC is None or not hasattr(RC, "acting_probe_receipt_problems"):
+        probs = ["render_common_probe_api_missing"]
+    else:
+        probs = RC.acting_probe_receipt_problems(
+            rcv, scenes, model=model, now=now,
+            script_for=lambda sc: _acting_cut_script(sc, auto_num),
+            style_for=lambda sc: str((sc or {}).get("tts_style") or "").strip() or default_style)
+    cuts: List[dict] = []
+    if isinstance(rcv, dict) and isinstance(rcv.get("cuts"), list):
+        cuts = [{"cut_id": c.get("cut_id") or c.get("id"), "prompt_sha256": c.get("prompt_sha256"),
+                 "f0_std_semi": c.get("f0_std_semi"), "leak_hits": c.get("leak_hits")}
+                for c in rcv["cuts"] if isinstance(c, dict)]
+    return {"gate": "tts_probe", "version": ACTING_PROBE_VERSION, "stage": "pre_synth",
+            "verdict": "PASS" if not probs else "FAIL", "receipt": str(path), "model": model,
+            "prompt_format": (rcv or {}).get("prompt_format") if isinstance(rcv, dict) else None,
+            "created_at": (rcv or {}).get("created_at") if isinstance(rcv, dict) else None,
+            "cuts": cuts, "problems": probs,
+            "prompt_sha256s": [(c.get("prompt_sha256") or "")[:12] for c in cuts],
+            "min_cuts": getattr(RC, "ACTING_PROBE_MIN_CUTS", 2) if RC else 2,
+            "max_age_h": getattr(RC, "ACTING_PROBE_MAX_AGE_H", 24.0) if RC else 24.0}
+
+
+def _acting_probe_require(job: dict, scenes: List[dict], out_dir, model: str,
+                          default_style: str = "") -> Optional[dict]:
+    """첫 TTS 합성 직전 호출 — 영수증 없음/불합격이면 리포트를 돌려준다(호출부가 exit 2)."""
+    key = str(model or "")
+    st = _ACTING_PROBE_STATE
+    models = st.get("models") if isinstance(st.get("models"), dict) else {}
+    if st.get("checked") and key in models:
+        rep = models[key]
+        return None if rep.get("verdict") == "PASS" else rep
+    rep = acting_probe_gate(job, scenes, out_dir, model, default_style=default_style)
+    models[key] = rep
+    st["checked"] = True
+    st["models"] = models
+    QCCTX["acting_probe"] = rep
+    if rep.get("verdict") == "FAIL":
+        for p in rep.get("problems") or []:
+            log(f"[acting-probe] ❌ {p}")
+        log("[longform] ❌ TTS 프로브 영수증(probe_ok) 없음/불합격 — 전량 합성을 시작하지 않습니다(exit 2). "
+            "같은 모델·프롬프트 형식(2~3컷 · 서로 다른 감정)으로 먼저 프로브하세요: "
+            f"`render_longform.py job.json --tts-probe` → 영수증 {rep.get('receipt')}")
+        return rep
+    log(f"[acting-probe] ✅ 프로브 영수증 PASS — model={rep.get('model')} · 컷 "
+        f"{','.join(str(c.get('cut_id')) for c in (rep.get('cuts') or []))} · 형식 {rep.get('prompt_format')}"
+        f" · 프롬프트 해시 {','.join(str(x) for x in (rep.get('prompt_sha256s') or []))} — 전량 합성 진행")
+    return None
+
+
+def acting_probe_select_cuts(scenes: List[dict], job: Optional[dict] = None, default_style: str = "",
+                             max_n: Optional[int] = None) -> List[dict]:
+    """프로브 컷 자동 선택 — 서로 다른 감정(tts_style) 2~3컷 · ASR 가능한 길이(공백 제외 12자 이상)."""
+    max_n = int(max_n or (getattr(RC, "ACTING_PROBE_MAX_CUTS", 3) if RC else 3))
+    auto_num = (job or {}).get("auto_tts_numbers", True) is not False
+    picked: List[dict] = []
+    seen_styles: set = set()
+    rest: List[dict] = []
+    for sc in scenes or []:
+        if not isinstance(sc, dict) or not _acting_checked_scene(sc):
+            continue
+        style = str(sc.get("tts_style") or "").strip() or str(default_style or "").strip()
+        if not style:
+            continue
+        script = _acting_cut_script(sc, auto_num)
+        core = re.sub(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龯]", "", script)
+        if len(core) < 12:
+            continue
+        skey = " ".join(style.split())
+        if skey in seen_styles:
+            rest.append(sc)
+            continue
+        seen_styles.add(skey)
+        picked.append(sc)
+        if len(picked) >= max_n:
+            break
+    if len(picked) < max_n:
+        for sc in rest:
+            if len(picked) >= max_n:
+                break
+            if any(str(x.get("id")) == str(sc.get("id")) for x in picked):
+                continue
+            picked.append(sc)
+    return picked[:max_n]
+
+
+def _acting_probe_write_fail(fail_path: Path, problems: List[str], ctx: dict, rows) -> None:
+    try:
+        fail_path.write_text(json.dumps({
+            "gate": "tts_probe", "version": ACTING_PROBE_VERSION, "verdict": "FAIL",
+            "model": ctx.get("model"), "problems": problems, "cuts": rows,
+            "created_at": _acting_now_iso(), "created_ts": time.time()},
+            ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    log("[acting-probe] ❌ 프로브 불합격: " + "; ".join(problems[:8]))
+
+
+def _acting_probe_synth_cut(sc: dict, ctx: dict, probe_dir: Path, auto_num: bool) -> dict:
+    """프로브 컷 1개 합성 + 후처리 + sidecar + F0/sidecar 검사 + ASR 누수 검사 → 영수증 컷 row."""
+    sid = str(sc.get("id") or "cut")
+    preset = ctx.get("preset") or None
+    sc_voice = str(sc.get("voice") or "").strip() or ctx["voice"]
+    sc_style = str(sc.get("tts_style") or "").strip() or ctx["tts_style"]
+    try:
+        sc_speed = float(sc.get("speed")) if sc.get("speed") not in (None, "") else ctx["tts_speed"]
+    except (TypeError, ValueError):
+        sc_speed = ctx["tts_speed"]
+    sc_speed = max(0.75, min(1.6, sc_speed))
+    sc_preset_mode = bool(preset) and not sc.get("voice")
+    sc_engine = str(sc.get("tts_engine") or ctx["tts_engine"]).strip().lower()
+    if sc_voice.lower().startswith("gemini:"):
+        sc_voice = sc_voice.split(":", 1)[1].strip()
+        sc_engine = "gemini"
+    if sc_engine == "gemini" and "-" in sc_voice:
+        sc_voice = sc_voice.rsplit("-", 1)[-1]
+    sc_model = ctx["tts_model"] if sc_preset_mode else ""
+    tts_src = _acting_cut_script(sc, auto_num)
+    out_wav = probe_dir / f"{sid}.wav"
+    tmp = probe_dir / f"{sid}.tmp.wav"
+    row: dict = {"cut_id": sid, "verdict": "FAIL", "reasons": []}
+    try:
+        info = synthesize_tts_acting(tts_src, sc_style, sc_voice, tmp, model=sc_model or None,
+                                     temperature=preset.get("temperature") if (sc_preset_mode and preset) else None)
+        if sc_preset_mode and preset:
+            tighten_silence(tmp, _preset_stop_silence(preset), int(float(preset.get("tighten_db") or -42)))
+        _apply_atempo(tmp, sc_speed)
+        if ctx.get("tts_clean", True):
+            clean_tts_wav(tmp)
+        if not tmp.exists() or tmp.stat().st_size <= 1000:
+            raise RuntimeError("probe_wav_empty")
+        os.replace(tmp, out_wav)
+    except Exception as e:  # noqa: BLE001
+        row["reasons"] = [f"synth_failed:{type(e).__name__}:{str(e)[:160]}"]
+        row["passed_at"] = _acting_now_iso()
+        return row
+    side_extra = {"source": "engine_probe", "scene_id": sid, "voice": sc_voice, "model": sc_model,
+                  "tts_style_source": ("scene" if str(sc.get("tts_style") or "").strip() else "job_or_preset")}
+    if RC is not None and hasattr(RC, "acting_sidecar_fields"):
+        side_extra.update(RC.acting_sidecar_fields(sc_style, tts_src, info.get("prompt")))
+    write_tts_sidecar(out_wav, tts_src, side_extra)
+    side = read_tts_sidecar(out_wav)
+    g = acting_cut_check(out_wav, side, sc)
+    f0m = g.get("f0") or {}
+    a = acting_cut_asr_check(out_wav, sc, auto_num=auto_num, default_style=ctx["tts_style"])
+    psha = info.get("prompt_sha256") or (RC.acting_probe_prompt_sha(sc_style, tts_src) if RC is not None else "")
+    ok = (g.get("verdict") == "PASS" and a.get("verdict") == "PASS")
+    row.update({
+        "cut_id": sid, "model": info.get("model") or ctx["model"],
+        "tts_style": " ".join(sc_style.split()),
+        "prompt_sha256": psha, "asr_text": a.get("asr") or "",
+        "leak_hits": list(a.get("hits") or []),
+        "f0_std_semi": f0m.get("f0_std_semi"), "f0_range_semi": f0m.get("f0_range_semi"),
+        "f0_ok": bool(g.get("verdict") == "PASS"),
+        "verdict": "PASS" if ok else "FAIL",
+        "reasons": list(g.get("reasons") or []) + list(a.get("reasons") or []),
+        "passed_at": _acting_now_iso(), "wav": str(out_wav),
+    })
+    return row
+
+
+def run_acting_probe(job: dict, out_dir, cut_ids: Optional[List[str]] = None) -> int:
+    """v1.13.3 — TTS 연기 프로브 실행(2~3컷 · 서로 다른 감정) → `<OUT_DIR>/probe_ok.json` 영수증.
+
+    (a) ASR 지시문 누수 0 · (b) F0 연기 기준 통과 를 모든 프로브 컷이 만족해야 PASS.
+    불합격이면 영수증을 남기지 않고 기존 영수증도 지운다(exit 2).
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # 우회 흔적(env/job/CLI)이 있으면 프로브도 거부한다
+    _byp = acting_bypass_report(job)
+    QCCTX["acting_gate"] = _byp
+    if _byp.get("verdict") == "FAIL":
+        for _v in _byp.get("violations") or []:
+            log(f"[acting] ❌ 우회 시도 감지 — {_v.get('kind')}:{_v.get('key')}={_v.get('value')}")
+        log("[acting-probe] ❌ 우회 옵션 흔적이 있어 프로브를 중단합니다(exit 2)")
+        return 2
+    receipt_path = acting_probe_receipt_path(job, out_dir)
+    fail_path = receipt_path.with_name("probe_fail.json")
+    try:
+        if receipt_path.exists():
+            receipt_path.unlink()          # 새 프로브를 돌리기 전 옛 영수증은 무효
+    except OSError:
+        pass
+    scenes = [s for s in (job.get("scenes") or []) if isinstance(s, dict)]
+    ctx = _acting_tts_context(job)
+    auto_num = bool(ctx["auto_num"])
+    picked: List[dict] = []
+    unknown: List[str] = []
+    if cut_ids:
+        by_id = {str(s.get("id")): s for s in scenes}
+        for cid in cut_ids:
+            sc = by_id.get(str(cid))
+            if sc is None:
+                unknown.append(str(cid))
+            elif sc not in picked:
+                picked.append(sc)
+    else:
+        picked = acting_probe_select_cuts(scenes, job, default_style=ctx["tts_style"])
+    min_cuts = getattr(RC, "ACTING_PROBE_MIN_CUTS", 2) if RC else 2
+    max_cuts = getattr(RC, "ACTING_PROBE_MAX_CUTS", 3) if RC else 3
+    if unknown:
+        picked = []
+    if len(picked) < min_cuts:
+        probs = (["unknown_probe_cut:" + ",".join(unknown)] if unknown
+                 else [f"probe_cuts_too_few:{len(picked)}<{min_cuts}"])
+        _acting_probe_write_fail(fail_path, probs, ctx, picked)
+        return 2
+    probe_dir = out_dir / "probe"
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    rows: List[dict] = []
+    picked = picked[:max_cuts]
+    for sc in picked:
+        _st = str(sc.get("tts_style") or "").strip() or ctx["tts_style"]
+        log(f"[acting-probe] 프로브 합성 {sc.get('id')} — style={_st[:40]!r} model={ctx['model']}")
+        row = _acting_probe_synth_cut(sc, ctx, probe_dir, auto_num)
+        rows.append(row)
+        if row.get("verdict") != "PASS":
+            log(f"[acting-probe] ❌ 프로브 컷 {row.get('cut_id')} 불합격 — "
+                + "; ".join(str(x) for x in (row.get("reasons") or row.get("leak_hits") or [])[:4]))
+            break            # 한 컷이라도 불합격이면 남은 프로브 컷을 뽑지 않고 중단(쿼터 보호)
+    failed = [r for r in rows if r.get("verdict") != "PASS"]
+    passed = (not failed) and len(rows) >= min_cuts
+    now_ts = time.time()
+    receipt = {
+        "gate": "tts_probe", "version": ACTING_PROBE_VERSION,
+        "verdict": "PASS" if passed else "FAIL",
+        "model": ctx["model"], "prompt_format": "prompt_inline",
+        "prompt_template": (getattr(RC, "ACTING_PROMPT_INLINE_TEMPLATE", "[{style}] {script}") if RC else "[{style}] {script}"),
+        "created_at": _acting_now_iso(now_ts), "created_ts": now_ts,
+        "job_title": str(job.get("title") or "")[:120],
+        "cut_count": len(rows), "cuts": rows,
+        "thresholds": {"f0_std_min_semi": getattr(RC, "ACTING_F0_STD_MIN_SEMI", 2.4) if RC else 2.4,
+                       "leak_max": 0, "min_cuts": min_cuts},
+    }
+    if not passed:
+        probs = ["probe_cut_failed:" + str(r.get("cut_id")) for r in failed] or ["probe_not_enough_cuts"]
+        _acting_probe_write_fail(fail_path, probs, ctx, rows)
+        log(f"[acting-probe] ❌ 프로브 FAIL — 통과 컷 {len(rows) - len(failed)}/{len(picked)} · 영수증 미발급 (exit 2)")
+        return 2
+    try:
+        if fail_path.exists():
+            fail_path.unlink()
+    except OSError:
+        pass
+    tmp = receipt_path.with_name(receipt_path.name + ".tmp")
+    tmp.write_text(json.dumps(receipt, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, receipt_path)
+    log(f"[acting-probe] ✅ 프로브 PASS — {len(rows)}컷 · model={ctx['model']} · 영수증 {receipt_path}")
+    for r in rows:
+        log(f"[acting-probe]   - {r.get('cut_id')} f0_std={r.get('f0_std_semi')}반음 · 누수 0 · "
+            f"prompt_sha={str(r.get('prompt_sha256'))[:12]}… · {str(r.get('asr_text'))[:50]}")
+    return 0
+
+
 def display_tts_gate(job: dict) -> Optional[dict]:
     """v1.12.0 — display 자막 vs tts_text 규칙 + 폰트 글리프(□) 검사."""
     if DISPLAY_CHECK is None:
@@ -6292,6 +6846,9 @@ def render(job: dict, out_dir: Path) -> int:
     #    job tts_hash_lock=false · env TTS_HASH_LOCK=0 · CLI --skip-acting-gate 같은 흔적이 보이면
     #    그 자체로 반려(exit 2). 새 게이트는 어떤 옵션으로도 끌 수 없다.
     _ACTING_VERIFIED_SHA.clear()
+    _ACTING_PROBE_STATE["checked"] = False
+    _ACTING_PROBE_STATE["models"] = {}
+    _ACTING_ASR_CACHE.clear()
     _ACTING_GIVEN_WAVS.clear()
     _ACTING_GIVEN_WAVS.update(acting_given_wav_map(job, scenes))
     _byp = acting_bypass_report(job)
@@ -6395,6 +6952,19 @@ def render(job: dict, out_dir: Path) -> int:
         QCCTX["precheck_verdict"] = "FAIL"
         write_qc_reports(out_dir, job, None, {})
         return 2
+
+    # ── v1.13.3 TTS 연기 게이트 — 받은 오디오(given) 지시문 누수 전수 검사 (컷별 ASR · 전 컷)
+    if _ACTING_GIVEN_WAVS:
+        _act_asr_pre = acting_cut_asr_gate(job, scenes, _ACTING_GIVEN_WAVS, stage="precheck")
+        if _act_asr_pre.get("verdict") == "FAIL":
+            log("[longform] ❌ precheck 컷별 ASR 지시문 누수 전수 검사 FAIL — 렌더를 중단합니다(exit 2). "
+                "지시문을 낭독한 컷은 그대로 쓰지 말고 다시 합성하세요")
+            QCCTX["precheck"] = {"verdict": "FAIL", "counts": _act_asr_pre.get("counts"),
+                                 "errors": _act_asr_pre.get("errors"), "warnings": [],
+                                 "acting_cut_asr": _act_asr_pre}
+            QCCTX["precheck_verdict"] = "FAIL"
+            write_qc_reports(out_dir, job, None, {})
+            return 2
 
     # ── v1.9.6 (2026-12-23) 표정 자동 매핑 · 매핑 불가 하드 차단 ──
     #    cry/nervous/insomnia 처럼 프리셋에 없는 표정은 의미 기반 안전 매핑표로 가장 가까운
@@ -7021,6 +7591,19 @@ def render(job: dict, out_dir: Path) -> int:
                     # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 변환한 한글 발음(tts_src)을 읽는다
                     # v1.13.0 연기 게이트 — 엔진 합성은 예외 없이 프롬프트 인라인(`[연기지시] 대사`)만 쓴다.
                     #   speech_metadata.style 전용 전송은 연기 지시가 무시되므로(EP18 v2 사고) 금지.
+                    # v1.13.3 프로브 선행 강제 — 첫 TTS 합성 직전 probe_ok 영수증 검증(하드 차단)
+                    _probe_block = _acting_probe_require(
+                        job, scenes, out_dir,
+                        (sc_model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip(),
+                        default_style=tts_style)
+                    if _probe_block is not None:
+                        QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": 1},
+                                             "errors": [{"id": "__probe__",
+                                                         "message": "probe_ok 영수증 없음/불합격 — 전량 합성 차단"}],
+                                             "warnings": [], "acting_probe": _probe_block}
+                        QCCTX["precheck_verdict"] = "FAIL"
+                        write_qc_reports(out_dir, job, None, {})
+                        return 2
                     _act_info: Optional[dict] = None
                     if sc_preset_mode:
                         # 확정 사양(v1.12.0): Algenib · atempo 1.10 · stop_silence 0.35 직접 사용
@@ -7069,6 +7652,21 @@ def render(job: dict, out_dir: Path) -> int:
                             _side_extra.update(RC.acting_sidecar_fields(sc_style, tts_src, _act_info.get("prompt")))
                         write_tts_sidecar(wav, tts_src, _side_extra)
                         _tts_origin[i] = "synth"
+                        # ── v1.13.3 합성 직후 컷별 연기(F0) · 지시문 누수(ASR) 검사
+                        #    불합격이면 남은 컷을 뽑지 않고 그 자리에서 중단한다(쿼터 소진 방지).
+                        _cg = acting_cut_check(wav, read_tts_sidecar(wav), sc)
+                        _cl = acting_cut_asr_check(wav, sc, auto_num=auto_num, default_style=tts_style)
+                        if _cg.get("verdict") == "FAIL" or _cl.get("verdict") == "FAIL":
+                            QCCTX["acting_cut_inline_fail"] = {
+                                "gate": "acting_cut_inline", "stage": "synth", "verdict": "FAIL",
+                                "cut": str(sc.get("id") or i + 1), "gate_row": _cg, "asr_row": _cl}
+                            log(f"[acting] ❌ 합성한 컷 [{sc.get('id')}] 연기/누수 불합격 — "
+                                "남은 컷을 뽑지 않고 합성을 중단합니다(exit 2)")
+                            for _r in (list(_cg.get("reasons") or []) + list(_cl.get("hits") or [])
+                                       + list(_cl.get("reasons") or []))[:6]:
+                                log(f"[acting] ❌   {_r}")
+                            write_qc_reports(out_dir, job, None, {})
+                            return 2
                     else:
                         wav = None
                 except Exception as e:  # noqa: BLE001
@@ -7111,6 +7709,15 @@ def render(job: dict, out_dir: Path) -> int:
     if _act_post.get("verdict") == "FAIL":
         log("[longform] ❌ 합성 후 TTS 연기 게이트 FAIL — 렌더를 중단합니다(exit 2). "
             "연기 지시가 프롬프트에 실제로 먹은 컷만 쓸 수 있습니다")
+        write_qc_reports(out_dir, job, None, {})
+        return 2
+
+    # ── v1.13.3 TTS 연기 게이트 — 지시문 누수 전수 검사 (컷별 ASR · 받은 오디오·캐시·합성 전 컷)
+    _act_asr_post = acting_cut_asr_gate(job, scenes, _act_all_wavs, stage="post_synth",
+                                        default_style=tts_style)
+    if _act_asr_post.get("verdict") == "FAIL":
+        log("[longform] ❌ 컷별 ASR 지시문 누수 전수 검사 FAIL — 렌더를 중단합니다(exit 2). "
+            "지시문을 낭독한 컷은 다시 합성하세요")
         write_qc_reports(out_dir, job, None, {})
         return 2
 
@@ -8205,7 +8812,7 @@ def main() -> int:
     import argparse
     global _ACTING_CLI_ARGV
     _ACTING_CLI_ARGV = list(sys.argv[1:])
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.13.1 (+tts_text SHA256 잠금 · TTS 연기 게이트 하드 차단 · Gemini 키 풀 20)")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.13.3 (+TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 · 연기 게이트 하드 차단 · 키 풀 20)")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
@@ -8229,6 +8836,10 @@ def main() -> int:
                     help="(차단됨 · v1.13.0) TTS 연기 게이트 끄기 시도 — 우회 흔적으로 exit 2")
     ap.add_argument("--no-acting-gate", action="store_true",
                     help="(차단됨 · v1.13.0) TTS 연기 게이트 끄기 시도 — 우회 흔적으로 exit 2")
+    # v1.13.3 — TTS 연기 프로브 실행(전량 합성 전 선행 필수). 이 플래그만 주면 프로브만 돌고 렌더하지 않는다.
+    ap.add_argument("--tts-probe", nargs="?", const="", default=None, metavar="IDS",
+                    help="TTS 연기 프로브 실행 — 2~3컷(예: S03,S19,S20 · 생략 시 서로 다른 감정으로 자동 선택) "
+                         "합성→ASR 누수 0 + F0 기준 통과 확인 후 <OUT_DIR>/probe_ok.json 영수증 발급")
     a = ap.parse_args()
 
     job_path = Path(a.job).expanduser()
@@ -8264,6 +8875,10 @@ def main() -> int:
 
     job = _load_job()
     out = Path(os.environ.get("OUT_DIR") or (HERE / "out")).expanduser()
+    if a.tts_probe is not None:
+        # v1.13.3 — 프로브 모드: 프로브만 돌려 영수증을 남기고 렌더하지 않는다(0=통과, 2=불합격)
+        _ids = [x.strip() for x in str(a.tts_probe).replace(" ", ",").split(",") if x.strip()]
+        return run_acting_probe(job, out, cut_ids=_ids or None)
     rc = render(job, out)
     # v1.9.6 — h264_mediacodec 런타임 실패면 libx264 로 1회 자동 재시도(장면 캐시는 재사용돼 빠르다)
     global _HW_RUNTIME_FAIL

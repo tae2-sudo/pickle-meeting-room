@@ -478,7 +478,7 @@ def test_misc() -> None:
     # render_longform.py CLI 옵션
     check("CLI --only-scenes / --rebuild-scenes", "--only-scenes" in src and "--rebuild-scenes" in src
           and "--no-frame-qc" in src)
-    check("render_longform VERSION 1.13.2 (>= 1.11.0)", any(f'VERSION = "{v}"' in src for v in ("1.13.2", "1.13.1", "1.13.0", "1.12.1", "1.12.0", "1.11.0")))
+    check("render_longform VERSION 1.13.3 (>= 1.11.0)", any(f'VERSION = "{v}"' in src for v in ("1.13.3", "1.13.2", "1.13.1", "1.13.0", "1.12.1", "1.12.0", "1.11.0")))
     check("longform_qc VERSION 2.6.0", 'VERSION = "2.6.0"' in qsrc)
     check("wattasi_fx VERSION 1.4.0", 'VERSION = "1.4.0"' in (ROOT / "render" / "wattasi_fx.py").read_text(encoding="utf-8"))
 
