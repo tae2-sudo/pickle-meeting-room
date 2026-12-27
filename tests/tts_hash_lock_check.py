@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import wave
@@ -41,7 +42,7 @@ def mk_wav(p: Path, n: int = 2400):
 
 
 print("── 1. 버전·상수")
-check("VERSION 1.12.1", RL.VERSION == "1.12.1", RL.VERSION)
+check("VERSION 1.13.0 (>=1.12.1)", RL.VERSION in ("1.12.1", "1.13.0"), RL.VERSION)
 check("TTS_HASH_LOCK_VERSION 1.0.0", RL.TTS_HASH_LOCK_VERSION == "1.0.0")
 check("sidecar 접미사 .sha256", RL.TTS_HASH_SIDECAR_SUFFIX == ".sha256")
 
@@ -86,8 +87,22 @@ with tempfile.TemporaryDirectory() as td:
     w4 = d / "S03.wav"; mk_wav(w4)   # sidecar 없음
     rep3 = RL.tts_hash_lock_gate({}, [{"id": "S03", "tts_text": "세 번째."}], [str(w4)])
     check("sidecar 누락 → FAIL(sidecar_missing)", rep3["verdict"] == "FAIL" and rep3["errors"][0]["reason"] == "sidecar_missing")
+    # v1.13.0 하드 락 — tts_hash_lock=false 여도 잠금은 상시 켜짐(불일치는 그대로 FAIL),
+    #                  우회 흔적 자체는 acting_bypass_report 가 exit 2 로 차단한다.
     rep4 = RL.tts_hash_lock_gate({"tts_hash_lock": False}, scenes_bad, [str(w1), str(w2), str(w3)])
-    check("job tts_hash_lock=false → SKIP", rep4["verdict"] == "SKIP")
+    check("job tts_hash_lock=false → 상시 잠금 유지(불일치 FAIL)", rep4["verdict"] == "FAIL")
+    _byp4 = RL.acting_bypass_report({"tts_hash_lock": False})
+    check("job tts_hash_lock=false → 우회 시도 FAIL(exit 2)", _byp4["verdict"] == "FAIL" and _byp4["violations"])
+    _old_env = os.environ.get("TTS_HASH_LOCK")
+    os.environ["TTS_HASH_LOCK"] = "0"
+    try:
+        check("env TTS_HASH_LOCK=0 → 상시 잠금(True) · 우회 시도 FAIL",
+              RL.tts_hash_lock_enabled({}) is True and RL.acting_bypass_report({})["verdict"] == "FAIL")
+    finally:
+        if _old_env is None:
+            os.environ.pop("TTS_HASH_LOCK", None)
+        else:
+            os.environ["TTS_HASH_LOCK"] = _old_env
     rep5 = RL.tts_hash_lock_gate({}, [{"id": "S09", "text": "합성할 장면"}], [None])
     check("넘겨받은 WAV 없음 → 엔진 합성 경로(PASS·checked 0)", rep5["verdict"] == "PASS" and rep5["counts"]["checked"] == 0)
 

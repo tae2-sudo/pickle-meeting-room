@@ -22,7 +22,7 @@ from typing import Any
 # ---------------------------------------------------------------------------
 # 상수 (2026-12-26 태쁘님 확정)
 # ---------------------------------------------------------------------------
-COMMON_VERSION = "1.0.0"
+COMMON_VERSION = "1.1.0"   # v1.1.0 (2026-12-27) — TTS 연기(acting) 게이트 공용 규칙 추가
 TTS_MODEL_DEFAULT = "gemini-3.8-flash-tts"
 TTS_VOICE_DEFAULT = "Algenib"
 TTS_ATEMPO_DEFAULT = 1.10
@@ -701,6 +701,532 @@ def nosub_guard(out_dir: str | Path, min_bytes: int = 10000) -> dict[str, Any]:
     return {"ok": True, "reason": "ok", "path": str(p), "size_bytes": size, "has_video": True}
 
 
+
+# ---------------------------------------------------------------------------
+# v1.1.0 (2026-12-27) — TTS 연기(acting) 게이트 공용 규칙
+#   태쁘님 지시(2026-12-27): "렌더에서 tts 연기 지시 안먹히면 반려해. 그리고 우회할 수 없도록 막아."
+#   · EP18 v2 사고: 컷별 tts_style 을 Gemini `speech_metadata.style` 필드에만 넣자 모델이 무시 →
+#     75컷 전부 높낮이·감정 없는 납작한 낭독. 프롬프트 본문 인라인(`[지시] 대사`)만 실제로 먹고,
+#     긴 지시문은 대본으로 읽히는 누수(leak)가 있어 형식도 짧은 인라인만 통과시킨다.
+#   · 이 게이트는 job 옵션 · 환경변수 · CLI 플래그 어느 것으로도 끌 수 없다(하드 락).
+#     기존 tts_hash_lock=false / TTS_HASH_LOCK=0 같은 우회 흔적이 보이면 그 자체로 반려(FAIL)한다.
+# ---------------------------------------------------------------------------
+ACTING_GATE_VERSION = "1.0.0"
+ACTING_SIDECAR_LOCK = "tts_acting_gate"
+ACTING_STYLE_MODE_PASS = "prompt_inline"          # 유일하게 통과하는 연기 전달 방식
+ACTING_PROMPT_INLINE_TEMPLATE = "[{style}] {script}"
+ACTING_REQUIRED_FIELDS = ("tts_style", "style_mode", "tts_prompt_sha256", "style_in_prompt")
+
+# ── F0(피치) 억양 변동 객관 지표 — YIN(누적평균정규화 차분) 추정 ────────────────
+#   · 16kHz 모노 · 프레임 40ms · 홉 10ms · 탐색 65~350Hz · 유성 프레임만(에너지 > -42dB,
+#     YIN 임계 0.20). 옥타브 점프는 5프레임 중앙값 필터 + ±8반음 클립으로 제거.
+#   · 지표(반음 semitone): f0_std_semi = 억양 표준편차, f0_range_semi = p95-p5,
+#     f0_d_p90 = 프레임 간 피치 변화 |Δ|의 90퍼센트값.
+#   · 실측 캘리브레이션(2026-12-27 · 이 추정기 · ACTING_F0_STD_MIN_SEMI = 2.4, ACTING_F0_MEDIAN_MIN_SEMI = 3.35):
+#       [FAIL 기준] EP18 v2 납작한 낭독 75컷 (speech_metadata.style 무시 · work/ep18_v2_prod/tts):
+#           f0_std_semi  min 1.41 · p10 2.02 · p25 2.43 · 중앙값 2.95 · 평균 3.08 · p75 3.73 · max 6.01
+#           → 컷별 하한 2.4 미만 17/75(23%) → FAIL · 작품 중앙값 2.95 < 3.35 → FAIL
+#       [PASS 기준] EP18 v3 연기를 살린 prompt-inline 프로브 5컷 (3.8-flash · `[연기지시] 대사` ·
+#                   work/ep18_v3_prod/probe/S03_E·S19_E·S20_E·S60_E·S75_E):
+#           f0_std_semi  3.25 · 3.89 · 4.33 · 3.02 · 4.10 → min 3.02 · 중앙값 3.89
+#           → 전부 컷별 하한 2.4 이상 PASS · 중앙값 3.89 ≥ 3.35 PASS
+#       ※ 참고: work/ep18_v3_prod/tts 최종 세트는 3.8 일일 쿼터 소진으로 2.5-flash-preview-tts 대체
+#         합성이었고 f0_std 중앙값 3.24(2.4 미만 17/75)로 이 하한을 못 넘었다(v2 2.95 대비 +10%).
+#         F0 억양 변동만으로는 v2 와의 차이가 작아, 연기 지시가 실제로 먹었는지의 1차 증명은
+#         아래 sidecar(prompt_inline + 프롬프트 해시)이고 F0·누수 검사는 2·3차 객관 검증이다.
+#   · 짧은 컷(2~3음절)은 유성 프레임이 적어 지표 신뢰도가 낮을 때만 '최소 길이 예외'로 F0 하한에서
+#     면제한다(EXEMPT). 사이드카·누수·프롬프트 해시 검사는 그대로 받는다 — 우회 통로가 아니다.
+ACTING_F0_SR = 16000
+ACTING_F0_FRAME_S = 0.04
+ACTING_F0_HOP_S = 0.01
+ACTING_F0_MIN_HZ = 65.0
+ACTING_F0_MAX_HZ = 350.0
+ACTING_F0_YIN_THRESHOLD = 0.20
+ACTING_F0_MIN_ENERGY_DB = -42.0
+ACTING_F0_CLIP_SEMI = 8.0
+ACTING_F0_MIN_VOICED_FRAMES = 12
+ACTING_F0_STD_MIN_SEMI = 2.4
+ACTING_F0_MEDIAN_MIN_SEMI = 3.35
+ACTING_SHORT_CUT_MAX_CHARS = 8          # 공백 제거 8자 이하 + 1.6초 미만만 최소 길이 예외
+ACTING_SHORT_CUT_MAX_SECONDS = 1.6
+
+# ── 우회 차단 목록 (job · env · CLI) ─────────────────────────────────────────
+ACTING_BYPASS_JOB_KEYS = ("tts_acting_gate", "acting_gate", "tts_acting_lock", "acting_lock",
+                          "tts_style_gate", "style_gate", "skip_acting_gate", "no_acting_gate",
+                          "skip_style_gate", "no_style_gate")
+ACTING_BYPASS_ENV_KEYS = ("TTS_ACTING_GATE", "ACTING_GATE", "TTS_ACTING_LOCK", "ACTING_LOCK",
+                          "SKIP_ACTING_GATE", "TTS_STYLE_GATE", "STYLE_GATE")
+TTS_HASH_BYPASS_JOB_KEYS = ("tts_hash_lock", "tts_text_hash_lock")
+TTS_HASH_BYPASS_ENV_KEYS = ("TTS_HASH_LOCK",)
+ACTING_BYPASS_CLI_PREFIXES = ("--skip-acting", "--no-acting", "--acting-gate", "--acting-lock",
+                              "--skip-tts-gate", "--no-tts-gate", "--skip-style-gate",
+                              "--no-style-gate", "--acting=off", "--no-acting-gate")
+_BYPASS_FALSEY = ("0", "off", "false", "no", "skip", "none", "disable", "disabled", "")
+
+# 지시문 낭독(누수) 검출 — ASR 전사에 섞이면 즉시 반려
+ACTING_LEAK_PHRASES = (
+    "acting direction", "speech_metadata", "style prompt", "style instruction",
+    "read the following", "say the following", "speak the following", "do not read",
+    "don't read", "you are a korean", "korean narrator", "korean male narrator",
+    "voice actor", "in a low voice", "speak like", "act the emotion", "follow the acting",
+    "연기 지시", "지시문", "지시대로", "읽지 마", "읽지마", "이 감정을", "감정을 살려",
+    "목소리로 말하세요", "말하세요.", "프롬프트", "스타일 지시", "대사:", "톤으로 읽",
+)
+ACTING_LEAK_WORDS = ("tone", "instruction", "narrator", "acting")
+ACTING_LEAK_MIN_PRECISION = 0.75
+ACTING_LEAK_MAX_LEN_RATIO = 1.35
+
+
+def acting_prompt_inline(style: str, script: str) -> str:
+    """프롬프트 인라인 정본 — `[연기지시] 대사` (EP18 v3 프로브에서 누수 적고 억양 변화 가장 큼)."""
+    s = " ".join(str(style or "").split())
+    t = " ".join(str(script or "").split())
+    if not s:
+        return ""
+    return ACTING_PROMPT_INLINE_TEMPLATE.format(style=s, script=t)
+
+
+def acting_prompt_sha256(prompt: str) -> str:
+    """실제로 API 에 보낸 프롬프트 전문의 SHA256(UTF-8)."""
+    return hashlib.sha256(str(prompt or "").encode("utf-8")).hexdigest()
+
+
+def acting_sidecar_fields(style: str, script: str, prompt: Optional[str] = None) -> dict:
+    """sidecar(`<wav>.sha256`)에 반드시 기록할 연기 증명 필드."""
+    s = " ".join(str(style or "").split())
+    p = str(prompt) if prompt else acting_prompt_inline(s, script)
+    return {
+        "lock": ACTING_SIDECAR_LOCK,
+        "acting_gate_version": ACTING_GATE_VERSION,
+        "tts_style": s,
+        "style_mode": ACTING_STYLE_MODE_PASS,
+        "style_in_prompt": True,
+        "tts_prompt_sha256": acting_prompt_sha256(p),
+        "tts_prompt": p,
+        "style_prompt": p,
+    }
+
+
+def _acting_norm_text(s: str) -> str:
+    return re.sub(r"\s+", "", str(s or "")).lower()
+
+
+def acting_sidecar_problems(side: Optional[dict], scene: Optional[dict] = None) -> list[str]:
+    """연기 증명 sidecar 검사 — 문제 목록(빈 목록이면 합격)."""
+    if side is None:
+        return ["sidecar_missing"]
+    if not isinstance(side, dict) or side.get("_bad"):
+        return ["sidecar_unreadable"]
+    probs: list[str] = []
+    # ① tts_style — 컷별 연기 지시문이 비어 있으면 반려
+    style = str(side.get("tts_style") or "").strip()
+    if not style:
+        probs.append("tts_style_missing")
+    sc_style = str((scene or {}).get("tts_style") or "").strip()
+    if style and sc_style and " ".join(style.split()) != " ".join(sc_style.split()):
+        probs.append("tts_style_mismatch")
+    # ② style_mode — prompt_inline 만 통과. speech_metadata 전용은 무조건 반려
+    mode = str(side.get("style_mode") or "").strip().lower()
+    if not mode:
+        probs.append("style_mode_missing")
+    elif mode != ACTING_STYLE_MODE_PASS:
+        probs.append("style_mode_not_prompt_inline:" + mode)
+        if "speech_metadata" in mode or "metadata" in mode:
+            probs.append("speech_metadata_only_style")
+    for k in ("speech_metadata", "speech_metadata_style"):
+        if side.get(k):
+            probs.append("speech_metadata_only_style")
+    sv = str(side.get("style_sent_via") or "").strip().lower()
+    if sv and sv != "prompt_inline":
+        probs.append("style_sent_via_not_prompt_inline:" + sv)
+    # ③ style_in_prompt — 프롬프트 본문에 들어갔다는 증명 불리언
+    if side.get("style_in_prompt") is not True:
+        probs.append("style_in_prompt_not_true")
+    # ④ tts_prompt_sha256 — 실제로 보낸 프롬프트 전문 해시
+    ph = str(side.get("tts_prompt_sha256") or "").strip().lower()
+    if not ph:
+        probs.append("tts_prompt_sha256_missing")
+    elif not re.fullmatch(r"[0-9a-f]{64}", ph):
+        probs.append("tts_prompt_sha256_invalid")
+    # 프롬프트 전문이 sidecar 에 있으면 해시·지시문·대사 포함 여부까지 대조
+    prompt = str(side.get("tts_prompt") or side.get("style_prompt") or "")
+    if prompt:
+        if ph and re.fullmatch(r"[0-9a-f]{64}", ph) and acting_prompt_sha256(prompt) != ph:
+            probs.append("tts_prompt_sha256_mismatch")
+        np_ = _acting_norm_text(prompt)
+        if style and _acting_norm_text(style) not in np_:
+            probs.append("prompt_missing_style")
+        script = str(side.get("tts_text") or (scene or {}).get("tts_text") or (scene or {}).get("text") or "")
+        ns = _acting_norm_text(script)
+        if ns and ns not in np_:
+            probs.append("prompt_missing_script")
+    elif side.get("style_in_prompt") is True and not ph:
+        probs.append("tts_prompt_sha256_missing")
+    return probs
+
+
+def _acting_read_pcm(path) -> "tuple[int, list[float], int]":
+    """WAV → (원래 sr, 모노 float 리스트, 채널수). 16bit PCM 만 지원."""
+    p = Path(str(path))
+    with wave.open(str(p), "rb") as wf:
+        ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        rate = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+    if sw != 2 or not raw:
+        raise ValueError("wav_16bit_pcm_required")
+    a = array.array("h")
+    a.frombytes(raw)
+    if sys.byteorder != "little":
+        a.byteswap()
+    if ch <= 1:
+        mono = [v / 32768.0 for v in a]
+    else:
+        n = len(a) // ch
+        mono = [sum(a[i * ch:(i + 1) * ch]) / (ch * 32768.0) for i in range(n)]
+    return rate, mono, ch
+
+
+def _acting_yin_frames_numpy(a, sr: int):
+    """numpy 경로 — FFT 자기상관 기반 YIN. a: 1D float32(mid). 반환: [(f0 or None, rms_db)]"""
+    import numpy as np  # type: ignore
+    win = int(ACTING_F0_FRAME_S * sr)
+    hop = int(ACTING_F0_HOP_S * sr)
+    tlo = int(sr / ACTING_F0_MAX_HZ)
+    thi = int(sr / ACTING_F0_MIN_HZ)
+    W = win - thi
+    nfft = 1 << (win - 1).bit_length()
+    out = []
+    for i in range(0, len(a) - win, hop):
+        seg = a[i:i + win].astype(np.float64)
+        r = float(np.sqrt(np.mean(seg * seg)) + 1e-12)
+        db = 20.0 * np.log10(r)
+        if db < ACTING_F0_MIN_ENERGY_DB:
+            out.append((None, db))
+            continue
+        xa = seg[:W]
+        fb = np.fft.rfft(seg, nfft)
+        fa = np.fft.rfft(xa, nfft)
+        cross = np.fft.irfft(fb * np.conj(fa), nfft)[:thi + 1]
+        cs = np.concatenate(([0.0], np.cumsum(seg * seg)))
+        taus = np.arange(1, thi + 1)
+        ea = float(np.sum(xa * xa))
+        eb = cs[taus + W] - cs[taus]
+        d = np.maximum(ea + eb - 2.0 * cross[1:thi + 1], 0.0)
+        csum = np.cumsum(d)
+        cm = np.ones(thi + 1)
+        cm[1:] = d * taus / np.maximum(csum, 1e-12)
+        tau = None
+        for k in range(tlo, thi):
+            if cm[k] < ACTING_F0_YIN_THRESHOLD:
+                while k + 1 < thi and cm[k + 1] < cm[k]:
+                    k += 1
+                tau = k
+                break
+        if tau is None:
+            k = tlo + int(np.argmin(cm[tlo:thi]))
+            if cm[k] > 0.35:
+                out.append((None, db))
+                continue
+            tau = k
+        if 1 <= tau < thi:
+            y0, y1, y2 = cm[tau - 1], cm[tau], cm[tau + 1]
+            den = (y0 - 2.0 * y1 + y2)
+            delta = 0.5 * (y0 - y2) / den if abs(den) > 1e-12 else 0.0
+            tau = tau + float(min(1.0, max(-1.0, delta)))
+        out.append((sr / tau, db))
+    return out
+
+
+def _acting_yin_frames_py(a, sr: int):
+    """numpy 가 없을 때의 순수 파이썬 YIN(8kHz 로 낮춰 계산)."""
+    ds = 2 if sr >= 16000 else 1
+    if ds == 2:
+        a = [(a[i] + a[i + 1]) * 0.5 for i in range(0, len(a) - 1, 2)]
+        sr = sr // 2
+    win = int(ACTING_F0_FRAME_S * sr)
+    hop = int(ACTING_F0_HOP_S * sr)
+    tlo = int(sr / ACTING_F0_MAX_HZ)
+    thi = int(sr / ACTING_F0_MIN_HZ)
+    W = win - thi
+    out = []
+    for i in range(0, len(a) - win, hop):
+        seg = a[i:i + win]
+        r = math.sqrt(sum(v * v for v in seg) / max(1, len(seg))) + 1e-12
+        db = 20.0 * math.log10(r)
+        if db < ACTING_F0_MIN_ENERGY_DB:
+            out.append((None, db))
+            continue
+        d = [0.0] * (thi + 1)
+        for tau in range(1, thi + 1):
+            s = 0.0
+            for j in range(W):
+                diff = seg[j] - seg[j + tau]
+                s += diff * diff
+            d[tau] = s
+        cm = [1.0] * (thi + 1)
+        run = 0.0
+        for tau in range(1, thi + 1):
+            run += d[tau]
+            cm[tau] = d[tau] * tau / run if run > 1e-12 else 1.0
+        tau = None
+        for k in range(tlo, thi):
+            if cm[k] < ACTING_F0_YIN_THRESHOLD:
+                while k + 1 < thi and cm[k + 1] < cm[k]:
+                    k += 1
+                tau = k
+                break
+        if tau is None:
+            k = tlo + min(range(thi - tlo), key=lambda j: cm[tlo + j])
+            if cm[k] > 0.35:
+                out.append((None, db))
+                continue
+            tau = k
+        if 1 <= tau < thi:
+            y0, y1, y2 = cm[tau - 1], cm[tau], cm[tau + 1]
+            den = (y0 - 2.0 * y1 + y2)
+            delta = 0.5 * (y0 - y2) / den if abs(den) > 1e-12 else 0.0
+            tau = tau + min(1.0, max(-1.0, delta))
+        out.append((sr / tau, db))
+    return out
+
+
+def acting_f0_metrics(wav_path) -> dict:
+    """컷 WAV 의 억양 변동 지표 — f0_std_semi(반음) · f0_range_semi · f0_d_p90 · voiced_frames."""
+    p = Path(str(wav_path))
+    res: dict = {"wav": str(p), "ok": False}
+    if not p.is_file():
+        res["reason"] = "wav_missing"
+        return res
+    try:
+        rate, mono, ch = _acting_read_pcm(p)
+    except Exception as e:  # noqa: BLE001
+        res["reason"] = f"wav_unreadable:{type(e).__name__}:{e}"
+        return res
+    dur = len(mono) / float(rate or 1)
+    res["dur_s"] = round(dur, 3)
+    if dur < 0.12:
+        res["reason"] = "too_short"
+        return res
+    try:
+        import numpy as np  # type: ignore
+        a = np.asarray(mono, dtype=np.float32)
+        if rate != ACTING_F0_SR:
+            n = max(1, int(len(a) * ACTING_F0_SR / float(rate)))
+            a = np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a).astype(np.float32)
+        frames = _acting_yin_frames_numpy(a, ACTING_F0_SR)
+        method = "yin-fft-numpy"
+    except Exception:  # numpy 없음 — 순수 파이썬 경로
+        frames = _acting_yin_frames_py(mono, rate)
+        method = "yin-py"
+    f0 = [f for f, _ in frames if f]
+    res["voiced_frames"] = len(f0)
+    res["method"] = method
+    if len(f0) < 3:
+        res["reason"] = "insufficient_voiced"
+        return res
+    f0s = sorted(f0)
+    med = f0s[len(f0s) // 2]
+    res["f0_median_hz"] = round(med, 1)
+    if len(f0) < ACTING_F0_MIN_VOICED_FRAMES:
+        res["reason"] = "insufficient_voiced"
+        return res
+    st = [12.0 * math.log2(max(1e-6, f / med)) for f in f0]
+    n = len(st)
+    if n >= 5:
+        stm = [sorted(st[max(0, i - 2):min(n, i + 3)])[len(st[max(0, i - 2):min(n, i + 3)]) // 2]
+               for i in range(n)]
+    else:
+        stm = list(st)
+    c = ACTING_F0_CLIP_SEMI
+    stc = [max(-c, min(c, v)) for v in stm]
+    mean = sum(stc) / n
+    std = math.sqrt(sum((v - mean) ** 2 for v in stc) / n)
+    st_sorted = sorted(stc)
+    p5 = st_sorted[max(0, int(round(0.05 * (n - 1))))]
+    p95 = st_sorted[min(n - 1, int(round(0.95 * (n - 1))))]
+    diffs = sorted(abs(stc[i + 1] - stc[i]) for i in range(n - 1)) if n > 1 else [0.0]
+    res.update({
+        "ok": True, "reason": "ok",
+        "f0_std_semi": round(std, 3),
+        "f0_range_semi": round(p95 - p5, 3),
+        "f0_d_p90": round(diffs[min(len(diffs) - 1, int(0.9 * (len(diffs) - 1)))], 3),
+    })
+    return res
+
+
+def acting_is_short_cut(side: Optional[dict], scene: Optional[dict], dur_s: float) -> bool:
+    """최소 길이 예외 대상 — 공백 뺀 대사 8자 이하(2~3음절)이고 1.6초 미만인 짧은 컷만."""
+    script = str((scene or {}).get("tts_text") or (side or {}).get("tts_text")
+                 or (scene or {}).get("text") or "")
+    core = re.sub(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龯]", "", script)
+    return bool(core) and len(core) <= ACTING_SHORT_CUT_MAX_CHARS and float(dur_s or 0.0) < ACTING_SHORT_CUT_MAX_SECONDS
+
+
+def acting_cut_check(wav_path, side: Optional[dict], scene: Optional[dict] = None,
+                     metrics: Optional[dict] = None) -> dict:
+    """컷 1개 연기 게이트 판정 — sidecar 증명 + F0 억양 하한.
+
+    verdict: PASS | FAIL | EXEMPT(짧은 컷 최소 길이 예외 — 사이드카는 합격)
+    metrics 를 넘기면 F0 재계산을 건너뛴다(엔진 캐시용).
+    """
+    sid = str((scene or {}).get("id") or Path(str(wav_path)).stem)
+    out: dict = {"id": sid, "wav": str(wav_path), "verdict": "FAIL", "reasons": []}
+    probs = acting_sidecar_problems(side, scene)
+    if probs:
+        out["reasons"].extend("sidecar:" + x for x in probs)
+    m = dict(metrics) if isinstance(metrics, dict) else acting_f0_metrics(wav_path)
+    out["f0"] = {k: m.get(k) for k in ("dur_s", "voiced_frames", "f0_median_hz", "f0_std_semi",
+                                         "f0_range_semi", "f0_d_p90", "method", "reason", "ok")}
+    f0_problem: Optional[str] = None
+    if not m.get("ok"):
+        f0_problem = "f0:" + str(m.get("reason") or "unreadable")
+    elif float(m.get("f0_std_semi") or 0.0) < ACTING_F0_STD_MIN_SEMI:
+        f0_problem = f"f0_flat:{m.get('f0_std_semi')}<{ACTING_F0_STD_MIN_SEMI}"
+    if f0_problem:
+        # 최소 길이 예외 — 공백 제외 8자 이하(2~3음절) + 1.6초 미만인 짧은 컷만 F0 하한에서 면제.
+        #   사이드카(연기 증명) 검사는 그대로 받는다. 뒤에서 작품 전체 예외 비율 상한으로 우회를 막는다.
+        if acting_is_short_cut(side, scene, float(m.get("dur_s") or 0.0)):
+            out["short_exempt"] = True
+            out["reasons"].append(f0_problem)
+        else:
+            out["reasons"].append(f0_problem)
+    side_problems = [r for r in out["reasons"] if r.startswith("sidecar:")]
+    if side_problems:
+        out["verdict"] = "FAIL"
+    elif out.get("short_exempt"):
+        out["verdict"] = "EXEMPT"
+    elif out["reasons"]:
+        out["verdict"] = "FAIL"
+    else:
+        out["verdict"] = "PASS"
+    return out
+
+
+def acting_summarize(cut_rows: list[dict], job: Optional[dict] = None,
+                     stage: str = "precheck", extras: Optional[dict] = None) -> dict:
+    """컷별 판정 → 게이트 리포트. verdict: PASS | FAIL (FAIL 컷 목록·작품 중앙값 포함)."""
+    rows = [r for r in (cut_rows or []) if isinstance(r, dict)]
+    passed = [r for r in rows if r.get("verdict") == "PASS"]
+    exempt = [r for r in rows if r.get("verdict") == "EXEMPT"]
+    failed = [r for r in rows if r.get("verdict") == "FAIL"]
+    st_vals = sorted(float((r.get("f0") or {}).get("f0_std_semi"))
+                     for r in passed + failed
+                     if (r.get("f0") or {}).get("f0_std_semi") is not None)
+    median = st_vals[len(st_vals) // 2] if st_vals else None
+    errors: list[dict] = []
+    for r in failed:
+        errors.append({"id": r.get("id"), "wav": r.get("wav"), "reasons": r.get("reasons") or [],
+                       "f0_std_semi": (r.get("f0") or {}).get("f0_std_semi"),
+                       "f0_range_semi": (r.get("f0") or {}).get("f0_range_semi")})
+    agg_fail = None
+    if len(st_vals) >= 3 and median is not None and median < ACTING_F0_MEDIAN_MIN_SEMI:
+        agg_fail = f"job_median_flat:{median}<{ACTING_F0_MEDIAN_MIN_SEMI}"
+        errors.append({"id": "__all__", "reasons": [agg_fail], "median_f0_std_semi": median})
+    # 짧은 컷 최소 길이 예외가 우회 통로가 되지 않도록 비율 상한(전체의 25% · 최소 2컷까지 허용)
+    _exempt_cap = max(2, int(0.25 * max(1, len(rows))))
+    if len(exempt) > _exempt_cap:
+        agg_fail = agg_fail or f"too_many_short_exempt:{len(exempt)}>{_exempt_cap}"
+        errors.append({"id": "__all__", "reasons": [f"too_many_short_exempt:{len(exempt)}>{_exempt_cap}"]})
+    verdict = "FAIL" if (failed or agg_fail) else "PASS"
+    rep = {
+        "gate": "acting_gate", "version": ACTING_GATE_VERSION, "stage": stage,
+        "verdict": verdict,
+        "thresholds": {"f0_std_min_semi": ACTING_F0_STD_MIN_SEMI,
+                       "f0_median_min_semi": ACTING_F0_MEDIAN_MIN_SEMI,
+                       "short_cut_max_chars": ACTING_SHORT_CUT_MAX_CHARS,
+                       "short_cut_max_seconds": ACTING_SHORT_CUT_MAX_SECONDS,
+                       "style_mode_pass": ACTING_STYLE_MODE_PASS},
+        "counts": {"checked": len(rows), "pass": len(passed), "fail": len(failed),
+                   "exempt": len(exempt)},
+        "median_f0_std_semi": median,
+        "fail_cuts": [r.get("id") for r in failed],
+        "exempt_cuts": [r.get("id") for r in exempt],
+        "errors": errors,
+        "rows": rows,
+    }
+    if extras:
+        rep.update(extras)
+    return rep
+
+
+# ── 지시문 낭독(누수) 검사 — ASR 전사용 ───────────────────────────────────────
+def _acting_digits_norm(s: str) -> str:
+    return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ヶ一-龯]", "", str(s or "").lower())
+
+
+def acting_leak_scan_text(transcript: str, style: str = "", script: str = "") -> dict:
+    """ASR 전사에 연기 지시문 낭독이 섞였는지 검사한다.
+
+    · 지시문 문구(tts_style)가 전사에 그대로 나오면 누수(단, 대사 원문에 이미 있는 말이면 제외).
+    · 영어/한국어 지시문 낱말(acting direction · tone · 연기 지시 · 지시문 …)이 나오면 누수.
+    · 대사 대비 전사 길이비 > 1.35 또는 문자 정밀도 < 0.75 면 지시문이 덧읽힌 것으로 본다.
+    """
+    tr = str(transcript or "")
+    hits: list[str] = []
+    low = tr.lower()
+    nt = _acting_digits_norm(tr)
+    ns = _acting_digits_norm(script)
+    nsty = _acting_digits_norm(style)
+    if nsty and len(nsty) >= 4 and nsty not in ns and nsty in nt:
+        hits.append("style_phrase_in_transcript")
+    for ph in ACTING_LEAK_PHRASES:
+        if ph in low:
+            # 대사 원문에 있는 말이면 누수 아님
+            if _acting_digits_norm(ph) and _acting_digits_norm(ph) in ns:
+                continue
+            hits.append("leak_phrase:" + ph)
+    for w in ACTING_LEAK_WORDS:
+        if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", low):
+            if _acting_digits_norm(w) in ns:
+                continue
+            hits.append("leak_word:" + w)
+    metrics = {}
+    if ns and nt:
+        import difflib
+        sm = difflib.SequenceMatcher(None, nt, ns)
+        matched = sum(b.size for b in sm.get_matching_blocks())
+        precision = matched / max(1, len(nt))
+        ratio = len(nt) / max(1, len(ns))
+        metrics = {"char_precision": round(precision, 3), "len_ratio": round(ratio, 3)}
+        if precision < ACTING_LEAK_MIN_PRECISION and len(nt) > len(ns):
+            hits.append(f"transcript_mismatch:precision={precision:.2f}")
+        if ratio > ACTING_LEAK_MAX_LEN_RATIO:
+            hits.append(f"transcript_len_ratio:{ratio:.2f}")
+    return {"leak": bool(hits), "hits": hits, "style": style, **metrics}
+
+
+# ── 우회 차단 — job · 환경변수 · CLI 어느 것으로도 게이트를 끌 수 없다 ──────────
+def acting_bypass_violations(job: Optional[dict] = None, env=None, argv=None) -> list[dict]:
+    """연기 게이트·해시 잠금을 끄려는 옵션 흔적을 찾는다. 흔적이 있으면 그 자체로 반려 사유."""
+    v: list[dict] = []
+    job = job if isinstance(job, dict) else {}
+    env = os.environ if env is None else env
+    for k in ACTING_BYPASS_JOB_KEYS:
+        if k in job:
+            val = job.get(k)
+            if not (val is True or str(val).strip().lower() in ("1", "on", "true")):
+                v.append({"kind": "job", "key": k, "value": val})
+    for k in TTS_HASH_BYPASS_JOB_KEYS:
+        if k in job:
+            val = job.get(k)
+            if val is False or str(val).strip().lower() in _BYPASS_FALSEY:
+                v.append({"kind": "job", "key": k, "value": val})
+    for k in list(ACTING_BYPASS_ENV_KEYS) + list(TTS_HASH_BYPASS_ENV_KEYS):
+        try:
+            raw = env.get(k, None) if hasattr(env, "get") else None
+        except Exception:  # noqa: BLE001
+            raw = None
+        if raw is not None and str(raw).strip().lower() in _BYPASS_FALSEY:
+            v.append({"kind": "env", "key": k, "value": str(raw)})
+    args = list(sys.argv[1:] if argv is None else argv)
+    for a in args:
+        s = str(a).strip().lower()
+        if any(s == p or s.startswith(p + "=") or s.startswith(p) for p in ACTING_BYPASS_CLI_PREFIXES):
+            v.append({"kind": "cli", "key": str(a), "value": True})
+    return v
+
+
 # ---------------------------------------------------------------------------
 # 셀프테스트
 # ---------------------------------------------------------------------------
@@ -813,6 +1339,28 @@ def _selftest() -> int:
 
         # 11. ensure_nosub
         check("ensure_nosub", str(ensure_nosub(tmp / "out")).endswith("longform_nosub.mp4"))
+
+        # 12. v1.1.0 연기(acting) 게이트 공용 규칙 — 프롬프트 인라인 · sidecar 증명 · 우회 차단
+        pr = acting_prompt_inline("낮고 담담하게", "천 원 빵을 팔았습니다.")
+        check("acting_prompt_inline", pr == "[낮고 담담하게] 천 원 빵을 팔았습니다.")
+        fld = acting_sidecar_fields("낮고 담담하게", "천 원 빵을 팔았습니다.", pr)
+        check("acting_sidecar_fields", fld["style_mode"] == "prompt_inline" and fld["style_in_prompt"] is True
+              and fld["tts_prompt_sha256"] == acting_prompt_sha256(pr) and len(fld["tts_prompt_sha256"]) == 64)
+        sc_t = {"id": "S01", "tts_text": "천 원 빵을 팔았습니다.", "tts_style": "낮고 담담하게"}
+        bad = dict(fld, tts_text="천 원 빵을 팔았습니다.")
+        bad["style_mode"] = "speech_metadata"
+        check("acting_sidecar_problems speech_metadata FAIL",
+              "style_mode_not_prompt_inline:speech_metadata" in acting_sidecar_problems(bad, sc_t))
+        fld2 = dict(fld, tts_text="천 원 빵을 팔았습니다.")
+        check("acting_sidecar_problems 정상 PASS", acting_sidecar_problems(fld2, sc_t) == [])
+        check("acting_bypass_violations",
+              bool(acting_bypass_violations(job={"tts_hash_lock": False}, env={}, argv=[]))
+              and bool(acting_bypass_violations(job={}, env={"TTS_HASH_LOCK": "0"}, argv=[]))
+              and bool(acting_bypass_violations(job={}, env={}, argv=["--skip-acting-gate"]))
+              and acting_bypass_violations(job={}, env={}, argv=[]) == [])
+        check("acting_leak_scan_text",
+              acting_leak_scan_text("Acting direction: low tone. 안녕하세요.", style="낮게", script="안녕하세요.")["leak"]
+              and not acting_leak_scan_text("안녕하세요 반갑습니다.", style="낮게", script="안녕하세요 반갑습니다.")["leak"])
 
     print(f"SELFTEST {'PASS' if passed == total else 'FAIL'} {passed}/{total}")
     return 0 if passed == total else 1
