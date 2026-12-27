@@ -114,7 +114,7 @@ QC_DIR = Path(__file__).resolve().parent
 #   ③ `visual_qa_gemini` — 렌더된 lipsync_qc.jpg(입 패치 확대 크롭 시트)·대표 컷 그리드를
 #      Gemini 비전으로 1차 스크리닝(손·팔 개수 이상, 입 패치 붕뜸/이탈, 얼굴 중복/왜곡,
 #      순정만화·웹툰풍 이질감). API 장애는 WARN(visual_qa_unavailable) — 조용한 PASS 금지.
-#   ④ `find_gemini_keys` — GEMINI_TTS_KEY 1~10 풀(비전 호출용).
+#   ④ `find_gemini_keys` — GEMINI_TTS_KEY 1~20 풀(비전 호출용 · 2026-12-27 10→20 확장).
 #
 # ── 2.2.2 (2026-12-23) ────────────────────────────────────────────────────
 #   ① 자막 1줄 자동 분할 규칙(실제 화면 폭 기준) — 밑줄 자막은 2줄 스택 대신 1줄 cue 로
@@ -5209,10 +5209,13 @@ def find_gemini_key() -> str | None:
 
 
 def find_gemini_keys() -> list[str]:
-    """Gemini 키 풀 — GEMINI_TTS_KEYS + GEMINI_TTS_KEY 1~10 (render_shorts 와 같은 순서)."""
+    """Gemini 키 풀 — GEMINI_TTS_KEYS + GEMINI_TTS_KEY 1~20 (render_shorts 와 같은 순서 · 중복 제거).
+
+    2026-12-27: 풀 10 → 20 (GEMINI_TTS_KEY_11..20 = fforleaf 1~10).
+    """
     keys = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
-    keys += [os.environ.get(f"GEMINI_TTS_KEY{s}", "").strip()
-             for s in ("", "_2", "_3", "_4", "_5", "_6", "_7", "_8", "_9", "_10")]
+    keys += [os.environ.get("GEMINI_TTS_KEY" if i == 1 else f"GEMINI_TTS_KEY_{i}", "").strip()
+             for i in range(1, 21)]
     out: list[str] = []
     for k in keys:
         if k and k not in out:
@@ -5302,7 +5305,7 @@ def transcribe_groq(audio_path: str, key: str, model: str = "whisper-large-v3",
     req = urllib.request.Request(
         "https://api.groq.com/openai/v1/audio/transcriptions", data=body,
         headers={"Authorization": f"Bearer {key}", "Content-Type": ctype,
-                 "User-Agent": f"longform_qc/{VERSION}"})
+                 "User-Agent": "curl/8.0"})
     with urllib.request.urlopen(req, timeout=300) as r:
         d = json.loads(r.read().decode("utf-8", "replace"))
     d["_backend"] = f"groq:{model}"

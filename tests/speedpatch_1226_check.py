@@ -49,7 +49,7 @@ print("── 2. render_longform.py v1.12.0 연동")
 import render_longform as RL  # noqa: E402
 
 src = (ROOT / "render_longform.py").read_text(encoding="utf-8")
-check("VERSION 1.13.0 (>=1.12.0)", RL.VERSION in ("1.12.0", "1.12.1", "1.13.0"), RL.VERSION)
+check("VERSION 1.13.1 (>=1.12.0)", RL.VERSION in ("1.12.0", "1.12.1", "1.13.0", "1.13.1"), RL.VERSION)
 check("render_common 연동", RL.RC is not None and RL.RC.COMMON_VERSION in ("1.0.0", "1.1.0"), str(getattr(RL.RC, "COMMON_VERSION", None)))
 check("check_display_tts_glyph 연동", RL.DISPLAY_CHECK is not None)
 check("DEFAULT_STOP_SILENCE 0.35", abs(float(RL.DEFAULT_STOP_SILENCE) - 0.35) < 1e-6)

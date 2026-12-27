@@ -35,7 +35,7 @@
      (워크스페이스 전용 `images` CLI 를 태블릿에서 부를 수 없기 때문에 외부 생성기를 붙이는 창구)
   2) `images` CLI 가 PATH 에 있으면 그대로 사용 — 워크스페이스 셸 전용(Pickle 브리지)이라
      태블릿(termux)에는 없다.
-  3) Gemini 이미지 REST (같은 GEMINI_TTS_KEY 1~10 풀 · gemini-3.1-flash-image 등)
+  3) Gemini 이미지 REST (같은 GEMINI_TTS_KEY 1~20 풀 · gemini-3.1-flash-image 등)
      ⚠ 2026-12-23 태블릿 실측: 무료 티어 이미지 모델은 10개 키 전부 429(일일 쿼터) —
        지금 태블릿에서는 생성 불가. 훅(1)이나 후보 이미지(`hero_image`)로만 실사용 가능.
   · 후보 이미지를 직접 넘기면(`job["hero_image"]` / `--candidate`) 생성 없이 화풍 검수만 한다.
@@ -155,20 +155,10 @@ GEN_TRIGGER_KEYS = ("age", "gender", "sex", "hair", "hairstyle", "hair_style", "
 # 1. 키 · HTTP
 # ════════════════════════════════════════════════════════════════════════
 def gemini_keys() -> List[str]:
-    """GEMINI_TTS_KEY 1~10 풀 (render_shorts.synthesize_tts 와 같은 순서)."""
+    """GEMINI_TTS_KEY 1~20 풀 (render_shorts.synthesize_tts 와 같은 순서 · 중복 제거 · 2026-12-27 10→20)."""
     keys = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
-    keys += [
-        os.environ.get("GEMINI_TTS_KEY", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_2", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_3", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_4", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_5", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_6", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_7", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_8", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_9", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_10", "").strip(),
-    ]
+    keys += [os.environ.get("GEMINI_TTS_KEY" if i == 1 else f"GEMINI_TTS_KEY_{i}", "").strip()
+             for i in range(1, 21)]
     out: List[str] = []
     for k in keys:
         if k and k not in out:
@@ -231,14 +221,14 @@ def _extract_json(text: str) -> Optional[dict]:
 
 
 def _gemini_call(model: str, payload: dict, timeout: int = 120,
-                 max_keys: int = 10, log=None) -> Tuple[Optional[dict], str, str]:
+                 max_keys: int = 20, log=None) -> Tuple[Optional[dict], str, str]:
     """Gemini generateContent — 키 풀을 돌며 429/5xx/401/403 이면 다음 키로.
 
     반환: (응답dict | None, 오류요약, 사용한 키 라벨). 모든 키 실패 시 (None, last_error, "").
     """
     keys = gemini_keys()
     if not keys:
-        return None, "GEMINI_TTS_KEY(1~10) 없음", ""
+        return None, "GEMINI_TTS_KEY(1~20) 없음", ""
     last = ""
     for idx, key in enumerate(keys[:max_keys], 1):
         url = f"{GEMINI_API}/{model}:generateContent?key={key}"

@@ -1084,8 +1084,12 @@ class Handler(BaseHTTPRequestHandler):
             free = shutil.disk_usage(str(self.store.jobs)).free
         except Exception:
             free = 0
-        keys = sum(1 for k in (["GEMINI_TTS_KEY"] + ["GEMINI_TTS_KEY_%d" % i for i in range(2, 11)])
-                   if (os.environ.get(k) or "").strip())
+        _pool = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
+        for _i in range(1, 21):
+            _k = (os.environ.get("GEMINI_TTS_KEY" if _i == 1 else "GEMINI_TTS_KEY_%d" % _i, "") or "").strip()
+            if _k:
+                _pool.append(_k)
+        keys = len(set(_pool))   # 2026-12-27 — Gemini TTS 키 풀 1~20(중복 제거)
         m = self.store.meta
         return {
             "ok": bool(files["render_shorts.py"]),

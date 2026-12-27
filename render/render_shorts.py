@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""GitHub Actions 풀자동 쇼츠 렌더러 v2.2 (2026-12-23 — TTS 3.8 speech_metadata·자동 누수 차단·TTS_MODEL 3.8 전환).
+"""GitHub Actions 풀자동 쇼츠 렌더러 v2.2.1 (2026-12-27 — Gemini TTS 키 풀 1~10 → 1~20 확장 · 중복 제거).
+v2.2 (2026-12-23 — TTS 3.8 speech_metadata·자동 누수 차단·TTS_MODEL 3.8 전환).
 - 일반 채널(kr/jp/rescenews):
   1080x1920, 상단 320 / 미디어 1240 / 하단 360
   하단 자막은 '중앙 영상 아래 검은 띠'(1560~1920) 안 중앙(중심 y=1730) — 초기 업로드 영상과 동일
@@ -46,7 +47,7 @@ except Exception as _th_exc:  # pragma: no cover
 #    컷은 원본 타임스탬프 그대로 연속 재생하고 전환·줌패닝을 쓰지 않는다.
 TX = None
 
-SHORTS_VERSION = "2.2.0"
+SHORTS_VERSION = "2.2.1"   # 2026-12-27 — Gemini TTS 키 풀 10→20 확장(GEMINI_TTS_KEY_11..20 = fforleaf 1~10)
 try:  # v2.1 (2026-12-23) — TTS 입력 전용 한글 숫자 독음 변환(화면 자막은 건드리지 않는다)
     from tts_ko_numerals import numerals_to_tts_stats as _tts_numerals_stats  # type: ignore
 except Exception as _e_kn:  # noqa: BLE001
@@ -390,8 +391,8 @@ CLOUD_TTS_GAP_S = 0.12          # 문장 사이 무음(이후 trim_silence 가 �
 #   2026-12-24 태쁘님 승인: 외부 저작권 BGM(브금대통령 11 · YouTube Audio Library 39 · CC0 40 = 90곡)을
 #   태블릿·저장소에서 전부 삭제하고, `music` 명령으로 만든 AI BGM 20곡(xgb_01~17 롱폼 · xgs_01~03 쇼츠)을
 #   정식 등록했다. 같은 날 xgb_18~24 추가 승인분 7곡(내용증명·반전·폭로·심리전·번아웃·허탈)을 더해 27곡.
-#   2026-12-26 xgb_25(신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주) 추가 → 28곡.
-#   2026-12-26 사용자 승인("응 등록해") xgb_26(자조·현실 자각·씁쓸한 헛웃음 몽타주 · 드라이 아이러닉) 추가 → 29곡.
+#   2026-12-26 태쁘님 지시("우리 신나는 bgm 하나 만들자" → "바로 올려줘")로 xgb_25(신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주)를 더해 28곡.
+#   2026-12-26 사용자 승인("응 등록해") xgb_26(자조·현실 자각·씁쓸한 헛웃음 몽타주 · 드라이 아이러닉)을 더해 29곡.
 #   파일명은 render/bgm/ai_music/ 에 실제로 들어 있는 이름과 같아야 한다(없으면 자동 폴백).
 #   (파일명, 표시 이름, 시작 오프셋(초), 볼륨)
 #   · 삭제된 외부 곡 키가 레거시 잡·기록에서 들어와도 BGM_LEGACY_ALIASES 로 신규 AI 곡에 자동 치환한다.
@@ -424,8 +425,9 @@ BGM_TRACKS = {
     "ai_music_xgb_22_ironic_reveal": ("ai_music/xgb_22_ironic_reveal.mp3", "AI 생성 BGM - Ironic Reveal (건조·씁쓸한 단조 피치카토 + 일렉 피아노)", 0.0, 0.13),
     "ai_music_xgb_23_tone_flip": ("ai_music/xgb_23_tone_flip.mp3", "AI 생성 BGM - Tone Flip (로우파이 피아노 -> 차가운 저음 패드 전환)", 0.0, 0.13),
     "ai_music_xgb_24_hollow_aftermath": ("ai_music/xgb_24_hollow_aftermath.mp3", "AI 생성 BGM - Hollow Aftermath (담담·쓸쓸한 어쿠스틱 + 펠트 피아노)", 0.0, 0.14),
-    # 🎵 『엑스의 고백』 전용 AI 생성 BGM 4차 2곡 (xgb_25~26 · 2026-12-26 추가 — 장사·대박 몽타주 + 자조·현실 자각 몽타주)
+    # 🎵 『엑스의 고백』 전용 AI 생성 BGM 4차 1곡 (xgb_25 · 2026-12-26 추가 — 신나는 업비트 팝 펑크 · 장사·대박·활기찬 몽타주)
     "ai_music_xgb_25_upbeat_montage": ("ai_music/xgb_25_upbeat_montage.mp3", "AI 생성 BGM - Upbeat Montage (신나는 업비트 팝 펑크 · 신스 브라스 + 펑키 베이스 + 일렉 기타)", 0.0, 0.12),
+    # 🎵 『엑스의 고백』 전용 AI 생성 BGM 4차 2곡 (xgb_26 · 2026-12-26 추가 — 자조·현실 자각·씁쓸한 헛웃음 몽타주 · 드라이 아이러닉)
     "ai_music_xgb_26_ironic_reality_check": ("ai_music/xgb_26_ironic_reality_check.mp3", "AI 생성 BGM - Ironic Reality Check (자조·현실 자각·씁쓸한 헛웃음 몽타주 · 피치카토 현악 + 로즈 피아노 + 업라이트 베이스)", 0.0, 0.10),
     # 🎵 쇼츠용 AI 생성 BGM 3곡 (xgs_01 ~ xgs_03 · 2026-12-24 등록)
     "ai_music_xgs_01_news_pulse": ("ai_music/xgs_01_news_pulse.mp3", "AI 생성 BGM - News Pulse (뉴스·이슈 펄스 일렉트로닉 · 쇼츠)", 0.0, 0.12),
@@ -996,6 +998,24 @@ def _tts_guard_record(wav_path: Path, rec: dict) -> None:
         pass
 
 
+def gemini_tts_keys() -> list[str]:
+    """Gemini TTS 키 풀 20 — GEMINI_TTS_KEYS(쉼표) → GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..20 · 중복 제거.
+
+    2026-12-27: 풀 10 → 20 (GEMINI_TTS_KEY_11..20 = fforleaf 1~10).
+    """
+    keys: list[str] = []
+    for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(","):
+        k = (k or "").strip()
+        if k and k not in keys:
+            keys.append(k)
+    for i in range(1, 21):
+        name = "GEMINI_TTS_KEY" if i == 1 else f"GEMINI_TTS_KEY_{i}"
+        k = (os.environ.get(name, "") or "").strip()
+        if k and k not in keys:
+            keys.append(k)
+    return keys
+
+
 def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: bool = True,
                    style: str | None = None, speaking_rate: float | None = None,
                    gemini_speed: float | None = None, model: str | None = None,
@@ -1028,25 +1048,13 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
             fallback = cloud_voice.rsplit("-", 1)[-1]
             print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
             voice = fallback
-    # Gemini TTS 무료 키 풀(1~10)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
-    # 401/403(키 오류)면 곧바로 다음 키로 넘어간다. 2026-12-05 정식 풀: 4번 다음은 6번(5번 없음).
+    # Gemini TTS 무료 키 풀(1~20)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
+    # 401/403(키 오류)면 곧바로 다음 키로 넘어간다.
     # GEMINI_TTS_KEYS 에 쉼표로 구분해 넣어도 된다(태블릿·다른 비서가 한 줄로 넘길 때).
-    keys = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
-    keys += [
-        os.environ.get("GEMINI_TTS_KEY", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_2", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_3", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_4", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_5", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_6", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_7", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_8", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_9", "").strip(),
-        os.environ.get("GEMINI_TTS_KEY_10", "").strip(),
-    ]
-    keys = [k for k in keys if k]
+    # 2026-12-27 — 풀 10 → 20 확장: GEMINI_TTS_KEY_11..20 = fforleaf 1~10 (중복 키 제거).
+    keys = gemini_tts_keys()
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY(1~10) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
+        raise RuntimeError("GEMINI_TTS_KEY(1~20) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
 
     if no_style:
         style = ""        # 누수 재시도 ① — 스타일 지시를 아예 보내지 않는다
