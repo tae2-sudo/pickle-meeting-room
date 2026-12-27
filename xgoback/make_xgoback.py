@@ -169,6 +169,9 @@ def cmd_build(args) -> dict:
     job = copy.deepcopy(read_json(TEMPLATE))
     job.pop("_template", None)
     job["preset"] = PRESET
+    # 2026-12-27 scene_gap 0.12 통일 — v1 템플릿(xgoback_job_template.json)에 0.45 가 남아 있으면 job 에
+    # 명시값으로 새어 나가 render_longform 이 그 값(0.45)을 존중하므로, 빌더가 항상 SCENE_GAP 값을 박는다.
+    job["scene_gap"] = SCENE_GAP
 
     if not isinstance(job.get("characters"), dict):
         log("템플릿 characters 가 객체가 아님 → {} 로 교체", "WARN")
