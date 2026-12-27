@@ -342,7 +342,7 @@ async function buildPayload(force: boolean): Promise<Dict> {
         }
         return true;
       })
-      .map((it) => ({ ...it, score: heatScore(it) }))
+      .map((it): Dict => ({ ...it, score: heatScore(it) }))
       .sort((a, b) => (b.score - a.score) || (b.publishedAt - a.publishedAt))
       .slice(0, PER_CHANNEL)
   );

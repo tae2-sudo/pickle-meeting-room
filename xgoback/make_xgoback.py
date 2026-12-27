@@ -45,6 +45,20 @@ FONTS = ENGINE / "fonts"
 RENDER = ENGINE / "render_longform.py"
 QC = ENGINE / "longform_qc.py"
 THUMB_HERO = ENGINE / "assets" / "thumb_cry_hero.png"
+# 편별 주인공 자동 선택 — xgoback_master._cry_hero_for() 이식 (2026-12-27)
+ACHARS = ENGINE / "assets" / "characters"
+HERO = Path(os.path.expanduser("~/ep03_hanwoo/hero"))
+# 확정 오열 파츠 화이트리스트 (2·3·5편) — xgoback_master.CRY_WHITELIST 와 같은 목록
+CRY_WHITELIST: dict[str, str] = {
+    "hero/apron_v4_cry": str(HERO / "apron_v4_cry.png"),
+    "hero/casual_v4_cry": str(HERO / "casual_v4_cry.png"),
+    "hero/jumper_v4_cry": str(HERO / "jumper_v4_cry.png"),
+    "hero/shirt_v4_cry": str(HERO / "shirt_v4_cry.png"),
+    "hero/suit_v4_cry": str(HERO / "suit_v4_cry.png"),
+    "ep02_char/v4_cry": str(Path(os.path.expanduser("~/ep02/assets/char/v4_cry.png"))),
+    "ep02_char/v4_cry_waterfall": str(Path(os.path.expanduser("~/ep02/assets/char/v4_cry_waterfall.png"))),
+    "thumb_cry_hero": str(THUMB_HERO),
+}
 
 PRESET = "xgoback"
 TAIL_KEEP = 0.18          # 말끝에 남길 무음(초)
@@ -635,10 +649,62 @@ def place_hero(canvas: Image.Image, hero_path: Path, height: int = 700, right_ma
     canvas.alpha_composite(hero, (x, y))
 
 
+def _cry_hero_for_job(job: dict | None) -> Path | None:
+    """편별 job 의 master.protagonist.char_id 로 확정 오열 파츠를 고른다 (xgoback_master._cry_hero_for 이식).
+
+    · 확정 오열 화이트리스트(CRY_WHITELIST) 또는 master.cry_policy.allowed_ids 에 있는 source_id 만
+    · char_id·preset.json·frames/{outfit}/cry.png 가 모두 있을 때만 그 파일을 돌려준다
+    · 없으면 None — 부르는 쪽에서 THUMB_HERO 로 폴백한다
+    """
+    if not isinstance(job, dict):
+        return None
+    master = job.get("master") or {}
+    char_id = str(((master.get("protagonist") or {}).get("char_id") or "")).strip()
+    if not char_id:
+        return None
+    pre_p = ACHARS / char_id / "preset.json"
+    if not pre_p.exists():
+        return None
+    try:
+        pre = read_json(pre_p)
+    except Exception:  # noqa: BLE001
+        return None
+    outfits = [s.get("outfit") for s in (job.get("scenes") or []) if isinstance(s, dict) and s.get("outfit")]
+    allowed = set((master.get("cry_policy") or {}).get("allowed_ids") or [])
+    for o in outfits + list(pre.get("outfits") or {}):
+        info = (pre.get("cry") or {}).get(o)
+        if not info:
+            continue
+        if info.get("source_id") not in CRY_WHITELIST and info.get("source_id") not in allowed:
+            continue
+        f = ACHARS / char_id / "frames" / str(o) / "cry.png"
+        if f.exists():
+            return f
+    return None
+
+
+def _hero_for_thumbs(outdir: Path, args) -> Path:
+    """--hero 우선 · 없으면 그 편 job.json 의 확정 오열 파츠 자동 선택 · 없으면 THUMB_HERO 폴백."""
+    if getattr(args, "hero", None):
+        return expand(args.hero)
+    jp = expand(args.job) if getattr(args, "job", None) else (outdir / "job.json")
+    auto = None
+    if jp.exists():
+        try:
+            job = read_json(jp)
+            auto = _cry_hero_for_job(job)
+        except Exception as e:  # noqa: BLE001
+            log(f"job.json 을 읽지 못해 고정 오열 파츠로 진행: {e}", "WARN")
+    if auto is not None:
+        log(f"편별 확정 오열 파츠 자동 선택: {auto}", "INFO")
+        return auto
+    return THUMB_HERO
+
+
 def make_thumbs(outdir: Path, mp4: str | None, args) -> list[Path]:
-    hero = expand(args.hero) if getattr(args, "hero", None) else THUMB_HERO
+    hero = _hero_for_thumbs(outdir, args)
     if not hero.exists():
-        raise FileNotFoundError(f"고정 오열 파츠가 없습니다: {hero} (assets/thumb_cry_hero.png)")
+        raise FileNotFoundError(f"오열 파츠가 없습니다: {hero} (--hero 또는 assets/thumb_cry_hero.png)")
     bg = expand(args.bg) if getattr(args, "bg", None) else None
     if bg is None and mp4:
         cand = sorted(Path(mp4).parent.glob("**/S*.jpg"))
@@ -785,9 +851,10 @@ def main(argv=None) -> int:
 
     th = sub.add_parser("thumbs", help="고정 오열 썸네일 2종")
     th.add_argument("--outdir", required=True)
+    th.add_argument("--job", default=None, help="편별 job.json (기본: <outdir>/job.json — 있으면 주인공 오열 자동 선택)")
     th.add_argument("--bg", default=None, help="배경 이미지")
     th.add_argument("--mp4", default=None)
-    th.add_argument("--hero", default=None, help="기본 assets/thumb_cry_hero.png")
+    th.add_argument("--hero", default=None, help="직접 지정 · 없으면 job.json 의 확정 오열 파츠 → assets/thumb_cry_hero.png 폴백")
     th.add_argument("--line-a", default="", help="A안 문구, 줄은 | 로 구분. 숫자는 자동 노랑")
     th.add_argument("--line-b", default="", help="B안 문구(비우면 A안만)")
     th.add_argument("--badge", default="")

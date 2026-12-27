@@ -568,7 +568,8 @@ XGOBACK_PRESET: Dict[str, object] = {
     "sub_style": "underline", "sub_font": "Pretendard-Bold.otf", "sub_scale": 1.19,
     "highlight_numbers": True, "speaker_color": "#8A3E4A",
     "bgm": {"volume": 0.1, "duck": False},
-    "end_tail_s": 2.0, "scene_gap": 0.45,
+    # 2026-12-27 사용자 지시 — --preset xgoback 기본 scene_gap 0.45 → 0.12 (job 에 명시하면 그 값 존중)
+    "end_tail_s": 2.0, "scene_gap": 0.12,
     "notice": "실제 사례와 통계를 바탕으로 재구성한 창작물",
 }
 PRESETS: Dict[str, dict] = {"xgoback": XGOBACK_PRESET, "xgoback_wattasi": dict(XGOBACK_PRESET, sub_theme="wattasi")}
@@ -1144,7 +1145,7 @@ def apply_preset(job: dict) -> dict:
         except (TypeError, ValueError):
             _eff_gap = float(p.get("scene_gap", 0.45))
         if _own_gap_ok:
-            log(f"[preset] scene_gap={_own_gap} — job 명시값 존중(프리셋 0.45 로 덮어쓰지 않음)")
+            log(f"[preset] scene_gap={_own_gap} — job 명시값 존중(프리셋 기본값으로 덮어쓰지 않음)")
         log(f"[preset] {name} — 고정 규격 강제 적용 " + ("+ 와따씨 확장 " if p.get("sub_theme") else "") +
             f"(1280x720@{p.get('fps', DEFAULT_FPS)} · underline · sub_scale 1.19 · speaker #8A3E4A · "
             f"BGM 0.1/덕킹없음 · end_tail 2.0 · scene_gap {_eff_gap:g})")

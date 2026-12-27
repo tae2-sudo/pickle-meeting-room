@@ -320,10 +320,10 @@ def test_scene_gap() -> None:
     check("job scene_gap=0.38 보존", j2.get("scene_gap") == 0.38, str(j2.get("scene_gap")))
     check("전역 SCENE_TAIL = 0.38", abs(RL.SCENE_TAIL - 0.38) < 1e-9, str(RL.SCENE_TAIL))
     j3 = RL.apply_preset({"preset": "xgoback"})
-    check("명시 없으면 프리셋 0.45", j3.get("scene_gap") == 0.45 and abs(RL.SCENE_TAIL - 0.45) < 1e-9,
+    check("명시 없으면 프리셋 0.12 (2026-12-27 기본값)", j3.get("scene_gap") == 0.12 and abs(RL.SCENE_TAIL - 0.12) < 1e-9,
           str(j3.get("scene_gap")))
     j4 = RL.apply_preset({"preset": "xgoback", "scene_gap": ""})
-    check("빈 문자열은 명시 아님 → 0.45", j4.get("scene_gap") == 0.45, str(j4.get("scene_gap")))
+    check("빈 문자열은 명시 아님 → 0.12", j4.get("scene_gap") == 0.12, str(j4.get("scene_gap")))
     RL.SCENE_TAIL = 0.45
 
 

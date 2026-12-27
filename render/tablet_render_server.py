@@ -96,6 +96,7 @@ _LF_SPEED_ALIAS = {"": "normal", "default": "normal", "medium": "normal", "orig"
                    "ultra": "fast", "veryfast": "fast"}
 KIND_SHORTS = "shorts"
 KIND_LONGFORM = "longform"
+KIND_DUO = "duo_anime"   # 2026-12-26 — 2인 리미티드 애니 전용(render_duo_anime.py), 기존 롱폼과 완전 분리
 # 확정 TTS (2026-12-12 태쁘님 확정) — 롱폼 엔진은 엑스의 고백 엔진이라 기본 프리셋을 박아 둔다.
 #   요청이 tts_preset 을 주면 그걸 쓰고, 없으면 메인(Algenib·style_C3·1.25배속·무음 0.55초 상한).
 DEFAULT_LONGFORM_TTS_PRESET = "xgoback_main"
@@ -372,7 +373,9 @@ class Store:
                 continue
             if m.get("status") in ("queued", "running"):
                 # 서버가 꺼지는 바람에 끝난 작업 — 결과물이 있으면 done, 없으면 error
-                out = p / "out" / "shorts_final.mp4"
+                out = p / "out" / ("longform_final.mp4" if m.get("kind") in (KIND_LONGFORM, KIND_DUO) else "shorts_final.mp4")
+                if not out.exists():
+                    out = p / "out" / "shorts_final.mp4"
                 m["status"] = "done" if out.exists() else "error"
                 if m["status"] == "error":
                     m["error"] = m.get("error") or "서버가 재시작되어 작업이 중단되었습니다."
@@ -457,7 +460,12 @@ class Store:
         env.setdefault("YTDLP_UPGRADE", "0")
 
         kind = (self.meta.get(job_id) or {}).get("kind") or KIND_SHORTS
-        engine_name = "render_longform.py" if kind == KIND_LONGFORM else "render_shorts.py"
+        if kind == KIND_LONGFORM:
+            engine_name = "render_longform.py"
+        elif kind == KIND_DUO:
+            engine_name = "render_duo_anime.py"
+        else:
+            engine_name = "render_shorts.py"
         cmd = [sys.executable, str(self.engine / engine_name), str(job_json)]
         proc: subprocess.Popen | None = None
         pgid = 0
@@ -501,8 +509,8 @@ class Store:
             if proc is not None:
                 self._reap_group(pgid, proc)
 
-        out_mp4 = d / "out" / ("longform_final.mp4" if kind == KIND_LONGFORM else "shorts_final.mp4")
-        if kind == KIND_LONGFORM and not out_mp4.exists():
+        out_mp4 = d / "out" / ("longform_final.mp4" if kind in (KIND_LONGFORM, KIND_DUO) else "shorts_final.mp4")
+        if kind in (KIND_LONGFORM, KIND_DUO) and not out_mp4.exists():
             out_mp4 = d / "out" / "shorts_final.mp4"
         out_thumb = d / "out" / "thumb.png"
         if rc == 0 and out_mp4.exists() and out_mp4.stat().st_size > 10000:
@@ -915,7 +923,7 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 jid = m.group(1)
                 rel = "out/shorts_final.mp4"
-                if (self.store.meta.get(jid) or {}).get("kind") == KIND_LONGFORM:
+                if (self.store.meta.get(jid) or {}).get("kind") in (KIND_LONGFORM, KIND_DUO):
                     rel = "out/longform_final.mp4"
                     if not (self.store.jobs / jid / rel).exists():
                         rel = "out/shorts_final.mp4"
@@ -1024,6 +1032,7 @@ class Handler(BaseHTTPRequestHandler):
         files = {
             "render_shorts.py": (eng / "render_shorts.py").exists(),
             "render_longform.py": (eng / "render_longform.py").exists(),
+            "render_duo_anime.py": (eng / "render_duo_anime.py").exists(),
             "sfx": len(list((eng / "sfx").glob("*"))) if (eng / "sfx").is_dir() else 0,
             "shorts_fx.py": (eng / "shorts_fx.py").exists(),
             "fonts": any((eng / "fonts").glob("*")) if (eng / "fonts").is_dir() else False,
@@ -1042,6 +1051,8 @@ class Handler(BaseHTTPRequestHandler):
                  # v1.11.0 — 무자막 마스터·540p 노출 · 코드 입 3단/코드 눈 깜빡임 · 눈검수 시트 · 정책 게이트
                  "longform-nosub", "longform-preview540-url", "code-mouth-half", "code-blink",
                  "frame-qc-sheets", "bg-dup-guard", "style-gate-hook", "tts-korean-gate", "bgm-whitelist"]
+        if files.get("render_duo_anime.py"):
+            feats.append("duo-anime")   # 2026-12-26 — POST /render-duo-anime (2인 리미티드 애니 전용)
         if files["shorts_fx.py"]:
             feats.append("fancy")
         if files["render_longform.py"]:
@@ -1123,6 +1134,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p == "/render-longform":
                 return self._handle_render(body, kind=KIND_LONGFORM)
+            if p == "/render-duo-anime":
+                # 2026-12-26 — 2인 리미티드 애니 전용 엔진(render_duo_anime.py)으로 분리 실행
+                return self._handle_render(body, kind=KIND_DUO)
             if p in ("/presets", "/preset"):
                 if not self._auth():
                     return self.json(401, {"ok": False, "error": "unauthorized"})
@@ -1176,7 +1190,12 @@ class Handler(BaseHTTPRequestHandler):
             })
         if not self._auth():
             return self.json(401, {"ok": False, "error": "unauthorized"})
-        engine_file = "render_longform.py" if kind == KIND_LONGFORM else "render_shorts.py"
+        if kind == KIND_LONGFORM:
+            engine_file = "render_longform.py"
+        elif kind == KIND_DUO:
+            engine_file = "render_duo_anime.py"
+        else:
+            engine_file = "render_shorts.py"
         if not (self.store.engine / engine_file).exists():
             return self.json(409, {
                 "ok": False, "error": "engine_missing",
@@ -1186,13 +1205,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(429, {"ok": False, "error": "queue_full", "message": "대기 작업이 너무 많습니다."})
 
         try:
-            job = build_longform_job(body) if kind == KIND_LONGFORM else build_job(body)
+            if kind == KIND_LONGFORM:
+                job = build_longform_job(body)
+            elif kind == KIND_DUO:
+                job = build_duo_job(body)
+            else:
+                job = build_job(body)
         except ValueError as e:
             return self.json(400, {"ok": False, "error": "bad_job", "message": str(e)})
 
         meta = self.store.create(job, origin=str(body.get("origin") or "app")[:40], kind=kind)
         print(f"[render] new {kind} job {meta['job_id']}"
-              + (f" scenes={len(job.get('scenes') or [])}" if kind == KIND_LONGFORM
+              + (f" scenes={len(job.get('scenes') or [])}" if kind in (KIND_LONGFORM, KIND_DUO)
                  else f" channel={job.get('channel')} script={len(job.get('script') or '')}자"), flush=True)
         return self.json(200, {
             "ok": True,
@@ -1227,6 +1251,27 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             return self.json(502, {"ok": False, "error": "report_failed",
                                    "detail": f"{type(e).__name__}: {e}"[:300]})
+
+
+def build_duo_job(body: dict) -> dict:
+    """2인 리미티드 애니 전용 job(render_duo_anime.py) — 페이로드를 그대로 넘기되 최소 검증만 한다."""
+    if not isinstance(body, dict):
+        raise ValueError("payload 가 객체가 아닙니다")
+    job = dict(body)
+    job["kind"] = KIND_DUO
+    scenes = job.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        raise ValueError("scenes 배열이 필요합니다")
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            raise ValueError(f"scenes[{i}] 가 객체가 아닙니다")
+        if sc.get("sub_cues"):
+            raise ValueError(f"scenes[{i}] 'sub_cues' 병합 금지 — 대사별 1:1 자막만 허용합니다")
+    job.setdefault("char", "none")
+    job.setdefault("fps", DEFAULT_LONGFORM_FPS)
+    job.setdefault("width", 1280)
+    job.setdefault("height", 720)
+    return job
 
 
 # ─────────────────────────── job 빌드 ───────────────────────────

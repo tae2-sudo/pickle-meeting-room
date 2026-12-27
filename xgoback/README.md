@@ -2,6 +2,8 @@
 
 2026-12-11 추가 · 2026-12-12 v3.0.0 마스터 파이프라인 추가. 누가 만들어도 같은 결과가 나오게 하는 3종 세트.
 
+> **정본 안내 (2026-12-27)** — 롱폼 렌더 엔진의 정본은 `render/render_longform.py` 다. 이 폴더의 낡은 중복본 `xgoback/render_longform.py`(v1.7.0)는 삭제했다. 실행·배포·수정은 항상 `render/` 쪽을 보고, 이 폴더를 엔진에 통째로 덮어쓰지 않는다.
+
 
 ## 0. 마스터 파이프라인 v3.0.0 (2026-12-12) — 먼저 이걸 읽는다
 
@@ -39,7 +41,7 @@ python3 make_xgoback.py selftest
 
 ## 2. 고정 오열 썸네일
 1280×720 · 좌상단 붉은 배지 · 좌하단 2~3줄 초대형 고딕(숫자 노랑) · 우측 고정 오열 캐릭터(순백 피부·눈물·입 벌림).
-캐릭터는 `assets/thumb_cry_hero.png`(= 2편·3편 썸네일에 쓰인 `apron_v4_cry.png`) 고정. `--line-a`, `--line-b`만 바꾸면 2편·3편과 같은 톤으로 나온다. `--hero`로 다른 오열 파츠로 교체 가능.
+캐릭터는 `--hero` 를 주지 않으면 편별 `job.json`(`--outdir/job.json` 또는 `--job`)의 `master.protagonist.char_id` 로 **확정 오열 파츠를 자동 선택**한다(xgoback_master `_cry_hero_for` 와 같은 규칙 — 확정 오열 화이트리스트/allowed_ids 만). 그런 파츠가 없을 때만 `assets/thumb_cry_hero.png`(= 2편·3편에 쓰인 `apron_v4_cry.png`)로 폴백한다. `--hero <파츠>` 로 직접 지정하면 그 값이 최우선이다. `--line-a`, `--line-b`만 바꾸면 같은 톤으로 나온다.
 
 ## 3. 고정 프롬프트 — `prompts/xgoback_raon_prompt.md`
 라온-1-mini 1순위. 시스템 프롬프트 + 대본(55~62컷) + 장면 매핑 + 패키징(제목 4안·썸네일 문구·고정댓글·설명·태그 500자) + 검수 10항목.
@@ -49,7 +51,7 @@ python3 make_xgoback.py selftest
 대용량 원본 전체(배경·파츠 원본 PNG, 완성 MP4)는 구글 드라이브 `엑스의고백_자료실`에 함께 올라가 있다.
 
 ## 규격 (2편 기준, 바꾸지 않음)
-720p · 20fps · `sub_style underline` · Pretendard-Bold · `sub_scale 1.19` · 숫자 `#FFD400` · 화자 `#8A3E4A` · `scene_gap 0.45` · `end_tail_s 2.0` · 피부 순백 `#FFFFFF` · 오열은 `v4_cry` 계열 · 통째 컷은 `char:"none"`, 최상위 `characters`는 `{}`.
+720p · 20fps · `sub_style underline` · Pretendard-Bold · `sub_scale 1.19` · 숫자 `#FFD400` · 화자 `#8A3E4A` · `scene_gap 0.12`(2026-12-27 부터 `--preset xgoback` 기본값 · job 에 명시하면 그 값 존중) · `end_tail_s 2.0` · 피부 순백 `#FFFFFF` · 오열은 `v4_cry` 계열 · 통째 컷은 `char:"none"`, 최상위 `characters`는 `{}`.
 
 ## 5. 자산 파일 위치 (2026-12-11 업로드)
 | 위치 | 내용 |
