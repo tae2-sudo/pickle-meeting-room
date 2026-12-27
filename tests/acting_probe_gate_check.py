@@ -91,7 +91,7 @@ def good_side(wav: Path, script: str, style: str, scene_id: str) -> None:
 
 
 print("── 1. 버전·상수")
-check("render_longform VERSION 1.13.4", RL.VERSION == "1.13.4", RL.VERSION)
+check("render_longform VERSION 1.13.5", RL.VERSION == "1.13.5", RL.VERSION)
 check("render_common COMMON_VERSION 1.3.0", RC.COMMON_VERSION == "1.3.0", RC.COMMON_VERSION)
 check("ACTING_PROBE_VERSION 1.0.0", RL.ACTING_PROBE_VERSION == "1.0.0" and RC.ACTING_PROBE_VERSION == "1.0.0")
 check("프로브 최소 2컷", RC.ACTING_PROBE_MIN_CUTS == 2)

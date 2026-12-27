@@ -73,7 +73,7 @@ def good_side(wav: Path, script: str, style: str, scene_id: str = "S01") -> dict
 
 
 print("── 1. 버전·상수")
-check("render_longform VERSION 1.13.4", RL.VERSION == "1.13.4", RL.VERSION)
+check("render_longform VERSION 1.13.5", RL.VERSION == "1.13.5", RL.VERSION)
 check("render_common COMMON_VERSION 1.3.0", RC.COMMON_VERSION == "1.3.0", RC.COMMON_VERSION)
 check("ACTING_GATE_VERSION 1.0.0", RL.ACTING_GATE_VERSION == "1.0.0" and RC.ACTING_GATE_VERSION == "1.0.0")
 check("style_mode 통과값 prompt_inline", RC.ACTING_STYLE_MODE_PASS == "prompt_inline")

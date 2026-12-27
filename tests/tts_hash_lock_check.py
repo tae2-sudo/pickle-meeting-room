@@ -42,7 +42,7 @@ def mk_wav(p: Path, n: int = 2400):
 
 
 print("── 1. 버전·상수")
-check("VERSION 1.13.3 (>=1.12.1)", RL.VERSION in ("1.12.1", "1.13.0", "1.13.1", "1.13.2", "1.13.3", "1.13.4"), RL.VERSION)
+check("VERSION 1.13.3 (>=1.12.1)", RL.VERSION in ("1.12.1", "1.13.0", "1.13.1", "1.13.2", "1.13.3", "1.13.4", "1.13.5"), RL.VERSION)
 check("TTS_HASH_LOCK_VERSION 1.0.0", RL.TTS_HASH_LOCK_VERSION == "1.0.0")
 check("sidecar 접미사 .sha256", RL.TTS_HASH_SIDECAR_SUFFIX == ".sha256")
 

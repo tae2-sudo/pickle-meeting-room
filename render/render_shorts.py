@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub Actions 풀자동 쇼츠 렌더러 v2.2.1 (2026-12-27 — Gemini TTS 키 풀 1~10 → 1~20 확장 · 중복 제거).
+"""GitHub Actions 풀자동 쇼츠 렌더러 v2.2.2 (2026-12-28 — Gemini TTS 키 풀 1~20 → 1~30 확장 · 중복 제거).
 v2.2 (2026-12-23 — TTS 3.8 speech_metadata·자동 누수 차단·TTS_MODEL 3.8 전환).
 - 일반 채널(kr/jp/rescenews):
   1080x1920, 상단 320 / 미디어 1240 / 하단 360
@@ -47,7 +47,7 @@ except Exception as _th_exc:  # pragma: no cover
 #    컷은 원본 타임스탬프 그대로 연속 재생하고 전환·줌패닝을 쓰지 않는다.
 TX = None
 
-SHORTS_VERSION = "2.2.1"   # 2026-12-27 — Gemini TTS 키 풀 10→20 확장(GEMINI_TTS_KEY_11..20 = fforleaf 1~10)
+SHORTS_VERSION = "2.2.2"   # 2026-12-28 — Gemini TTS 키 풀 20→30 확장(GEMINI_TTS_KEY_21..30 = 4forleaf 1~10)
 try:  # v2.1 (2026-12-23) — TTS 입력 전용 한글 숫자 독음 변환(화면 자막은 건드리지 않는다)
     from tts_ko_numerals import numerals_to_tts_stats as _tts_numerals_stats  # type: ignore
 except Exception as _e_kn:  # noqa: BLE001
@@ -999,16 +999,17 @@ def _tts_guard_record(wav_path: Path, rec: dict) -> None:
 
 
 def gemini_tts_keys() -> list[str]:
-    """Gemini TTS 키 풀 20 — GEMINI_TTS_KEYS(쉼표) → GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..20 · 중복 제거.
+    """Gemini TTS 키 풀 30 — GEMINI_TTS_KEYS(쉼표) → GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..30 · 중복 제거.
 
     2026-12-27: 풀 10 → 20 (GEMINI_TTS_KEY_11..20 = fforleaf 1~10).
+    2026-12-28: 풀 20 → 30 (GEMINI_TTS_KEY_21..30 = 4forleaf 1~10).
     """
     keys: list[str] = []
     for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(","):
         k = (k or "").strip()
         if k and k not in keys:
             keys.append(k)
-    for i in range(1, 21):
+    for i in range(1, 31):
         name = "GEMINI_TTS_KEY" if i == 1 else f"GEMINI_TTS_KEY_{i}"
         k = (os.environ.get(name, "") or "").strip()
         if k and k not in keys:
@@ -1048,13 +1049,14 @@ def synthesize_tts(script: str, voice: str, channel: str, out_wav: Path, trim: b
             fallback = cloud_voice.rsplit("-", 1)[-1]
             print(f"[tts] !! Google Cloud TTS 실패 → Gemini TTS '{fallback}' 로 대체 합성: {e}", file=sys.stderr)
             voice = fallback
-    # Gemini TTS 무료 키 풀(1~20)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
+    # Gemini TTS 무료 키 풀(1~30)을 돌려 쓴다 — 429(한도)·5xx(과부하)·402(선불 소진)·
     # 401/403(키 오류)면 곧바로 다음 키로 넘어간다.
     # GEMINI_TTS_KEYS 에 쉼표로 구분해 넣어도 된다(태블릿·다른 비서가 한 줄로 넘길 때).
     # 2026-12-27 — 풀 10 → 20 확장: GEMINI_TTS_KEY_11..20 = fforleaf 1~10 (중복 키 제거).
+    # 2026-12-28 — 풀 20 → 30 확장: GEMINI_TTS_KEY_21..30 = 4forleaf 1~10 (중복 키 제거).
     keys = gemini_tts_keys()
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY(1~20) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
+        raise RuntimeError("GEMINI_TTS_KEY(1~30) 또는 GEMINI_TTS_KEYS 가 하나도 설정되지 않았습니다.")
 
     if no_style:
         style = ""        # 누수 재시도 ① — 스타일 지시를 아예 보내지 않는다

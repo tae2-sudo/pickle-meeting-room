@@ -38,7 +38,7 @@ GitHub Actions 대신 **태블릿이 직접** FFmpeg 로 쇼츠를 렌더한다.
     TABLET_DL_LOCAL_URL      로컬 다운로드 서버 (기본 http://127.0.0.1:8787)
     TABLET_BRIDGE_URL        예) https://<ref>.supabase.co/functions/v1/tablet-bridge
     TABLET_RENDER_PUBLIC_URL 새 터널 주소(있으면 시작할 때 자동 보고)
-    GEMINI_TTS_KEY(_2.._4)   Gemini TTS 키 (렌더 엔진이 읽는다)
+    GEMINI_TTS_KEY(_2.._30)  Gemini TTS 키 30개 풀 (렌더 엔진이 읽는다)
 """
 
 from __future__ import annotations
@@ -1085,11 +1085,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             free = 0
         _pool = [k.strip() for k in (os.environ.get("GEMINI_TTS_KEYS", "") or "").split(",") if k.strip()]
-        for _i in range(1, 21):
+        for _i in range(1, 31):
             _k = (os.environ.get("GEMINI_TTS_KEY" if _i == 1 else "GEMINI_TTS_KEY_%d" % _i, "") or "").strip()
             if _k:
                 _pool.append(_k)
-        keys = len(set(_pool))   # 2026-12-27 — Gemini TTS 키 풀 1~20(중복 제거)
+        keys = len(set(_pool))   # 2026-12-28 — Gemini TTS 키 풀 1~30(중복 제거)
         m = self.store.meta
         return {
             "ok": bool(files["render_shorts.py"]),

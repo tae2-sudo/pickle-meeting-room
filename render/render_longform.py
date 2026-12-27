@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.13.4 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.13.5 — 태블릿 8788 워커용.
+
+v1.13.5 (2026-12-28) — Gemini TTS 키 풀 20 → 30 확장 (4forleaf 1~10 = GEMINI_TTS_KEY_21..30)
+    · `_acting_tts_keys()`: GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..30 순으로 읽고 중복 키 1회 · 키 없음 오류 문구 1~30.
+    · 태블릿 env.sh 30키 반영(12-28 05:26 회의실 공지 be358f07) — 연기 게이트 로직·기준값은 v1.13.4 그대로.
 
 v1.13.4 (2026-12-28) — gemini-3.8-* 전용 `tts_style_mode=speech_metadata` 정식 허용 (render_common v1.3.0)
     · 근거: EP18 v6 프로브(`work/ep18_v6_probe/PROBE_REPORT.md`) — 3.8-flash-tts 는 `prompt_inline`
@@ -364,7 +368,7 @@ except Exception as _e_dc:  # noqa: BLE001
     DISPLAY_CHECK = None  # type: ignore
     print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
 
-VERSION = "1.13.4"          # 2026-12-28 — v1.13.3 + gemini-3.8-* 전용 style_mode=speech_metadata 정식 허용(2.5 는 prompt_inline 필수)
+VERSION = "1.13.5"          # 2026-12-28 — v1.13.4 + Gemini TTS 키 풀 20 → 30 확장 (4forleaf 1~10 = GEMINI_TTS_KEY_21..30)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -4808,9 +4812,10 @@ def acting_leak_gate(job: dict, post_rep: Optional[dict]) -> dict:
 
 
 def _acting_tts_keys() -> List[str]:
-    """Gemini TTS 키 풀 20 — GEMINI_TTS_KEYS(쉼표) → GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..20 · 중복 제거.
+    """Gemini TTS 키 풀 30 — GEMINI_TTS_KEYS(쉼표) → GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..30 · 중복 제거.
 
-    2026-12-27 v1.13.1: 풀 10 → 20 (GEMINI_TTS_KEY_11..20 = fforleaf 1~10). 같은 키가 쉼표 목록과
+    2026-12-27 v1.13.1: 풀 10 → 20 (GEMINI_TTS_KEY_11..20 = fforleaf 1~10).
+    2026-12-28 v1.13.5: 풀 20 → 30 (GEMINI_TTS_KEY_21..30 = 4forleaf 1~10). 같은 키가 쉼표 목록과
     환경변수에 겹쳐도 한 번만 호출한다.
     """
     keys: List[str] = []
@@ -4818,7 +4823,7 @@ def _acting_tts_keys() -> List[str]:
         k = (k or "").strip()
         if k and k not in keys:
             keys.append(k)
-    for i in range(1, 21):
+    for i in range(1, 31):
         name = "GEMINI_TTS_KEY" if i == 1 else f"GEMINI_TTS_KEY_{i}"
         k = (os.environ.get(name, "") or "").strip()
         if k and k not in keys:
@@ -4940,7 +4945,7 @@ def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
         raise RuntimeError(f"알 수 없는 style_mode: {mode!r}")
     keys = _acting_tts_keys()
     if not keys:
-        raise RuntimeError("GEMINI_TTS_KEY(1~20)/GEMINI_TTS_KEYS 가 설정되지 않았습니다")
+        raise RuntimeError("GEMINI_TTS_KEY(1~30)/GEMINI_TTS_KEYS 가 설정되지 않았습니다")
     payload = json.dumps(body).encode("utf-8")
     last_err: object = None
     timeout = max(90, min(900, 90 + int(len(script) * 0.15)))
@@ -8989,7 +8994,7 @@ def main() -> int:
     import argparse
     global _ACTING_CLI_ARGV
     _ACTING_CLI_ARGV = list(sys.argv[1:])
-    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.13.4 (+3.8 전용 speech_metadata 모드 · TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 · 연기 게이트 하드 차단 · 키 풀 20)")
+    ap = argparse.ArgumentParser(description="롱폼(16:9) 렌더 엔진 v1.13.5 (+3.8 전용 speech_metadata 모드 · TTS 연기 프로브 선행 강제 · 지시문 누수 전수 검사 · 연기 게이트 하드 차단 · 키 풀 30)")
     ap.add_argument("job", help="job.json 경로")
     ap.add_argument("--preset", help="고정 규격 프리셋 (xgoback | xgoback_wattasi)")
     ap.add_argument("--auto-trim", action="store_true",
