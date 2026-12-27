@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-VERSION = "1.3.0"      # 2026-12-26 — 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임 패치 생성 추가
+VERSION = "1.4.0"      # 2026-12-27 — 코드 눈 깜빡임 v2 (2단 하드 스냅 · 실측 꺼풀 곡선·굵기·잉크색 · 4x 초해상 AA)
 # 캐시 서명 — 엔진 장면 캐시 키에 들어간다. 기존 모드(push/punch/in/out/left/right/hold)의
 # 출력이 한 픽셀도 바뀌지 않은 업그레이드라 일부러 1.0.0 을 유지한다 → 기존 와따씨 장면 캐시 재사용.
 # (새 모드는 camera 스펙 자체가 달라 새 키가 되고, split 은 엔진이 따로 해시한다)
@@ -1982,17 +1982,168 @@ def detect_eyes_in_box(crop: Image.Image, dark_max: int = BLINK_DARK_MAX) -> Lis
     return eyes[:2]
 
 
+# ── 코드 눈 깜빡임 v2 (2026-12-27 · 사용자 승인 샘플 이식) ──────────────────────
+# 반감음(half) 상태 없음 — 열림(원본) ↔ 감음 2단 하드 스냅만 만든다.
+BLINK_V2_SS = 4                    # 4x 초해상 스탬핑 → LANCZOS 다운샘플 AA
+BLINK_V2_AA_STEPS = 3              # 눈 테두리 안티에일리어싱 회색 테두리 흡수 단계
+BLINK_V2_AA_THRESH = 248           # AA 흡수 정지 기준(lum>=248 = 맑은 피부)
+BLINK_V2_FEATHER_THRESH = 200      # 1px 페더 여백 — 먹선(lum<200)은 절대 넘지 않는다
+BLINK_V2_CORE_LUM = 60             # 잉크색 표본 — 눈 테두리 가장 진한 코어
+BLINK_V2_LID_DARK = 100            # 꺼풀 선 굵기 실측 기준
+BLINK_V2_SKIN_LUM = 235            # 피부색 표본
+BLINK_V2_LIFT_RATIO = 0.08         # 아래 꺼풀 곡선 위로 띄우는 높이(eh*0.08 · 0.6~1.6px)
+BLINK_V2_ARCH_DEFAULT = 0.55       # 뚜껑 중앙 아치 보강(px)
+BLINK_V2_STATE_MODEL = "hard_snap_2state"
+
+
+def _blink_grow_over_aa(mask: bytearray, lum: bytes, w: int, h: int,
+                        steps: int = BLINK_V2_AA_STEPS,
+                        thresh: int = BLINK_V2_AA_THRESH) -> bytearray:
+    """눈 테두리(fill-holes)에 붙어 있는 안티에일리어싱 회색 테두리만 흡수한다.
+
+    흰 피부(lum>=thresh)에서 멈추므로 눈 밑 주름선까지 번지지 않는다.
+    """
+    cur = bytearray(mask)
+    for _ in range(steps):
+        nxt = bytearray(cur)
+        changed = False
+        for i in range(w * h):
+            if cur[i] or lum[i] >= thresh:
+                continue
+            x, y = i % w, i // w
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and cur[ny * w + nx]:
+                    nxt[i] = 1
+                    changed = True
+                    break
+        cur = nxt
+        if not changed:
+            break
+    return cur
+
+
+def _blink_fit_quadratic(pts: List[Tuple[float, float]]) -> Tuple[float, float, float]:
+    """(x, y) 점들에 y = a*u^2 + b*u + c (u = x - cx, cx = 적합 점들의 중심) 최소제곱 적합."""
+    n = len(pts)
+    xs = [p[0] for p in pts]
+    cx = (min(xs) + max(xs)) / 2.0
+    Suu = Suuu = Suuuu = Su = Sy = Suy = Suuy = 0.0
+    for x, y in pts:
+        u = x - cx
+        u2 = u * u
+        Su += u
+        Suu += u2
+        Suuu += u2 * u
+        Suuuu += u2 * u2
+        Sy += y
+        Suy += u * y
+        Suuy += u2 * y
+    # 3x3 정규방정식
+    A = [[Suuuu, Suuu, Suu], [Suuu, Suu, Su], [Suu, Su, float(n)]]
+    B = [Suuy, Suy, Sy]
+    M = [A[i][:] + [B[i]] for i in range(3)]
+    for c in range(3):
+        p = max(range(c, 3), key=lambda r: abs(M[r][c]))
+        M[c], M[p] = M[p], M[c]
+        if abs(M[c][c]) < 1e-12:
+            continue
+        for r in range(3):
+            if r != c:
+                f = M[r][c] / M[c][c]
+                for k in range(c, 4):
+                    M[r][k] -= f * M[c][k]
+    sol = [M[i][3] / M[i][i] if abs(M[i][i]) > 1e-12 else 0.0 for i in range(3)]
+    a, b, c0 = sol
+    return a, b, c0
+
+
+def _blink_ink_and_skin(crop: Image.Image, eye: dict, eye_mask: bytearray, w: int, h: int,
+                        skin_override: Optional[Tuple[int, int, int]] = None,
+                        thick_override: Optional[float] = None
+                        ) -> Tuple[Tuple[int, int, int], Tuple[int, int, int], float]:
+    """눈 하나의 잉크색·피부색·꺼풀 선 굵기를 원본 픽셀에서 실측한다.
+
+    · 잉크색 — 눈 연결요소 안 가장 진한 코어(lum<60)의 중앙값(순검정 고정 아님)
+    · 피부색 — 눈 주변 10px 띠의 밝은 픽셀(lum>=235) 중앙값
+    · 선 굵기 — 각 열의 위·아래 가장자리 런 길이(lum<100)의 중앙값
+    """
+    rgba = crop.convert("RGBA")
+    px = rgba.load()
+    lum = rgba.convert("L").tobytes()
+    x0, y0, x1, y1 = eye["bbox"]
+    core = []
+    for p in eye["pixels"]:
+        if lum[p] < BLINK_V2_CORE_LUM:
+            core.append(px[p % w, p // w][:3])
+    if not core:
+        core = [px[p % w, p // w][:3] for p in eye["pixels"]]
+    core.sort(key=lambda c: c[0] + c[1] + c[2])
+    ink = tuple(core[len(core) // 2][:3])
+    if skin_override is not None:
+        skin = (int(skin_override[0]), int(skin_override[1]), int(skin_override[2]))
+    else:
+        skin_px = []
+        for yy in range(max(0, y0 - 10), min(h, y1 + 10)):
+            for xx in range(max(0, x0 - 10), min(w, x1 + 10)):
+                i = yy * w + xx
+                if eye_mask[i]:
+                    continue
+                if lum[i] >= BLINK_V2_SKIN_LUM:
+                    skin_px.append(px[xx, yy][:3])
+        if skin_px:
+            skin_px.sort(key=lambda c: c[0] + c[1] + c[2])
+            skin = tuple(skin_px[len(skin_px) // 2][:3])
+        else:
+            skin = (255, 255, 255)
+    if thick_override is not None:
+        thick = float(thick_override)
+    else:
+        eh = y1 - y0
+        hi = max(3.0, eh * 0.40)
+        runs: List[int] = []
+        for xx in range(x0, x1):
+            ys = [yy for yy in range(y0, y1) if lum[yy * w + xx] < BLINK_V2_LID_DARK]
+            if not ys:
+                continue
+            for yy in (min(ys), max(ys)):
+                a = yy
+                while a - 1 >= y0 and lum[(a - 1) * w + xx] < BLINK_V2_LID_DARK:
+                    a -= 1
+                b = yy
+                while b + 1 < y1 and lum[(b + 1) * w + xx] < BLINK_V2_LID_DARK:
+                    b += 1
+                rlen = b - a + 1
+                if 2 <= rlen <= hi:
+                    runs.append(rlen)
+        if runs:
+            runs.sort()
+            thick = float(runs[len(runs) // 2])
+        else:
+            thick = 2.5
+        thick = max(1.8, min(max(2.2, eh * 0.28), thick))
+    return ink, skin, thick
+
+
 def make_code_blink(crop: Image.Image, w_box: Optional[int] = None, h_box: Optional[int] = None,
                     skin: Optional[Tuple[int, int, int]] = None,
                     thickness: Optional[float] = None, amplitude: Optional[float] = None,
-                    length_ratio: Optional[float] = None) -> Optional[dict]:
-    """눈 상자(base 이미지 조각) → 코드 눈 깜빡임 패치 2장(half · closed) RGBA.
+                    length_ratio: Optional[float] = None,
+                    supersample: Optional[int] = None) -> Optional[dict]:
+    """눈 상자(base 이미지 조각) → 코드 눈 깜빡임 v2 '감은 눈' 패치 RGBA (2단 하드 스냅).
 
-    · 눈 연결요소(fill-holes) 안쪽(흰자·동공)만 스킨색으로 타이트하게 덮는다(눈 주름·안경테·눈썹 침범 금지).
-    · 그 위에 아래로 볼록한 곡선 먹선을 그린다 — 두께 max(2.0, round(h*0.10,1)),
-      가로 w*0.36~0.40, 진폭 h*0.08~0.10.
-    · half = 눈 위쪽 절반만 덮고 선을 중간 높이에, closed = 눈 전체를 덮고 선을 아래쪽에.
-    반환: {"half": Image, "closed": Image, "metrics": {...}} · 눈을 못 찾으면 None.
+    v2 (2026-12-27 · 사용자 승인 샘플 이식) — 반감음(half) 상태는 만들지 않는다.
+      열림(원본) ↔ 감음 2단 하드 스냅만.
+    · 덮개 — 눈 연결요소(fill-holes)+AA 테두리만 타이트하게 피부색으로 덮는다(눈밑 주름·눈썹 보존).
+    · 감은 선 — 그 눈의 실제 아래 눈꺼풀 윤곽에 2차 곡선을 적합하고, 실측 눈 폭(ew) 그대로
+      실측 꺼풀 굵기로 그린다(눈 밖 피부로 삐져나오지 않음 · 박스 비율 고정값 아님).
+    · 잉크색은 원본 눈 테두리 코어 픽셀 중앙값(순검정 고정 아님) · 굵기는 원본 아래 꺼풀 런 실측.
+    · 4x 초해상 스탬핑(가운데 굵고 끝은 가는 필압 + 미세 흔들림) → LANCZOS 다운샘플 AA.
+    하위 호환: 반환의 "half" 는 "closed" 와 같은 패치(별칭)이고 metrics["half"] 는 False.
+      옵션 skin · thickness · amplitude · length_ratio 는 선택 덮어쓰기로 계속 받는다
+      (skin=덮개·선 색 고정, thickness=선 굵기 px 고정, amplitude=중앙 아치 px,
+       length_ratio=눈 폭 대비 선 길이 배율 0.3~1.0).
+    반환: {"closed": Image, "half": Image(=closed), "metrics": {...}, "per_eye": [...]} · 눈을 못 찾으면 None.
     """
     if crop is None:
         return None
@@ -2003,54 +2154,114 @@ def make_code_blink(crop: Image.Image, w_box: Optional[int] = None, h_box: Optio
     eyes = detect_eyes_in_box(crop)
     if not eyes:
         return None
-    T = float(thickness) if thickness is not None else blink_line_thickness(hb)
-    A = float(amplitude) if amplitude is not None else blink_curve_amplitude(hb)
-    # 덮는 색 — 눈 밖의 밝은 피부색(하우스 스타일 순백) 표본, 없으면 흰색
-    eye_masks = [_dilate(_fill_holes(e["pixels"], w, h), w, h, 1) for e in eyes]
-    if skin is None:
-        from collections import Counter
-        cnt: Counter = Counter()
-        px = crop.load()
-        lum = crop.convert("L").tobytes()
-        for y in range(h):
-            for x in range(w):
-                i = y * w + x
-                if any(m[i] for m in eye_masks):
-                    continue
-                if lum[i] >= 225:
-                    cnt[px[x, y][:3]] += 1
-        skin = cnt.most_common(1)[0][0] if cnt else (255, 255, 255)
-    out: Dict[str, object] = {}
-    lengths: List[float] = []
-    for state in ("half", "closed"):
-        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        dr = ImageDraw.Draw(layer)
-        for e, fm in zip(eyes, eye_masks):
-            x0, y0, x1, y1 = e["bbox"]
-            ew, eh = x1 - x0, y1 - y0
-            cx = (x0 + x1) / 2.0
-            L = blink_line_length(wb, ew, length_ratio)
-            lengths.append(L)
-            if state == "closed":
-                top = y1 - 0.6 * T - A            # 선이 눈 아래쪽에 — 눈 전체를 덮는다
-            else:
-                top = y0 + eh * 0.30              # 선이 눈 중간보다 위 — 위쪽만 덮는다
-            for i in range(w * h):
-                if not fm[i]:
-                    continue
-                yy, xx = i // w, i % w
-                u = (xx - cx) / max(1e-6, L / 2.0)
-                ay = top + A * (1.0 - u * u) if abs(u) <= 1.0 else top
-                if yy < ay or state == "closed":
-                    layer.putpixel((xx, yy), (int(skin[0]), int(skin[1]), int(skin[2]), 255))
-            pts = []
-            n = max(12, int(round(L)))
-            for k in range(n + 1):
-                u = -1.0 + 2.0 * k / n
-                pts.append((cx + u * L / 2.0, top + A * (1.0 - u * u)))
-            dr.line(pts, fill=(0, 0, 0, 255), width=max(1, int(round(T))), joint="curve")
-        out[state] = layer
-    out["metrics"] = {"thickness": T, "amplitude": A, "lengths": [round(v, 2) for v in lengths],
-                      "eyes": [list(e["bbox"]) for e in eyes], "skin": list(skin),
-                      "box": [wb, hb], "box_ratio": [round(wb / max(1, w), 4), round(hb / max(1, h), 4)]}
-    return out
+    SS = int(supersample) if supersample else BLINK_V2_SS
+    SS = max(1, min(8, SS))
+    arch_h = float(amplitude) if amplitude is not None else BLINK_V2_ARCH_DEFAULT
+    lum = crop.convert("L").tobytes()
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    per_eye: List[dict] = []
+    for ei, eye in enumerate(eyes):
+        x0, y0, x1, y1 = eye["bbox"]
+        ew, eh = x1 - x0, y1 - y0
+        cx = (x0 + x1) / 2.0
+        # ---- 덮개 마스크: 눈 연결요소(fill-holes) + AA 테두리만 ----
+        fh = _dilate(_fill_holes(eye["pixels"], w, h), w, h, 1)
+        mask = _blink_grow_over_aa(fh, lum, w, h, steps=BLINK_V2_AA_STEPS, thresh=BLINK_V2_AA_THRESH)
+        # 페더 여백 1px — 단, 주변의 다른 먹선(눈밑 주름·눈썹)은 절대 먹지 않는다(lum>=200 인 픽셀만)
+        grown = bytearray(mask)
+        for i in range(w * h):
+            if not mask[i]:
+                continue
+            x, y = i % w, i // w
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h:
+                    j = ny * w + nx
+                    if not grown[j] and lum[j] >= BLINK_V2_FEATHER_THRESH:
+                        grown[j] = 1
+        mask = grown
+        ink, sk, thick = _blink_ink_and_skin(crop, eye, mask, w, h,
+                                             skin_override=skin, thick_override=thickness)
+        # ---- 아래 눈꺼풀 윤곽(각 열의 가장 아래 eye 픽셀)에 2차 곡선 적합 ----
+        bottom: Dict[int, float] = {}
+        for p in eye["pixels"]:
+            X, Y = p % w, p // w
+            if Y > bottom.get(X, -1):
+                bottom[X] = Y
+        pts = [(x + 0.5, bottom[x] + 0.5) for x in range(x0 + 1, x1 - 1) if x in bottom]
+        # 중앙 80% 열만 곡선 적합에 사용(꼭짓점 근처 제외 → 안정적)
+        if len(pts) >= 5:
+            k = max(1, len(pts) // 10)
+            fit_pts = pts[k:-k]
+        else:
+            fit_pts = pts
+        a, b, c0 = _blink_fit_quadratic(fit_pts) if len(fit_pts) >= 3 else (0.0, 0.0, y1 - 1.0)
+        # ---- 감은 눈 선: 실제 눈 폭 그대로, 아래 눈꺼풀 곡선을 살짝 들어올림 ----
+        lift = max(0.6, min(1.6, eh * BLINK_V2_LIFT_RATIO))
+        T = float(thick)
+        if length_ratio is not None:
+            L = float(ew) * max(0.3, min(1.0, float(length_ratio)))
+            xa, xb = cx - L / 2.0, cx + L / 2.0
+            L = xb - xa
+        else:
+            L = float(ew)
+            xa, xb = x0 + 0.1, x1 - 0.1
+
+        # 초해상도 레이어(알파 = 잉크 커버리지)
+        big = Image.new("L", (w * SS, h * SS), 0)
+        dr = ImageDraw.Draw(big)
+        N = max(240, int(SS * L * 3))
+        # 미세한 손그림 흔들림(저주파, 위상은 눈마다 다름)
+        ph1 = 0.9 + ei * 2.17
+        ph2 = 2.3 + ei * 1.31
+        for k in range(N + 1):
+            t = k / N
+            x = xa + (xb - xa) * t
+            u = x - cx
+            y_lid = a * u * u + b * u + c0
+            arch = arch_h * (math.sin(math.pi * t) ** 1.2)
+            wob = 0.30 * math.sin(math.pi * t) * math.sin(4.1 * math.pi * t + ph1) \
+                  + 0.14 * math.sin(math.pi * t) * math.sin(9.7 * math.pi * t + ph2)
+            y = y_lid - lift + arch + wob
+            # 필압 프로파일: 가운데 최대, 끝은 ~48%로 가늘게
+            pressure = 0.48 + 0.52 * (math.sin(math.pi * t) ** 0.5)
+            pressure *= 1.0 + 0.07 * math.sin(6.3 * math.pi * t + ph2 + 0.7)
+            r = max(0.55, (T / 2.0) * pressure)
+            dr.ellipse((x * SS - r * SS, y * SS - r * SS, x * SS + r * SS, y * SS + r * SS),
+                       fill=255)
+        alpha_small = big.resize((w, h), Image.Resampling.LANCZOS)
+        # 원본 컷의 부드러운 AA 느낌에 맞춘 아주 약한 블러
+        alpha_small = alpha_small.filter(ImageFilter.GaussianBlur(0.35))
+        # ---- 합성: 피부 덮개(가장자리 페더) → 그 위에 잉크 선 ----
+        m_img = Image.frombytes("L", (w, h), bytes(255 if v else 0 for v in mask))
+        m_img = m_img.filter(ImageFilter.GaussianBlur(0.55))
+        skin_layer = Image.new("RGBA", (w, h), (int(sk[0]), int(sk[1]), int(sk[2]), 0))
+        skin_layer.putalpha(m_img)
+        ink_layer = Image.new("RGBA", (w, h), (int(ink[0]), int(ink[1]), int(ink[2]), 0))
+        ink_layer.putalpha(alpha_small)
+        layer = Image.alpha_composite(layer, skin_layer)
+        layer = Image.alpha_composite(layer, ink_layer)
+        per_eye.append({
+            "eye_bbox": [x0, y0, x1, y1], "eye_w": ew, "eye_h": eh,
+            "ink": list(ink), "skin": list(sk), "thickness": round(T, 2),
+            "lift": round(lift, 2), "line_len": round(xb - xa, 1),
+            "bottom_y0": round(c0, 2), "bottom_a": round(a, 5), "bottom_b": round(b, 4),
+        })
+    thicks = sorted(pe["thickness"] for pe in per_eye)
+    thick_med = thicks[len(thicks) // 2] if thicks else 0.0
+    metrics = {
+        "version": "v2", "state_model": BLINK_V2_STATE_MODEL,
+        "two_state": True, "half": False, "half_frames": 0,
+        "supersample": SS,
+        "eyes": [list(e["bbox"]) for e in eyes],
+        "thickness": round(float(thick_med), 2),
+        "thicknesses": [pe["thickness"] for pe in per_eye],
+        "lengths": [pe["line_len"] for pe in per_eye],
+        "amplitude": round(arch_h, 2),
+        "ink": [pe["ink"] for pe in per_eye],
+        "skin": [pe["skin"] for pe in per_eye],
+        "lift": [pe["lift"] for pe in per_eye],
+        "per_eye": per_eye,
+        "box": [wb, hb], "box_ratio": [round(wb / max(1, w), 4), round(hb / max(1, h), 4)],
+    }
+    return {"closed": layer, "half": layer, "metrics": metrics, "per_eye": per_eye}

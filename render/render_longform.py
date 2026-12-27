@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.13.1 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.13.2 — 태블릿 8788 워커용.
+
+v1.13.2 (2026-12-27) — 코드 눈 깜빡임 v2 이식(사용자 승인 샘플) — 반감음(half) 0프레임 · 2단 하드 스냅
+    · `_build_code_blink`: 열림(원본) ↔ 감음(closed) 2단 하드 스냅만 만든다 — 창 앞뒤 half 프레임 제거.
+    · 감은 눈은 wattasi_fx.make_code_blink v2 — 실제 눈 폭·아래 꺼풀 윤곽 2차 곡선 적합·실측 꺼풀 굵기(끝 필압
+      테이퍼)·원본 눈 테두리 잉크색 표본 · 4x 초해상 LANCZOS 다운샘플 AA · 눈 연결요소+AA 테두리만 피부색으로
+      덮어 눈밑 주름·눈썹 보존.
+    · blink_qc.jpg 는 half 칸 없이 base | closed 2칸(v2). scene 캐시 키 codeopts v=2 — 낡은 half 클립 재사용 금지.
+    · v1.13.1(Gemini TTS 키 풀 20) · v1.13.0(acting gate) 그대로.
 
 v1.13.1 (2026-12-27) — Gemini TTS 키 풀 10 → 20 확장 (fforleaf 1~10 = GEMINI_TTS_KEY_11..20)
     · `_acting_tts_keys()`: GEMINI_TTS_KEYS(쉼표) → GEMINI_TTS_KEY · GEMINI_TTS_KEY_2..20 순으로 읽고
@@ -73,12 +81,12 @@ v1.11.0 (2026-12-26) — 8대 통합 패치 (0원 코드 입 3단 · 코드 눈 
       울부짖음 컷(part `wail:true` · scene `mouth_wail:true` · `mouth_mode:"2"` 또는 base 입 구멍이
       이미 어둡게 차 있음)은 half = base(2단). off: `"mouth_code": false`(part/job) · `half_scale` 로 55%.
     · ② 코드 눈 깜빡임 — `blink` part 가 정적 `*_blink_*.png` 를 가리키면 기본은 코드 모드로:
-      그 박스(x/y/w/h_ratio) 안의 base 이미지에서 눈 연결요소(fill-holes)를 찾아 스킨색으로 타이트하게
-      덮고 선 두께 max(2.0, round(h*0.10,1)) · 가로 w*0.36~0.40 · 곡선 진폭 h*0.08~0.10 의
-      아래로 볼록한 먹선을 그린다(wattasi_fx.make_code_blink · half/closed).
+      그 박스(x/y/w/h_ratio) 안의 base 이미지에서 눈 연결요소(fill-holes)를 찾아 v2 감은 눈 패치를 그린다
+      (wattasi_fx.make_code_blink v2 — 반감음 0 · 열림↔감음 2단 하드 스냅 · 아래 꺼풀 곡선 2차 적합 ·
+      실측 꺼풀 굵기·잉크색 · 4x 초해상 LANCZOS AA). v1.11.0 의 half/closed 2장 방식은 폐지.
       명시적 레거시 플래그(part `legacy:true` / `blink_mode:"legacy"` / job `blink_mode:"legacy_png"`)만 구방식 PNG.
       scene 에 `blink_box`/`blink`(x/y/w/h_ratio)만 있어도 코드 깜빡임 part 를 자동 생성한다.
-    · ③ 렌더 완료 뒤 실제 프레임 번호로 눈검수 시트 자동 추출 — blink_qc.jpg(최대 3컷 base|half|closed),
+    · ③ 렌더 완료 뒤 실제 프레임 번호로 눈검수 시트 자동 추출 — blink_qc.jpg(최대 3컷 base|closed),
       mouth_qc.jpg(mouth_half/mouth_open 대표 4~6컷), qc_grid_1s.jpg(전편 1초 그리드),
       lipsync_qc.jpg(기존) · 검수용 540p MP4(기존 make_preview540 · --no-preview 로 생략).
     · ④ 원클릭 증분 재렌더 `--only-scenes S76` / `--only-scenes S55,S58` (=`--rebuild-scenes`):
@@ -326,7 +334,7 @@ except Exception as _e_dc:  # noqa: BLE001
     DISPLAY_CHECK = None  # type: ignore
     print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
 
-VERSION = "1.13.1"          # 2026-12-27 — v1.13.0 + Gemini TTS 키 풀 10→20 확장(중복 제거 · GEMINI_TTS_KEY_11..20 = fforleaf 1~10)
+VERSION = "1.13.2"          # 2026-12-27 — v1.13.1 + 코드 눈 깜빡임 v2(반감음 0 · 2단 하드 스냅 · 실측 꺼풀 곡선·굵기·잉크색·4x AA)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -5846,8 +5854,8 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
 
     · mouth : mouth_open 패치마다 half 패치를 코드로 만들고 — 열림만 1프레임 선행(half),
       닫힘 0f 유지 · 울부짖음 컷(wail)은 half=base(2단).
-    · blink : 기본 코드 모드 — part 상자 안의 base 이미지에서 눈을 찾아 half·closed 패치를
-      그리고 blink_times(dur) 시간표(또는 spec["times"])로 variant 를 만든다.
+    · blink : 기본 코드 모드 — part 상자 안의 base 이미지에서 눈을 찾아 v2 감은 눈 패치(2단 하드 스냅 ·
+      반감음 0프레임)를 만들고 blink_times(dur) 시간표(또는 spec["times"])로 variant 를 만든다.
       명시적 레거시 플래그(_blink_is_legacy)일 때만 준비된 PNG variant 를 그대로 쓴다.
     반환: (parts_prep, report) — report = {"mouth": [...], "blink": [...], ...}
     """
@@ -5901,11 +5909,8 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
             fb = max(fa + 1, min(nframes, int(round(b * fps))))
             for f in range(fa, fb):
                 state[f] = "closed"
-            if fa - 1 >= 0 and state[fa - 1] is None:
-                state[fa - 1] = "half"
-            if fb < nframes and state[fb] is None:
-                state[fb] = "half"
-        half_img, closed_img = res["half"], res["closed"]
+        # v2 (2026-12-27) — 반감음(half) 0프레임 · 열림(원본) ↔ 감음 2단 하드 스냅만.
+        closed_img = res["closed"]
         new_vars: List[dict] = []
         cur = None
         for f in range(nframes):
@@ -5920,13 +5925,13 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
                 continue
             if cur is not None:
                 new_vars.append(cur)
-            cur = {"img": half_img if st == "half" else closed_img, "x": bx, "y": by,
+            cur = {"img": closed_img, "x": bx, "y": by,
                    "from": f / float(fps), "to": (f + 1) / float(fps), "_st": st}
         if cur is not None:
             new_vars.append(cur)
         closed_frames = [f for f in range(nframes) if state[f] == "closed"]
-        half_frames = [f for f in range(nframes) if state[f] == "half"]
-        if not closed_frames and not half_frames:
+        half_frames: List[int] = []          # v2 — 반감음 없음(하위 호환 키만 유지)
+        if not closed_frames:
             return None
         for v in new_vars:
             v.pop("_st", None)
@@ -5935,6 +5940,7 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
         row = {"scene": sid, "scene_index": idx + 1, "box": [bx, by, bw, bh],
                "metrics": res["metrics"], "times": [[round(a, 3), round(b, 3)] for a, b in times],
                "closed_frames": closed_frames, "half_frames": half_frames,
+               "two_state": True, "state_model": "hard_snap_2state",
                "variant_count": len(new_vars)}
         return part, row
 
@@ -6056,7 +6062,8 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
             rep["blink"].append(brow)
             m = brow.get("metrics") or {}
             log(f"[code-blink] scene {idx + 1} {sid} — box {brow['box']} · 눈 {len(m.get('eyes') or [])}개 · "
-                f"두께 {m.get('thickness')}px · 가로 {m.get('lengths')} · 진폭 {m.get('amplitude')}px · "
+                f"v2 하드 스냅(2단) · 꺼풀 굵기 {m.get('thicknesses') or m.get('thickness')}px · "
+                f"선 길이 {m.get('lengths')}px · 잉크 {m.get('ink')} · "
                 f"closed {len(brow['closed_frames'])}f · half {len(brow['half_frames'])}f")
         else:
             rep.setdefault("blink_failed", []).append({"scene": sid,
@@ -6166,8 +6173,14 @@ def build_frame_qc_sheets(job: dict, out_dir: Path, mp4: Path, fps: int,
                        "frames": {"base": fb, "half": fh, "closed": fc}})
     b_rows = b_rows[:max_blink]
     out["tiles"]["blink_qc"] = len(b_rows)
-    out["blink_qc"] = _sheet(b_rows, ["base", "half", "closed"], "box",
-                             "BLINK QC — base | half | closed (real frames)", out_dir / "blink_qc.jpg")
+    # v2(2026-12-27) — 반감음(half) 프레임이 없으면 시트도 base | closed 2칸만.
+    _has_half = any((r.get("half_frames") or []) for r in (blink_rows or []))
+    if _has_half:
+        out["blink_qc"] = _sheet(b_rows, ["base", "half", "closed"], "box",
+                                 "BLINK QC — base | half | closed (real frames)", out_dir / "blink_qc.jpg")
+    else:
+        out["blink_qc"] = _sheet(b_rows, ["base", "closed"], "box",
+                                 "BLINK QC — base | closed (real frames · v2 hard snap)", out_dir / "blink_qc.jpg")
 
     # ── mouth_qc.jpg — 대표 4~6컷 (base | half | open)
     m_rows: List[dict] = []
@@ -7487,7 +7500,7 @@ def render(job: dict, out_dir: Path) -> int:
             vkey_payload["blinkbox"] = _hash_obj(_blink_spec)
         if _part_specs or _blink_spec:
             vkey_payload["codeopts"] = _hash_obj({
-                "v": 1, "mouth_code": job.get("mouth_code", True),
+                "v": 2, "mouth_code": job.get("mouth_code", True),      # v2 = 2026-12-27 blink v2(2단 하드 스냅)
                 "mouth_half_scale": job.get("mouth_half_scale"),
                 "mouth_half_auto_wail": job.get("mouth_half_auto_wail", False),
                 "blink_mode": job.get("blink_mode") or "",

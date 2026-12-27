@@ -7,7 +7,8 @@
 검사 항목
   1. mouth_half 0원 코드 3단 — 입 구멍 bbox+4px 만, 세로 52%(옵션 55%) 수직 리샘플
      · 열림만 1프레임 선행(half) · 닫힘 0f 유지 · 울부짖음 컷(플래그)은 half=base(2단)
-  2. 코드 눈 깜빡임 — 선 두께 max(2.0, round(h*0.10,1)) · 가로 w*0.36~0.40 · 진폭 h*0.08~0.10
+  2. 코드 눈 깜빡임 v2 (2026-12-27) — 반감음(half) 0프레임 · 열림↔감음 2단 하드 스냅
+     · 눈 실측 폭·아래 꺼풀 곡선 2차 적합·실측 꺼풀 굵기·잉크색 표본·4x 초해상 AA
      · 정적 *_blink_*.png 는 명시적 레거시 플래그만 구방식(기본 코드 모드)
   3. tts_korean_gate precheck 통합 — 고유어 수사+한자어 단위어 · 개월↔달 불일치 FAIL
   4. _overlay_box() w_ratio·h_ratio 동시 지정(UnboundLocalError 수정)
@@ -183,7 +184,7 @@ def test_mouth_half() -> None:
 
 
 def test_code_blink() -> None:
-    print("── 2. 코드 눈 깜빡임 — 사인펜 금지 수치")
+    print("── 2. 코드 눈 깜빡임 v2 — 2단 하드 스냅(반감음 0)")
     check("두께 h=44 → max(2.0, round(4.4,1)) = 4.4", WFX.blink_line_thickness(44) == 4.4)
     check("두께 하한 2.0 (h=10 → 1.0 → 2.0)", WFX.blink_line_thickness(10) == 2.0)
     check("두께 h=95 → 9.5", WFX.blink_line_thickness(95) == 9.5)
@@ -204,16 +205,27 @@ def test_code_blink() -> None:
         return
     m = res["metrics"]
     check("눈 연결요소 2개 검출", len(m["eyes"]) == 2, str(m["eyes"]))
-    check("지표 두께 4.4 · 진폭 4.0", m["thickness"] == 4.4 and m["amplitude"] == 4.0, str(m))
-    check("지표 가로 길이 전부 0.36w~0.40w",
-          all(0.36 * 128 - 1e-6 <= x <= 0.40 * 128 + 1e-6 for x in m["lengths"]), str(m["lengths"]))
+    check("v2 지표 — version v2 · two_state · half=False", m.get("version") == "v2"
+          and m.get("two_state") is True and m.get("half") is False, str({k: m.get(k) for k in ('version', 'two_state', 'half')}))
+    check("실측 꺼풀 굵기 양수(2개 눈)", len(m.get("thicknesses") or []) == 2
+          and all(t > 0 for t in m["thicknesses"]), str(m.get("thicknesses")))
+    eye_ws = [e[2] - e[0] for e in m["eyes"]]
+    check("선 길이 = 실측 눈 폭 그대로(박스 비율 아님)",
+          all(abs(x - (ew - 0.2)) <= 0.15 for x, ew in zip(m["lengths"], eye_ws)),
+          f"{m['lengths']} vs {eye_ws}")
     check("half/closed 패치 둘 다 RGBA 128×44", res["half"].size == (128, 44) and res["closed"].size == (128, 44))
-    check("half 와 closed 는 다르다", res["half"].tobytes() != res["closed"].tobytes())
+    check("v2 — 반감음 없음: half 는 closed 와 같은 패치(별칭)", res["half"] is res["closed"])
     # 닫힘: 눈 안쪽이 스킨색으로 덮여야 한다(동공 자리)
     px = res["closed"].load()
     check("closed — 눈 영역이 스킨색(255,255,255)로 덮임", px[30, 18][:3] == (255, 255, 255) and px[30, 18][3] == 255)
     # 눈 주름·눈썹(상자 위쪽)은 건드리지 않는다 — 투명
     check("closed — 상단 여백(0,0)은 투명 그대로", px[0, 0][3] == 0)
+    # 옵션 하위 호환 — skin·thickness 덮어쓰기
+    res_opt = WFX.make_code_blink(box, 128, 44, skin=(250, 240, 230), thickness=3.0)
+    check("옵션 하위 호환 — skin/thickness 덮어쓰기", res_opt is not None
+          and res_opt["metrics"]["per_eye"][0]["skin"] == [250, 240, 230]
+          and res_opt["metrics"]["per_eye"][0]["thickness"] == 3.0,
+          str(res_opt["metrics"]["per_eye"][0] if res_opt else None))
 
     fps, nframes = 24, 48
     bg = Image.new("RGBA", (1280, 720), (245, 245, 245, 255))
@@ -223,18 +235,25 @@ def test_code_blink() -> None:
     out, rep = RL._codify_scene_parts([], [spec], {"id": "S02"}, 0, nframes / fps, nframes, 0,
                                       fps, bg, blinks, 1280, 720, {})
     row = rep["blink"][0]
-    check("closed 프레임 = 12,13,14 (0.5s~0.62s)", row["closed_frames"][:3] == [12, 13, 14], str(row["closed_frames"]))
-    check("half 프레임 = 11,15,28,32 (창 앞뒤 1f)", row["half_frames"] == [11, 15, 28, 32], str(row["half_frames"]))
-    check("두 번째 창 closed = 29,30,31", row["closed_frames"][-3:] == [29, 30, 31], str(row["closed_frames"]))
+    check("closed 프레임 = 12,13,14,29,30,31 (0.5~0.62s · 1.2~1.32s)",
+          row["closed_frames"] == [12, 13, 14, 29, 30, 31], str(row["closed_frames"]))
+    check("v2 — half 프레임 0개(창 앞뒤 반감음 없음)", row["half_frames"] == [], str(row["half_frames"]))
+    check("v2 — two_state · hard_snap", row.get("two_state") is True and row.get("state_model") == "hard_snap_2state")
     bpart = out[-1]
-    check("variant 6개(half closed half × 2)", len(bpart["variants"]) == 6, str(len(bpart["variants"])))
+    check("variant 2개(감음 창 2개 — half 없음)", len(bpart["variants"]) == 2, str(len(bpart["variants"])))
+    if len(bpart["variants"]) == 2:
+        check("variant 1 = 12~15f (from 12/24 → to 15/24) · 2 = 29~32f",
+              abs(bpart["variants"][0]["from"] - 12 / fps) < 1e-9
+              and abs(bpart["variants"][0]["to"] - 15 / fps) < 1e-9
+              and abs(bpart["variants"][1]["from"] - 29 / fps) < 1e-9
+              and abs(bpart["variants"][1]["to"] - 32 / fps) < 1e-9, str([(v["from"], v["to"]) for v in bpart["variants"]]))
     f11 = WFX.part_frames_at(bpart, 11 / fps)
     f12 = WFX.part_frames_at(bpart, 12 / fps)
+    f15 = WFX.part_frames_at(bpart, 15 / fps)
     f16 = WFX.part_frames_at(bpart, 16 / fps)
-    check("f11 → half 패치 · f12 → closed 패치 · f16 → 없음(투명)",
-          len(f11) == 1 and f11[0][0].tobytes() == res["half"].tobytes()
-          and len(f12) == 1 and f12[0][0].tobytes() == res["closed"].tobytes()
-          and f16 == [])
+    check("f11(창 바로 앞) → 없음(열림) · f12 → closed 패치 · f15(창 다음) → 없음 · f16 → 없음",
+          f11 == [] and len(f12) == 1 and f12[0][0].tobytes() == res["closed"].tobytes()
+          and f15 == [] and f16 == [])
     check("코드 blink 는 box 좌표에 놓인다", f12[0][1] == 560 and f12[0][2] == 190)
 
     # 레거시: 명시적 플래그만 구방식(정적 PNG)
@@ -459,9 +478,9 @@ def test_misc() -> None:
     # render_longform.py CLI 옵션
     check("CLI --only-scenes / --rebuild-scenes", "--only-scenes" in src and "--rebuild-scenes" in src
           and "--no-frame-qc" in src)
-    check("render_longform VERSION 1.13.1 (>= 1.11.0)", any(f'VERSION = "{v}"' in src for v in ("1.13.1", "1.13.0", "1.12.1", "1.12.0", "1.11.0")))
+    check("render_longform VERSION 1.13.2 (>= 1.11.0)", any(f'VERSION = "{v}"' in src for v in ("1.13.2", "1.13.1", "1.13.0", "1.12.1", "1.12.0", "1.11.0")))
     check("longform_qc VERSION 2.6.0", 'VERSION = "2.6.0"' in qsrc)
-    check("wattasi_fx VERSION 1.3.0", 'VERSION = "1.3.0"' in (ROOT / "render" / "wattasi_fx.py").read_text(encoding="utf-8"))
+    check("wattasi_fx VERSION 1.4.0", 'VERSION = "1.4.0"' in (ROOT / "render" / "wattasi_fx.py").read_text(encoding="utf-8"))
 
 
 def test_frame_qc_sheets() -> None:
@@ -492,6 +511,12 @@ def test_frame_qc_sheets() -> None:
         check("blink 타일 1컷 · mouth 타일 2컷", out["tiles"].get("blink_qc") == 1 and out["tiles"].get("mouth_qc") == 2)
         im = Image.open(out["blink_qc"])
         check("blink_qc 3열(base|half|closed) 폭 = 3×330", im.width == 3 * 330, str(im.size))
+        # v2 — 반감음(half) 0인 blink 행만 있으면 시트는 base|closed 2열
+        v2_rows = [{"scene": "S57", "box": [560, 190, 128, 44],
+                    "closed_frames": [20, 21, 22], "half_frames": []}]
+        out2 = RL.build_frame_qc_sheets({}, tmp, mp4, 24, mouth_rows, v2_rows)
+        im2 = Image.open(out2["blink_qc"])
+        check("v2 blink_qc(half 0) 2열(base|closed) 폭 = 2×330", im2.width == 2 * 330, str(im2.size))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
