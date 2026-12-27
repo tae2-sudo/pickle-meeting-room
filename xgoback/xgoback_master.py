@@ -692,7 +692,7 @@ def build(args) -> int:
                                         "bottom_ratio": cpreset.get("bottom_ratio", 1.24)}
 
     job["scenes"] = scenes_out
-    expect = total + float(job.get("scene_gap", 0.45)) * len(scenes_out) + float(job.get("end_tail_s", 2.0))
+    expect = total + float(job.get("scene_gap", 0.12)) * len(scenes_out) + float(job.get("end_tail_s", 2.0))
     dur = (master.get("duration") or {})
     lo, hi = float(dur.get("min_s", 180)), float(dur.get("max_s", 360))
     if expect < lo:
@@ -784,7 +784,7 @@ def master_rules(job: dict) -> List[Tuple[str, str, str]]:
 
     # 1) 분량 3~6분
     secs = sum(float(s.get("seconds") or 0) for s in scenes)
-    expect = secs + float(job.get("scene_gap", 0.45)) * len(scenes) + float(job.get("end_tail_s", 2.0))
+    expect = secs + float(job.get("scene_gap", 0.12)) * len(scenes) + float(job.get("end_tail_s", 2.0))
     if expect < 180 or expect > 360:
         out.append(("FAIL", "duration", f"예상 길이 {expect:.0f}초 — 180~360초 밖"))
     elif expect < 200 or expect > 330:

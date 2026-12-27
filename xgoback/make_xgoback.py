@@ -63,7 +63,7 @@ CRY_WHITELIST: dict[str, str] = {
 PRESET = "xgoback"
 TAIL_KEEP = 0.18          # 말끝에 남길 무음(초)
 TAIL_FAIL = 0.32          # 이보다 길면 패딩본으로 본다
-SCENE_GAP = 0.45          # render_longform SCENE_TAIL
+SCENE_GAP = 0.12          # render_longform SCENE_TAIL (--preset xgoback 기본값 · 2026-12-27 0.45→0.12 통일)
 END_TAIL = 2.0
 CHARS_PER_SEC = 4.6       # 컷 길이 추정치(음성 실측 전)
 
