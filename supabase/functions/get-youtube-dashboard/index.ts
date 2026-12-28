@@ -212,6 +212,7 @@ const HOT_CAP = 2;               // 채널당 🔥 급상승 최대 개수
 const KST_MS = 9 * 3600 * 1000;
 
 import { CHANNELS as SHARED_CHANNELS } from "../_shared/channels.ts";
+import { loadStore } from "../_shared/plans.ts";
 import {
   credentialSets,
   isRotatableError,
@@ -431,6 +432,84 @@ function median(nums: number[]): number {
   return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
 }
 
+
+// ────────────────────────────── 📌 고정댓글 실제 확인 ──────────────────────────────
+// YouTube Data API 는 고정 여부를 직접 주지 않는다. 대신 고정 댓글은
+// order=relevance(인기순)와 order=time(최신순) 양쪽 모두 맨 앞에 온다.
+// 그래서 두 순서의 첫 스레드가 '같은 채널 주인 댓글'일 때만 고정으로 본다.
+// (인기순 첫 댓글만 보면 고정 없이 인기 많은 주인 댓글을 고정으로 오판한다.)
+// 계획 댓글 저장소(_shared/plans.ts)에 status='pinned' 기록이 있으면 그것도
+// 실제 고정 완료 기록이라 함께 인정한다. 단 저장소는 최근 항목만 남으므로
+// 기록이 없다고 고정이 아닌 것은 아니다 — API 판정이 기본이다.
+// 확인 실패/댓글 없음은 pinnedComment=null(미확인)로 두고, 프론트는 배지를 붙이지 않는다.
+let planStoreCache: { at: number; items: Dict } | null = null;
+async function plannedPinnedIds(): Promise<Set<string>> {
+  const now = Date.now();
+  if (!planStoreCache || now - planStoreCache.at > 60_000) {
+    try {
+      const store = await loadStore();
+      planStoreCache = { at: now, items: store.items || {} };
+    } catch {
+      planStoreCache = { at: now, items: {} };
+    }
+  }
+  const ids = new Set<string>();
+  for (const [vid, item] of Object.entries(planStoreCache.items)) {
+    if ((item as Dict)?.status === "pinned") ids.add(vid);
+  }
+  return ids;
+}
+
+async function firstThread(token: string, videoId: string, order: string): Promise<Dict | null> {
+  const ct = await apiGet(token, `${DATA_API}/commentThreads`, {
+    part: "snippet",
+    videoId,
+    maxResults: 1,
+    order,
+    textFormat: "plainText",
+  });
+  const t = (ct.items || [])[0];
+  if (!t) return null;
+  const tl = t.snippet?.topLevelComment || {};
+  return {
+    commentId: tl.id || "",
+    authorChannel: tl.snippet?.authorChannelId?.value || "",
+  };
+}
+
+async function detectPinned(token: string, channelId: string, rows: Dict[]): Promise<void> {
+  const targets = rows.filter((r) => r.privacy === "public" && !r.scheduleAt && Number(r.comments || 0) > 0);
+  if (!targets.length) return;
+  const planned = await plannedPinnedIds();
+  let idx = 0;
+  const worker = async () => {
+    while (idx < targets.length) {
+      const r = targets[idx++];
+      if (planned.has(r.videoId)) {
+        r.pinnedComment = true;
+        r.pinnedSource = "planned";
+        continue;
+      }
+      try {
+        const [rel, tim] = await Promise.all([
+          firstThread(token, r.videoId, "relevance"),
+          firstThread(token, r.videoId, "time"),
+        ]);
+        const pinned = !!rel && !!tim &&
+          rel.authorChannel === channelId &&
+          tim.authorChannel === channelId &&
+          rel.commentId !== "" && rel.commentId === tim.commentId;
+        r.pinnedComment = pinned;
+        r.pinnedSource = pinned ? "api" : "none";
+      } catch {
+        r.pinnedComment = null; // 댓글 꺼짐·쿼터 등 — 미확인(배지 없음)
+        r.pinnedSource = "unknown";
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, targets.length) }, worker));
+}
+
 // ────────────────────────────── 채널 하나 ──────────────────────────────
 async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly = false): Promise<Dict> {
   const out: Dict = {
@@ -574,6 +653,8 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
           url: isShort ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`,
           hot: false,
           vsAvg: null,
+          pinnedComment: null,   // 실제 고정 확인 전에는 미확인(null) — 배지 없음
+          pinnedSource: "unknown",
         };
       });
 
@@ -683,6 +764,16 @@ async function buildChannel(meta: Dict, set: YtSet, debug: boolean, borrowOnly =
     const msg = (err as Error).message;
     out.comments.error = /commentsDisabled/i.test(msg) ? "댓글이 꺼져 있는 영상이 있습니다." : msg;
   }
+
+  // 3.5) 📌 고정댓글 실제 확인 — 화면에 뜨는 영상(최근 10 + 인기 10)만 판정한다
+  try {
+    const seenPin = new Set<string>();
+    const pinTargets: Dict[] = [];
+    for (const r of [...(out.videos || []).slice(0, 10), ...(out.topVideos || []).slice(0, 10)]) {
+      if (r && r.videoId && !seenPin.has(r.videoId)) { seenPin.add(r.videoId); pinTargets.push(r); }
+    }
+    await detectPinned(commentToken, meta.channelId, pinTargets);
+  } catch { /* 고정 확인 실패 시 pinnedComment=null 유지 — 배지만 안 붙는다 */ }
 
   // 4) 최근 7일 일별 조회수 (Analytics) — 실패해도 Data API 결과는 그대로
   try {
