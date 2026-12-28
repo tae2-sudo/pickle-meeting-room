@@ -1,4 +1,5 @@
 /* ──────────────────────────────────────────────────────────────
+   · v3.12.60 (2026-12-28) 📌 채널 현황 고정댓글 배지 = 백엔드가 실제 유튜브 고정 확인한 영상(pinnedComment===true)에만 표시 — 노션 비고 문구 기준 폐지
    · v3.12.59 (2026-12-27) 📊 AI-API 사용량: 만료된 EXAONE 키(HTTP 401)를 사용량 화면 카드·위험/오류 집계에서 숨김(QUOTA_HIDDEN_PROVIDERS · 재발급 시 목록에서 지우면 복구) · Gemini 풀 1~20호(20키 합산 200회 · fforleaf 10키 합류)
    · v3.12.58 (2026-12-26) 📺 우리 채널 현황 인기순=전체 영상 조회수순 — 백엔드 topVideos(전체 스캔) 우선, 없으면 실측 분석 스냅샷 합산
    · v3.12.57 (2026-12-26) 📺 우리 채널 현황 채널별 최신순/인기순 정렬 버튼 추가(예약 숨김 v3.12.55 유지)
@@ -2304,14 +2305,13 @@
     var m = String(s || '').match(re);
     return m ? Number(String(m[1]).replace(/,/g, '')) : null;
   }
-  /* 노션 06 비고에 적힌 제작 실제값 — 자막·고정 댓글·조회수·좋아요·댓글 */
+  /* 노션 06 비고에 적힌 제작 실제값 — 자막·조회수·좋아요·댓글 (고정댓글은 비고 문구가 아니라 백엔드 실제 확인값 v.pinnedComment 로만 판정) */
   function ysNoteInfo(note) {
     var s = String(note || '');
     var noSub = /자막\s*미부착|자막\s*없음|자막\s*미등록/.test(s);
     return {
       sub: /자막/.test(s) && !noSub,
       noSub: noSub,
-      pin: /고정\s*댓글|고정댓글|상단\s*고정/.test(s),
       views: ysNumFrom(s, /조회\s*([\d,]+)/) != null ? ysNumFrom(s, /조회\s*([\d,]+)/) : ysNumFrom(s, /([\d,]{2,})\s*회/),
       likes: ysNumFrom(s, /좋아요\s*([\d,]+)/),
       comments: ysNumFrom(s, /댓글\s*([\d,]+)/)
@@ -2342,7 +2342,7 @@
     var badges = '';
     if (info.sub) badges += '<span class="ys-badge on">자막</span>';
     if (info.noSub) badges += '<span class="ys-badge off">자막 없음</span>';
-    if (info.pin) badges += '<span class="ys-badge on">📌 고정댓글</span>';
+    if (v.pinnedComment === true) badges += '<span class="ys-badge on">📌 고정댓글</span>';
     var studio = vid ? 'https://studio.youtube.com/video/' + vid + '/edit' : '';
     var drive = 'https://drive.google.com/drive/search?q=' + encodeURIComponent((it && (it.episode || v.title)) || ch.keyword || ch.name);
     return '<li class="ys-row" data-priv="' + esc(pillCls) + '">' +
@@ -2386,7 +2386,6 @@
         '<span class="ys-pills">' +
           '<span class="ys-pill ' + (missing ? 'missing' : 'scheduled') + '">' + (missing ? '⚠️ 미제작' : '⏳ 예약') + '</span>' +
           (info.sub ? '<span class="ys-badge on">자막</span>' : '') +
-          (info.pin ? '<span class="ys-badge on">📌 고정댓글</span>' : '') +
           (it.episode ? '<span class="ys-badge">' + esc(it.episode) + '</span>' : '') +
         '</span>' +
         '<span class="ys-stats">' + (info.views != null ? '조회 <b>' + ytNum(info.views) + '</b>' : (missing ? '원본 클립 없음' : '아직 집계 전')) + '</span>' +

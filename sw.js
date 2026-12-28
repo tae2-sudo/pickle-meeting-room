@@ -142,7 +142,7 @@
 /* v195: 🎬 2인 애니 전용 롱폼 제작소(?view=duoanime · duoanime.js/css) — 상단 채널 전환 탭(엑스의 고백 ↔ 케이스 404 ↔ 2인 애니) · job.json 붙여넣기/파일/샘플 + 스키마 검증 · 스키마 가이드 · 태블릿 8788 duo-anime 라이브 배지 · POST /render-duo-anime (tablet-bridge duo_anime_start 중계 / 직접 토큰 모드) · render_job 폴링 · MP4 미리보기·다운로드·QC/manifest JSON (v3.12.58) */
 /* v194: 📺 우리 채널 현황 인기순=전체 영상 조회수순 (v3.12.58) */
 /* v196: 🎬 무자막본·540p 중계 + 다운로드 버튼 (v3.12.59) — tablet-bridge v1.3.3 render_job bridgeNosubUrl/bridgePreview540Url · 롱폼 제작실·케이스 404 결과 영역에 무자막본/540p 버튼(URL 있을 때만) · EXAONE 만료 키 사용량 화면 숨김 */
-const CACHE = 'pickle-meeting-room-v196';
+const CACHE = 'pickle-meeting-room-v197';
 const ASSETS = [
   './',
   './index.html',
