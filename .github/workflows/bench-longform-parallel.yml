@@ -1,0 +1,213 @@
+name: Bench Longform Cloud Parallel (temp 2026-12-30)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "parallel4 (4샤드 병렬) | single60 (단일 러너 60씬)"
+        required: true
+        default: "parallel4"
+        type: choice
+        options:
+          - parallel4
+          - single60
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    if: ${{ inputs.mode != 'single60' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: "T0 job start"
+        run: echo "T0_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Checkout bench branch (sparse bench, bench_assets)"
+        uses: actions/checkout@v4
+        with:
+          ref: bench/cloud-parallel-20261230
+          sparse-checkout: |
+            bench
+            bench_assets
+
+      - name: "T1 checkout done + ffmpeg check"
+        run: |
+          echo "T1_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          python3 --version
+          echo "T2_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "T2 encode 15 scenes"
+        run: |
+          python3 bench/bench_longform.py --start-index $(( ${{ matrix.shard }} * 15 )) --count 15 --out out --label shard-${{ matrix.shard }}
+          echo "T3_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Upload shard artifact"
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            out/shard-${{ matrix.shard }}.mp4
+            out/report_shard-${{ matrix.shard }}.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: "T4 timing summary"
+        run: |
+          echo "T4_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          K = ["T0", "T1", "T2", "T3", "T4"]
+          t = {k: float(os.environ.get(k + "_EPOCH") or 0) for k in K}
+          names = [("checkout", "T0", "T1"), ("ffmpeg-check", "T1", "T2"), ("encode+mux+concat", "T2", "T3"), ("artifact-upload", "T3", "T4")]
+          rows = [f"| {n} | {t[b]-t[a]:.2f} s |" for n, a, b in names if t[a] and t[b]]
+          body = "\n".join(rows)
+          print("BENCH_TIMING shard=${{ matrix.shard }} runner=" + os.environ.get("RUNNER_NAME", "?"))
+          print(body)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n### shard-${{ matrix.shard }} timing\n| step | sec |\n|---|---|\n" + body + "\n")
+          PY
+
+  concat:
+    if: ${{ inputs.mode != 'single60' }}
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: "T0 job start"
+        run: echo "T0_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Checkout bench branch (sparse bench)"
+        uses: actions/checkout@v4
+        with:
+          ref: bench/cloud-parallel-20261230
+          sparse-checkout: |
+            bench
+
+      - name: "T1 checkout done + ffmpeg check"
+        run: |
+          echo "T1_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          echo "T2_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Download shard artifacts"
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: parts
+          merge-multiple: true
+
+      - name: "T3 artifacts downloaded"
+        run: echo "T3_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "T3 concat 4 shards copy + probe"
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          ls -la parts
+          : > out/concat_list.txt
+          for i in 0 1 2 3; do echo "file '$(pwd)/parts/shard-$i.mp4'" >> out/concat_list.txt; done
+          cat out/concat_list.txt
+          ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i out/concat_list.txt -c copy -movflags +faststart out/longform_final.mp4
+          ls -la out/longform_final.mp4
+          ffprobe -v error -show_entries format=duration,size,bit_rate -of default=nw=1 out/longform_final.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate,pix_fmt -of default=nw=1 out/longform_final.mp4
+          ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of default=nw=1 out/longform_final.mp4
+          echo "T4_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Upload final artifact"
+        uses: actions/upload-artifact@v4
+        with:
+          name: longform-final
+          path: |
+            out/longform_final.mp4
+            parts/report_shard-*.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: "T5 timing summary"
+        run: |
+          echo "T5_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          K = ["T0", "T1", "T2", "T3", "T4", "T5"]
+          t = {k: float(os.environ.get(k + "_EPOCH") or 0) for k in K}
+          names = [("checkout", "T0", "T1"), ("ffmpeg-check", "T1", "T2"), ("artifact-download", "T2", "T3"), ("concat+probe", "T3", "T4"), ("artifact-upload", "T4", "T5")]
+          rows = [f"| {n} | {t[b]-t[a]:.2f} s |" for n, a, b in names if t[a] and t[b]]
+          body = "\n".join(rows)
+          print("BENCH_TIMING concat runner=" + os.environ.get("RUNNER_NAME", "?"))
+          print(body)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n### concat timing\n| step | sec |\n|---|---|\n" + body + "\n")
+          PY
+
+  single:
+    if: ${{ inputs.mode == 'single60' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: "T0 job start"
+        run: echo "T0_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Checkout bench branch (sparse bench, bench_assets)"
+        uses: actions/checkout@v4
+        with:
+          ref: bench/cloud-parallel-20261230
+          sparse-checkout: |
+            bench
+            bench_assets
+
+      - name: "T1 checkout done + ffmpeg check"
+        run: |
+          echo "T1_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          python3 --version
+          echo "T2_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "T2 encode 60 scenes on one runner"
+        run: |
+          python3 bench/bench_longform.py --start-index 0 --count 60 --out out --label single60
+          echo "T3_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Upload single60 artifact"
+        uses: actions/upload-artifact@v4
+        with:
+          name: single60
+          path: |
+            out/single60.mp4
+            out/report_single60.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: "T4 timing summary"
+        run: |
+          echo "T4_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          K = ["T0", "T1", "T2", "T3", "T4"]
+          t = {k: float(os.environ.get(k + "_EPOCH") or 0) for k in K}
+          names = [("checkout", "T0", "T1"), ("ffmpeg-check", "T1", "T2"), ("encode+mux+concat", "T2", "T3"), ("artifact-upload", "T3", "T4")]
+          rows = [f"| {n} | {t[b]-t[a]:.2f} s |" for n, a, b in names if t[a] and t[b]]
+          body = "\n".join(rows)
+          print("BENCH_TIMING single60 runner=" + os.environ.get("RUNNER_NAME", "?"))
+          print(body)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n### single60 timing\n| step | sec |\n|---|---|\n" + body + "\n")
+          PY
