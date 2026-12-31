@@ -9,6 +9,12 @@ Rules:
   R4. number_unit_split     (FAIL): 숫자/단위 분할 및 숫자 토큰 분할 금지
   R5. missing_glyph         (FAIL): 폰트 글리프(□) 누락 차단 (fontTools / PIL / skipped)
   R6. number_mismatch       (FAIL): display↔tts 숫자 값 일치 검증
+
+v1.1.0 (2026-12-30 · 트랙2 C1 — 수지 제보 반영):
+  · 매칭 보완: '3층↔삼층에' · '2층↔이층' · '3월↔삼월' · '2일↔이일' · '1가닥↔한 가닥' · '9급↔구급'
+    (한자어 수사+단위+조사 어절 분해 · 날짜 '일' 처리 · 고유어 수사+붙여쓴 단위)
+  · 오탐 차단: '목을 조를'(혼자 쓰인 '조'→1조) · '김 사장은'(사+장) · '직영점이'→'영점'→0.2
+  · 공용 별칭 `korean_unit_aliases.UNIT_TEXT_ALIASES` ('m'→'미터' 등) 공유
 """
 
 from __future__ import annotations
@@ -22,7 +28,21 @@ import sys
 from pathlib import Path
 from typing import Any, Iterable
 
-CHECKER_VERSION = "1.0.1"
+CHECKER_VERSION = "1.1.0-track2"
+
+# v1.1.0 (C1) — 공용 단위/문자 별칭 (tts_korean_gate · render_longform 과 같은 표)
+try:
+    from korean_unit_aliases import apply_unit_aliases, UNIT_TEXT_ALIASES  # type: ignore
+except Exception:  # noqa: BLE001 — 별칭 모듈 없이 단독 실행해도 동작
+    UNIT_TEXT_ALIASES = {"%": "퍼센트", "cctv": "씨씨티비", "도어록": "도어락", "m": "미터"}
+
+    def apply_unit_aliases(text: str) -> str:
+        t = str(text or "")
+        t = t.replace("%", "퍼센트").replace("CCTV", "씨씨티비")
+        import re as _re
+        t = _re.sub(r"(?i)cctv", "씨씨티비", t).replace("도어록", "도어락")
+        t = _re.sub(r"(?<=\d)\s*m(?![A-Za-z])", "미터", t)
+        return t
 
 SCREEN_TEXT_KEYS = ("text", "subtitle", "sub_text")
 SUB_CUES_KEY = "sub_cues"
@@ -45,10 +65,10 @@ HANJA_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
 # R4: 단위 집합
 UNITS = (
     "킬로미터", "킬로그램", "퍼센트", "개월", "주년", "마리", "시간",
-    "미터", "리터", "그램",
+    "미터", "리터", "그램", "가닥",
     "원", "%", "개", "명", "살", "번", "년", "월", "일", "분", "초", "회", "편",
     "도", "위", "배", "권", "장", "대", "달", "시", "곳", "줄", "컷", "벌", "채",
-    "층", "호", "km", "cm", "kg", "ml", "m", "g", "L",
+    "층", "호", "급", "km", "cm", "kg", "ml", "m", "g", "L",
 )
 # 긴 단위부터 매칭
 UNITS_SORTED = tuple(sorted(UNITS, key=len, reverse=True))
@@ -89,7 +109,14 @@ R1_WHITELIST_WORDS = {
     "조용", "조금", "조심", "조사", "조건", "조직", "조절",
     "억울", "억지", "억제", "열심", "열매", "열쇠", "열정", "열리",
     "한번", "한참", "한동안", "한쪽", "한데", "한계", "한국",
-    "두통", "두려움", "세상", "세계", "세월", "세력", "네트워크",
+    "두통", "두려움", "세상", "세계", "세월", "세력", "네트워크", "세대",
+    # v1.1.0 (C1) — '사+장' 같은 한자어 수사+단위 어절 오탐 방지
+    "사장", "사장은", "사장이", "사장님", "이장", "구장", "오장", "육장", "삼장", "칠장", "팔장", "일장",
+}
+
+# v1.1.0 (C1) — 한자어 수사+단위 어절이 일반 단어인 경우(display R1 · tts R6 공통 차단)
+SINO_UNIT_WORD_BLOCKLIST = {
+    "사장", "이장", "구장", "오장", "육장", "삼장", "칠장", "팔장", "일장", "영점",
 }
 
 # R1: display 어절 내 한글 수사 검출 정규식
@@ -218,11 +245,10 @@ def numbers_in_display(text: str) -> list[float]:
     if not text:
         return []
     values: list[float] = []
-    # 복합 패턴 우선: 예) "4억 8천만", "18만", "1,500", "3.5"
     pattern = re.compile(
         r"(\d+(?:,\d{3})*(?:\.\d+)?)"
         r"(?:\s*(조|억|만|천|백|십))?"
-        r"(?:(?:\s+(\d+(?:,\d{3})*(?:\.\d+)?))\s*(천|백|십)\s*(만|억)?)?"
+        r"(?:(?:\s+(\d+(?:,\d{3})*(?:\.\d+)?))\s*(?:(천|백|십)\s*(만|억|조)?|(만|억|조)))?"
     )
     pos = 0
     while pos < len(text):
@@ -234,8 +260,12 @@ def numbers_in_display(text: str) -> list[float]:
         b2 = m.group(3)
         u2 = m.group(4)
         u3 = m.group(5)
+        u4 = m.group(6) if m.lastindex and m.lastindex >= 6 else None
         if b2 and u1 in ("조", "억", "만"):
-            val = base * _mult(u1) + float(b2.replace(",", "")) * _mult(u2) * (_mult(u3) if u3 else 1.0)
+            if u2:
+                val = base * _mult(u1) + float(b2.replace(",", "")) * _mult(u2) * (_mult(u3) if u3 else 1.0)
+            else:
+                val = base * _mult(u1) + float(b2.replace(",", "")) * _mult(u4 or "")
             values.append(val)
             pos = m.end()
         else:
@@ -271,11 +301,21 @@ _NATIVE_NUM_MAP = {
     "열다섯": 15, "열여섯": 16,
 }
 _NATIVE_COUNTERS = ("시간", "시", "개", "명", "분", "초", "달", "봉지", "배", "살", "해", "번", "잔",
-                    "그릇", "마리", "가지", "푼", "평", "대", "벌", "줄", "판")
+                    "그릇", "마리", "가지", "푼", "평", "대", "벌", "줄", "판",
+                    "가닥")                                  # v1.1.0 (C1) — '1가닥↔한 가닥'
 _MONTH_WORDS = {"일월": 1, "이월": 2, "삼월": 3, "사월": 4, "오월": 5, "유월": 6, "육월": 6,
                 "칠월": 7, "팔월": 8, "구월": 9, "시월": 10, "십월": 10, "십일월": 11, "십이월": 12}
 _UNIT_HEADS = tuple(sorted(set(UNITS) | set(_NATIVE_COUNTERS), key=len, reverse=True))
+_COUNTER_ALT = "|".join(re.escape(u) for u in _UNIT_HEADS)
+_NATIVE_ATTACHED_RE = re.compile(rf"^({NATIVE_NUM_ALT})({_COUNTER_ALT})$")
 _PARTICLE_TAIL_RE = re.compile(rf"^(?:{PARTICLES_ALT})")
+_PARTICLE_CHARS = "이가은는을를에의도만과와로"
+# v1.1.0 (C1) — 붙여쓴 '영점이'·'이점이' 같은 단어를 소수(0.2 등)로 오인하지 않는다
+_DEC_BLOCK_WORDS = ("영점", "이점", "오점", "사점", "삼점", "육점", "칠점", "팔점", "구점")
+
+
+def _sino_only(s: str) -> bool:
+    return bool(s) and all(ch in SINO_DIGIT_MAP or ch in SINO_SMALL_UNIT_MAP or ch in SINO_LARGE_UNIT_MAP for ch in s)
 
 
 def _tts_tok_counter_like(tok: str) -> bool:
@@ -289,43 +329,103 @@ def _tts_tok_counter_like(tok: str) -> bool:
     return False
 
 
+def _tts_token_stems(tok: str) -> list[str]:
+    """어절 → 조사 뗀 형태 후보(["삼층에", "삼층"]) (v1.1.0)."""
+    t = str(tok or "").strip(PUNCT_STRIP)
+    if not t:
+        return []
+    stems = [t]
+    m = re.match(rf"^([가-힣]+?)(?:{PARTICLES_ALT})$", t)
+    if m and m.group(1) and m.group(1) != t:
+        stems.append(m.group(1))
+    return stems
+
+
+def _tts_tok_unit_core(tok: str) -> tuple[str, str] | None:
+    """어절(조사 뗀 형태 포함)에서 '한자어 수사 + 단위' 분해 → (core, unit).
+
+    '삼층에' → ('삼', '층') · '이층' → ('이', '층') · '이일' → ('이', '일') · '구급' → ('구', '급')
+    날짜 '일' 은 수사 끝이 십/백/천/만/억/조 면 수사 일부('십일'=11)라서 단위로 보지 않는다.
+    """
+    for stem in _tts_token_stems(tok):
+        for u in _UNIT_HEADS:
+            if len(stem) > len(u) and stem.endswith(u):
+                core = stem[:-len(u)]
+                if not _sino_only(core):
+                    continue
+                if (core + u) in SINO_UNIT_WORD_BLOCKLIST:
+                    continue
+                if u == "일" and core[-1] in "십백천만억조":
+                    continue
+                if core[-1] in "만억조" and core not in ("유월", "시월") \
+                        and not any(ch in SINO_DIGIT_CHARS for ch in core):
+                    continue
+                return core, u
+    return None
+
+
+def _tts_tok_has_unit(tok: str) -> bool:
+    if _tts_tok_unit_core(tok) is not None:
+        return True
+    for stem in _tts_token_stems(tok):
+        if _NATIVE_ATTACHED_RE.match(stem):
+            return True
+    return False
+
+
 def _tts_tok_sino(tok: str) -> list[float]:
-    """어절 하나에서 한자어 수사 값 추출. 어절 전체가 수사(+단위/조사) 꼴일 때만 인정."""
+    """어절 하나에서 한자어 수사 값 추출 (v1.1.0: 수사+단위+조사 분해 · 날짜 '일' · '조를' 오탐 차단)."""
     t = str(tok or "").strip(PUNCT_STRIP)
     if not t or t in R1_WHITELIST_WORDS:
         return []
-    # 끝에 붙은 조사 떼기 (예: '십삼이' → '십삼') — 남은 부분이 모두 한자어 수사 글자일 때만
-    cands = [t]
-    m = re.match(rf"^([{SINO_ALL_CHARS}]+?)(?:{PARTICLES_ALT})$", t)
-    if m:
-        cands.append(m.group(1))
-    # 단위 붙은 꼴: '십삼년' · '천개' 같은 토큰은 수사+단위로 본다
-    m2 = re.match(rf"^([{SINO_ALL_CHARS}]+)(?:{UNITS_ALT})$", t)
-    if m2:
-        cands.append(m2.group(1))
-    vals: list[float] = []
-    for c in cands:
-        if not all(ch in SINO_DIGIT_MAP or ch in SINO_SMALL_UNIT_MAP or ch in SINO_LARGE_UNIT_MAP for ch in c):
-            continue
-        if c == "유월" or c == "시월":
-            vals.append(6.0 if c == "유월" else 10.0)
-            continue
-        v = parse_sino_korean(c)
+    # (가) 수사 + 단위 + (조사) — '삼층에' · '이층' · '이일' · '구급' · '삼월에' …
+    uc = _tts_tok_unit_core(t)
+    if uc is not None:
+        core, _unit = uc
+        if core in ("유월", "시월"):
+            return [6.0 if core == "유월" else 10.0]
+        v = parse_sino_korean(core)
         if v is not None:
             return [v]
-    return vals
+    # (나) 어절 전체가 한자어 수사(+조사) — '십삼' · '이십일' · '삼점오' 등
+    stems = _tts_token_stems(t)
+    if any(st in SINO_UNIT_WORD_BLOCKLIST for st in stems):
+        return []
+    for stem in stems:
+        if not _sino_only(stem):
+            continue
+        # 혼자 쓰인 큰 단위(조/억/만)는 수사로 보지 않는다 — '목을 조를' → 1조 오탐 차단
+        if not any(ch in SINO_DIGIT_CHARS or ch in SINO_SMALL_UNIT_MAP for ch in stem):
+            continue
+        if stem in ("유월", "시월"):
+            return [6.0 if stem == "유월" else 10.0]
+        v = parse_sino_korean(stem)
+        if v is not None:
+            return [v]
+    return []
 
 
 def numbers_in_tts(text: str) -> list[float]:
-    """tts_text에서 한글 숫자 독음(및 혹시 남은 아라비아 숫자) 값 리스트 반환 (어절 단위 · v1.0.1)."""
+    """tts_text에서 한글 숫자 독음(및 혹시 남은 아라비아 숫자) 값 리스트 반환 (어절 단위 · v1.1.0)."""
     if not text:
         return []
+    text = apply_unit_aliases(text)          # v1.1.0 (C1) — '300m' → '300미터' 공용 별칭
     values: list[float] = []
+    token_tags: list[tuple[int, int, str]] = []      # (값 인덱스, 어절 인덱스, 어절)
 
-    # 1) 소수점 포함 독음: "삼 점 오" / "삼점오"
-    dec_re = re.compile(rf"([{SINO_ALL_CHARS}]+)\s*점\s*([{SINO_DIGIT_CHARS}]+)")
+    # 1) 소수점 포함 독음: "삼 점 오" / "삼점오" (앞 글자가 한글이면 단어 속 '영점' 등 → 제외)
+    dec_re = re.compile(rf"(?<![가-힣A-Za-z0-9])([{SINO_ALL_CHARS}]+)\s*점\s*([{SINO_DIGIT_CHARS}]+)")
     used_spans: list[tuple[int, int]] = []
     for m in dec_re.finditer(text):
+        a, b = m.span()
+        frag = text[a:b]
+        if " " not in frag:                  # 붙여쓴 꼴('영점이'·'이점이')은 일반 단어일 수 있다
+            ws = text.rfind(" ", 0, a) + 1
+            we = text.find(" ", b)
+            word = text[ws:(len(text) if we < 0 else we)].strip(PUNCT_STRIP)
+            if any(word == p or (word.startswith(p) and len(word) > len(p) and word[len(p)] in _PARTICLE_CHARS)
+                   for p in _DEC_BLOCK_WORDS):
+                continue
         val = parse_sino_korean(f"{m.group(1)}점{m.group(2)}")
         if val is not None:
             values.append(val)
@@ -351,29 +451,69 @@ def numbers_in_tts(text: str) -> list[float]:
             base = base2
         if base in _MONTH_WORDS:
             values.append(float(_MONTH_WORDS[base]))
+            token_tags.append((len(values) - 1, i, ""))
             continue
         # 3) 고유어 수사 + 단위/카운터 (한 시간·두 배·열 시·스무 개·한 봉지 …)
         if tok in _NATIVE_NUM_MAP and i + 1 < len(toks):
             if _tts_tok_counter_like(toks[i + 1][0]):
                 values.append(float(_NATIVE_NUM_MAP[tok]))
+                token_tags.append((len(values) - 1, i, ""))
                 continue
+        # 3b) 고유어 수사 + 붙여쓴 단위/카운터 (한가닥·두시간·세번 …) — v1.1.0
+        m_na = _NATIVE_ATTACHED_RE.match(tok)
+        if m_na and tok not in R1_WHITELIST_WORDS:
+            values.append(float(_NATIVE_NUM_MAP[m_na.group(1)]))
+            token_tags.append((len(values) - 1, i, ""))
+            continue
         # 4) 한자어 수사 어절
         vals = _tts_tok_sino(tok)
         if len(vals) == 1:
             c = re.sub(r"[^" + SINO_ALL_CHARS + r"]", "", tok)
-            # 단일 음절 수사(일·이·사·오…)는 바로 뒤 어절이 단위일 때만 (일반어 '이·사' 오탐 방지)
+            # 단일 음절 수사(일·이·사·오…)는 단위가 붙었거나 바로 뒤 어절이 단위일 때만
+            # (일반어 '이·사' 오탐 방지 · '삼층에'·'이층'·'구급'은 단위 포함이라 통과)
             if len(c) == 1 and c in SINO_DIGIT_CHARS and c not in ("영",):
                 prev = toks[i - 1][0].strip(PUNCT_STRIP) if i > 0 else ""
                 prev_frac = prev.endswith("분의") or prev.endswith("분에")   # '삼 분의 일'·'일 분에 일' 꼴
-                if not prev_frac and not (i + 1 < len(toks) and _tts_tok_counter_like(toks[i + 1][0])):
+                if (not prev_frac and not _tts_tok_has_unit(tok)
+                        and not (i + 1 < len(toks) and _tts_tok_counter_like(toks[i + 1][0]))):
                     continue
             values.append(vals[0])
+            token_tags.append((len(values) - 1, i, tok))
             continue
-        values.extend(vals)
+        for v in vals:
+            values.append(v)
+            token_tags.append((len(values) - 1, i, tok))
 
     # 5) tts_text에 아라비아 숫자가 섞여 있는 경우도 비교 대상으로 포함
     for v in numbers_in_display(text):
         values.append(v)
+
+    # 6) v1.1.0 (C1) — 이어 읽는 큰 수 합치기: '사억'+'팔천만' → 480,000,000 · '이만'+'삼천' → 23,000
+    #    바로 이어진 어절(tok_idx + 1)이고 앞말이 만/억/조 배율일 때만 합친다.
+    if len(values) >= 2 and token_tags:
+        tag_by_val = {vi: (ti, tk) for vi, ti, tk in token_tags}
+        seq = list(values)
+        merged = [seq[0]]
+        prev_ti, prev_tok = tag_by_val.get(0, (-99, ""))
+        for idx in range(1, len(seq)):
+            cur = seq[idx]
+            ti, tk = tag_by_val.get(idx, (-99, ""))
+            unit_v = 0.0
+            if prev_tok and ti == prev_ti + 1:
+                for u, mv in (("조", 1e12), ("억", 1e8), ("만", 1e4)):
+                    if prev_tok.endswith(u):
+                        unit_v = mv
+                        break
+            if (unit_v > 0 and tk and 0 < cur < unit_v
+                    and abs(merged[-1] % unit_v) < 1e-6):
+                merged[-1] = merged[-1] + cur
+                prev_tok = prev_tok + " " + tk
+                prev_ti = ti
+            else:
+                merged.append(cur)
+                prev_tok = tk
+                prev_ti = ti
+        values = merged
 
     return values
 
@@ -410,6 +550,12 @@ def find_hangul_numbers_display(text: str) -> list[dict]:
         if m_sino:
             core = m_sino.group(1)
             unit = m_sino.group(2)
+            # v1.1.0 (C1) — '사장은'·'이장이' 처럼 수사+단위 꼴의 일반 단어는 오탐하지 않는다
+            if unit and (core + unit) in SINO_UNIT_WORD_BLOCKLIST:
+                continue
+            # v1.1.0 (C1) — 혼자 쓰인 큰 단위(조·억·만: '목을 조를')는 수사로 보지 않는다
+            if not unit and core in ("조", "억", "만"):
+                continue
             # 2자 이상 한자어 수사이고 화이트리스트가 아닌 경우
             if MULTI_CHAR_SINO_CHECK_RE.match(core) and core not in R1_WHITELIST_WORDS:
                 # '사억', '십팔만' 처럼 배수/수사가 포함된 경우만 검출

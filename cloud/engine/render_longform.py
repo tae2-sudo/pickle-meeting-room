@@ -1,6 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""롱폼(16:9) 렌더 엔진 v1.16.0 — 태블릿 8788 워커용.
+"""롱폼(16:9) 렌더 엔진 v1.17.0-track1 — 태블릿 8788 워커용.
+
+v1.17.0-track1 (2026-12-30) — 통합 마스터 패치 트랙1 (render_longform + render_common 코어 12건)
+    · A1  TTS 캐시 키에서 speed 분리 — base WAV(atempo 전)를 캐시에 보존하고 speed 만 바뀌면
+          로컬 ffmpeg atempo 파생 WAV(tts_sXX.XXX.wav)만 1초 내 재생성(재합성 0회).
+          키 버전(v3) bump 로 구 캐시는 구 키(legacy) 조회로 무손실 재사용.
+    · A2+D1 --only-cuts/--only-scenes 부분 재렌더 + concat 전 probe 호환 검사 — 코덱·해상도·fps·
+          픽셀포맷·오디오 파라미터가 모두 일치할 때만 -c:v copy, 불일치 시 자동 재인코딩 폴백
+          (qc_report["concat_fallback"]).
+    · A3  40키 병렬 사전 합성(동시 4~6워커 · 라운드로빈 키 풀 · 65s RPM 쿨다운 · 지수 백오프)
+          + 하드 캡: 컷당 최대 2테이크 · 편당 총 110회(치명 FAIL 컷만 --allow-extra-take 예외).
+    · A4  --remux-only — 오디오·메타만 바뀔 때 -c:v copy 재먹싱(번인 자막·UI·필터 변경은 exit 2 거부).
+    · A5  8765 전송 청크 최적화 헬퍼(render_common.tablet_chunked_download/tablet_upload_file) +
+          -aac_coder fast 기본 자가점검.
+    · B1  일괄 speed < 1.10 precheck ERROR(Algenib 1.10 허용) + 저속 말투 지시문 어휘 차단.
+    · B2  scene 캐시 meta 에 blink_closed_frames/mouth_open_frames 저장 — 캐시 히트 시 qc_report 실적 복원.
+    · B4  half 3단 잔재 완전 제거 — 2단(닫힘↔열림) 고정 · 레거시 *_mouth_half 파일 무시+WARN · codeopts v=3.
+    · B5  눈 검출 실패 자동 FAIL(precheck) + closed_patch 수동 옵션 정식 지원(경로/좌표).
+    · E1  오디오 속도 변경 시 mouth_open RMS 자동 재계산 — scene 캐시 키에 timing_hash 포함.
+    · E2  입 타이밍만 바뀐 재렌더 + 동일 오디오(pcm md5 일치) 시 컷별 ASR 누수 게이트 자동 스킵.
+    · E5  입 패치·얼굴 ROI 피부색 누출 자동 검출·차단 게이트(S08·S35 살색/간판 글씨 오추출 차단).
 
 v1.16.0 (2026-12-30) — 3대 재발방지 패치 (EP21 「무인 스터디카페」 실측 기반)
     · ① 오디오 경계 클릭 방지 강제 — fade_pcm16 이 DC(평균)를 빼고 코사인 페이드 인 20ms /
@@ -136,11 +156,9 @@ v1.7.0 (2026-12-11) — 「엑스의 고백」 고정 규격·자동 검수·자
     · job 최상위 characters 는 리스트/누락/빈 값이어도 안전하게 dict 로 정규화한다
 
 v1.11.0 (2026-12-26) — 8대 통합 패치 (0원 코드 입 3단 · 코드 눈 깜빡임 · 증분 재렌더 · 버그 수정)
-    · ① 0원 코드 입 3단(mouth_half) — scene parts 의 `mouth` 패치(mouth_open PNG)마다 입 구멍
-      bbox+4px 만 premultiplied alpha 로 세로 52% 수직 리샘플한 half 패치를 코드로 만든다
-      (wattasi_fx.make_mouth_half). 타이밍은 열림만 1프레임 선행(half 를 앞 프레임에) · 닫힘 0f 유지.
-      울부짖음 컷(part `wail:true` · scene `mouth_wail:true` · `mouth_mode:"2"` 또는 base 입 구멍이
-      이미 어둡게 차 있음)은 half = base(2단). off: `"mouth_code": false`(part/job) · `half_scale` 로 55%.
+    ※ v1.17.0-track1 (2026-12-30) B4 — 입 half(3단) 완전 폐지: 2단(닫힘↔열림) 고정.
+      mouth_half 생성/참조 경로 삭제 · 레거시 *_mouth_half 프레임은 무시+WARN · mouth_qc 는 base | open.
+    · ① 0원 코드 입 3단(mouth_half) — [B4 폐지: 지금은 2단 고정, half 생성 없음]
     · ② 코드 눈 깜빡임 — `blink` part 가 정적 `*_blink_*.png` 를 가리키면 기본은 코드 모드로:
       그 박스(x/y/w/h_ratio) 안의 base 이미지에서 눈 연결요소(fill-holes)를 찾아 v2 감은 눈 패치를 그린다
       (wattasi_fx.make_code_blink v2 — 반감음 0 · 열림↔감음 2단 하드 스냅 · 아래 꺼풀 곡선 2차 적합 ·
@@ -373,6 +391,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -396,7 +415,7 @@ except Exception as _e_dc:  # noqa: BLE001
     DISPLAY_CHECK = None  # type: ignore
     print(f"[warn] check_display_tts_glyph import 실패: {_e_dc}", flush=True)
 
-VERSION = "1.16.0"          # 2026-12-30 — 3대 재발방지 패치 (경계 클릭·화자 볼륨·Gate 3 립싱크·다인 비율) · 이전 1.15.6 유지
+VERSION = "1.17.0-track1"   # 2026-12-30 — 통합 마스터 패치 트랙1 (기준선 v1.16.0 · render_common 1.6.0-track1)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -560,15 +579,16 @@ SFX_DEFAULT_VOL = 0.15
 # 엔딩 여운 — 마지막 장면 뒤에 마지막 프레임을 유지하며 BGM 만 흐르고 부드럽게 사라진다(2026-12-05).
 END_TAIL_S = 2.0
 END_FADE_S = 0.8
-FRAME_KEYS = ("base", "smile", "surprise", "sad", "mouth_half", "mouth_open", "eyes_closed")
+FRAME_KEYS = ("base", "smile", "surprise", "sad", "mouth_open", "eyes_closed")
 # 2026-12-07 v1.6.0 — 표정 슬롯 제한 해제
-#   base/mouth_half/mouth_open/eyes_closed 만 '리깅 파츠'(입·눈).
+#   v1.17.0-track1 (2026-12-30) B4 — half(3단 입) 완전 폐지: 립싱크는 2단(닫힘↔열림) 고정.
+#   base/mouth_open/eyes_closed 만 '리깅 파츠'(입·눈).
 #   나머지 이름(smile·rage·cry·despair…)은 모두 '표정 키'로 동적 로드해 장면 내내 유지한다.
-RIG_KEYS = ("base", "mouth_half", "mouth_open", "eyes_closed")
-# v1.9.5 (2026-12-23) — 표정별 리깅 파츠 접미사.
-#   `despair_mouth_open` · `despair_mouth_half` · `despair_eyes_closed` 처럼 표정 이름 뒤에 붙는다.
+RIG_KEYS = ("base", "mouth_open", "eyes_closed")
+# v1.9.5 (2026-12-23) — 표정별 리깅 파츠 접미사 (B4: *_mouth_half 는 레거시로 무시).
+#   `despair_mouth_open` · `despair_eyes_closed` 처럼 표정 이름 뒤에 붙는다.
 #   표정 컷에서도 입·눈을 움직이려면 이 파일이 있어야 한다(없으면 정적 표정 유지 · 합성 안 함).
-EXPR_RIG_SUFFIXES = ("eyes_closed", "mouth_open", "mouth_half")
+EXPR_RIG_SUFFIXES = ("eyes_closed", "mouth_open")
 # 공용 캐릭터 프리셋 — ~/tablet-render/presets/characters/<name>/preset.json
 #   {label, scale, side, bottom_ratio, frames:{base:"base.png", rage:"rage.png", ...}}
 #   frames 값은 프리셋 폴더 기준 상대경로 · 절대경로 · ~/경로 · https/data URL 모두 가능.
@@ -666,6 +686,23 @@ def aac_coder_from_job(job: Optional[dict]) -> str:
     """job `aac_coder` 정규화 — ffmpeg AAC 코더(fast|slow|twoloop|anmr). 모르는 값은 fast."""
     raw = str((job or {}).get("aac_coder") or "").strip().lower()
     return raw if raw in ("fast", "slow", "twoloop", "anmr") else "fast"
+
+
+def aac_coder_selfcheck(coder: Optional[str] = None) -> dict:
+    """A5 (v1.17.0-track1) — -aac_coder fast 기본값·이 ffmpeg 지원 여부 자가점검(0.3초 무음 인코드)."""
+    c = str(coder or AAC_CODER or "fast")
+    out = {"coder": c, "ok": False, "rc": None, "err": ""}
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+           "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=0.3",
+           "-c:a", "aac", "-aac_coder", c, "-b:a", "96k", "-t", "0.3", "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        out["rc"] = r.returncode
+        out["ok"] = r.returncode == 0
+        out["err"] = (r.stderr or "").strip()[-200:]
+    except Exception as e:  # noqa: BLE001
+        out["err"] = f"{type(e).__name__}: {e}"
+    return out
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -873,6 +910,117 @@ def strict_preset_enabled(job: dict) -> bool:
             return True
     ev = str(os.environ.get("TABLET_STRICT_PRESET") or "").strip().lower()
     return ev in ("1", "true", "on", "yes", "strict", "lock")
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.17.0-track1 (2026-12-30) B1 — 저속·늘임 말투 precheck ERROR (사용자 확정)
+#   · 일괄 speed < 1.10 ERROR — Algenib 1.10 포함 speed >= 1.10 은 전부 허용, 미만은 채널 무관 차단.
+#   · 지시문 어휘("느리고", "길게 늘여서", "문장 끝을 고르게 늘이며", "끊어서") 포함 시에도 동일 ERROR.
+#   · job["allow_slow_speed"]=true 만 수동 예외(WARN 후 진행).
+# ════════════════════════════════════════════════════════════════════════════
+MIN_TTS_SPEED = float(getattr(RC, "MIN_TTS_SPEED", 1.10)) if RC is not None else 1.10
+SLOW_STYLE_PHRASES = tuple(getattr(RC, "SLOW_STYLE_PHRASES",
+                                   ("느리고", "길게 늘여서", "문장 끝을 고르게 늘이며", "끊어서")))
+
+
+def _slow_speed_allowed(job: dict) -> bool:
+    v = (job or {}).get("allow_slow_speed")
+    return v is True or str(v).strip().lower() in ("1", "true", "on", "yes")
+
+
+def slow_speed_violations(job: dict) -> dict:
+    """B1 — 저속(speed < 1.10)·저속 말투 지시문 검사. errors 가 비면 통과.
+
+    job 기본 속도(프리셋 atempo 반영) + 장면별 sc.speed · job/장면 지시문을 모두 본다.
+    """
+    job = job or {}
+    errors: List[dict] = []
+    warnings: List[dict] = []
+    checked = {"speeds": 0, "styles": 0, "scenes": 0}
+    # 잡 기본 속도·지시문 — 프리셋이 있으면 프리셋 atempo/style 이 이긴다(render() 와 같은 규칙)
+    try:
+        _ctx = _acting_tts_context(job)
+        base_speed = float(_ctx.get("tts_speed") or DEFAULT_SPEED)
+        base_style = str(_ctx.get("tts_style") or job.get("tts_style") or "")
+    except Exception:  # noqa: BLE001
+        try:
+            base_speed = float(job.get("speed") or DEFAULT_SPEED)
+        except (TypeError, ValueError):
+            base_speed = DEFAULT_SPEED
+        base_style = str(job.get("tts_style") or "")
+    min_s = MIN_TTS_SPEED
+
+    def _chk_speed(scope: str, sid: str, sp):
+        checked["speeds"] += 1
+        try:
+            v = float(sp)
+        except (TypeError, ValueError):
+            return
+        if v < min_s - 1e-9:
+            msg = (f"{sid} speed={v:.3f} < 하한 {min_s:.2f} — 저속 TTS 금지(B1). "
+                   f"해결: speed 를 {min_s:.2f} 이상으로 올리거나 프리셋 atempo 를 {min_s:.2f} 이상으로 바꾸세요 "
+                   f"(수동 예외는 job allow_slow_speed=true)")
+            errors.append({"id": sid, "type": "slow_speed", "scope": scope, "speed": v,
+                           "min_speed": min_s, "message": msg})
+
+    def _chk_style(scope: str, sid: str, st):
+        checked["styles"] += 1
+        text = " ".join(str(st or "").split())
+        if not text:
+            return
+        for ph in SLOW_STYLE_PHRASES:
+            if ph and ph in text:
+                msg = (f"{sid} 지시문에 저속·늘임 말투 어휘 '{ph}' — B1 금지. "
+                       f"해결: '빠르고 또렷하게'처럼 속도↑·늘임 없는 지시문으로 바꾸세요")
+                errors.append({"id": sid, "type": "slow_style_phrase", "scope": scope,
+                               "phrase": ph, "message": msg})
+                break
+
+    _chk_speed("job", "job", base_speed)
+    if job.get("speed") not in (None, ""):
+        try:
+            if abs(float(job.get("speed")) - base_speed) > 1e-9:
+                _chk_speed("job", "job.speed", job.get("speed"))
+        except (TypeError, ValueError):
+            pass
+    _chk_style("job", "job", base_style)
+    for i, sc in enumerate(job.get("scenes") or []):
+        if not isinstance(sc, dict):
+            continue
+        checked["scenes"] += 1
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        if sc.get("speed") not in (None, ""):
+            _chk_speed("scene", sid, sc.get("speed"))
+        if str(sc.get("tts_style") or "").strip():
+            _chk_style("scene", sid, sc.get("tts_style"))
+    allow = _slow_speed_allowed(job)
+    if allow and errors:
+        warnings = [dict(e, message=str(e.get("message")) + " [allow_slow_speed=true 예외로 WARN 통과]") for e in errors]
+        errors = []
+    rep = {"gate": "slow_speed_b1", "verdict": "FAIL" if errors else ("WARN" if warnings else "PASS"),
+           "min_speed": min_s, "phrases": list(SLOW_STYLE_PHRASES), "allow_slow_speed": allow,
+           "counts": {"speeds": checked["speeds"], "styles": checked["styles"], "scenes": checked["scenes"],
+                      "errors": len(errors), "warnings": len(warnings)},
+           "errors": errors, "warnings": warnings}
+    return rep
+
+
+def slow_speed_precheck(job: dict) -> bool:
+    """B1 — precheck 실행(로그 + QCCTX 기록). False 면 render() 가 exit 2 로 중단한다."""
+    rep = slow_speed_violations(job)
+    QCCTX["slow_speed_gate"] = rep
+    _c = rep.get("counts") or {}
+    if rep["verdict"] == "FAIL":
+        for e in rep.get("errors") or []:
+            log(f"[slow-speed] ❌ [{e.get('id')}] {e.get('message')}")
+        log(f"[longform] ❌ precheck 저속 말투/속도 {len(rep.get('errors') or [])}건(B1) — 하한 speed {MIN_TTS_SPEED:.2f} · "
+            "렌더를 중단합니다(exit 2). 수동 예외만 job allow_slow_speed=true")
+        return False
+    for w in rep.get("warnings") or []:
+        log(f"[slow-speed] ⚠ [{w.get('id')}] {w.get('message')}")
+    log(f"[slow-speed] ✅ B1 PASS — speed 하한 {MIN_TTS_SPEED:.2f} · 검사 {_c.get('speeds', 0)}종 · "
+        f"지시문 {_c.get('styles', 0)}종 · 장면 {_c.get('scenes', 0)}컷")
+    return True
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -3043,6 +3191,18 @@ def build_qc_report(job: dict, out_dir: Path, post_rep: Optional[dict] = None,
         "llm_timeout_s": (post or {}).get("llm_timeout_s") or QCCTX.get("llm_timeout_s") or "",
         "preview540_tp": QCCTX.get("preview540_tp"),
         "qc_crops": QCCTX.get("qc_crops") or {},
+        # v1.17.0-track1 (2026-12-30) — 트랙1 코어 패치 12건 실적
+        "slow_speed_gate": QCCTX.get("slow_speed_gate") or {},
+        "blink_eye_gate": QCCTX.get("blink_eye_gate") or {},
+        "blink_eye_runtime": QCCTX.get("blink_eye_runtime") or {},
+        "skin_leak": QCCTX.get("skin_leak") or [],
+        "skin_leak_verdict": QCCTX.get("skin_leak_verdict") or "",
+        "concat_probe": QCCTX.get("concat_probe") or {},
+        "concat_fallback": QCCTX.get("concat_fallback") or {},
+        "tts_budget": QCCTX.get("tts_budget") or {},
+        "aac_coder_check": QCCTX.get("aac_coder_check") or {},
+        "remux_only": QCCTX.get("remux_only") or {},
+        "lipsync_restored": QCCTX.get("lipsync_restored") or [],
     }
     # v1.10.0 (2026-12-24) — 『엑스의 고백』 렌더 결과 JSON 에 업로드 필수 체크리스트 포함(FAIL 제외)
     _upl = build_upload_checklist(job)
@@ -3574,11 +3734,56 @@ def preset_names() -> List[str]:
     return names
 
 
+def _is_legacy_half_key(key: str) -> bool:
+    """B4 — 폐지된 3단 입(half) 프레임 키인가(mouth_half · {표정}_mouth_half)."""
+    k = str(key or "").strip().lower()
+    return k == "mouth_half" or k.endswith("_mouth_half")
+
+
+def _cs_has_mouth(cs: dict) -> bool:
+    """E1 — 캐릭터 스프라이트셋이 입 리깅(mouth_open)을 갖고 있는가(립싱크=오디오 타이밍 의존)."""
+    if not isinstance(cs, dict):
+        return False
+    if "mouth_open" in (cs.get("rig") or set()):
+        return True
+    for _er in (cs.get("expr_rig") or {}).values():
+        if isinstance(_er, dict) and "mouth_open" in _er:
+            return True
+    return False
+
+
+def _restore_scene_lipsync_qc(sdir: Path, scene_index: int, sc: dict) -> dict:
+    """B2 — 캐시 히트 장면의 meta.json 에서 blink/mouth QC 행을 복원해 QCCTX 에 되살린다."""
+    out = {"restored_blink": 0, "restored_mouth": 0, "blink_closed_frames": [], "mouth_open_frames": []}
+    try:
+        mp = Path(sdir) / "meta.json"
+        if not mp.is_file():
+            return out
+        mm = json.loads(mp.read_text(encoding="utf-8"))
+        if not isinstance(mm, dict):
+            return out
+        out["blink_closed_frames"] = list(mm.get("blink_closed_frames") or [])
+        out["mouth_open_frames"] = list(mm.get("mouth_open_frames") or [])
+        lr = mm.get("lipsync_rows") if isinstance(mm.get("lipsync_rows"), dict) else {}
+        for k in ("blink_code", "mouth_code"):
+            rows = [r for r in (lr.get(k) or []) if isinstance(r, dict)]
+            if rows:
+                QCCTX.setdefault(k, []).extend(rows)
+                out["restored_" + ("blink" if k == "blink_code" else "mouth")] = len(rows)
+        if out["restored_blink"] or out["restored_mouth"]:
+            QCCTX.setdefault("lipsync_restored", []).append(
+                {"scene": str((sc or {}).get("id") or scene_index + 1), "scene_index": scene_index + 1, **out})
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def _auto_frames(folder: Path) -> Dict[str, str]:
     """preset.json 이 없을 때 PNG 이름으로 파츠를 추측한다.
 
     base.png / rage.png / suit_v4_base_smile.png / suit_v4_rage_mouth_open.png 처럼
-    마지막 토큰(_mouth_open·_mouth_half·_eyes_closed)은 리깅, 그 앞 이름은 표정 키로 본다.
+    마지막 토큰(_mouth_open·_eyes_closed)은 리깅, 그 앞 이름은 표정 키로 본다.
+    B4 — *_mouth_half 파일은 폐지된 3단 잔재라 무시한다.
     """
     files = sorted([p for p in folder.iterdir()
                     if p.is_file() and p.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg")])
@@ -3586,8 +3791,10 @@ def _auto_frames(folder: Path) -> Dict[str, str]:
     for p in files:
         stem = p.stem
         low = stem.lower()
+        if low == "mouth_half" or low.endswith("_mouth_half"):
+            continue
         key = ""
-        for rig in ("mouth_open", "mouth_half", "eyes_closed"):
+        for rig in ("mouth_open", "eyes_closed"):
             if low == rig or low.endswith("_" + rig):
                 key = rig
                 break
@@ -3623,6 +3830,9 @@ def load_preset(name: str) -> Optional[dict]:
         raw_frames = _auto_frames(folder)
     frames: Dict[str, str] = {}
     for k, v in raw_frames.items():
+        if _is_legacy_half_key(k):
+            log(f"[legacy] 프리셋 {name} 의 '{k}' 프레임은 폐지된 3단 입(half) 파일 — 무시합니다(2단 닫힘↔열림 고정 · B4)")
+            continue
         s = str(v or "").strip()
         if not s:
             continue
@@ -5185,7 +5395,7 @@ def _acting_pcm_to_wav(raw: bytes, rate: int, out: Path) -> None:
 
 def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
                           model: Optional[str] = None, temperature=None,
-                          style_mode: str = "prompt_inline") -> dict:
+                          style_mode: str = "prompt_inline", key_pool=None) -> dict:
     """v1.13.0 — 프롬프트 인라인(`[연기지시] 대사`)으로 Gemini TTS 합성.
 
     v1.13.4 — style_mode="speech_metadata" 는 gemini-3.8-* 모델 전용: text=대사만 +
@@ -5219,12 +5429,16 @@ def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
     else:
         raise RuntimeError(f"알 수 없는 style_mode: {mode!r}")
     keys = _acting_tts_keys()
+    if key_pool is not None and len(key_pool):
+        keys = list(key_pool.keys)
     if not keys:
         raise RuntimeError("GEMINI_TTS_KEY / GEMINI_TTS_KEYS 가 설정되지 않았습니다")
     payload = json.dumps(body).encode("utf-8")
     last_err: object = None
     timeout = max(90, min(900, 90 + int(len(script) * 0.15)))
-    for idx, key in enumerate(keys, 1):
+
+    def _call_key(idx0: int, key: str):
+        """키 1개로 호출 — (결과dict|None, kind, err_text). kind: ok|429|auth|other."""
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model_used}"
                f":generateContent?key={key}")
         req = urllib.request.Request(url, data=payload, method="POST",
@@ -5233,8 +5447,10 @@ def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             if isinstance(data, dict) and data.get("error"):
-                last_err = RuntimeError(f"HTTP body {str(data['error'])[:160]}")
-                continue
+                em = str(data["error"])
+                kind = ("429" if ("429" in em or "RESOURCE_EXHAUSTED" in em)
+                        else ("auth" if ("403" in em or "401" in em or "API_KEY" in em) else "other"))
+                return None, kind, f"HTTP body {em[:160]}"
             parts = data["candidates"][0]["content"]["parts"]
             for part in parts:
                 inline = part.get("inlineData") or {}
@@ -5248,19 +5464,115 @@ def synthesize_tts_acting(script: str, style: str, voice: str, out_wav: Path,
                         m = re.search(r"rate=(\d+)", mime)
                         _acting_pcm_to_wav(raw, int(m.group(1)) if m else 24000, out_wav)
                     return {"prompt": prompt, "prompt_sha256": sha, "model": model_used,
-                            "key_idx": idx, "style_mode": mode,
-                            "style_in_metadata": mode == "speech_metadata"}
-            last_err = RuntimeError("Gemini TTS 응답에 오디오가 없습니다")
+                            "key_idx": idx0 + 1, "style_mode": mode,
+                            "style_in_metadata": mode == "speech_metadata"}, "ok", ""
+            return None, "other", "Gemini TTS 응답에 오디오가 없습니다"
         except urllib.error.HTTPError as e:
             body_txt = ""
             try:
                 body_txt = e.read().decode("utf-8", "ignore")[:160]
             except Exception:  # noqa: BLE001
                 pass
-            last_err = RuntimeError(f"HTTP {e.code} {body_txt}")
+            kind = "429" if e.code == 429 else ("auth" if e.code in (401, 403) else "other")
+            return None, kind, f"HTTP {e.code} {body_txt}"
         except Exception as e:  # noqa: BLE001
-            last_err = e
+            return None, "other", f"{type(e).__name__}: {e}"
+
+    if key_pool is not None and len(key_pool):
+        # A3 (v1.17.0-track1) — 공유 키 풀: 라운드로빈 + 429 65s 쿨다운 스킵 + 지수 백오프(2→4→8→16s)
+        max_attempts = max(1, min(len(keys) * 3, 24))
+        bo = 0
+        for _attempt in range(max_attempts):
+            idx0 = key_pool.pick(max_wait=65.0)
+            if idx0 is None:
+                break
+            res, kind, err = _call_key(idx0, keys[idx0])
+            if res is not None:
+                return res
+            last_err = RuntimeError(err)
+            if kind == "429":
+                cd = key_pool.mark_429(idx0)
+                log(f"[tts-pool] key[{idx0 + 1}] 429 — {cd:.0f}s RPM 쿨다운 · 백오프 {key_pool.backoff_delay(bo):.0f}s")
+                key_pool.sleep_backoff(bo)
+                bo += 1
+            elif kind == "auth":
+                cd = key_pool.mark_invalid(idx0)
+                log(f"[tts-pool] key[{idx0 + 1}] 인증/권한 오류 — {cd:.0f}s 스킵")
+            else:
+                key_pool.sleep_backoff(min(bo, 2))
+                bo += 1
+        raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패/쿨다운: {last_err}")
+    for idx, key in enumerate(keys, 1):
+        res, _kind, err = _call_key(idx - 1, key)
+        if res is not None:
+            return res
+        last_err = RuntimeError(err)
     raise RuntimeError(f"모든 Gemini TTS 키({len(keys)}개) 실패: {last_err}")
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.17.0-track1 (2026-12-30) A3 — TTS 합성 하드 캡 (사용자 확정 2026-12-30)
+#   · 컷당 최대 2테이크 · 편당 총 110회 하드 캡
+#   · 치명 FAIL 컷 수동 예외는 --allow-extra-take(job allow_extra_take=true) 만 허용
+# ════════════════════════════════════════════════════════════════════════════
+TTS_MAX_TAKES_PER_CUT = int(getattr(RC, "MAX_TTS_TAKES_PER_CUT", 2)) if RC is not None else 2
+TTS_EPISODE_CALL_CAP = int(getattr(RC, "MAX_TTS_EPISODE_CALLS", 110)) if RC is not None else 110
+
+
+class TtsTakeBudget:
+    """A3 — 컷별·편당 TTS 호출 예산(스레드 세이프)."""
+
+    def __init__(self, job: Optional[dict] = None, cli_argv: Optional[List[str]] = None):
+        job = job or {}
+        self.hard_cap = TTS_EPISODE_CALL_CAP
+        try:
+            job_cap = int(job.get("tts_episode_cap") or self.hard_cap)
+        except (TypeError, ValueError):
+            job_cap = self.hard_cap
+        self.episode_cap = max(1, min(self.hard_cap, job_cap))
+        self.allow_extra = bool(job.get("allow_extra_take") is True
+                                or "--allow-extra-take" in (cli_argv or []))
+        if self.allow_extra:
+            try:
+                extra = int(job.get("tts_extra_takes") or 4)
+            except (TypeError, ValueError):
+                extra = 4
+            self.max_takes_per_cut = max(3, min(6, extra))
+        else:
+            self.max_takes_per_cut = TTS_MAX_TAKES_PER_CUT
+        self.calls = 0
+        self.per_cut: Dict[str, int] = {}
+        self.capped = False
+        self._lock = threading.Lock()
+
+    def takes_of(self, cut_id) -> int:
+        with self._lock:
+            return int(self.per_cut.get(str(cut_id), 0))
+
+    def can_take(self, cut_id) -> bool:
+        """이 컷이 아직 테이크 상한 안인가."""
+        with self._lock:
+            return int(self.per_cut.get(str(cut_id), 0)) < self.max_takes_per_cut
+
+    def record_call(self, cut_id) -> bool:
+        """합성 호출 1회 기록. 편당 하드 캡을 넘기면 False(즉시 중단)."""
+        with self._lock:
+            if self.calls >= self.episode_cap:
+                self.capped = True
+                return False
+            self.calls += 1
+            self.per_cut[str(cut_id)] = int(self.per_cut.get(str(cut_id), 0)) + 1
+            return True
+
+    def remaining(self) -> int:
+        with self._lock:
+            return max(0, self.episode_cap - self.calls)
+
+    def summary(self) -> dict:
+        with self._lock:
+            return {"calls": self.calls, "episode_cap": self.episode_cap,
+                    "max_takes_per_cut": self.max_takes_per_cut, "allow_extra_take": self.allow_extra,
+                    "capped": self.capped, "per_cut": dict(self.per_cut)}
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -5522,13 +5834,89 @@ def acting_cut_asr_check(wav, sc: dict, auto_num: bool = True, default_style: st
     return out
 
 
+def _wav_pcm_md5(wav) -> str:
+    """E2 — WAV 를 s16le 48k 스테레오 PCM 으로 디코드한 MD5(동일 오디오 판별)."""
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(wav), "-f", "s16le",
+                            "-ar", "48000", "-ac", "2", "-"], capture_output=True, timeout=120)
+        if r.returncode != 0 or not r.stdout:
+            return ""
+        return hashlib.md5(r.stdout).hexdigest()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _asr_gate_state_load(path: Optional[Path]) -> dict:
+    try:
+        if path and Path(path).is_file():
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+            if isinstance(d, dict) and isinstance(d.get("cuts"), dict):
+                return d
+    except Exception:  # noqa: BLE001
+        pass
+    return {"version": 1, "cuts": {}}
+
+
+def _asr_gate_state_save(path: Optional[Path], state: dict) -> None:
+    try:
+        if not path:
+            return
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def asr_cut_skippable(job: dict, sc: dict, wav, state: dict) -> dict:
+    """E2 — 컷별 ASR 누수 게이트 스킵 판정.
+
+    조건: ① --force-asr / job force_asr 아님 ② tts_text SHA256 잠금(sidecar) 통과(tts_text 동일)
+          ③ 이전 통과 기록과 오디오 PCM md5 일치(입 타이밍만 바뀐 재렌더).
+    """
+    out = {"skip": False, "pcm_md5": "", "reason": ""}
+    if (job or {}).get("force_asr") is True or "--force-asr" in (_ACTING_CLI_ARGV or []):
+        out["reason"] = "force_asr"
+        return out
+    sid = str((sc or {}).get("id") or "")
+    if not sid or not wav or not Path(str(wav)).is_file():
+        return out
+    if tts_hash_lock_enabled(job or {}):
+        chk = tts_sidecar_check(Path(str(wav)), _scene_tts_hash_text(sc or {}))
+        if not chk.get("ok"):
+            out["reason"] = "tts_hash_lock_not_ok"
+            return out
+    md5 = _wav_pcm_md5(wav)
+    out["pcm_md5"] = md5
+    if not md5:
+        out["reason"] = "pcm_md5_unavailable"
+        return out
+    rec = ((state or {}).get("cuts") or {}).get(sid) or {}
+    if rec.get("pcm_md5") == md5 and rec.get("passed") is True and rec.get("tts_text_sha256") == tts_text_sha256(_scene_tts_hash_text(sc or {})):
+        out["skip"] = True
+        out["reason"] = "same_pcm_md5"
+    else:
+        out["reason"] = "pcm_changed_or_unverified"
+    return out
+
+
 def acting_cut_asr_gate(job: dict, scenes: List[dict], wav_map: Dict[int, object], stage: str = "post_synth",
-                        allow_pending: bool = False, default_style: str = "") -> dict:
-    """v1.13.3 — 전 컷 ASR 지시문 누수 전수 검사 게이트. 한 컷이라도 누수/ASR 실패면 FAIL."""
+                        allow_pending: bool = False, default_style: str = "",
+                        state_path: Optional[Path] = None) -> dict:
+    """v1.13.3 — 전 컷 ASR 지시문 누수 전수 검사 게이트. 한 컷이라도 누수/ASR 실패면 FAIL.
+
+    v1.17.0-track1 E2 — 입 타이밍만 바뀐 재렌더 + 동일 오디오(pcm md5 일치 · tts_hash_lock 통과) 컷은
+    자동으로 ASR 을 건너뛴다([asr-skip] 로그). --force-asr / job force_asr=true 면 스킵 없음.
+    """
     auto_num = (job or {}).get("auto_tts_numbers", True) is not False
     rows: List[dict] = []
     pending: List[str] = []
     skipped = 0
+    asr_skipped = 0
+    state = _asr_gate_state_load(state_path) if state_path else {"version": 1, "cuts": {}}
+    state_dirty = False
     for i, sc in enumerate(scenes or []):
         if not _acting_checked_scene(sc):
             skipped += 1
@@ -5542,27 +5930,51 @@ def acting_cut_asr_gate(job: dict, scenes: List[dict], wav_map: Dict[int, object
             rows.append({"id": sid, "wav": str(wav or ""), "verdict": "FAIL", "asr": "", "hits": [],
                          "reasons": ["wav_missing"]})
             continue
-        rows.append(acting_cut_asr_check(wav, sc, auto_num=auto_num, default_style=default_style))
+        if state_path:
+            _sk = asr_cut_skippable(job, sc, wav, state)
+            if _sk.get("skip"):
+                rows.append({"id": sid, "wav": str(wav), "verdict": "SKIP", "asr": "", "hits": [],
+                             "reasons": [], "skip": True, "skip_reason": _sk.get("reason"),
+                             "pcm_md5": _sk.get("pcm_md5")})
+                asr_skipped += 1
+                log(f"[asr-skip] scene {i+1} [{sid}] 동일 오디오(pcm md5 {_sk.get('pcm_md5', '')[:12]}…) · "
+                    "tts_hash_lock PASS — 컷별 ASR 누수 게이트 스킵")
+                continue
+        row = acting_cut_asr_check(wav, sc, auto_num=auto_num, default_style=default_style)
+        rows.append(row)
+        if state_path and row.get("verdict") == "PASS":
+            _md5 = _wav_pcm_md5(wav)
+            if _md5:
+                state.setdefault("cuts", {})[sid] = {
+                    "pcm_md5": _md5, "passed": True,
+                    "tts_text_sha256": tts_text_sha256(_scene_tts_hash_text(sc or {})),
+                    "asr": str(row.get("asr") or "")[:160],
+                    "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                state_dirty = True
+    if state_dirty:
+        _asr_gate_state_save(state_path, state)
     failed = [r for r in rows if r.get("verdict") == "FAIL"]
+    counted = [r for r in rows if r.get("verdict") != "SKIP"]
     rep = {
         "gate": "acting_cut_asr", "version": ACTING_PROBE_VERSION, "stage": stage,
         "verdict": "FAIL" if failed else "PASS",
         "thresholds": {"style_lcs_min": getattr(RC, "ACTING_LEAK_CUT_LCS_MIN", 5) if RC else 5,
                        "style_lcs_frac": getattr(RC, "ACTING_LEAK_CUT_LCS_FRAC", 0.5) if RC else 0.5,
                        "max_len_ratio": getattr(RC, "ACTING_LEAK_MAX_LEN_RATIO", 1.35) if RC else 1.35},
-        "counts": {"checked": len(rows), "pass": len(rows) - len(failed), "fail": len(failed),
-                   "skipped": skipped},
+        "counts": {"checked": len(counted), "pass": len(counted) - len(failed), "fail": len(failed),
+                   "skipped": skipped, "asr_skipped": asr_skipped},
         "fail_cuts": [r.get("id") for r in failed],
         "errors": [{"id": r.get("id"), "reasons": r.get("reasons") or r.get("hits") or []} for r in failed],
         "rows": rows, "pending": pending,
     }
     QCCTX["acting_cut_asr"] = rep
     if rep["verdict"] == "FAIL":
-        log(f"[acting-leak] ❌ 컷별 ASR 지시문 누수 전수 검사 FAIL({stage}) — {len(failed)}/{len(rows)}컷")
+        log(f"[acting-leak] ❌ 컷별 ASR 지시문 누수 전수 검사 FAIL({stage}) — {len(failed)}/{len(counted)}컷")
         for e in rep["errors"][:40]:
             log(f"[acting-leak] ❌ [{e.get('id')}] " + "; ".join(str(x) for x in (e.get("reasons") or [])))
     else:
-        log(f"[acting-leak] ✅ 컷별 ASR 지시문 누수 전수 검사 PASS({stage}) — 전 {len(rows)}컷 누수 0"
+        log(f"[acting-leak] ✅ 컷별 ASR 지시문 누수 전수 검사 PASS({stage}) — {len(counted)}컷 누수 0"
+            + (f" · asr-skip {asr_skipped}컷(동일 오디오)" if asr_skipped else "")
             + (f" · 합성 예정 {len(pending)}컷" if pending else ""))
     return rep
 
@@ -6649,6 +7061,34 @@ def _hash_obj(obj) -> str:
                         .encode("utf-8")).hexdigest()[:20]
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# v1.17.0-track1 (2026-12-30) A1 — TTS 캐시 키(speed 분리 · v3) + legacy 키(v1.16 이하)
+# ════════════════════════════════════════════════════════════════════════════
+TTS_KEY_VERSION_SPLIT = 3
+
+
+def tts_cache_keys_a1(tts_src, sc_voice, sc_style, sc_engine, sc_model, sc_preset_mode, preset,
+                      style_mode, channel, tts_clean, sc_speed):
+    """A1 — (새 키, legacy 키). 새 키에는 speed 가 들어가지 않는다(atempo 는 캐시 히트 후 파생 WAV).
+
+    legacy 키는 v1.16 이하의 페이로드(speed 포함 · v=CACHE_VERSION)와 동일해야 기존 캐시를 그대로 쓴다.
+    """
+    base = {"v": TTS_KEY_VERSION_SPLIT, "kind": "tts", "text": tts_src, "voice": sc_voice,
+            "engine": sc_engine or "auto", "style": sc_style, "channel": channel,
+            "clean": tts_clean, "model": sc_model,
+            "tts_api": tts_api_tag(sc_model or None),
+            "style_mode": style_mode,
+            "temperature": preset.get("temperature") if sc_preset_mode and preset else None,
+            "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
+            "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3),
+            "speed_split": 1}
+    akey = _hash_obj(base)
+    leg = {k: v for k, v in base.items() if k != "speed_split"}
+    leg["v"] = CACHE_VERSION
+    leg["speed"] = round(float(sc_speed), 3)
+    return akey, _hash_obj(leg)
+
+
 def _spec_hash(spec: str) -> str:
     return hashlib.sha1(str(spec).encode("utf-8")).hexdigest()[:20] if spec else ""
 
@@ -6917,34 +7357,46 @@ def burn_subtitles(video_parts: List[Path], metas: List[dict], out_path: Path,
 
 # ──────────────────────────── 본체 ────────────────────────────
 # ════════════════════════════════════════════════════════════════════════════
-# v1.11.0 (2026-12-26) — 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임
-#   2026-12-25 나라 확정 표준(노션 §9):
-#     · mouth_half — mouth_open 패치의 가장 진한 입 구멍 bbox+4px 만 세로 52% 수직 리샘플
-#       · 열림만 1프레임 선행(half 를 앞 프레임에) · 닫힘 0f 유지 · 울부짖음 컷은 half=base(2단)
+# v1.11.0 (2026-12-26) — 0원 코드 입(2단 고정) · 코드 눈 깜빡임
+#   v1.17.0-track1 (2026-12-30) B4 — half(3단 입) 잔재 완전 제거. 입은 닫힘↔열림 2단 고정.
+#     · mouth_half 생성/참조 경로 없음 · 레거시 *_mouth_half 파일은 무시+WARN
 #     · 코드 눈 깜빡임 — 정적 *_blink_*.png 대신 기본 코드 모드(명시적 레거시 플래그만 구방식)
 # ════════════════════════════════════════════════════════════════════════════
 _MOUTH_OFF_VALS = ("0", "false", "off", "none", "no", "아니오")
-_MOUTH_2STATE_VALS = ("2", "two", "2state", "2단", "closed_open", "open_closed", "twostate")
 _BLINK_LEGACY_VALS = ("legacy", "png", "legacy_png", "image", "static", "레거시")
 
 
-def _code_mouth_enabled(job: dict, spec: dict) -> bool:
-    """2026-12-30 태희님 확정 — 입 half(3단) 폐지. 항상 False = 2단(닫힘<->열림) 전용."""
-    return False
+def _norm_closed_patch(raw) -> Optional[dict]:
+    """B5 — 수동 감은눈 패치 옵션 정식화: 경로(str) 또는 dict(경로+좌표/박스 보정).
 
-
-def _is_wail_cut(job: dict, sc: dict, spec: dict) -> bool:
-    """울부짖음 컷(2단 · half=base) 플래그 판정 — part/scene/job 의 wail·mouth_wail·mouth_mode:"2"."""
-    for src in (spec, sc, job):
-        if not isinstance(src, dict):
-            continue
-        if src.get("wail") is True or src.get("mouth_wail") is True or src.get("is_wail") is True:
-            return True
-        if src.get("mouth_half") is False:
-            return True
-        if str(src.get("mouth_mode") or "").strip().lower() in _MOUTH_2STATE_VALS:
-            return True
-    return False
+    · "path.png"                              — 상자 크기(bw x bh)로 리사이즈해 그대로 사용
+    · {"path"|"src": ..., "dx":p, "dy":p}       — 패치 위치 미세 보정(px)
+    · {"path": ..., "x_ratio", "y_ratio", "w_ratio", "h_ratio"} — 좌표 직접 지정(상자 대체)
+    반환: {"path": str, "dx": float, "dy": float, "box": (x_ratio,y_ratio,w_ratio,h_ratio)|None} 또는 None.
+    """
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        p = raw.strip()
+        return {"path": p, "dx": 0.0, "dy": 0.0, "box": None} if p else None
+    if isinstance(raw, dict):
+        p = str(raw.get("path") or raw.get("src") or raw.get("image") or "").strip()
+        if not p:
+            return None
+        box = None
+        if all(raw.get(k) not in (None, "") for k in ("x_ratio", "y_ratio", "w_ratio", "h_ratio")):
+            try:
+                box = (float(raw["x_ratio"]), float(raw["y_ratio"]),
+                       float(raw["w_ratio"]), float(raw["h_ratio"]))
+            except (TypeError, ValueError):
+                box = None
+        try:
+            dx = float(raw.get("dx") or raw.get("offset_x") or 0.0)
+            dy = float(raw.get("dy") or raw.get("offset_y") or 0.0)
+        except (TypeError, ValueError):
+            dx = dy = 0.0
+        return {"path": p, "dx": dx, "dy": dy, "box": box}
+    return None
 
 
 def _blink_is_legacy(job: dict, spec: dict) -> bool:
@@ -6998,17 +7450,18 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
                         dur: float, nframes: int, tailf: int, fps: int,
                         bg_img, blinks: List[Tuple[float, float]], W: int, H: int,
                         job: dict) -> Tuple[List[dict], dict]:
-    """장면 parts 에 0원 코드 3단 입(mouth_half)·코드 눈 깜빡임을 반영한다.
+    """장면 parts 에 2단(닫힘↔열림) 입·코드 눈 깜빡임을 반영한다 (v1.17.0-track1 B4 · half 폐지).
 
-    · mouth : mouth_open 패치마다 half 패치를 코드로 만들고 — 열림만 1프레임 선행(half),
-      닫힘 0f 유지 · 울부짖음 컷(wail)은 half=base(2단).
+    · mouth : 3단(half) 생성 없음 — 파츠가 가진 열림 variant 를 그대로 쓰는 2단 고정.
+      QC 행(two_state=True · half_frames=[])만 남긴다.
     · blink : 기본 코드 모드 — part 상자 안의 base 이미지에서 눈을 찾아 v2 감은 눈 패치(2단 하드 스냅 ·
       반감음 0프레임)를 만들고 blink_times(dur) 시간표(또는 spec["times"])로 variant 를 만든다.
       명시적 레거시 플래그(_blink_is_legacy)일 때만 준비된 PNG variant 를 그대로 쓴다.
+      closed_patch(경로/좌표) 수동 옵션은 B5 — 눈 검출 실패 시 감은눈 패치를 대체한다.
     반환: (parts_prep, report) — report = {"mouth": [...], "blink": [...], ...}
     """
     rep: Dict[str, list] = {"mouth": [], "blink": []}
-    if WFX is None or not hasattr(WFX, "make_mouth_half"):
+    if WFX is None or not hasattr(WFX, "make_code_blink"):
         return parts_prep, rep
     sid = str(sc.get("id") or f"scene {idx + 1}")
     total_frames = max(1, nframes + tailf)
@@ -7025,36 +7478,48 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
         return (f if f < nframes else max(0, nframes - 1)) / float(fps)
 
     def _build_code_blink(spec: dict) -> Optional[Tuple[dict, dict]]:
-        box = _blink_box_px(spec, W, H)
+        # B5 — closed_patch 수동 옵션(경로/좌표) 정식 지원: 상자 대체 좌표 또는 패치 이미지
+        _cp = _norm_closed_patch(spec.get("closed_patch") or sc.get("closed_patch"))
+        _cp_box = None
+        if _cp and _cp.get("box"):
+            _cp_box = _blink_box_px({"x_ratio": _cp["box"][0], "y_ratio": _cp["box"][1],
+                                     "w_ratio": _cp["box"][2], "h_ratio": _cp["box"][3]}, W, H)
+        _spec_box = _blink_box_px(spec, W, H)
+        box = _cp_box or _spec_box      # B5 — closed_patch 좌표(x/y/w/h_ratio)가 상자 대체(수동 우선)
         if box is None or bg_img is None:
             return None
         bx, by, bw, bh = box
         crop = bg_img.crop((bx, by, bx + bw, by + bh)).convert("RGBA")
-        _bo = {}
-        for _k in ("length_ratio", "amplitude", "thickness", "supersample"):
-            if spec.get(_k) is not None:
-                _bo[_k] = spec.get(_k)
-        try:
-            res = WFX.make_code_blink(crop, bw, bh, **_bo) if _bo else WFX.make_code_blink(crop, bw, bh)
-        except TypeError:
-            res = WFX.make_code_blink(crop, bw, bh)
-        if not res:
-            return None
-        # v1.15.3 (2026-12-30 EP20 v4.1) — 컷별 감은눈 패치 직접 지정 옵트인(S34 양쪽 눈 전용)
-        #   spec["closed_patch"] = 미리 만든 RGBA 이미지(상자 px 크기) → res["closed"] 를 대체.
-        #   시간표·2단 하드 스냅·변형 생성은 그대로 코드 모드 로직을 따른다(다른 컷 무영향).
-        _cps = spec.get("closed_patch")
-        if _cps:
+        res = None
+        if _cp_box is None and (_spec_box is not None or _cp is None):
+            _bo = {}
+            for _k in ("length_ratio", "amplitude", "thickness", "supersample"):
+                if spec.get(_k) is not None:
+                    _bo[_k] = spec.get(_k)
             try:
-                _cpim = Image.open(os.path.expanduser(str(_cps))).convert("RGBA")
+                res = WFX.make_code_blink(crop, bw, bh, **_bo) if _bo else WFX.make_code_blink(crop, bw, bh)
+            except TypeError:
+                res = WFX.make_code_blink(crop, bw, bh)
+        # v1.15.3 → v1.17.0-track1 B5 — closed_patch 수동 패치(경로/좌표): 눈 미검출이여도 WARN 후 진행
+        _closed_img = None
+        if _cp:
+            try:
+                _cpim = Image.open(os.path.expanduser(str(_cp["path"]))).convert("RGBA")
                 if _cpim.size != (bw, bh):
                     _cpim = _cpim.resize((bw, bh), Image.Resampling.LANCZOS)
-                res["closed"] = _cpim
-                res["half"] = _cpim
-                res.setdefault("metrics", {})["closed_patch"] = str(_cps)
-                log(f"[code-blink] scene {idx + 1} {sid} — closed_patch 사용 {_cps} ({bw}x{bh})")
+                _closed_img = _cpim
             except Exception as _e_cp2:  # noqa: BLE001
-                log(f"[code-blink] ⚠ closed_patch 로드 실패 {_cps}: {type(_e_cp2).__name__}: {_e_cp2}")
+                log(f"[code-blink] ⚠ closed_patch 로드 실패 {_cp.get('path')}: {type(_e_cp2).__name__}: {_e_cp2}")
+        if not res and _closed_img is None:
+            return None
+        if not res:
+            res = {"metrics": {"eyes": [], "manual_closed_patch": True}}
+        if _closed_img is not None:
+            res["closed"] = _closed_img
+            res.setdefault("metrics", {})["closed_patch"] = str(_cp.get("path"))
+            log(f"[code-blink] ⚠ scene {idx + 1} {sid} — closed_patch 수동 사용 {_cp.get('path')} "
+                f"({bw}x{bh} · dx={_cp.get('dx', 0):g} dy={_cp.get('dy', 0):g}) — B5 WARN 통과")
+        _dx, _dy = (float(_cp.get("dx") or 0.0), float(_cp.get("dy") or 0.0)) if _cp else (0.0, 0.0)
         # 시간표 — spec["times"] 가 있으면 그 창(초), 없으면 엔진 blink_times(dur) 창을 쓴다.
         times: List[Tuple[float, float]] = []
         raw_times = spec.get("times")
@@ -7095,12 +7560,12 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
                 continue
             if cur is not None:
                 new_vars.append(cur)
-            cur = {"img": closed_img, "x": bx, "y": by,
+            cur = {"img": closed_img, "x": bx + _dx, "y": by + _dy,
                    "from": f / float(fps), "to": (f + 1) / float(fps), "_st": st}
         if cur is not None:
             new_vars.append(cur)
         closed_frames = [f for f in range(nframes) if state[f] == "closed"]
-        half_frames: List[int] = []          # v2 — 반감음 없음(하위 호환 키만 유지)
+        half_frames: List[int] = []          # B4 — 반감음 없음(하위 호환 키만 유지 · 항상 빈 목록)
         if not closed_frames:
             return None
         for v in new_vars:
@@ -7110,6 +7575,7 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
         row = {"scene": sid, "scene_index": idx + 1, "box": [bx, by, bw, bh],
                "metrics": res["metrics"], "times": [[round(a, 3), round(b, 3)] for a, b in times],
                "closed_frames": closed_frames, "half_frames": half_frames,
+               "closed_patch": (str(_cp.get("path")) if _cp else None),
                "two_state": True, "state_model": "hard_snap_2state",
                "variant_count": len(new_vars)}
         return part, row
@@ -7123,103 +7589,26 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
             # 코드 모드면 아래에서 spec 기준으로 다시 만든다(이 PNG part 는 버린다)
             continue
         if tag == "mouth":
-            spec = specs_by_tag.get("mouth") or {}
-            if not _code_mouth_enabled(job, spec) or not part.get("variants"):
-                out_parts.append(part)
-                continue
-            try:
-                scale = float(spec.get("half_scale", job.get("mouth_half_scale", WFX.MOUTH_HALF_SCALE)))
-            except (TypeError, ValueError):
-                scale = WFX.MOUTH_HALF_SCALE
-            scale = max(0.30, min(0.90, scale))
-            wail = _is_wail_cut(job, sc, spec)
-            halves: Dict[int, Optional[dict]] = {}
-            for k, v in enumerate(part["variants"]):
-                h = WFX.make_mouth_half(v["img"], scale=scale, margin=WFX.MOUTH_HALF_MARGIN)
-                halves[k] = h
-                if h is None or wail or bg_img is None:
-                    continue
-                # 자동 울부짖음 판정은 opt-in(job mouth_half_auto_wail=true) — 기본은 플래그(wail/mouth_wail)만
-                if job.get("mouth_half_auto_wail") is True and hasattr(WFX, "looks_like_wail"):
-                    try:
-                        x0, y0 = int(round(v["x"])), int(round(v["y"]))
-                        bw_, bh_ = v["img"].size
-                        bc = bg_img.crop((x0, y0, x0 + bw_, y0 + bh_)).convert("RGBA")
-                        if WFX.looks_like_wail(bc, h["hole_bbox"], int(h["hole_area"])):
-                            wail = True
-                    except Exception:  # noqa: BLE001
-                        pass
-            # 프레임별 상태 — 원래 variant 가 활성인 프레임 = open, 그 1프레임 앞 = half(열림 선행)
-            state: List[Optional[int]] = [None] * total_frames
-            for f in range(total_frames):
-                t = _t_of_frame(f)
-                for k, v in enumerate(part["variants"]):
-                    if t >= v["from"] and (v["to"] is None or t < v["to"]):
-                        state[f] = k          # part_frames_at 과 같은 규칙 — 마지막 매치가 이긴다
-            half_frames: List[int] = []
-            open_frames: List[int] = []
-            if not wail:
-                for f in range(total_frames):
-                    if state[f] is None and f + 1 < nframes and state[f + 1] is not None \
-                            and halves.get(state[f + 1]) is not None:
-                        state[f] = -1 - state[f + 1]        # 음수 인덱스 = half
-            new_vars: List[dict] = []
-            cur = None
-            for f in range(total_frames):
-                st = state[f]
-                if st is None:
-                    if cur is not None:
-                        new_vars.append(cur)
-                        cur = None
-                    continue
-                if st >= 0:
-                    vv = part["variants"][st]
-                    key = ("open", st)
-                    img, vx, vy = vv["img"], vv["x"], vv["y"]
-                else:
-                    k2 = -1 - st
-                    hh = halves[k2]
-                    vv = part["variants"][k2]
-                    key = ("half", k2)
-                    img, vx, vy = hh["img"], vv["x"] + hh["dx"], vv["y"] + hh["dy"]
-                if cur is not None and cur.get("_key") == key:
-                    cur["to"] = (f + 1) / float(fps)
-                else:
-                    if cur is not None:
-                        new_vars.append(cur)
-                    cur = {"img": img, "x": vx, "y": vy, "from": f / float(fps),
-                           "to": (f + 1) / float(fps), "_key": key}
-            if cur is not None:
-                new_vars.append(cur)
-            for v in new_vars:
-                v.pop("_key", None)
-            for f in range(total_frames):
-                st = state[f]
-                if st is None:
-                    continue
-                if st >= 0:
-                    open_frames.append(f)
-                else:
-                    half_frames.append(f)
-            h0 = next((halves[k] for k in sorted(halves) if halves.get(k)), None)
-            ov0 = part["variants"][0] if part["variants"] else None
-            part["variants"] = new_vars
+            # v1.17.0-track1 B4 — 3단(half) 폐지. 파츠의 열림 variant 를 그대로 쓰는 2단(닫힘↔열림) 고정.
             out_parts.append(part)
-            row = {"scene": sid, "scene_index": idx + 1, "wail": bool(wail), "two_state": bool(wail),
-                   "half_scale": scale, "half_frames": half_frames, "open_frames": open_frames,
-                   "half_count": len(half_frames), "open_count": len(open_frames),
-                   "hole_bbox": list(h0["hole_bbox"]) if h0 else None,
-                   "src_bbox": list(h0["src_bbox"]) if h0 else None,
-                   "src_h": h0["src_h"] if h0 else None, "half_h": h0["half_h"] if h0 else None,
-                   "half_size": [h0["img"].width, h0["img"].height] if h0 else None,
-                   "open_box": [int(round(ov0["x"])), int(round(ov0["y"])),
-                                ov0["img"].width, ov0["img"].height] if ov0 else None,
-                   "variant_count": len(new_vars)}
-            rep["mouth"].append(row)
-            log(f"[code-mouth] scene {idx + 1} {sid} — "
-                + ("울부짖음 2단(half=base)" if wail else f"3단 half {scale * 100:.0f}%")
-                + f" · half {len(half_frames)}f · open {len(open_frames)}f"
-                + (f" · 구멍 {list(h0['hole_bbox'])} → {h0['half_h']}px/{h0['src_h']}px" if h0 else ""))
+            if part.get("variants"):
+                state: List[int] = [-1] * total_frames
+                for f in range(total_frames):
+                    t = _t_of_frame(f)
+                    for k, v in enumerate(part["variants"]):
+                        if t >= v["from"] and (v["to"] is None or t < v["to"]):
+                            state[f] = k      # part_frames_at 과 같은 규칙 — 마지막 매치가 이긴다
+                open_frames = [f for f in range(total_frames) if state[f] >= 0]
+                ov0 = part["variants"][0]
+                row = {"scene": sid, "scene_index": idx + 1, "two_state": True,
+                       "state_model": "hard_snap_2state", "half_frames": [], "open_frames": open_frames,
+                       "half_count": 0, "open_count": len(open_frames),
+                       "open_box": [int(round(ov0["x"])), int(round(ov0["y"])),
+                                    ov0["img"].width, ov0["img"].height],
+                       "variant_count": len(part["variants"])}
+                rep["mouth"].append(row)
+                log(f"[code-mouth] scene {idx + 1} {sid} — 2단(닫힘↔열림) 고정 · half 0f · "
+                    f"open {len(open_frames)}f")
             continue
         out_parts.append(part)
 
@@ -7234,7 +7623,8 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
             log(f"[code-blink] scene {idx + 1} {sid} — box {brow['box']} · 눈 {len(m.get('eyes') or [])}개 · "
                 f"v2 하드 스냅(2단) · 꺼풀 굵기 {m.get('thicknesses') or m.get('thickness')}px · "
                 f"선 길이 {m.get('lengths')}px · 잉크 {m.get('ink')} · "
-                f"closed {len(brow['closed_frames'])}f · half {len(brow['half_frames'])}f")
+                f"closed {len(brow['closed_frames'])}f"
+                + (f" · closed_patch={brow.get('closed_patch')}" if brow.get("closed_patch") else ""))
         else:
             rep.setdefault("blink_failed", []).append({"scene": sid,
                                                        "reason": "no_eyes_or_no_box"})
@@ -7244,15 +7634,249 @@ def _codify_scene_parts(parts_prep: List[dict], part_specs: List[dict], sc: dict
     return out_parts, rep
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# v1.17.0-track1 (2026-12-30) B5 — 눈 검출 실패 자동 FAIL + closed_patch 정식화
+# ════════════════════════════════════════════════════════════════════════════
+BLINK_EYE_GATE_VERSION = "1.0.0"
+
+
+def blink_eyes_precheck(job: dict, scenes: List[dict], W: int, H: int) -> dict:
+    """B5 — 렌더 전 코드 눈 깜빡임 검출 precheck.
+
+    코드 모드 blink(상자) 장면마다 배경 상자 안에서 변(strip) 눈“(detect_eyes_in_box)이 잡히는지 본다.
+    · 눈 미검출 · 상자 없음 → FAIL(exit 2) · 단 closed_patch(경로/좌표) 수동 지정 컷은 WARN 후 통과
+    · 명시적 레거시(_blink_is_legacy) 컷 · allow_static_mouth=true → WARN 통과
+    · 로컬 배경 파일이 없는 컷은 검사 불가 → WARN(precheck_skipped · 실행 시 재검출)
+    """
+    rep: Dict[str, object] = {"gate": "blink_eye", "version": BLINK_EYE_GATE_VERSION,
+                              "verdict": "PASS", "checked": 0, "errors": [], "warnings": [],
+                              "manual": [], "rows": []}
+    if WFX is None or not hasattr(WFX, "detect_eyes_in_box"):
+        rep["verdict"] = "SKIP"
+        rep["note"] = "wattasi_fx.detect_eyes_in_box 없음"
+        return rep
+    allow_static = job.get("allow_static_mouth") is True
+    for i, sc in enumerate(scenes or []):
+        if not isinstance(sc, dict):
+            continue
+        specs = WFX.part_specs(sc) if hasattr(WFX, "part_specs") else []
+        spec: Optional[dict] = None
+        for sp in specs:
+            if str(sp.get("id") or sp.get("name") or "") == "blink":
+                spec = sp
+                break
+        if spec is None:
+            spec = _norm_blink_spec(sc.get("blink")) or _norm_blink_spec(sc.get("blink_box"))
+        if not spec:
+            continue
+        sid = str(sc.get("id") or f"scene {i + 1}")
+        if _blink_is_legacy(job, spec):
+            continue
+        cp = _norm_closed_patch(spec.get("closed_patch") or sc.get("closed_patch"))
+        cp_box = None
+        if cp and cp.get("box"):
+            cp_box = _blink_box_px({"x_ratio": cp["box"][0], "y_ratio": cp["box"][1],
+                                    "w_ratio": cp["box"][2], "h_ratio": cp["box"][3]}, W, H)
+        box = _blink_box_px(spec, W, H) or cp_box
+        rep["checked"] = int(rep["checked"]) + 1
+        if cp:
+            rep["manual"].append({"scene": sid, "scene_index": i + 1, "closed_patch": cp.get("path")})
+            if not Path(os.path.expanduser(str(cp.get("path")))).is_file():
+                rep["warnings"].append({"id": sid, "reason": "closed_patch_file_missing",
+                                        "message": f"{sid} closed_patch 파일 없음: {cp.get('path')}"})
+                log(f"[blink-eye] ⚠ [{sid}] closed_patch 파일 없음 — 코드 검출로 폴백: {cp.get('path')}")
+            else:
+                log(f"[blink-eye] ⚠ [{sid}] closed_patch 수동 지정({cp.get('path')}) — B5 WARN 통과")
+                rep["warnings"].append({"id": sid, "reason": "closed_patch_manual",
+                                        "message": f"{sid} closed_patch 수동 지정 — B5 WARN 통과({cp.get('path')})"})
+            rep["rows"].append({"id": sid, "scene_index": i + 1, "ok": True, "manual": True})
+            continue
+        if allow_static:
+            rep["warnings"].append({"id": sid, "reason": "allow_static_mouth",
+                                    "message": f"{sid} allow_static_mouth=true — 눈 검출 FAIL 예외(WARN)"})
+            continue
+        if box is None:
+            rep["errors"].append({"id": sid, "reason": "blink_box_missing",
+                                  "message": f"{sid} blink 상자(x/y/w/h_ratio) 없음 — 코드 눈 패치 검출 불가"})
+            rep["rows"].append({"id": sid, "scene_index": i + 1, "ok": False, "reason": "blink_box_missing"})
+            continue
+        if sc.get("split"):
+            rep["warnings"].append({"id": sid, "reason": "split_precheck_skipped",
+                                    "message": f"{sid} split 장면 — precheck 건너닐(실행 시 재검출)"})
+            continue
+        img_p = _img_path(sc.get("image"))
+        if not img_p or not img_p.is_file():
+            rep["warnings"].append({"id": sid, "reason": "image_unavailable_precheck_skipped",
+                                    "message": f"{sid} 배경 파일 없음 — precheck 건너닐(실행 시 재검출)"})
+            continue
+        try:
+            _im = Image.open(img_p).convert("RGB")
+            iw, ih = _im.size
+            sx, sy = iw / float(W), ih / float(H)
+            bx, by, bw, bh = box
+            crop = _im.crop((int(round(bx * sx)), int(round(by * sy)),
+                             int(round((bx + bw) * sx)), int(round((by + bh) * sy)))).convert("RGBA")
+            eyes = WFX.detect_eyes_in_box(crop)
+        except Exception as e:  # noqa: BLE001
+            rep["warnings"].append({"id": sid, "reason": "precheck_error",
+                                    "message": f"{sid} 눈 검출 오류: {type(e).__name__}: {e}"})
+            continue
+        if not eyes:
+            rep["errors"].append({"id": sid, "scene_index": i + 1, "reason": "eyes_not_detected",
+                                  "box": list(box),
+                                  "message": f"{sid} 눈 상자에서 눈 미검출({box}) — closed_patch 경로/좌표를 지정하거나 상자를 고치세요"})
+            rep["rows"].append({"id": sid, "scene_index": i + 1, "ok": False, "reason": "eyes_not_detected",
+                                "box": list(box)})
+        else:
+            rep["rows"].append({"id": sid, "scene_index": i + 1, "ok": True, "eyes": len(eyes), "box": list(box)})
+    if rep["errors"]:
+        rep["verdict"] = "FAIL"
+    elif rep["warnings"]:
+        rep["verdict"] = "WARN"
+    rep["counts"] = {"checked": rep["checked"], "errors": len(rep["errors"]),
+                     "warnings": len(rep["warnings"]), "manual": len(rep["manual"])}
+    return rep
+
+
+def blink_eyes_gate_run(job: dict, scenes: List[dict], W: int, H: int) -> bool:
+    """B5 precheck 실행(로그 + QCCTX). False 면 exit 2."""
+    rep = blink_eyes_precheck(job, scenes, W, H)
+    QCCTX["blink_eye_gate"] = rep
+    if rep["verdict"] == "FAIL":
+        for e in rep.get("errors") or []:
+            log(f"[blink-eye] ❌ [{e.get('id')}] {e.get('message')}")
+        log(f"[longform] ❌ precheck 눈 검출 실패 {len(rep.get('errors') or [])}건(B5) — "
+            "감은눈 패치가 없거나 검출 실패한 컷은 렌더할 수 없습니다(exit 2). "
+            "closed_patch(경로/좌표)로 수동 지정하거나 blink 상자를 고치세요")
+        return False
+    for w in rep.get("warnings") or []:
+        log(f"[blink-eye] ⚠ [{w.get('id')}] {w.get('message')}")
+    log(f"[blink-eye] ✅ B5 PASS — blink 컷 {rep.get('checked', 0)}개 검사 · 수동 closed_patch {len(rep.get('manual') or [])}컷")
+    return True
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v1.17.0-track1 (2026-12-30) E5 — 입 패치·얼굴 ROI 피부색 누출 검출·차단 게이트
+#   S08·S35 사고: 입 패치가 살색/간판 글씨를 잘못 추출해 얼굴이 망가짐
+#   ㉠ 파츠(RGBA 패치) 의 불투명 픽셀에서 skin/warm_white/sign_text 비율
+#   ㉡ 합성한 얼굴 ROI(배경+패치) 의 R−B>20 순백 비율
+# ════════════════════════════════════════════════════════════════════════════
+SKIN_LEAK_VERSION = "1.0.0"
+SKIN_LEAK_MAX_SKIN_RATIO = 0.55       # 입 패치 불투명 픽셀 중 살색 비율 상한
+SKIN_LEAK_MAX_WARM_WHITE = 0.35       # 패치 내 따뜻한 순백(R−B>20, min≥200) 비율 상한
+SKIN_LEAK_MAX_SIGN_RATIO = 0.35       # 채도 높은 간판 글씨색(최대≥150 · 채도≥90) 비율 상한
+SKIN_LEAK_ROI_WHITE_MAX = 0.45        # 얼굴 ROI 합성 후 따뜻한 순백 비율 상한
+
+
+def _patch_leak_stats(img_rgba) -> dict:
+    """RGBA 패치의 불투명(alpha>=128) 픽셀에서 skin · warm_white · sign_text 비율을 센다."""
+    try:
+        im = img_rgba.convert("RGBA")
+        w, h = im.size
+        px = im.load()
+    except Exception:  # noqa: BLE001
+        return {"total": 0, "skin_ratio": 0.0, "warm_white_ratio": 0.0, "sign_ratio": 0.0}
+    total = skin = warm = sign = 0
+    step = 1 if (w * h) <= 40000 else 2
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                continue
+            total += 1
+            kind = RC.skin_pixel_kind(r, g, b) if RC is not None and hasattr(RC, "skin_pixel_kind") else "other"
+            if kind == "skin":
+                skin += 1
+            elif kind == "warm_white":
+                warm += 1
+            elif max(r, g, b) >= 150 and (max(r, g, b) - min(r, g, b)) >= 90:
+                sign += 1
+    if total == 0:
+        return {"total": 0, "skin_ratio": 0.0, "warm_white_ratio": 0.0, "sign_ratio": 0.0}
+    return {"total": total, "skin_ratio": round(skin / total, 4),
+            "warm_white_ratio": round(warm / total, 4), "sign_ratio": round(sign / total, 4)}
+
+
+def _roi_composite_stats(bg_img, patch_rgba, x: int, y: int) -> dict:
+    """배경 위에 패치를 합성한 얼굴 ROI 의 따뜻한 순백(R−B>20 · min≥200) 비율."""
+    try:
+        x, y = int(round(x)), int(round(y))
+        pw, ph = patch_rgba.size
+        crop = bg_img.crop((x, y, x + pw, y + ph)).convert("RGB")
+        comp = crop.copy()
+        comp.paste(patch_rgba, (0, 0), patch_rgba)
+        buf = comp.tobytes()
+        st = RC.rgb_buffer_stats(buf, pw, ph, step=max(1, (pw * ph // 25000) or 1)) if RC is not None else {}
+        return {"warm_white_ratio": float(st.get("warm_white_ratio", 0.0)),
+                "skin_ratio": float(st.get("skin_ratio", 0.0)), "total": int(st.get("total", 0))}
+    except Exception:  # noqa: BLE001
+        return {"warm_white_ratio": 0.0, "skin_ratio": 0.0, "total": 0}
+
+
+def skin_leak_gate_scene(parts_prep: List[dict], sc: dict, idx: int, bg_img, job: dict) -> List[dict]:
+    """E5 — 한 장면의 파츠 패치·얼굴 ROI 피부색 누출 검사. 위반 목록 반환(빈 목록=통과)."""
+    if job.get("skin_leak_gate", True) is False:
+        return []
+    sid = str(sc.get("id") or f"scene {idx + 1}")
+    try:
+        max_skin = float(job.get("skin_leak_max_skin_ratio") or SKIN_LEAK_MAX_SKIN_RATIO)
+        max_ww = float(job.get("skin_leak_max_warm_white") or SKIN_LEAK_MAX_WARM_WHITE)
+        max_sign = float(job.get("skin_leak_max_sign_ratio") or SKIN_LEAK_MAX_SIGN_RATIO)
+        max_roi = float(job.get("skin_leak_roi_white_max") or SKIN_LEAK_ROI_WHITE_MAX)
+    except (TypeError, ValueError):
+        max_skin, max_ww, max_sign, max_roi = (SKIN_LEAK_MAX_SKIN_RATIO, SKIN_LEAK_MAX_WARM_WHITE,
+                                               SKIN_LEAK_MAX_SIGN_RATIO, SKIN_LEAK_ROI_WHITE_MAX)
+    out: List[dict] = []
+    for part in (parts_prep or []):
+        tag = str(part.get("tag") or "")
+        if tag not in ("mouth", "blink"):
+            continue
+        for vi, v in enumerate(part.get("variants") or []):
+            img = v.get("img")
+            if img is None:
+                continue
+            st = _patch_leak_stats(img)
+            if st["total"] < 20:
+                continue
+            bad = []
+            if st["skin_ratio"] > max_skin:
+                bad.append(f"skin_ratio:{st['skin_ratio']:.2f}>{max_skin:.2f}")
+            if st["warm_white_ratio"] > max_ww:
+                bad.append(f"warm_white_ratio:{st['warm_white_ratio']:.2f}>{max_ww:.2f}")
+            if st["sign_ratio"] > max_sign:
+                bad.append(f"sign_text_ratio:{st['sign_ratio']:.2f}>{max_sign:.2f}")
+            if bad:
+                out.append({"scene": sid, "scene_index": idx + 1, "kind": "part_patch", "tag": tag,
+                            "variant": vi, "stats": st, "reasons": bad})
+            # ㉡ 얼굴 ROI 합성 후 따뜻한 순백 누출 — 배경이 있는 경우에만
+            if bg_img is not None:
+                try:
+                    _x, _y = int(round(v.get("x") or 0)), int(round(v.get("y") or 0))
+                    if _x >= 0 and _y >= 0 and _x + img.width <= bg_img.width and _y + img.height <= bg_img.height:
+                        rs = _roi_composite_stats(bg_img, img.convert("RGBA"), _x, _y)
+                        if rs.get("total", 0) > 0 and rs["warm_white_ratio"] > max_roi:
+                            out.append({"scene": sid, "scene_index": idx + 1, "kind": "face_roi_warm_white",
+                                        "tag": tag, "variant": vi, "stats": rs,
+                                        "reasons": [f"roi_warm_white_ratio:{rs['warm_white_ratio']:.2f}>{max_roi:.2f}"]})
+                except Exception:  # noqa: BLE001
+                    pass
+    return out
+
+
 def build_frame_qc_sheets(job: dict, out_dir: Path, mp4: Path, fps: int,
                           mouth_rows: List[dict], blink_rows: List[dict],
-                          max_blink: int = 3, max_mouth: int = 6) -> dict:
+                          max_blink: int = 3, max_mouth: int = 6,
+                          frame_counts: Optional[List[int]] = None) -> dict:
     """v1.11.0 — 렌더된 최종 MP4 의 **실제 프레임 번호**로 눈검수 시트를 자동 추출한다.
 
-    · blink_qc.jpg — 눈 깜빡임 대표 최대 3컷 (base | half | closed)
-    · mouth_qc.jpg — mouth_half/mouth_open 대표 4~6컷 (base | half | open · 이중 턱선 0 확인)
+    · blink_qc.jpg — 눈 깜빡임 대표 최대 3컷 (base | closed — B4 2단 고정, half 칸 없음)
+    · mouth_qc.jpg — 입 열림 대표 4~6컷 (base | open · B4 2단 고정)
     · qc_grid_1s.jpg — 전편 1초 그리드
     · lipsync_qc.jpg · 540p 검수본은 엔진이 이미 따로 만든다(postprocess_output).
+    · v2.9.1 (2026-12-30) — mouth_rows/blink_rows 의 open_frames·closed_frames 는 **장면 로컬** 프레임
+      수(0..nframes)라서 그대로 _grab() 에 넣으면 영상 맨 앞(S01 부근) 프레임을 잘라 붙였다
+      (mouth_qc.jpg·blink_qc.jpg 크롭 버그). frame_counts(장면별 프레임 수)로 장면 시작 전역
+      프레임 오프셋(sum(frame_counts[:scene_index-1]))을 더해 해당 컷의 실제 프레임을 뜬다.
     """
     out: Dict[str, object] = {"blink_qc": "", "mouth_qc": "", "qc_grid_1s": "", "tiles": {}}
     if not mp4 or not Path(mp4).exists():
@@ -7265,6 +7889,30 @@ def build_frame_qc_sheets(job: dict, out_dir: Path, mp4: Path, fps: int,
         return out
     tmpd = out_dir / "_qc_frames"
     tmpd.mkdir(parents=True, exist_ok=True)
+
+    # v2.9.1 — 장면별 전역 시작 프레임(1-based scene_index → 오프셋) · id → 오프셋
+    _scene_off_by_idx: Dict[int, int] = {}
+    _scene_off_by_id: Dict[str, int] = {}
+    if frame_counts:
+        _acc = 0
+        for _i, _fc in enumerate(frame_counts):
+            _scene_off_by_idx[_i + 1] = _acc
+            _acc += int(_fc or 0)
+        for _i, _sc in enumerate((job or {}).get("scenes") or []):
+            if isinstance(_sc, dict):
+                _scene_off_by_id[str(_sc.get("id") or (_i + 1))] = _scene_off_by_idx.get(_i + 1, 0)
+
+    def _scene_offset(row: dict) -> int:
+        if not _scene_off_by_idx:
+            return 0
+        try:
+            if row.get("scene_index") not in (None, ""):
+                si = int(row.get("scene_index"))
+                if si in _scene_off_by_idx:
+                    return _scene_off_by_idx[si]
+        except (TypeError, ValueError):
+            pass
+        return _scene_off_by_id.get(str(row.get("scene") or ""), 0)
 
     def _grab(frame_no: int) -> Optional[Image.Image]:
         t = max(0.0, frame_no / float(fps))
@@ -7325,63 +7973,46 @@ def build_frame_qc_sheets(job: dict, out_dir: Path, mp4: Path, fps: int,
         except Exception:  # noqa: BLE001
             return ""
 
-    # ── blink_qc.jpg — 대표 최대 3컷 (base | half | closed)
+    # ── blink_qc.jpg — 대표 최대 3컷 (base | closed · B4 2단 고정, half 칸 없음)
     b_rows: List[dict] = []
     for row in (blink_rows or []):
-        closed, half = row.get("closed_frames") or [], row.get("half_frames") or []
+        closed = row.get("closed_frames") or []
         if not closed:
             continue
         fc = int(closed[len(closed) // 2])
-        fh = next((h for h in half if h == fc - 1), half[0] if half else None)
-        busy = set(closed) | set(half)
+        busy = set(closed)
         fb = fc - 3
         while fb > 0 and fb in busy:
             fb -= 1
         if fb < 0:
             fb = 0
+        off = _scene_offset(row)          # v2.9.1 — 장면 로컬 프레임 → 최종 MP4 전역 프레임
         b_rows.append({"id": row.get("scene"), "box": row.get("box"),
-                       "frames": {"base": fb, "half": fh, "closed": fc}})
+                       "frames": {"base": fb + off, "closed": fc + off}})
     b_rows = b_rows[:max_blink]
     out["tiles"]["blink_qc"] = len(b_rows)
-    # v2(2026-12-27) — 반감음(half) 프레임이 없으면 시트도 base | closed 2칸만.
-    _has_half = any((r.get("half_frames") or []) for r in (blink_rows or []))
-    if _has_half:
-        out["blink_qc"] = _sheet(b_rows, ["base", "half", "closed"], "box",
-                                 "BLINK QC — base | half | closed (real frames)", out_dir / "blink_qc.jpg")
-    else:
-        out["blink_qc"] = _sheet(b_rows, ["base", "closed"], "box",
-                                 "BLINK QC — base | closed (real frames · v2 hard snap)", out_dir / "blink_qc.jpg")
+    out["blink_qc"] = _sheet(b_rows, ["base", "closed"], "box",
+                             "BLINK QC — base | closed (real frames · v2 hard snap)", out_dir / "blink_qc.jpg")
 
-    # ── mouth_qc.jpg — 대표 4~6컷 (base | half | open)
+    # ── mouth_qc.jpg — 대표 4~6컷 (base | open · B4 2단 고정)
     m_rows: List[dict] = []
     cand = [r for r in (mouth_rows or []) if (r.get("open_frames") or [])]
-    # 울부짖음(2단) 컷도 섞이게 — 앞쪽에서 6컷(2단이 있으면 1컷 포함)
-    pick = []
-    wails = [r for r in cand if r.get("wail")]
-    norm = [r for r in cand if not r.get("wail")]
-    if wails:
-        pick.append(wails[0])
-    pick.extend(norm[:max(0, max_mouth - len(pick))])
-    if len(pick) < max_mouth:
-        pick.extend(w for w in wails[1:max_mouth - len(pick) + 1])
+    pick = cand[:max_mouth]
     for row in pick[:max_mouth]:
         of = row.get("open_frames") or []
-        hf = row.get("half_frames") or []
         fo = int(of[len(of) // 2])
-        fh = None
-        if hf:
-            fh = next((h for h in hf if h == fo - 1 or h == fo + 1), hf[0])
-        busy = set(of) | set(hf)
+        busy = set(of)
         fb = fo - 3
         while fb > 0 and fb in busy:
             fb -= 1
         if fb < 0:
             fb = 0
+        off = _scene_offset(row)          # v2.9.1 — 장면 로컬 프레임 → 최종 MP4 전역 프레임
         m_rows.append({"id": row.get("scene"), "box": row.get("open_box"),
-                       "frames": {"base": fb, "half": fh, "open": fo}})
+                       "frames": {"base": fb + off, "open": fo + off}})
     out["tiles"]["mouth_qc"] = len(m_rows)
-    out["mouth_qc"] = _sheet(m_rows, ["base", "half", "open"], "open_box",
-                             "MOUTH QC — base | half(mouth_half) | open(mouth_open)", out_dir / "mouth_qc.jpg")
+    out["mouth_qc"] = _sheet(m_rows, ["base", "open"], "open_box",
+                             "MOUTH QC — base | open(mouth_open) · 2단 고정(B4)", out_dir / "mouth_qc.jpg")
 
     # ── qc_grid_1s.jpg — 전편 1초 그리드
     try:
@@ -8292,6 +8923,295 @@ def _v1140_worker_entry(i: int) -> dict:
 
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# v1.17.0-track1 (2026-12-30) A4 — --remux-only: 오디오·SRT·메타만 바뀐 재먹싱(-c:v copy)
+#   · 영상은 기존 최종본(base_video 또는 <out>/longform_final.mp4)을 그대로 복사(-c:v copy)
+#   · 나레이션은 <out>/_src/narration.wav 재사용 · BGM·SFX 만 다시 믹스 · 라우드니스 재측정
+#   · 번인 자막·UI·필터·장면 구성이 바뀐 잡은 exit 2 로 거부(선명한 안내)
+#   · 기존 최종본은 <out>/longform_final.pre_remux.mp4 로 백업
+# ════════════════════════════════════════════════════════════════════════════
+REMUX_ONLY_VERSION = "1.0.0"
+
+
+def _remux_signatures(job: dict, W: int, H: int, fps: int) -> dict:
+    """A4 — remux_only 가드 전자서명.
+
+    · video_sig      : 영상 스트림에 영향을 주는 잡·장면 값(이미지 지문·캐릭터·파츠·카메라·UI·오버레이·카드·스탬프·split·해상도·fps·장면 길이)
+    · burned_sub_sig : 번인 자막 문구·스타일 값(자막이 켜져 있을 때만 · 꺼져 있으면 "")
+    """
+    scenes = job.get("scenes") or []
+    vid_job = {k: job.get(k) for k in ("resolution", "fps", "subtitle_pass", "preset", "sub_style", "sub_font",
+                                       "sub_scale", "highlight_numbers", "caption_roles", "sub_theme", "scene_gap",
+                                       "end_tail_s", "encode_speed")
+               if job.get(k) not in (None, "", [], {})}
+    vs = {"W": int(W), "H": int(H), "fps": int(fps), "job": vid_job, "scenes": []}
+    sub_on = job.get("subtitle", True) is not False
+    sub_scenes = []
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        bv = {k: sc.get(k) for k in ("id", "image", "kenburns", "camera", "char", "char2", "side2", "characters",
+                                     "expressions", "parts", "face_parts", "expression_parts", "blink", "blink_box",
+                                     "overlay", "overlays", "card", "stamps", "ui", "split", "seconds",
+                                     "parts_follow_camera", "sfx", "sfx_volume", "sub_style")
+              if sc.get(k) not in (None, "", [], {})}
+        bv["_imgfp"] = _img_fp(sc.get("image"))
+        vs["scenes"].append(bv)
+        sub_scenes.append({k: sc.get(k) for k in ("id", "text", "tts_text", "sub_cues", "sub_style", "speaker",
+                                                   "sub_role", "caption_role", "role", "hl")
+                           if sc.get(k) not in (None, "", [], {})})
+    return {"version": REMUX_ONLY_VERSION, "video_sig": _hash_obj(vs),
+            "burned_sub_sig": (_hash_obj(sub_scenes) if sub_on else ""),
+            "subtitle_on": sub_on}
+
+
+def _remux_bgm_and_sfx(job: dict, preset: Optional[dict], scenes: List[dict], durations: List[float]) -> dict:
+    """A4 — remux_only 용 BGM·SFX 해석(render() 와 같은 규칙의 축소판)."""
+    bgm = job.get("bgm") if isinstance(job.get("bgm"), dict) else {}
+    track = resolve_bgm_track(job, preset)
+    bgm_path: Optional[Path] = None
+    bgm_vol = float(bgm.get("volume") or 0.11)
+    _tlow = track.strip().lower()
+    if _tlow not in ("none", "off", "", "auto") and track not in BGM_TRACKS:
+        _sub = LONGFORM_BGM_LEGACY.get(_tlow) or resolve_bgm_key(_tlow)
+        if _sub and _sub in BGM_TRACKS:
+            track = _sub
+    if track not in ("none", "off", ""):
+        if track in BGM_TRACKS:
+            bgm_path = BGM_DIR / BGM_TRACKS[track][0]
+            bgm_vol = float(BGM_TRACKS[track][3])
+            if bgm.get("volume") not in (None, ""):
+                try:
+                    bgm_vol = max(0.02, min(1.0, float(bgm["volume"])))
+                except (TypeError, ValueError):
+                    pass
+        elif track == "auto":
+            pick = DEFAULT_BGM if DEFAULT_BGM in BGM_TRACKS else "ai_music_xgb_06_modern_daily"
+            bgm_path = BGM_DIR / BGM_TRACKS[pick][0] if pick in BGM_TRACKS else None
+        if bgm_path and not bgm_path.exists():
+            bgm_path = None
+    sfx_items: List[dict] = []
+    t_cursor = 0.0
+    for i, sc in enumerate(scenes):
+        spec = sc.get("sfx")
+        d = durations[i] if i < len(durations) else 4.5
+        if spec:
+            try:
+                if isinstance(spec, str):
+                    name, vol, start, dur, loop = spec, SFX_DEFAULT_VOL, 0.0, d, True
+                elif isinstance(spec, dict):
+                    name = str(spec.get("name") or spec.get("sfx") or "")
+                    vol = float(spec.get("volume") if spec.get("volume") not in (None, "") else SFX_DEFAULT_VOL)
+                    start = float(spec.get("start") or 0.0)
+                    dur = float(spec.get("duration") or 0.0) or max(0.3, d - start)
+                    loop = spec.get("loop", True) is not False
+                else:
+                    name = ""
+                path = sfx_path(name)
+                if path:
+                    vol = max(0.01, min(1.0, vol))
+                    start = max(0.0, min(start, max(0.0, d - 0.2)))
+                    dur = max(0.3, min(dur, max(0.3, d - start)))
+                    sfx_items.append({"path": path, "start": t_cursor + start, "dur": dur,
+                                      "vol": vol, "loop": loop, "scene": i + 1})
+            except (TypeError, ValueError):
+                pass
+        t_cursor += d
+    return {"bgm": bgm, "bgm_path": bgm_path, "bgm_vol": bgm_vol, "sfx_items": sfx_items}
+
+
+def remux_only_render(job: dict, out_dir: Path, W: int, H: int, fps: int) -> int:
+    """A4 (v1.17.0-track1) — 오디오·SRT·메타만 바뀔 때 -c:v copy 재먹싱. 반환: exit code(0/2/3)."""
+    t0 = time.time()
+    out_mp4 = out_dir / "longform_final.mp4"
+    work = out_dir / "_src"
+    base_v = Path(str(job.get("base_video") or out_mp4)).expanduser()
+    if not base_v.is_file():
+        log(f"[remux] ❌ 기준 영상이 없습니다: {base_v} — 일반 렌더(장면 인코딩)가 먼저 필요합니다(exit 2)")
+        return 2
+    state_p = out_dir / "remux_state.json"
+    try:
+        state = json.loads(state_p.read_text(encoding="utf-8")) if state_p.is_file() else {}
+    except Exception:  # noqa: BLE001
+        state = {}
+    sig = _remux_signatures(job, W, H, fps)
+    _spass = str(job.get("subtitle_pass") or "inline").strip().lower()
+    burned = bool(sig["subtitle_on"]) and _spass != "overlay"
+    # ① 번인 자막 변경 거부
+    if burned:
+        old_sub = str(state.get("burned_sub_sig") or "")
+        if not old_sub:
+            log("[remux] ❌ remux_only 거부 — 번인 자막 상태 기록(remux_state.json)이 없어 자막 문구 변경 여부를 확인할 수 없습니다. "
+                "일반 렌더로 한 번 완성한 뒤 쓰거나 subtitle_pass=\"overlay\" 를 쓰세요(exit 2)")
+            return 2
+        if old_sub != str(sig["burned_sub_sig"]):
+            log("[remux] ❌ remux_only 거부 — 번인 자막 문구/스타일이 바뀌었습니다. inline 자막은 영상에 구워져 있어 "
+                "재먹싱(-c:v copy)으로 반영할 수 없습니다. 자막이 바뀐 컷만 --only-cuts 로 재렌더하거나 "
+                "subtitle_pass=\"overlay\" 를 쓰세요(exit 2)")
+            return 2
+    # ② 영상 구성(UI·필터·이미지·캐릭터 등) 변경 거부
+    old_vid = str(state.get("video_sig") or "")
+    if old_vid and old_vid != str(sig["video_sig"]):
+        log("[remux] ❌ remux_only 거부 — 영상 구성(이미지·캐릭터·파츠·카메라·UI·오버레이·장면 구성)이 바뀌었습니다. "
+            "영상 스트림 변경은 remux_only 범위 밖입니다 → 전체/부분 재렌더를 쓰세요(exit 2)")
+        return 2
+    # ③ 나레이션(기존 _src/narration.wav) 필요
+    narration = work / "narration.wav"
+    if not (narration.is_file() and narration.stat().st_size > 1000):
+        log(f"[remux] ❌ remux_only 거부 — 기존 나레이션({narration}) 이 없습니다. "
+            "TTS·타이밍은 일반 렌더 또는 --only-cuts 로 먼저 만든 뒤 실행하세요(exit 2)")
+        return 2
+    # ④ 기준 영상 프로브 — 길이·영상 파라미터
+    _bp: dict = {}
+    if RC is not None and hasattr(RC, "probe_segment"):
+        try:
+            _bp = RC.probe_segment(base_v)
+        except Exception:  # noqa: BLE001
+            _bp = {}
+    video_total = float(_bp.get("format_duration") or 0.0)
+    if video_total <= 0.1:
+        try:
+            video_total = float(probe_duration(str(base_v)) or 0.0)
+        except Exception:  # noqa: BLE001
+            video_total = 0.0
+    if video_total <= 0.1:
+        log(f"[remux] ❌ 기준 영상 길이를 읽지 못했습니다: {base_v}(exit 2)")
+        return 2
+    try:
+        _nar_sec = wav_seconds(narration)
+    except Exception:  # noqa: BLE001
+        _nar_sec = 0.0
+    # 장면별 길이 — 상태 기록 우선(없으면 seconds 또는 균등 배분)
+    scenes = job.get("scenes") or []
+    try:
+        durations = [float(x) for x in (state.get("durations") or [])]
+    except Exception:  # noqa: BLE001
+        durations = []
+    if len(durations) != len(scenes):
+        _n = max(1, len(scenes))
+        durations = [float((sc or {}).get("seconds") or 4.5) for sc in scenes]
+        _ds = sum(durations) or 1.0
+        durations = [d * max(0.1, video_total) / _ds for d in durations]
+    total = float(sum(durations))
+    if total <= 0.1:
+        total = video_total
+    # ⑤ BGM·SFX 재믹스 설정
+    preset: Optional[dict] = None
+    try:
+        _ctx_p = _acting_tts_context(job)
+        preset = _ctx_p.get("preset")
+    except Exception:  # noqa: BLE001
+        preset = None
+    _bs = _remux_bgm_and_sfx(job, preset, scenes, durations)
+    bgm = _bs["bgm"]; bgm_path = _bs["bgm_path"]; bgm_vol = _bs["bgm_vol"]; sfx_items = _bs["sfx_items"]
+    duck_on = bool(bgm.get("duck", False))
+    # ⑥ ffmpeg — 영상 copy + 오디오 필터 그래프(나레이션·BGM·SFX)
+    tmp_out = out_dir / "longform_final.remux.tmp.mp4"
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(base_v)]
+    idx = 1
+    nar_i = idx
+    cmd += ["-i", str(narration)]
+    idx += 1
+    bgm_i = None
+    if bgm_path:
+        bgm_i = idx
+        cmd += ["-stream_loop", "-1", "-i", str(bgm_path)]
+        idx += 1
+    sfx_idx = []
+    for it in sfx_items:
+        sfx_idx.append((idx, it))
+        cmd += (["-stream_loop", "-1"] if it["loop"] else []) + ["-i", str(it["path"])]
+        idx += 1
+    fc: List[str] = []
+    base: List[str] = []
+    sfxs: List[str] = []
+    fade = ""
+    if video_total > END_FADE_S + 0.2:
+        fade = f",afade=t=out:st={max(0.0, video_total - END_FADE_S):.2f}:d={END_FADE_S:.2f}"
+    if bgm_i is not None and duck_on:
+        fc.append(f"[{nar_i}:a]aresample=48000,volume=1.0,atrim=0:{video_total:.2f},asplit=2[nar][narside]")
+        fc.append(f"[{bgm_i}:a]aresample=48000,volume={bgm_vol:.3f},atrim=0:{video_total:.2f}[bg0]")
+        fc.append("[bg0][narside]sidechaincompress=threshold=0.06:ratio=3:attack=20:release=350[bg]")
+        base = ["[nar]", "[bg]"]
+    else:
+        fc.append(f"[{nar_i}:a]aresample=48000,volume=1.0,atrim=0:{video_total:.2f}[nar]")
+        base.append("[nar]")
+        if bgm_i is not None:
+            fc.append(f"[{bgm_i}:a]aresample=48000,volume={bgm_vol:.3f},atrim=0:{video_total:.2f}[bg]")
+            base.append("[bg]")
+    for k, (src_i, it) in enumerate(sfx_idx):
+        delay = int(round(it["start"] * 1000))
+        fc.append(f"[{src_i}:a]aresample=48000,atrim=0:{it['dur']:.2f},asetpts=N/SR/TB,"
+                  f"volume={it['vol']:.3f},adelay={delay}|{delay}[sfx{k}]")
+        sfxs.append(f"[sfx{k}]")
+    tail_fx = f",atrim=0:{video_total:.2f}{fade}[aout]"
+    if base and sfxs:
+        if len(base) == 1:
+            fc.append(f"{base[0]}anull[nb]")
+        else:
+            fc.append(f"{''.join(base)}amix=inputs={len(base)}:duration=longest:dropout_transition=0[nb]")
+        fc.append(f"[nb]{''.join(sfxs)}amix=inputs={len(sfxs) + 1}:duration=longest:"
+                  f"dropout_transition=0:normalize=0{tail_fx}")
+    elif base:
+        if len(base) == 1:
+            fc.append(f"{base[0]}apad{tail_fx}")
+        else:
+            fc.append(f"{''.join(base)}amix=inputs={len(base)}:duration=longest:dropout_transition=0{tail_fx}")
+    elif sfxs:
+        fc.append(f"{''.join(sfxs)}amix=inputs={len(sfxs)}:duration=longest:dropout_transition=0:"
+                  f"normalize=0,apad{tail_fx}")
+    cmd += ["-filter_complex", ";".join(fc), "-map", "0:v", "-map", "[aout]"] + _enc_aargs() + ["-ar", "48000", "-ac", "2"]
+    cmd += ["-c:v", "copy", "-shortest", "-movflags", "+faststart", str(tmp_out)]
+    log(f"[remux] 시작 — {base_v.name} 영상 -c:v copy · 오디오 재믹스 (nav={'on' if bgm_path else 'off'} · "
+        f"bgm={bgm_path.name if bgm_path else 'none'} vol={bgm_vol} · SFX {len(sfx_items)} · {video_total:.1f}s)")
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not tmp_out.exists() or tmp_out.stat().st_size < 10000:
+        log(f"[remux] ❌ ffmpeg 실패 rc={r.returncode}: {(r.stderr or '').strip()[-300:]}")
+        try:
+            if tmp_out.exists():
+                tmp_out.unlink()
+        except OSError:
+            pass
+        return 3
+    # ⑦ 기존 최종본 백업 후 교체 (.pre_remux.mp4)
+    try:
+        if out_mp4.is_file() and base_v.resolve() == out_mp4.resolve():
+            shutil.copyfile(out_mp4, out_dir / "longform_final.pre_remux.mp4")
+        os.replace(str(tmp_out), str(out_mp4))
+    except Exception as e:  # noqa: BLE001
+        log(f"[remux] ❌ 최종본 교체 실패: {type(e).__name__}: {e}")
+        return 3
+    # ⑧ 라우드니스 재측정·보정(오디오만 재인코드 · 영상 copy)
+    rep: Dict[str, object] = {"version": REMUX_ONLY_VERSION, "base_video": str(base_v),
+                              "video_total": round(video_total, 3), "remux_only": True,
+                              "bgm": (bgm_path.name if bgm_path else "none"), "bgm_vol": bgm_vol,
+                              "sfx": len(sfx_items)}
+    if job.get("normalize", True) is not False:
+        _fin = finalize_loudness(out_mp4, job, tag="remux")
+        rep["loudness"] = _fin.get("after")
+        rep["finalize_loudness"] = _fin
+        QCCTX["finalize_loudness"] = _fin
+        log(f"[remux] 라우드니스 {'OK' if _fin.get('ok') else 'WARN'} · "
+            f"I={(_fin.get('after') or {}).get('input_i', '?')} LUFS · "
+            f"TP={(_fin.get('after') or {}).get('input_tp', '?')} dBTP · attempts={_fin.get('attempts')}")
+    # ⑨ 상태·리포트 갱신(자막·영상 서명 유지)
+    try:
+        state.update({"version": REMUX_ONLY_VERSION, "video_sig": sig["video_sig"],
+                      "burned_sub_sig": sig["burned_sub_sig"], "subtitle_on": sig["subtitle_on"],
+                      "durations": [round(d, 3) for d in durations], "total": round(total, 3),
+                      "engine": VERSION, "last_remux_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+        state_p.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        log(f"[remux] ⚠ 상태 기록 실패: {type(e).__name__}: {e}")
+    try:
+        QCCTX["remux_only"] = rep
+        rep["report"] = str(write_qc_reports(out_dir, job, None, rep) or "")
+    except Exception:  # noqa: BLE001
+        pass
+    log(f"[remux] ✅ 완료 — longform_final.mp4 (-c:v copy 재먹싱 · {time.time() - t0:.1f}s)")
+    return 0
+
+
 def render(job: dict, out_dir: Path) -> int:
     t_start = time.time()
     QCCTX.clear()                     # v1.9.6 — 이번 렌더의 QC 리포트 재료 초기화
@@ -8314,6 +9234,13 @@ def render(job: dict, out_dir: Path) -> int:
     _first_cut_pad_s = max(0.0, min(0.25, _first_cut_pad_ms / 1000.0))
     log(f"[audio-opt] aac_coder={AAC_CODER} min_gap_ms={_min_gap_s * 1000:.0f} "
         f"first_cut_pad_ms={_first_cut_pad_s * 1000:.0f}")
+    # ── v1.17.0-track1 A5 — -aac_coder fast 기본값 자가점검(0.3초 무음 인코드)
+    _aac_sc = aac_coder_selfcheck(AAC_CODER)
+    QCCTX["aac_coder_check"] = _aac_sc
+    if _aac_sc.get("ok"):
+        log(f"[audio-opt] -aac_coder {AAC_CODER} 기본 적용·자가점검 PASS")
+    else:
+        log(f"[audio-opt] ⚠ -aac_coder {AAC_CODER} 자가점검 WARN — {_aac_sc.get('err')}")
     if strict_preset_enabled(job):
         _sp_viol = strict_preset_violations(job)
         if _sp_viol:
@@ -8327,6 +9254,19 @@ def render(job: dict, out_dir: Path) -> int:
             write_qc_reports(out_dir, job, None, {})
             return 2
         log(f"[preset-lock] ✅ 공식 프리셋 무결성 확인 — {canonical_tts_preset(job.get('tts_preset'))}")
+    # ── v1.17.0-track1 B1 — 저속·늘임 말투 precheck ERROR (일괄 speed < 1.10 차단)
+    if not slow_speed_precheck(job):
+        _ssg = QCCTX.get("slow_speed_gate") or {}
+        QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": len(_ssg.get("errors") or [])},
+                             "errors": _ssg.get("errors") or [], "warnings": _ssg.get("warnings") or [],
+                             "slow_speed": _ssg}
+        QCCTX["precheck_verdict"] = "FAIL"
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
+        write_qc_reports(out_dir, job, None, {})
+        return 2
     res = str(job.get("resolution") or DEFAULT_RESOLUTION)
     W, H = (1920, 1080) if str(res).startswith("1080") else (1280, 720)
     if ENCODE_SPEED == "qc":
@@ -8388,6 +9328,10 @@ def render(job: dict, out_dir: Path) -> int:
         write_qc_reports(out_dir, job, None, {})
         return 2
     log(f"[acting] 연기 전달 모드 style_mode={_job_style_mode} · model={_job_model_ctx}")
+
+    # ── v1.17.0-track1 A4 — --remux-only: 오디오·SRT·메타만 바뀐 재먹싱(-c:v copy) 전용 경로
+    if job.get("remux_only") is True or str(job.get("remux_only")).strip().lower() in ("1", "true", "on", "yes"):
+        return remux_only_render(job, out_dir, W, H, fps)
 
     # ── v1.11.0 (2026-12-26) 증분 재렌더 — `--only-scenes S76` / `S55,S58` (또는 job only_scenes)
     #    지정한 컷 ID(또는 1-based 장면 번호)만 장면 캐시를 무시하고 다시 굽는다. 나머지는 캐시 재사용.
@@ -8483,7 +9427,8 @@ def render(job: dict, out_dir: Path) -> int:
 
     # ── v1.13.3 TTS 연기 게이트 — 받은 오디오(given) 지시문 누수 전수 검사 (컷별 ASR · 전 컷)
     if _ACTING_GIVEN_WAVS:
-        _act_asr_pre = acting_cut_asr_gate(job, scenes, _ACTING_GIVEN_WAVS, stage="precheck")
+        _act_asr_pre = acting_cut_asr_gate(job, scenes, _ACTING_GIVEN_WAVS, stage="precheck",
+                                           state_path=(out_dir / "asr_gate_state.json"))
         if _act_asr_pre.get("verdict") == "FAIL":
             log("[longform] ❌ precheck 컷별 ASR 지시문 누수 전수 검사 FAIL — 렌더를 중단합니다(exit 2). "
                 "지시문을 낭독한 컷은 그대로 쓰지 말고 다시 합성하세요")
@@ -8562,6 +9507,16 @@ def render(job: dict, out_dir: Path) -> int:
                     QCCTX["precheck_verdict"] = "WARN"
         except Exception:  # noqa: BLE001
             pass
+
+    # ── v1.17.0-track1 B5 — 눈 검출 실패 자동 FAIL(precheck) + closed_patch 수동 옵션 정식 지원
+    if not blink_eyes_gate_run(job, scenes, W, H):
+        _beg = QCCTX.get("blink_eye_gate") or {}
+        QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": len(_beg.get("errors") or [])},
+                             "errors": _beg.get("errors") or [], "warnings": _beg.get("warnings") or [],
+                             "blink_eye": _beg}
+        QCCTX["precheck_verdict"] = "FAIL"
+        write_qc_reports(out_dir, job, None, {})
+        return 2
 
     # ── v1.9.7 (2026-12-23) 정통 워잭 주인공 자동 생성 + 화풍 자동 검수/빠꾸(FAIL) 게이트 ──
     #    job/캐릭터 메타에 나이·성별·머리·옷·직업이 있거나 hero_gen/hero_image 가 있으면 돌린다.
@@ -8706,6 +9661,11 @@ def render(job: dict, out_dir: Path) -> int:
                 log(f"[warn] 캐릭터 프리셋 '{preset_name}' 을 찾지 못했습니다 ({PRESET_DIR})")
         frames_spec: dict = dict(preset.get("frames") or {})
         frames_spec.update({k: v for k, v in (spec.get("frames") or {}).items() if str(v or "").strip()})
+        # B4 — 레거시 *_mouth_half 프레임은 폐지된 3단 입 파일이라 무시한다(2단 고정)
+        for _lk in list(frames_spec):
+            if _is_legacy_half_key(_lk):
+                log(f"[legacy] 캐릭터 {tag} frames '{_lk}' 는 폐지된 3단 입(half) 파일 — 무시합니다(B4)")
+                frames_spec.pop(_lk, None)
         # 커스텀 파츠가 하나라도 있으면(프리셋 포함) 기본(builtin) 파츠로 메우지 않는다.
         # (메우면 그 장면만 다른 캐릭터로 튄다 — 2026-12-04 수정)
         has_custom = any(str(v or "").strip() for v in frames_spec.values())
@@ -9039,6 +9999,295 @@ def render(job: dict, out_dir: Path) -> int:
         batch_wavs = synthesize_batch(scenes, audio_specs, work, croot, preset, voice, tts_style,
                                       tts_speed, tts_model, channel, auto_num, tts_clean,
                                       min_gap_s=_min_gap_s, first_cut_pad_s=_first_cut_pad_s)
+    # ════════════════════════════════════════════════════════════════════════
+    # v1.17.0-track1 A1+A3 (2026-12-30) — TTS 캐시 speed 분리 · 병렬 사전 합성 · 하드 캡
+    #   A1: 캐시 키에서 speed 분리(v3) — base WAV(atempo 전) 보존 · speed 만 바뀌면 로컬 atempo 파생 WAV.
+    #       구 키(v1.16 이하 · speed 포함)는 legacy 조회로 그대로 재사용(재합성 0).
+    #   A3: 동시 4~6워커 사전 합성(라운드로빈 키 풀 · 429 65s 쿨다운 · 2→4→8→16s 백오프)
+    #       + 하드 캡: 컷당 최대 2테이크 · 편당 총 110회(--allow-extra-take 만 컷당 예외).
+    # ════════════════════════════════════════════════════════════════════════
+    _tts_budget = TtsTakeBudget(job, _ACTING_CLI_ARGV)
+    _tts_key_pool = None
+    try:
+        _tks = _acting_tts_keys()
+    except Exception:  # noqa: BLE001
+        _tks = []
+    if _tks and RC is not None and hasattr(RC, "TtsKeyPool"):
+        _tts_key_pool = RC.TtsKeyPool(_tks)
+    _TTS_PROBE_LOCK = threading.Lock()
+
+    def _tts_cache_keys(lplan):
+        return tts_cache_keys_a1(lplan["tts_src"], lplan["sc_voice"], lplan["sc_style"],
+                                 lplan["sc_engine"], lplan["sc_model"], lplan["sc_preset_mode"],
+                                 preset, style_mode, channel, tts_clean, lplan["sc_speed"])
+
+    def _tts_plan_for(i, sc):
+        """장면 1개의 TTS 합성 계획(대사·화자·스타일·속도·프리셋 모드·캐시 키)."""
+        nonlocal num_converted
+        raw_text = str(sc.get("text") or "")
+        if sc.get("tts_text"):
+            tts_src = str(sc.get("tts_text"))
+            _conv, _nc = tts_numerals(tts_src)   # 남은 아라비아 숫자만 안전 변환(이중 변환 없음)
+            if _nc:
+                tts_src = _conv
+                num_converted += 1
+                _note_tts_num(_nc, str(sc.get("tts_text")), _conv)
+        elif auto_num:
+            tts_src, _nc = tts_numerals(raw_text)   # v1.9.6 — TTS 전용 독음 변환기
+            if tts_src != raw_text:
+                num_converted += 1
+                _note_tts_num(_nc, raw_text, tts_src)
+        else:
+            tts_src = raw_text
+        # 장면별 화자 분리 — scenes[].voice / tts_style / speed 가 있으면 그 장면만 바꿔 합성한다.
+        sc_voice = str(sc.get("voice") or "").strip() or voice
+        sc_style = str(sc.get("tts_style") or "").strip() or tts_style
+        sc_style = _speech_style_for_mode(sc_style, _job_style_mode)
+        try:
+            sc_speed = float(sc.get("speed")) if sc.get("speed") not in (None, "") else tts_speed
+        except (TypeError, ValueError):
+            sc_speed = tts_speed
+        sc_speed = max(0.75, min(1.6, sc_speed))
+        # 프리셋 모드 — 컷이 자기 목소리를 지정하지 않았으면 확정 사양으로 간다.
+        sc_preset_mode = bool(preset) and not sc.get("voice")
+        # 'gemini:ko-KR-Chirp3-HD-Algenib' 처럼 앞에 붙이면 Gemini TTS 로만 합성한다.
+        sc_engine = str(sc.get("tts_engine") or tts_engine).strip().lower()
+        if sc_voice.lower().startswith("gemini:"):
+            sc_voice = sc_voice.split(":", 1)[1].strip()
+            sc_engine = "gemini"
+        if sc_engine == "gemini" and "-" in sc_voice:
+            # ko-KR-Chirp3-HD-Algenib → Algenib : Cloud TTS 로 가지 않고 Gemini 음성으로 합성
+            sc_voice = sc_voice.rsplit("-", 1)[-1]
+        sc_model = tts_model if sc_preset_mode else ""
+        plan = {"sid": str(sc.get("id") or f"scene {i + 1}"), "tts_src": tts_src, "sc_voice": sc_voice,
+                "sc_style": sc_style, "sc_speed": sc_speed, "sc_preset_mode": sc_preset_mode,
+                "sc_engine": sc_engine, "sc_model": sc_model}
+        plan["akey"], plan["akey_legacy"] = _tts_cache_keys(plan)
+        return plan
+
+    def _cache_sidecars_ok(i, sc, plan, wp: Path) -> bool:
+        if tts_hash_lock_enabled(job):
+            _hchk = tts_sidecar_check(wp, plan["tts_src"])
+            if not _hchk["ok"]:
+                log(f"[tts-hash] ⚠ scene {i+1} 캐시 WAV sidecar {_hchk['reason']} — {_hchk['detail']} → 재합성")
+                return False
+        if RC is not None and hasattr(RC, "acting_sidecar_problems"):
+            _hc_side = read_tts_sidecar(wp)
+            _hc_probs = RC.acting_sidecar_problems(_hc_side, sc)
+            if not _hc_probs and str((_hc_side or {}).get("tts_style") or "").strip() != " ".join(plan["sc_style"].split()):
+                _hc_probs = ["tts_style_mismatch"]
+            if _hc_probs:
+                log(f"[acting] ⚠ scene {i+1} 캐시 WAV 연기 증명 불합격({','.join(_hc_probs[:3])}) → 재합성")
+                return False
+        return True
+
+    def _sync_derived_sidecar(base_wav: Path, derived_wav: Path, speed: float, tts_src: str):
+        try:
+            if derived_wav == base_wav:
+                return
+            base_side = read_tts_sidecar(base_wav) or {}
+            cur = read_tts_sidecar(derived_wav) or {}
+            if (cur and cur.get("tts_text_sha256") == base_side.get("tts_text_sha256")
+                    and cur.get("tts_prompt_sha256") == base_side.get("tts_prompt_sha256")
+                    and cur.get("wav_sha256") == file_sha256(derived_wav)):
+                return
+            extra = {k: v for k, v in base_side.items()
+                     if k not in ("v", "lock", "lock_version", "tts_text_sha256", "tts_text", "wav_file",
+                                  "wav_bytes", "wav_sha256", "written_at")}
+            extra["source"] = "engine_cache_atempo"
+            extra["atempo"] = round(float(speed), 4)
+            extra["derived_from"] = base_wav.name
+            write_tts_sidecar(derived_wav, tts_src, extra)
+        except Exception as e:  # noqa: BLE001
+            log(f"[tts-atempo] ⚠ 파생 WAV sidecar 동기화 실패: {type(e).__name__}: {e}")
+
+    def _tts_cache_lookup(i, sc, plan):
+        """A1 — 새 키(speed 분리) → 구 키(legacy) 순 캐시 조회 → speed 파생 WAV 경로 반환."""
+        hit = cache_get(croot, "tts", plan["akey"])
+        if hit and _cache_sidecars_ok(i, sc, plan, hit["dir"] / "tts.wav"):
+            base_wav = hit["dir"] / "tts.wav"
+            sp = float(plan["sc_speed"])
+            if abs(sp - 1.0) < 0.0005:
+                log(f"[tts] scene {i+1}/{len(scenes)} 캐시 재사용 ({hit.get('seconds', 0):.2f}s · base)")
+                return {"wav": base_wav, "hit": hit, "legacy": False}
+            if RC is not None and hasattr(RC, "derive_atempo_file"):
+                der = Path(hit["dir"]) / f"tts_{RC.tts_speed_tag(sp)}.wav"
+                r = RC.derive_atempo_file(base_wav, der, sp)
+                if r.get("applied"):
+                    log(f"[tts-atempo] scene {i+1}/{len(scenes)} 속도 {sp:.3f} — 캐시 base → 로컬 atempo "
+                        f"{r.get('seconds', 0):.2f}s (재합성 0회)")
+                _sync_derived_sidecar(base_wav, Path(r["path"]), sp, plan["tts_src"])
+                log(f"[tts] scene {i+1}/{len(scenes)} 캐시 재사용 ({hit.get('seconds', 0):.2f}s · atempo {sp:.3f}"
+                    + (" · 파생 재사용)" if r.get("cached") else " · 파생 생성)"))
+                return {"wav": Path(r["path"]), "hit": hit, "legacy": False}
+            return {"wav": base_wav, "hit": hit, "legacy": False}
+        # 구 키(v1.16 이하 · speed 포함) — 기존 캐시는 이미 atempo 적용본이라 그대로 쓴다
+        hit_l = cache_get(croot, "tts", plan["akey_legacy"])
+        if hit_l and _cache_sidecars_ok(i, sc, plan, hit_l["dir"] / "tts.wav"):
+            log(f"[tts] scene {i+1}/{len(scenes)} 구 키(speed 포함) 캐시 재사용 — legacy ({hit_l.get('seconds', 0):.2f}s)")
+            return {"wav": hit_l["dir"] / "tts.wav", "hit": hit_l, "legacy": True}
+        return None
+
+    def _tts_synth_one(i, sc, plan) -> dict:
+        """A3 — 컷 1개 합성(테이크 루프·하드 캡) → 모든 게이트 통과분만 캐시 커밋."""
+        sid = plan["sid"]; tts_src = plan["tts_src"]; sc_voice = plan["sc_voice"]
+        sc_style = plan["sc_style"]; sc_speed = plan["sc_speed"]; sc_model = plan["sc_model"]
+        sc_preset_mode = plan["sc_preset_mode"]
+        tmp_base = work / f"tts_{i:02d}.base.wav"
+        tmp_der = work / f"tts_{i:02d}.wav"
+        with _TTS_PROBE_LOCK:
+            _probe_block = _acting_probe_require(
+                job, scenes, out_dir,
+                (sc_model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip(),
+                default_style=tts_style)
+        if _probe_block is not None:
+            return {"ok": False, "reason": "probe_ok", "probe_block": _probe_block}
+        if not _tts_budget.can_take(sid):
+            return {"ok": False, "reason": "cut_takes_exhausted",
+                    "takes": _tts_budget.takes_of(sid), "max_takes": _tts_budget.max_takes_per_cut,
+                    "last_reason": ""}
+        _act_info: Optional[dict] = None
+        _last_reason = ""
+        _takes = 0
+        while _tts_budget.can_take(sid):
+            if not _tts_budget.record_call(sid):
+                return {"ok": False, "reason": "tts_episode_cap_reached", "takes": _takes,
+                        "cap": _tts_budget.episode_cap, "last_reason": _last_reason}
+            _takes += 1
+            try:
+                log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
+                    f"engine={plan['sc_engine'] or 'auto'} style={'custom' if sc_style else 'default'}"
+                    f" style_mode={style_mode}" + (f" model={sc_model}" if sc_model else "")
+                    + f" · take {_takes}/{_tts_budget.max_takes_per_cut}")
+                if sc_preset_mode:
+                    # 확정 사양(v1.12.0): 합성 → stop_silence 선절단 → (A1: base 저장) atempo 파생 → 게이트
+                    _stop_sil = _preset_stop_silence(preset)
+                    _stop_db = int(float(preset.get("tighten_db") or -42))
+                    _act_info = synthesize_tts_acting(tts_src, sc_style, sc_voice, tmp_base,
+                                                      model=sc_model or None,
+                                                      temperature=preset.get("temperature"),
+                                                      style_mode=style_mode, key_pool=_tts_key_pool)
+                    tighten_silence(tmp_base, _stop_sil, _stop_db)
+                    if tts_clean:
+                        clean_tts_wav(tmp_base)
+                else:
+                    # 비프리셋 잡도 연기 프롬프트 인라인 Gemini 합성만 사용
+                    _gv = sc_voice.rsplit("-", 1)[-1] if "-" in sc_voice else sc_voice
+                    _act_info = synthesize_tts_acting(tts_src, sc_style, _gv, tmp_base,
+                                                      model=sc_model or None,
+                                                      style_mode=style_mode, key_pool=_tts_key_pool)
+                    if tts_clean:
+                        clean_tts_wav(tmp_base)
+                # A1 — base(atempo 전) → speed 파생 WAV(로컬 ffmpeg atempo, 비파괴)
+                if RC is not None and hasattr(RC, "derive_atempo_file"):
+                    _dr = RC.derive_atempo_file(tmp_base, tmp_der, sc_speed)
+                    _derived = Path(_dr["path"])
+                else:
+                    shutil.copyfile(tmp_base, tmp_der)
+                    if abs(sc_speed - 1.0) > 0.01:
+                        _apply_atempo(tmp_der, sc_speed)
+                    _derived = tmp_der
+                if not (_derived.exists() and _derived.stat().st_size > 1000 and tmp_base.exists()
+                        and tmp_base.stat().st_size > 1000):
+                    _last_reason = "empty_audio"
+                    continue
+                _gate = _tts_cut_gate(_derived)
+                if not _gate.get("ok"):
+                    _last_reason = f"cut_gate:{_gate.get('reason')}"
+                    log(f"[tts] ⚠ scene {i+1}/{len(scenes)} 컷 자동 게이트 불합격({_gate.get('reason')})")
+                    continue
+                _side_extra = {"source": "engine_synth", "scene_id": str(sc.get("id") or ""),
+                               "voice": sc_voice, "model": (_act_info or {}).get("model") or sc_model,
+                               "tts_style_source": ("scene" if str(sc.get("tts_style") or "").strip()
+                                                    else "job_or_preset"),
+                               "atempo": round(float(sc_speed), 4)}
+                if _act_info:
+                    _side_extra.update(_acting_side_fields(sc_style, tts_src, _act_info))
+                write_tts_sidecar(_derived, tts_src, _side_extra)
+                # 합성 직후 컷별 연기(F0)·지시문 누수(ASR) 검사 — 불합격이면 테이크 소모 후 재합성
+                _cg = acting_cut_check(_derived, read_tts_sidecar(_derived), sc)
+                _cl = acting_cut_asr_check(_derived, sc, auto_num=auto_num, default_style=tts_style)
+                if _cg.get("verdict") == "FAIL" or _cl.get("verdict") == "FAIL":
+                    _last_reason = "acting_gate"
+                    log(f"[acting] ⚠ scene {i+1}/{len(scenes)} 합성 컷 [{sc.get('id')}] 연기/누수 불합격"
+                        f"(gate={_cg.get('verdict')} asr={_cl.get('verdict')}) — take {_takes}/{_tts_budget.max_takes_per_cut}")
+                    QCCTX.setdefault("acting_cut_inline_rows", []).append(
+                        {"cut": sid, "gate_row": _cg, "asr_row": _cl, "take": _takes})
+                    continue
+                # ── 통과분만 커밋 — base WAV(atempo 전)를 캐시에, 파생 WAV 는 캐시 디렉터리에
+                cache_put(croot, "tts", plan["akey"], {"tts.wav": tmp_base},
+                          {"seconds": round(wav_seconds(tmp_base), 3), "voice": sc_voice,
+                           "speed": 1.0, "base_speed": 1.0, "atempo": round(float(sc_speed), 4),
+                           "speed_split": 1,
+                           "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
+                           "text": tts_src[:400]})
+                _cidir = croot / "tts" / plan["akey"]
+                _base_c = _cidir / "tts.wav"
+                _side_c = dict(_side_extra)
+                write_tts_sidecar(_base_c, tts_src, _side_c)
+                if abs(sc_speed - 1.0) < 0.0005:
+                    wav_out = _base_c
+                else:
+                    _tag = (RC.tts_speed_tag(sc_speed) if (RC is not None and hasattr(RC, "tts_speed_tag"))
+                            else f"s{sc_speed:.3f}")
+                    wav_out = _cidir / f"tts_{_tag}.wav"
+                    shutil.copyfile(_derived, wav_out)
+                    _side_d = dict(_side_c)
+                    _side_d["source"] = "engine_synth_atempo"
+                    _side_d["derived_from"] = "tts.wav"
+                    write_tts_sidecar(wav_out, tts_src, _side_d)
+                return {"ok": True, "wav": str(wav_out), "takes": _takes, "cache": False}
+            except Exception as e:  # noqa: BLE001
+                _last_reason = f"{type(e).__name__}: {e}"
+                log(f"[warn] TTS 실패 scene {i+1}: {type(e).__name__}: {e} — take {_takes}/{_tts_budget.max_takes_per_cut}")
+                if _tts_budget.remaining() <= 0:
+                    break
+        if _tts_budget.capped:
+            return {"ok": False, "reason": "tts_episode_cap_reached", "takes": _takes,
+                    "cap": _tts_budget.episode_cap, "last_reason": _last_reason}
+        return {"ok": False, "reason": "cut_takes_exhausted", "takes": _takes,
+                "max_takes": _tts_budget.max_takes_per_cut, "last_reason": _last_reason}
+
+    def _tts_prepare_one(i) -> dict:
+        """캐시 조회 → 없으면 합성. 반환 {"ok","wav","cache","legacy","takes","reason",...}"""
+        sc = scenes[i]
+        plan = _tts_plan_for(i, sc)
+        hit_res = _tts_cache_lookup(i, sc, plan)
+        if hit_res is not None:
+            return {"i": i, "ok": True, "cache": True, "legacy": bool(hit_res.get("legacy")),
+                    "wav": str(hit_res["wav"]), "akey": plan["akey"], "takes": 0}
+        r = _tts_synth_one(i, sc, plan)
+        r.update({"i": i, "cache": False, "akey": plan["akey"]})
+        return r
+
+    _presynth: Dict[int, dict] = {}
+    # A3 — 병렬 사전 합성: TTS 가 필요한(받은 오디오 없는) 컷을 동시 4~6워커로 미리 뽑는다.
+    if tts_on:
+        _ps_idx = [i for i, sc in enumerate(scenes)
+                   if not (i < len(audio_specs) and audio_specs[i]) and (sc.get("text") or "").strip()]
+        try:
+            _ps_w = int(job.get("tts_parallel_workers") if job.get("tts_parallel_workers") is not None else 4)
+        except (TypeError, ValueError):
+            _ps_w = 4
+        _ps_w = max(0, min(6, _ps_w))
+        if _ps_idx and _ps_w > 1 and len(_ps_idx) > 1:
+            log(f"[tts-parallel] 40키 병렬 사전 합성 — 워커 {_ps_w} · 대상 {len(_ps_idx)}컷 · "
+                f"하드 캡 컷당 {_tts_budget.max_takes_per_cut}테이크 · 편당 {_tts_budget.episode_cap}회")
+            _ps_t0 = time.time()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=_ps_w) as _ex:
+                _futs = {_ex.submit(_tts_prepare_one, _i): _i for _i in _ps_idx}
+                for _fu in concurrent.futures.as_completed(_futs):
+                    _ii = _futs[_fu]
+                    try:
+                        _presynth[_ii] = _fu.result()
+                    except Exception as _e_ps:  # noqa: BLE001
+                        _presynth[_ii] = {"i": _ii, "ok": False, "reason": f"{type(_e_ps).__name__}: {_e_ps}"}
+            _ps_n_cache = sum(1 for v in _presynth.values() if v.get("ok") and v.get("cache"))
+            _ps_n_synth = sum(1 for v in _presynth.values() if v.get("ok") and not v.get("cache"))
+            log(f"[tts-parallel] 사전 합성 완료 — 캐시 {_ps_n_cache}컷 · 신규 합성 {_ps_n_synth}컷 · "
+                f"호출 {_tts_budget.calls}/{_tts_budget.episode_cap}회 · {time.time() - _ps_t0:.1f}s")
+    QCCTX["tts_budget"] = _tts_budget.summary()
+
     for i, sc in enumerate(scenes):
         wav: Optional[Path] = batch_wavs.get(i)
         if wav is not None:
@@ -9062,166 +10311,44 @@ def render(job: dict, out_dir: Path) -> int:
             write_tts_sidecar(wav, _scene_tts_hash_text(sc),
                               {"source": "engine_batch", "scene_id": str(sc.get("id") or "")})
         if wav is None and tts_on and (sc.get("text") or "").strip():
-            raw_text = str(sc.get("text") or "")
-            if sc.get("tts_text"):
-                tts_src = str(sc.get("tts_text"))
-                _conv, _nc = tts_numerals(tts_src)   # 남은 아라비아 숫자만 안전 변환(이중 변환 없음)
-                if _nc:
-                    tts_src = _conv
-                    num_converted += 1
-                    _note_tts_num(_nc, str(sc.get("tts_text")), _conv)
-            elif auto_num:
-                tts_src, _nc = tts_numerals(raw_text)   # v1.9.6 — TTS 전용 독음 변환기
-                if tts_src != raw_text:
-                    num_converted += 1
-                    _note_tts_num(_nc, raw_text, tts_src)
+            pr = _presynth.get(i)
+            if pr is None:
+                pr = _tts_prepare_one(i)
+                _presynth[i] = pr
+                QCCTX["tts_budget"] = _tts_budget.summary()
+            if pr.get("ok"):
+                wav = Path(str(pr["wav"]))
+                if pr.get("cache"):
+                    tts_hits += 1
+                    _tts_origin[i] = "cache"
+                else:
+                    _tts_origin[i] = "synth"
             else:
-                tts_src = raw_text
-            # 장면별 화자 분리 — scenes[].voice / tts_style / speed 가 있으면 그 장면만 바꿔 합성한다.
-            # (v2 결함: 13장면 전부 job 기본 음성 → 본사 담당자도 주인공 목소리였음, 2026-12-04 v3)
-            sc_voice = str(sc.get("voice") or "").strip() or voice
-            sc_style = str(sc.get("tts_style") or "").strip() or tts_style
-            sc_style = _speech_style_for_mode(sc_style, _job_style_mode)
-            try:
-                sc_speed = float(sc.get("speed")) if sc.get("speed") not in (None, "") else tts_speed
-            except (TypeError, ValueError):
-                sc_speed = tts_speed
-            sc_speed = max(0.75, min(1.6, sc_speed))
-            # 프리셋 모드 — 컷이 자기 목소리를 지정하지 않았으면 확정 사양(모델·스타일·1.25배속·무음 상한)으로 간다.
-            sc_preset_mode = bool(preset) and not sc.get("voice")
-            # 'gemini:ko-KR-Chirp3-HD-Algenib' 처럼 앞에 붙이면 Gemini TTS 로만 합성한다.
-            #   (8788 서버가 job 의 tts_engine 필드를 걸러내므로 voice 접두어로도 지정할 수 있게 한다)
-            sc_engine = str(sc.get("tts_engine") or tts_engine).strip().lower()
-            if sc_voice.lower().startswith("gemini:"):
-                sc_voice = sc_voice.split(":", 1)[1].strip()
-                sc_engine = "gemini"
-            if sc_engine == "gemini" and "-" in sc_voice:
-                # ko-KR-Chirp3-HD-Algenib → Algenib : Cloud TTS 로 가지 않고 Gemini 음성으로 합성
-                sc_voice = sc_voice.rsplit("-", 1)[-1]
-            sc_model = tts_model if sc_preset_mode else ""
-            akey = _hash_obj({"v": CACHE_VERSION, "kind": "tts", "text": tts_src, "voice": sc_voice,
-                              "speed": round(sc_speed, 3), "engine": sc_engine or "auto",
-                              "style": sc_style, "channel": channel, "clean": tts_clean,
-                              "model": sc_model,
-                              # v2.2 — API 방식 태그(구 3.8 누수 캐시와 분리)
-                              "tts_api": tts_api_tag(sc_model or None),
-                              # v1.13.4 — 연기 전달 모드(prompt_inline | speech_metadata) 로 캐시 분리
-                              "style_mode": style_mode,
-                              "temperature": preset.get("temperature") if sc_preset_mode and preset else None,
-                              "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
-                              "tighten": round(float(preset.get("tighten_max_s") or 0) if sc_preset_mode else 0, 3)})
-            hit = cache_get(croot, "tts", akey)
-            if hit and tts_hash_lock_enabled(job):
-                _hchk = tts_sidecar_check(hit["dir"] / "tts.wav", tts_src)
-                if not _hchk["ok"]:
-                    log(f"[tts-hash] ⚠ scene {i+1} 캐시 WAV sidecar {_hchk['reason']} — {_hchk['detail']} → 재합성")
-                    hit = None
-            if hit and RC is not None and hasattr(RC, "acting_sidecar_problems"):
-                _hc_side = read_tts_sidecar(hit["dir"] / "tts.wav")
-                _hc_probs = RC.acting_sidecar_problems(_hc_side, sc)
-                if not _hc_probs and str((_hc_side or {}).get("tts_style") or "").strip() != " ".join(sc_style.split()):
-                    _hc_probs = ["tts_style_mismatch"]
-                if _hc_probs:
-                    log(f"[acting] ⚠ scene {i+1} 캐시 WAV 연기 증명 불합격({','.join(_hc_probs[:3])}) → 재합성")
-                    hit = None
-            if hit:
-                wav = hit["dir"] / "tts.wav"
-                tts_hits += 1
-                _tts_origin[i] = "cache"
-                log(f"[tts] scene {i+1}/{len(scenes)} 캐시 재사용 ({hit.get('seconds', 0):.2f}s)")
-            else:
-                tmp = work / f"tts_{i:02d}.wav"
-                try:
-                    log(f"[tts] scene {i+1}/{len(scenes)} voice={sc_voice} speed={sc_speed:.2f} "
-                        f"engine={sc_engine or 'auto'} style={'custom' if sc_style else 'default'}"
-                        f" style_mode={style_mode}"
-                        + (f" model={sc_model}" if sc_model else ""))
-                    # 자막은 sc["text"](아라비아 숫자) 그대로, 음성은 변환한 한글 발음(tts_src)을 읽는다
-                    # v1.13.0 연기 게이트 — 엔진 합성은 예외 없이 프롬프트 인라인(`[연기지시] 대사`)만 쓴다.
-                    #   speech_metadata.style 전용 전송은 연기 지시가 무시되므로(EP18 v2 사고) 금지.
-                    # v1.13.3 프로브 선행 강제 — 첫 TTS 합성 직전 probe_ok 영수증 검증(하드 차단)
-                    _probe_block = _acting_probe_require(
-                        job, scenes, out_dir,
-                        (sc_model or os.environ.get("TTS_MODEL") or "gemini-3.8-flash-tts").strip(),
-                        default_style=tts_style)
-                    if _probe_block is not None:
-                        QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": 1},
-                                             "errors": [{"id": "__probe__",
-                                                         "message": "probe_ok 영수증 없음/불합격 — 전량 합성 차단"}],
-                                             "warnings": [], "acting_probe": _probe_block}
-                        QCCTX["precheck_verdict"] = "FAIL"
-                        write_qc_reports(out_dir, job, None, {})
-                        return 2
-                    _act_info: Optional[dict] = None
-                    if sc_preset_mode:
-                        # 확정 사양(v1.12.0): Algenib · atempo 1.10 · stop_silence 0.35 직접 사용
-                        #   합성 → stop_silence 선절단 → atempo → 컷별 자동 게이트(실패 시 최대 2회 재합성)
-                        _stop_sil = _preset_stop_silence(preset)
-                        _stop_db = int(float(preset.get("tighten_db") or -42))
-                        _gate: Optional[dict] = None
-                        for _try in range(3):
-                            _act_info = synthesize_tts_acting(tts_src, sc_style, sc_voice, tmp,
-                                                              model=sc_model or None,
-                                                              temperature=preset.get("temperature"),
-                                                              style_mode=style_mode)
-                            tighten_silence(tmp, _stop_sil, _stop_db)
-                            _apply_atempo(tmp, sc_speed)
-                            if tts_clean:
-                                clean_tts_wav(tmp)
-                            _gate = _tts_cut_gate(tmp)
-                            if _gate.get("ok"):
-                                break
-                            log(f"[tts] ⚠ scene {i+1}/{len(scenes)} 컷 자동 게이트 불합격"
-                                f"({_gate.get('reason')}) — 재합성 {_try + 1}/2")
-                        if _gate and not _gate.get("ok"):
-                            log(f"[tts] ⚠ scene {i+1}/{len(scenes)} 컷 자동 게이트 최종 불합격: "
-                                f"{_gate.get('reason')}")
-                    else:
-                        # 비프리셋 잡도 연기 프롬프트 인라인 Gemini 합성만 사용(Cloud TTS 는 지시문을 쓰지 않음)
-                        _gv = sc_voice.rsplit("-", 1)[-1] if "-" in sc_voice else sc_voice
-                        _act_info = synthesize_tts_acting(tts_src, sc_style, _gv, tmp,
-                                                          model=sc_model or None,
-                                                          style_mode=style_mode)
-                        if abs(sc_speed - 1.0) > 0.01:
-                            _apply_atempo(tmp, sc_speed)
-                        if tts_clean:
-                            clean_tts_wav(tmp)
-                    if tmp.exists() and tmp.stat().st_size > 1000:
-                        secs = wav_seconds(tmp)
-                        cache_put(croot, "tts", akey, {"tts.wav": tmp},
-                                  {"seconds": round(secs, 3), "voice": sc_voice,
-                                   "speed": round(sc_speed, 3),
-                                   "stop_silence": round(_preset_stop_silence(preset) if sc_preset_mode else 0.0, 3),
-                                   "text": tts_src[:400]})
-                        wav = croot / "tts" / akey / "tts.wav"
-                        _side_extra = {"source": "engine_synth", "scene_id": str(sc.get("id") or ""),
-                                       "voice": sc_voice, "model": (_act_info or {}).get("model") or sc_model,
-                                       "tts_style_source": ("scene" if str(sc.get("tts_style") or "").strip()
-                                                            else "job_or_preset")}
-                        if _act_info:
-                            _side_extra.update(_acting_side_fields(sc_style, tts_src, _act_info))
-                        write_tts_sidecar(wav, tts_src, _side_extra)
-                        _tts_origin[i] = "synth"
-                        # ── v1.13.3 합성 직후 컷별 연기(F0) · 지시문 누수(ASR) 검사
-                        #    불합격이면 남은 컷을 뽑지 않고 그 자리에서 중단한다(쿼터 소진 방지).
-                        _cg = acting_cut_check(wav, read_tts_sidecar(wav), sc)
-                        _cl = acting_cut_asr_check(wav, sc, auto_num=auto_num, default_style=tts_style)
-                        if _cg.get("verdict") == "FAIL" or _cl.get("verdict") == "FAIL":
-                            QCCTX["acting_cut_inline_fail"] = {
-                                "gate": "acting_cut_inline", "stage": "synth", "verdict": "FAIL",
-                                "cut": str(sc.get("id") or i + 1), "gate_row": _cg, "asr_row": _cl}
-                            log(f"[acting] ❌ 합성한 컷 [{sc.get('id')}] 연기/누수 불합격 — "
-                                "남은 컷을 뽑지 않고 합성을 중단합니다(exit 2)")
-                            for _r in (list(_cg.get("reasons") or []) + list(_cl.get("hits") or [])
-                                       + list(_cl.get("reasons") or []))[:6]:
-                                log(f"[acting] ❌   {_r}")
-                            write_qc_reports(out_dir, job, None, {})
-                            return 2
-                    else:
-                        wav = None
-                except Exception as e:  # noqa: BLE001
-                    log(f"[warn] TTS 실패 scene {i+1}: {type(e).__name__}: {e}")
-                    wav = None
+                _reason = str(pr.get("reason") or "")
+                if _reason == "probe_ok":
+                    QCCTX["precheck"] = {"verdict": "FAIL", "counts": {"errors": 1},
+                                         "errors": [{"id": "__probe__",
+                                                     "message": "probe_ok 영수증 없음/불합격 — 전량 합성 차단"}],
+                                         "warnings": [], "acting_probe": pr.get("probe_block")}
+                    QCCTX["precheck_verdict"] = "FAIL"
+                    write_qc_reports(out_dir, job, None, {})
+                    return 2
+                if _reason == "tts_episode_cap_reached":
+                    log(f"[tts-cap] ❌ 편당 TTS 호출 하드 캡 {pr.get('cap', _tts_budget.episode_cap)}회 도달 — "
+                        "남은 컷 합성을 즉시 중단합니다(exit 2). 사용자 확정 캡: 컷당 2테이크 · 편당 110회")
+                else:
+                    log(f"[tts] ❌ scene {i+1} [{sc.get('id') or i + 1}] 합성 실패 — {_reason} "
+                        f"(takes={pr.get('takes', 0)}/{pr.get('max_takes', _tts_budget.max_takes_per_cut)}) "
+                        f"· 마지막 사유: {pr.get('last_reason') or '-'}")
+                if _reason == "cut_takes_exhausted":
+                    log(f"[tts] ❌ 컷당 최대 {pr.get('max_takes', _tts_budget.max_takes_per_cut)}테이크 소진 — "
+                        "치명 FAIL 컷은 수동 예외 플래그 --allow-extra-take 로만 추가 시도를 허용합니다(exit 2)")
+                QCCTX["acting_cut_inline_fail"] = {
+                    "gate": "acting_cut_inline", "stage": "synth", "verdict": "FAIL",
+                    "cut": str(sc.get("id") or i + 1),
+                    "reason": _reason, "takes": pr.get("takes", 0), "last_reason": pr.get("last_reason") or ""}
+                write_qc_reports(out_dir, job, None, {})
+                return 2
         scene_wavs.append(wav)
 
     # ── v1.12.1 tts_text SHA256 잠금 후검증 — 엔진이 합성/캐시한 WAV 도 sidecar 대조(불일치 exit 2)
@@ -9264,7 +10391,8 @@ def render(job: dict, out_dir: Path) -> int:
 
     # ── v1.13.3 TTS 연기 게이트 — 지시문 누수 전수 검사 (컷별 ASR · 받은 오디오·캐시·합성 전 컷)
     _act_asr_post = acting_cut_asr_gate(job, scenes, _act_all_wavs, stage="post_synth",
-                                        default_style=tts_style)
+                                        default_style=tts_style,
+                                        state_path=(out_dir / "asr_gate_state.json"))
     if _act_asr_post.get("verdict") == "FAIL":
         log("[longform] ❌ 컷별 ASR 지시문 누수 전수 검사 FAIL — 렌더를 중단합니다(exit 2). "
             "지시문을 낭독한 컷은 다시 합성하세요")
@@ -9741,12 +10869,10 @@ def render(job: dict, out_dir: Path) -> int:
         if _blink_spec:
             vkey_payload["blinkbox"] = _hash_obj(_blink_spec)
         if _part_specs or _blink_spec:
+            # v3 (v1.17.0-track1 B4) — half 3단 폐지·2단 고정. 낡은 half 클립 재사용 금지.
             vkey_payload["codeopts"] = _hash_obj({
-                "v": 2, "mouth_code": job.get("mouth_code", True),      # v2 = 2026-12-27 blink v2(2단 하드 스냅)
-                "mouth_half_scale": job.get("mouth_half_scale"),
-                "mouth_half_auto_wail": job.get("mouth_half_auto_wail", False),
-                "blink_mode": job.get("blink_mode") or "",
-                "mouth_wail": job.get("mouth_wail")})
+                "v": 3, "mouth_code": job.get("mouth_code", True),
+                "blink_mode": job.get("blink_mode") or ""})
         if _ui_specs:
             vkey_payload["ui"] = _hash_obj(_ui_specs)
         if sc_role or _cam_spec or _stamp_specs or _part_specs or _ui_specs or _wattasi_theme_on or _split_spec or _blink_spec:
@@ -9787,9 +10913,35 @@ def render(job: dict, out_dir: Path) -> int:
         else:
             ns_key_payload["subburn"] = False
             ns_vkey = _hash_obj(ns_key_payload)
+        # ── E1 (v1.17.0-track1) — 오디오 속도/타이밍 해시를 scene 캐시 키에 포함.
+        #    speed 가 바뀌면 wav RMS 엔벨로프가 달라져 키가 달라진다 → 입 열림(mouth_open) RMS 자동 재계산.
+        _has_lipsync = (any(_cs_has_mouth(p.get("cs") or {}) for p in placements)
+                        or any(str(sp.get("id") or sp.get("name") or "") == "mouth" for sp in _part_specs))
+        _timing_hash = ""
+        if _has_lipsync and scene_wavs[i] and RC is not None and hasattr(RC, "audio_timing_hash"):
+            try:
+                _timing_hash = RC.audio_timing_hash(scene_wavs[i], fps)
+            except Exception:  # noqa: BLE001
+                _timing_hash = ""
+        if _timing_hash:
+            vkey_payload["timing"] = _timing_hash
+            vkey = _hash_obj(vkey_payload)
+            if base_mode or not _will_burn:
+                ns_vkey = vkey
+            else:
+                ns_key_payload["timing"] = _timing_hash
+                ns_key_payload["subburn"] = False
+                ns_vkey = _hash_obj(ns_key_payload)
         # IMG_FP_PATCH — 이미지가 바뀐 장면은 캐시를 버린다(옛 클립 재사용 금지)
         hit = _valid_scene_hit(cache_get(croot, "scene", vkey), i, sc)
         nhit = hit if ns_vkey == vkey else _valid_scene_hit(cache_get(croot, "scene", ns_vkey), i, sc)
+        # E1 — 캐시 meta 의 timing_hash 가 현재 오디오와 다르면 입 열림 시각을 다시 계산해야 한다(빈 값=구 캐시 호환)
+        if hit and _timing_hash and str(hit.get("timing_hash") or "") not in ("", _timing_hash):
+            log(f"[cache] scene {i+1} 오디오 타이밍 변경(timing_hash {str(hit.get('timing_hash'))[:8]}→{_timing_hash[:8]}) "
+                "— 입 열림(mouth_open) RMS 재계산·캐시 무효화")
+            hit = None
+        if nhit and _timing_hash and str(nhit.get("timing_hash") or "") not in ("", _timing_hash):
+            nhit = None
         if _only_ids and (str(sc.get("id") or "").strip().upper() in _only_ids or (i + 1) in _only_nums):
             # v1.11.0 증분 재렌더 — 고른 컷은 캐시 히트를 무시하고 새로 굽는다(자막본·무자막본 모두)
             hit = None
@@ -9831,7 +10983,7 @@ def render(job: dict, out_dir: Path) -> int:
             "hit": bool(hit), "nhit": bool(nhit),
             "sdir": str(sdir), "nsdir": str(nsdir),
             "cue_w": _cue_w, "cw_tot": cw_tot, "blinks": blinks,
-            "route_plan": _route_plan,
+            "route_plan": _route_plan, "timing_hash": _timing_hash,
         }
         _task_indices.append(i)
 
@@ -9983,8 +11135,8 @@ def render(job: dict, out_dir: Path) -> int:
             if stamps or parts_prep or ui_prep:
                 log(f"[wattasi] scene {i+1} stamps={len(stamps)} parts={len(parts_prep)} "
                     f"ui={[u.get('type') for u in ui_prep]}" + (f" cam={_cam_spec.get('mode')}" if _cam_spec else ""))
-            # ── v1.11.0 (2026-12-26) 0원 코드 입 3단(mouth_half) · 코드 눈 깜빡임 (다른 parts 는 그대로 통과)
-            if WFX is not None and hasattr(WFX, "make_mouth_half") and (parts_prep or _blink_spec is not None):
+            # ── v1.11.0 → v1.17.0-track1 B4 2단 입·코드 눈 깜빡임 (다른 parts 는 그대로 통과)
+            if WFX is not None and hasattr(WFX, "make_code_blink") and (parts_prep or _blink_spec is not None):
                 try:
                     parts_prep, _code_rep = _codify_scene_parts(
                         parts_prep, _part_specs, sc, i, dur, nframes, tailf, fps, bg_prepared, blinks, W, H, job)
@@ -9995,6 +11147,16 @@ def render(job: dict, out_dir: Path) -> int:
                             QCCTX.setdefault(_ck, []).extend(_code_rep[_src_k])
                 except Exception as _e_cp:  # noqa: BLE001 — 코드 파츠 오류로 렌더를 망치지 않는다
                     log(f"[code-parts] ⚠ scene {i+1} 코드 입·눈 생성 오류: {type(_e_cp).__name__}: {_e_cp}")
+            # ── v1.17.0-track1 E5 — 입 패치·얼굴 ROI 피부색 누출 검출 게이트(S08·S35)
+            try:
+                _sk_v = skin_leak_gate_scene(parts_prep, sc, i, bg_prepared, job)
+                if _sk_v:
+                    QCCTX.setdefault("skin_leak", []).extend(_sk_v)
+                    for _v in _sk_v[:8]:
+                        log(f"[skin-leak] {'❌' if job.get('skin_warn_only') is not True and job.get('skin_leak_gate', True) is not False else '⚠'} "
+                            f"scene {i+1} {_v.get('scene')} {_v.get('kind')} tag={_v.get('tag')} — {', '.join(_v.get('reasons') or [])}")
+            except Exception as _e_sk:  # noqa: BLE001 — 게이트 오류로 렌더를 망치지 않는다
+                log(f"[skin-leak] ⚠ scene {i+1} 검출 오류: {type(_e_sk).__name__}: {_e_sk}")
             # 자막은 문구(덩어리)가 바뀔 때만 새로 그린다 — 프레임마다 글자를 다시 그리지 않는다
             sub_layers: Dict[int, tuple] = {}
             # 오버레이 준비 — 장면 시작 전에 한 번(이미지는 완성판, 영상은 디코더)
@@ -10038,7 +11200,7 @@ def render(job: dict, out_dir: Path) -> int:
                 자막본(자막이 구워진 바탕)과 무자막본(자막 없는 바탕)을 각각 그릴 때 두 번 불린다.
                 """
                 # 표정 → 입/눈 프레임 — 캐릭터마다 따로 고른다.
-                #   리깅 파츠(base/mouth_*/eyes_closed)가 있으면 립싱크·눈깜빡임,
+                #   리깅 파츠(base/mouth_open/eyes_closed)가 있으면 립싱크·눈깜빡임(2단 고정 · B4),
                 #   그 외 이름(rage·cry·despair…)은 그 표정을 장면 내내 유지한다.
                 #   v1.9.5 — 표정 컷도 표정 전용 리깅 파츠(`{표정}_mouth_open` 등)가 있으면
                 #            그 표정을 유지한 채 입·눈만 바꿔 그린다(없으면 예전처럼 정적 표정).
@@ -10052,15 +11214,11 @@ def render(job: dict, out_dir: Path) -> int:
                             return spr[er["eyes_closed"]]
                         if mouth == "open" and "mouth_open" in er:
                             return spr[er["mouth_open"]]
-                        if mouth == "half" and "mouth_half" in er:
-                            return spr[er["mouth_half"]]
                         return spr.get(e) or spr["base"]
                     if blink and "eyes_closed" in cs.get("rig", set()):
                         return spr["eyes_closed"]
                     if mouth == "open" and "mouth_open" in cs.get("rig", set()):
                         return spr["mouth_open"]
-                    if mouth == "half" and "mouth_half" in cs.get("rig", set()):
-                        return spr["mouth_half"]
                     return spr["base"]
 
                 # 몸통 고정 — 이제 눈 깜빡임·입 립싱크만 움직인다(2026-12-04 v3).
@@ -10236,6 +11394,17 @@ def render(job: dict, out_dir: Path) -> int:
                     os.replace(str(tmp_ns_mp4), str(nsdir / "scene.mp4"))   # v1.12.0 원자 저장
                     res["ns_ok"] = True
 
+        # ── B2 (v1.17.0-track1) — scene 캐시 meta 에 blink_closed_frames/mouth_open_frames 저장.
+        #    캐시 재사용(히트) 시에도 qc_report·Gate 3 립싱크 실적이 비지 않도록 QC 행까지 보존한다.
+        _sid_i = str(sc.get("id") or f"scene {i + 1}")
+        _bl_rows = [r for r in (QCCTX.get("blink_code") or [])
+                    if isinstance(r, dict)
+                    and (int(r.get("scene_index") or 0) == i + 1 or str(r.get("scene") or "") == _sid_i)]
+        _mo_rows = [r for r in (QCCTX.get("mouth_code") or [])
+                    if isinstance(r, dict)
+                    and (int(r.get("scene_index") or 0) == i + 1 or str(r.get("scene") or "") == _sid_i)]
+        _bl_closed = sorted({int(f) for r in _bl_rows for f in (r.get("closed_frames") or [])})
+        _mo_open = sorted({int(f) for r in _mo_rows for f in (r.get("open_frames") or [])})
         res["meta"] = {
             "seconds": round(dur, 3), "frames": nframes, "fps": fps, "w": W, "h": H,
             "img_missing": bool(str(sc.get("image") or "").startswith("ai:")) and (img_fail["n"] - _if0) > 0,
@@ -10243,6 +11412,10 @@ def render(job: dict, out_dir: Path) -> int:
             "text": str(sc.get("text") or "")[:200],
             "route": _route, "parity": _parity, "engine": VERSION,
             "subtitle_pass": ("overlay" if base_mode else "inline"),
+            "timing_hash": str(pl.get("timing_hash") or ""),
+            "blink_closed_frames": _bl_closed,
+            "mouth_open_frames": _mo_open,
+            "lipsync_rows": {"blink_code": _bl_rows, "mouth_code": _mo_rows},
         }
         res["route"] = _route
         res["parity"] = _parity
@@ -10313,6 +11486,8 @@ def render(job: dict, out_dir: Path) -> int:
             video_parts.append(Path(_hs) / "scene.mp4")
             thumbs.append((Path(_hs) / "thumb.png") if (Path(_hs) / "thumb.png").exists() else None)
             nosub_parts.append(Path(_hn) / "scene.mp4")
+            # B2 — 캐시 히트 장면도 lipsync 실적(blink_closed_frames/mouth_open_frames)을 qc_report 에 복원
+            _restore_scene_lipsync_qc(Path(_hs), _i, scenes[_i] if _i < len(scenes) else {})
             continue
         _r = _res_by_i.get(_i)
         if _r is None:
@@ -10374,6 +11549,38 @@ def render(job: dict, out_dir: Path) -> int:
         f"폴백 {len(_ff_stats['fallbacks'])}컷")
     log(f"[cache] 장면 영상 재사용 {scene_hits}/{len(scenes)}장면 · TTS 재사용 {tts_hits}/{len(scenes)}장면 "
         f"· 디렉터리 {croot}")
+    # ── v1.17.0-track1 B5 — 실행 중 눈 검출 실패(blink_failed) 자동 FAIL (precheck 놓친 경우 최종 방어)
+    _bf_rows = [b for b in (QCCTX.get("blink_failed") or []) if isinstance(b, dict)]
+    if _bf_rows:
+        if job.get("allow_static_mouth") is True:
+            log(f"[blink-eye] ⚠ 눈 검출 실패 {len(_bf_rows)}컷 — allow_static_mouth=true 예외로 WARN 통과")
+            QCCTX["blink_eye_runtime"] = {"verdict": "WARN", "rows": _bf_rows}
+        else:
+            for _b in _bf_rows[:20]:
+                log(f"[blink-eye] ❌ [{_b.get('scene')}] {_b.get('reason')} — 눈 미검출·상자 없음(B5)")
+            log("[longform] ❌ 눈 검출 실패 컷은 렌더할 수 없습니다(B5 · exit 2). "
+                "closed_patch(경로/좌표)로 수동 지정하거나 blink 상자를 고치세요")
+            QCCTX["blink_eye_runtime"] = {"verdict": "FAIL", "rows": _bf_rows}
+            write_qc_reports(out_dir, job, None, {})
+            return 2
+    # ── v1.17.0-track1 E5 — 입 패치·얼굴 ROI 피부색 누출 검출·차단 게이트(S08·S35)
+    _sk_viol = [v for v in (QCCTX.get("skin_leak") or []) if isinstance(v, dict)]
+    if _sk_viol:
+        if job.get("skin_warn_only") is True:
+            QCCTX["skin_leak_verdict"] = "WARN"
+            log(f"[skin-leak] ⚠ 피부색 누출 의심 {len(_sk_viol)}건 — skin_warn_only=true 예외로 WARN 통과")
+        else:
+            for _v in _sk_viol[:20]:
+                log(f"[skin-leak] ❌ scene {_v.get('scene_index')} {_v.get('scene')} {_v.get('kind')} "
+                    f"tag={_v.get('tag')} — {', '.join(_v.get('reasons') or [])}")
+            log(f"[longform] ❌ 입 패치·얼굴 ROI 피부색 누출 {len(_sk_viol)}건(E5) — 렌더를 중단합니다(exit 2). "
+                "입 패치·눈 상자 좌표를 고치거나 skin_warn_only=true(경고만)로 허용하세요")
+            QCCTX["skin_leak_verdict"] = "FAIL"
+            write_qc_reports(out_dir, job, None, {})
+            return 2
+    else:
+        QCCTX["skin_leak_verdict"] = "PASS"
+    log(f"[skin-leak] ✅ E5 통과 — 피부색·순백 누출 {len(_sk_viol)}건")
 
     # ── v1.9.7 시각 QA 시트 — 입 패치 확대 크롭(lipsync_qc.jpg) · 대표 컷 그리드(visual_qa_grid.jpg)
     #    자막을 굽기 전 장면 클립에서 뽑으므로 자막에 가려지지 않는다. postprocess_output 이
@@ -10542,8 +11749,37 @@ def render(job: dict, out_dir: Path) -> int:
             log(f"[warn] 합성 실패(rc={r.returncode}): {r.stderr.strip()[-300:]}")
         return r.returncode
 
+    # ── v1.17.0-track1 A2+D1 — concat 전 probe 호환 검사 — 코덱·해상도·fps·픽셀포맷·오디오 파라미터가
+    #    모두 일치할 때만 -c:v copy. 불일치 시 자동 재인코딩 폴백 + qc_report["concat_fallback"] 기록.
+    _concat_probe: Optional[dict] = None
+    _copy_allowed = True
+    if RC is not None and hasattr(RC, "check_concat_segments") and video_parts:
+        try:
+            _concat_probe = RC.check_concat_segments(
+                list(video_parts), expect={"width": int(W), "height": int(H), "fps": float(fps)})
+        except Exception as _e_cp:  # noqa: BLE001 — probe 오류는 기존 동작으로 폴백
+            log(f"[concat-probe] ⚠ probe 실패({type(_e_cp).__name__}: {_e_cp}) — 기존 동작 유지")
+            _concat_probe = None
+        if _concat_probe is not None:
+            if _concat_probe.get("ok"):
+                log(f"[concat-probe] ✅ 세그먼트 {_concat_probe.get('checked', 0)}개 호환 — "
+                    f"{_concat_probe.get('ref', {}).get('v_codec')} {_concat_probe.get('ref', {}).get('width')}x"
+                    f"{_concat_probe.get('ref', {}).get('height')}@{_concat_probe.get('ref', {}).get('fps')} "
+                    f"{_concat_probe.get('ref', {}).get('pix_fmt')} → -c:v copy 허용")
+            else:
+                _copy_allowed = False
+                _mm = _concat_probe.get("mismatch") or []
+                for _mi in _mm[:12]:
+                    log(f"[concat-probe] ⚠ 불일치 {Path(str(_mi.get('part'))).name}: "
+                        + ", ".join(str(x) for x in (_mi.get("diffs") or [])[:6]))
+                log(f"[concat-probe] ⚠ 세그먼트 불일치 {len(_mm)}개 — -c:v copy 금지 → 자동 재인코딩 폴백")
+                QCCTX["concat_fallback"] = _concat_probe
+    QCCTX["concat_probe"] = _concat_probe or {}
     rc = 1
-    variants = [(True, bool(bgm.get("duck", False))), (True, False), (False, False)]
+    if _copy_allowed:
+        variants = [(True, bool(bgm.get("duck", False))), (True, False), (False, False)]
+    else:
+        variants = [(False, bool(bgm.get("duck", False))), (False, False)]
     for copy_video, duck_on in variants:
         rc = assemble(copy_video, duck_on)
         if rc == 0 and out_mp4.exists() and out_mp4.stat().st_size >= 10000:
@@ -10553,6 +11789,27 @@ def render(job: dict, out_dir: Path) -> int:
     if rc != 0 or not out_mp4.exists():
         log(f"[longform] ❌ ffmpeg 실패 rc={rc}")
         return rc or 3
+
+    # ── v1.17.0-track1 A2 — only_cuts/only_scenes 부분 재렌더 검산: 최종본 프레임·길이 vs 기대값
+    if _only_ids:
+        try:
+            _op = RC.probe_segment(out_mp4) if (RC is not None and hasattr(RC, "probe_segment")) else {}
+            _exp_frames = int(sum(frame_counts) + int(round(end_tail * fps)))
+            _got_frames = int(_op.get("nb_frames") or 0)
+            _got_dur = float(_op.get("format_duration") or 0.0)
+            _ver = {"expected_frames": _exp_frames, "got_frames": _got_frames,
+                    "expected_seconds": round(video_total, 3), "got_seconds": round(_got_dur, 3),
+                    "rebuilt_cuts": len(_hit_ids),
+                    "ok": (not _got_frames) or abs(_got_frames - _exp_frames) <= 1}
+            QCCTX["only_cuts_verify"] = _ver
+            if _ver["ok"]:
+                log(f"[rebuild] 검산 OK — frames {_got_frames}/{_exp_frames} · {_got_dur:.2f}s/{video_total:.2f}s · "
+                    f"재렌더 {len(_hit_ids)}컷")
+            else:
+                log(f"[rebuild] ⚠ 검산 불일치 — frames {_got_frames}/{_exp_frames} · "
+                    f"{_got_dur:.2f}s/{video_total:.2f}s (재렌더 {len(_hit_ids)}컷 · 프레임 ±1 허용)")
+        except Exception as _e_ov:  # noqa: BLE001
+            log(f"[rebuild] ⚠ 검산 생략: {type(_e_ov).__name__}: {_e_ov}")
 
     # ── 엔딩 아웃트로 판정 (v1.9.3) — 『엑스의 고백』 채널일 때만 자동, 샘플 프리뷰는 제외 ──
     outro_file, outro_reason = resolve_outro(job)
@@ -10697,7 +11954,8 @@ def render(job: dict, out_dir: Path) -> int:
     if not preview and job.get("frame_qc", True) is not False:
         try:
             _fq = build_frame_qc_sheets(job, out_dir, out_mp4, fps,
-                                        QCCTX.get("mouth_code") or [], QCCTX.get("blink_code") or [])
+                                        QCCTX.get("mouth_code") or [], QCCTX.get("blink_code") or [],
+                                        frame_counts=frame_counts)   # v2.9.1 — 장면 로컬→전역 프레임 오프셋
             _fq["lipsync_qc"] = (QCCTX.get("lipsync_qc") or {}).get("path") or ""
             _fq["preview540"] = post_rep.get("preview540") or ""
             QCCTX["frame_qc_sheets"] = _fq
@@ -10750,6 +12008,16 @@ def render(job: dict, out_dir: Path) -> int:
         except Exception as _ec2:  # noqa: BLE001
             log(f"[changed] ⚠ changed_scenes 기록 실패: {type(_ec2).__name__}: {_ec2}")
     if not preview:
+        # ── v1.17.0-track1 A4 — remux_only 가드용 상태 저장(영상·번인 자막 서명 + 장면 길이)
+        try:
+            _rsig = _remux_signatures(job, W, H, fps)
+            _rsig.update({"durations": [round(float(d), 3) for d in durations],
+                          "total": round(float(total), 3), "engine": VERSION,
+                          "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+            (out_dir / "remux_state.json").write_text(json.dumps(_rsig, ensure_ascii=False, indent=1),
+                                                      encoding="utf-8")
+        except Exception as _e_rs:  # noqa: BLE001
+            log(f"[remux] ⚠ 상태 저장 실패: {type(_e_rs).__name__}: {_e_rs}")
         emit_upload_checklist(job, out_dir)
     return 0
 
@@ -10799,6 +12067,13 @@ def main() -> int:
     ap.add_argument("--strict-preset", action="store_true", help="공식 TTS 프리셋 변조 시 exit 2 (프리셋 하드 락)")
     ap.add_argument("--qc-crops", action="store_true", help="1:1 확대 크롭 QC 시트(qc_crops.jpg) 생성")
     ap.add_argument("--base-video", default="", help="부분 재렌더 기준 영상 경로(전후 비교 시트용으로 기록)")
+    # v1.17.0-track1 (2026-12-30) — A3 / A4
+    ap.add_argument("--allow-extra-take", action="store_true",
+                    help="A3 예외: 치명 FAIL 컷에 한해 컷당 테이크 상한(기본 2)을 넘어 수동으로 재시도 허용")
+    ap.add_argument("--remux-only", action="store_true",
+                    help="A4: 오디오·메타만 바꾼 재먹싱(-c:v copy). 번인 자막·UI·필터가 바뀐 잡은 exit 2 거보")
+    ap.add_argument("--force-asr", action="store_true",
+                    help="E2: 동일 오디오(pcm md5 일치)라도 컷별 ASR 누수 게이트를 강제 재검사")
     a = ap.parse_args()
 
     job_path = Path(a.job).expanduser()
@@ -10840,6 +12115,12 @@ def main() -> int:
             j["qc_crops"] = True
         if getattr(a, "base_video", ""):
             j["base_video"] = a.base_video
+        if getattr(a, "allow_extra_take", False):
+            j["allow_extra_take"] = True
+        if getattr(a, "remux_only", False):
+            j["remux_only"] = True
+        if getattr(a, "force_asr", False):
+            j["force_asr"] = True
         return j
 
     job = _load_job()

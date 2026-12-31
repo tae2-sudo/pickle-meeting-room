@@ -18,6 +18,7 @@ job.json 만 읽고, 완성 MP4 는 오디오만 뽑아 무료 Groq Whisper 로 
   python3 longform_qc.py postcheck --mp4 out.mp4 --job longform_job.json
   python3 longform_qc.py postcheck --mp4 out.mp4 --job job.json --chunk-seconds 120
   python3 longform_qc.py postcheck --mp4 out.mp4 --job job.json --backend gemini
+  POSTCHECK_BACKEND=groq python3 longform_qc.py postcheck --mp4 out.mp4 --job job.json   # 2.9.0
 
   # 3) 자체 점검 (60장면 샘플 · 1,500만 vs 천오백 회귀 · 자막 레이아웃 · 대조 로직)
   python3 longform_qc.py selftest
@@ -71,16 +72,33 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-VERSION = "2.8.0"
+VERSION = "2.9.0-track2"
 QC_DIR = Path(__file__).resolve().parent
+
+# ── 2.9.0-track2 (2026-12-30) — 통합 마스터 대패치 트랙2 (B3 · E3 · E4) ─────────
+#   B3: `_GROQ_COOLDOWN[(key_idx, model)]` — 429 = 300s · 401/403 = 3600s 쿨다운과
+#       키/모델별 스킵 로테이션(turbo → large-v3 → Gemini 폴백). Gemini 폴백 루프에도
+#       429 = 60~120s(기본 90s) 쿨다운. 전사 입력을 64k MP3 → **16k 모노 WAV** 정식 전환
+#       (Groq '507만 원 → 57,000,000원' 류 오인식 방지).
+#   E3: `normalize_asr_numbers()` — 천단위 쉼표·배율 앞 공백('4,500 만 원' → '4500만 원')
+#       ·붙여쓴 배율('1억2000만 원') 정규화 후 숫자 대조. `POSTCHECK_BACKEND` 명시 옵션
+#       (env·job['postcheck_backend']·CLI --backend) 정식 편입(auto|groq|gemini|faster-whisper).
+#   E4: 동일 오디오 PCM md5 일치 시 `postcheck_cache/pcm_<md5>.json` 판정 재사용 +
+#       청크별 ASR 디스크 캐시 `asr_cache/asr_<sha256>.json`(16k WAV 내용 해시 · 만료 · 무효조건).
 
 # ── 2.8.0 (2026-12-30) — 롱폼 엔진 3대 재발방지 패치 (EP21 실측 기반) ─────────
 #   ① `check_audio_edge_clicks` — 파형 경계 클릭 게이트(첫/끝 샘플 점프 · 5ms 급등 · DC).
 #      precheck 는 원본 TTS WAV(엔진이 코사인 페이드+순수 0 패드로 보정하므로 WARN),
+# ── 2.9.0-track2 안내: 후보정 캐시 기본 위치 `<POSTCHECK_CACHE_DIR or ~/tablet-render/cache/postcheck>`
+#      (env `POSTCHECK_CACHE=off` · job `postcheck_cache: false` · CLI `--no-cache` 로 끌 수 있다).
+#      ASR 캐시: `asr_cache/asr_<sha256>.json` · 기본 TTL 30일(`ASR_CACHE_TTL_DAYS`) — TTS/대본이
+#      바뀌면 16k WAV 내용 해시가 달라져 자동 무효(미스). 판정 캐시 TTL 기본 14일
+#      (`POSTCHECK_CACHE_TTL_DAYS`) · 대본(text/tts_text) 서명이 다르면 재사용하지 않는다.
 #      postcheck 는 엔진이 조립 직후(narration.wav) 실측한 `_audio_edge_engine` 을 받아
 #      보정 뒤 남은 클릭이 있으면 FAIL. `check_cast_loudness` — 화자별 활성 RMS(dBFS) 편차
 #      게이트(주인공·내레이션 평균 vs 조연, 기본 ±2.0dB WARN · ±4.0dB FAIL).
@@ -332,10 +350,44 @@ UNIT_ALIASES = {"%": "퍼센트", "km": "킬로미터", "kg": "킬로그램", "c
 
 _NUM = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 _GROUP_SUFFIX = r"[조억만천백십]*"
+# v2.9.0 (E3) — `1억2000만` 처럼 공백 없이 이어 붙인 배율 표기도 한 묶음으로 읽는다.
+#   (배율 글자 바로 뒤에는 공백 없이 숫자가 이어질 수 있다 — 일반 숫자끼리는 기존처럼 공백 필요)
 _GROUP_RE = re.compile(
     rf"(?<![A-Za-z0-9_])({_NUM}(?:\s*{_GROUP_SUFFIX})?"
-    rf"(?:\s+(?:{_NUM}(?:\s*{_GROUP_SUFFIX})?|{_GROUP_SUFFIX}))*)(?![A-Za-z0-9_])"
+    rf"(?:(?:\s+|(?<=[만억조천백십]))(?:{_NUM}(?:\s*{_GROUP_SUFFIX})?|{_GROUP_SUFFIX}))*)(?![A-Za-z0-9_])"
 )
+
+# v2.9.0 (E3) — Groq Whisper 전사 숫자 정규화 (천단위 쉼표 · 배율·단위 앞 공백)
+#   Groq 이 `4,500 만 원` · `4500 만 원` · `1억 2000 만 원` · `1억2000만 원` 처럼 적어도
+#   디스플레이(`4,500만 원`)와 같은 값으로 대조되게 한다.
+#   (종전엔 '4,500 만 원' 이 45,010,000원 으로 오파싱되어 number_missing/extra 오탐이 났다.)
+_UNIT_WORD_ALT = (
+    r"(?:원|달러|엔|유로|위안|퍼센트|개월|시간|마리|가지|사람|켤레|송이|조각|봉지|상자|군데|주년|"
+    r"미터|킬로미터|킬로그램|밀리미터|센티미터|밀리리터|리터|그램|톤|평|년|월|일|시|분|초|개|명|"
+    r"살|세|대|권|장|잔|병|곳|벌|채|알|통|배|위|등|층|호|점|도|회|번|주|%)"
+)
+_MAG = r"(?:만|억|조|천|백|십)"
+
+
+def normalize_asr_numbers(text: str) -> str:
+    """ASR/전사 숫자의 표기 흔들림을 정규화한다 (값은 그대로, 표기만 정돈).
+
+    · 천단위 쉼표 제거:               `4,500만 원`  → `4500만 원`
+    · 숫자 ↔ 배율(만·억·조·천·백·십) 공백 제거: `4500 만 원` → `4500만 원`
+    · 배율 뒤 숫자/배율 공백 제거:     `1억 2000 만 원` → `1억2000만 원`
+    단, `만약`·`만들`·`천천히` 처럼 일반 단어의 첫 글자는 건드리지 않는다
+    (배율 뒤가 끝·공백·숫자·배율·단위일 때만 붙인다).
+    """
+    t = str(text or "")
+    if not t:
+        return t
+    t = re.sub(r"(?<=\d),(?=\d)", "", t)
+    t = re.sub(
+        rf"(?<=\d)\s+(?={_MAG}+(?=$|\s|\d|[만억조천백십]|{_UNIT_WORD_ALT}))", "", t)
+    t = re.sub(r"(?<=[만억조천백십])\s+(?=\d)", "", t)
+    t = re.sub(
+        rf"(?<=[만억조천백십])\s+(?={_MAG}+(?=$|\s|\d|[만억조천백십]|{_UNIT_WORD_ALT}))", "", t)
+    return t
 # 한 묶음 안의 조각: '5천'(수+단위) 또는 '천만'(단위만, 앞 수를 이어받는다)
 _GROUP_TOKEN_RE = re.compile(rf"({_NUM})([{''.join(BIG_VAL)}{''.join(SMALL_VAL)}]*)|([{''.join(BIG_VAL)}{''.join(SMALL_VAL)}]+)")
 _GROUP_VAL = {**BIG_VAL, **SMALL_VAL}
@@ -375,8 +427,9 @@ def _group_value(grp: str) -> Decimal:
 
 _UNIT_HEAD = re.compile(rf"\s*({UNIT_ALT})")
 # 단위 뒤에 붙는 조사 — 이게 오면 단위로 인정('4개면'·'1위부터'·'35만원대')
+#   2026-12-30 (트랙2 · C1 연동): '으로' 추가 — '3층으로'·'삼층으로' 를 층 수사로 읽는다
 _PARTICLE = re.compile(
-    r"(?:이|입|예|인|가|은|는|을|를|의|에|도|만|과|와|로|면|까지|부터|씩|보다|밖에|나|이나|정도|가량|짜리|어치|대)")
+    r"(?:으로|이|입|예|인|가|은|는|을|를|의|에|도|만|과|와|로|면|까지|부터|씩|보다|밖에|나|이나|정도|가량|짜리|어치|대)")
 
 
 def _match_unit(text: str, pos: int) -> tuple[str | None, int]:
@@ -717,6 +770,7 @@ def extract_numbers(text: str) -> list[dict]:
     """텍스트에서 (값, 단위, 버킷, 원문) 목록을 뽑는다. 아라비아/한글 수사 모두."""
     if not text:
         return []
+    text = normalize_asr_numbers(text)      # v2.9.0 E3 — 전사 숫자 표기 정규화
     found = []
     for m in _GROUP_RE.finditer(text):
         grp = m.group(1)
@@ -1144,7 +1198,7 @@ def to_digit_text(text: str) -> str:
 
     '한 달' → '1달' · '삼십 분' → '30분' · '이억 사천만 원' → '240,000,000원'
     """
-    t = collapse_mixed_numbers(text or "")
+    t = normalize_asr_numbers(collapse_mixed_numbers(text or ""))      # v2.9.0 E3
     if not t:
         return t
     try:
@@ -3011,7 +3065,9 @@ VOICE_GENDER_AGE = {
     "puck": ("male", "young"), "charon": ("male", "mature"), "fenrir": ("male", "adult"),
     "orus": ("male", "mature"), "algenib": ("male", "mature"), "rasalgethi": ("male", "mature"),
     "enceladus": ("male", "adult"), "iapetus": ("male", "adult"), "umbriel": ("male", "adult"),
-    "algieba": ("male", "adult"), "alnilam": ("male", "adult"), "schedar": ("male", "adult"),
+    # 2026-12-30 (B6) — 사용자 캐스팅 확정: Algieba = 70대 노년 남성 → mature 로 분류
+    #   (종전 adult 로 분류돼 60대+ 배역에 "중후한 보이스 권장" WARN 이 났다)
+    "algieba": ("male", "mature"), "alnilam": ("male", "adult"), "schedar": ("male", "adult"),
     "achird": ("male", "adult"), "zubenelgenubi": ("male", "adult"), "sadachbia": ("male", "adult"),
     "sadaltager": ("male", "adult"),
     "leda": ("female", "young"), "aoede": ("female", "young"), "zephyr": ("female", "young"),
@@ -4802,7 +4858,7 @@ def check_cast_loudness(job: dict | None = None, paths: list | None = None,
 
 
 # ── ② Gate 3: 립싱크·눈 깜빡임 누락 게이트 ───────────────────────────────────
-LIPSYNC_GATE_RULE_VERSION = "1.0.0"
+LIPSYNC_GATE_RULE_VERSION = "1.1.0"   # 2026-12-30: scene_id/scene_index 정확 매칭(off-by-one 제거)
 
 
 def _scene_patch_kinds(sc: dict) -> tuple[bool, bool]:
@@ -4831,23 +4887,31 @@ def _scene_patch_kinds(sc: dict) -> tuple[bool, bool]:
     return mouth, eyes
 
 
-def _engine_lipsync_sets(engine: dict | None) -> tuple[set, set]:
-    """엔진 코드 입·눈 리포트(mouth_code · blink_code) → (장면 id/번호 집합, 집합)."""
-    mouth_s: set = set()
-    eye_s: set = set()
+def _engine_lipsync_sets(engine: dict | None) -> tuple[set, set, set, set]:
+    """엔진 코드 입·눈 리포트(mouth_code · blink_code) → (mouth_id, mouth_idx, eye_id, eye_idx).
+
+    v2.9.1 (2026-12-30) — 장면 id 문자열과 scene_index 숫자를 **분리**해 돌려준다.
+    예전엔 한 집합에 섞어 두고 `sid in S or (i+1) in S or i in S` 로 봤는데, `i` 는 0-based 배열
+    인덱스이고 엔진 scene_index 는 idx+1(1-based)이라 `i in S` 가 **앞 장면**의 실적과 우연히 일치해
+    바로 뒤 컷을 패치된 것처럼 오탐했다(EP21 v4: mouth 59→75 · 누락 18→4 로 과소 집계).
+    """
+    mouth_ids: set = set()
+    mouth_idx: set = set()
+    eye_ids: set = set()
+    eye_idx: set = set()
     eng = engine if isinstance(engine, dict) else {}
-    for key, dest in (("mouth_code", mouth_s), ("blink_code", eye_s)):
+    for key, ids, idx in (("mouth_code", mouth_ids, mouth_idx), ("blink_code", eye_ids, eye_idx)):
         for r in eng.get(key) or []:
             if not isinstance(r, dict):
                 continue
             if r.get("scene") not in (None, ""):
-                dest.add(str(r.get("scene")))
+                ids.add(str(r.get("scene")))
             if r.get("scene_index") is not None:
                 try:
-                    dest.add(int(r.get("scene_index")))
+                    idx.add(int(r.get("scene_index")))
                 except (TypeError, ValueError):
                     pass
-    return mouth_s, eye_s
+    return mouth_ids, mouth_idx, eye_ids, eye_idx
 
 
 def check_lipsync_gate(job: dict, engine: dict | None = None) -> dict:
@@ -4863,7 +4927,7 @@ def check_lipsync_gate(job: dict, engine: dict | None = None) -> dict:
     info: list[str] = []
     job = job or {}
     scenes = job.get(job.get("_scenes_key") or "scenes") or []
-    eng_mouth, eng_eyes = _engine_lipsync_sets(engine)
+    eng_mouth, eng_mouth_idx, eng_eyes, eng_eyes_idx = _engine_lipsync_sets(engine)
     opt = job.get("allow_static_mouth")
     opt_all = opt is True
     opt_ids = {str(x) for x in opt} if isinstance(opt, (list, tuple, set)) else set()
@@ -4882,13 +4946,16 @@ def check_lipsync_gate(job: dict, engine: dict | None = None) -> dict:
         if sid in opt_ids:
             continue
         m, e = _scene_patch_kinds(sc)
-        if (sid in eng_mouth or (i + 1) in eng_mouth or i in eng_mouth) and not m:
+        # v2.9.1 — 같은 장면만 매칭: 장면 id 문자열 또는 이 장면의 1-based 순번(i+1 == 엔진 scene_index).
+        #          0-based 인덱스 i 는 앞 장면의 scene_index 와 겹치므로 쓰지 않는다(off-by-one 제거).
+        if (sid in eng_mouth or (i + 1) in eng_mouth_idx) and not m:
             m = True
-        if (sid in eng_eyes or (i + 1) in eng_eyes or i in eng_eyes) and not e:
+        if (sid in eng_eyes or (i + 1) in eng_eyes_idx) and not e:
             e = True
         dialogue_none.append({"scene": i + 1, "id": sid, "mouth": m, "eyes": e})
     base = {"rule_version": LIPSYNC_GATE_RULE_VERSION,
-            "engine_evidence": {"mouth_code": len(eng_mouth), "blink_code": len(eng_eyes)}}
+            "engine_evidence": {"mouth_code": len(eng_mouth) + len(eng_mouth_idx),
+                                "blink_code": len(eng_eyes) + len(eng_eyes_idx)}}
     if not dialogue_none:
         return {"errors": errors, "warnings": warns, "status": "SKIP", "rows": [],
                 "info": ["char:\"none\" 대사 컷이 없어 Gate 3 립싱크 게이트 생략"],
@@ -6441,7 +6508,11 @@ def probe_duration(mp4: str) -> float:
 
 
 def extract_audio(mp4: str, out_path: str | None = None) -> tuple[str, float]:
-    """MP4 → 모노 16kHz 64k MP3. 롱폼(수십 분)도 25MB 안쪽으로 들어간다."""
+    """MP4 → 모노 16kHz **16k WAV**(pcm_s16le) — v2.9.0(B3) 정식 전환.
+
+    종전 64k MP3 는 Groq Whisper 에서 '507만 원 → 57,000,000원' 같은 숫자 오인식을 냈다.
+    16k 모노 WAV 는 8분(480s) ≈ 15.4MB 로 Groq 25MB 안쪽이다. (`.mp3` 경로를 주면 기존 호환.)
+    """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg 없음")
@@ -6553,10 +6624,11 @@ def transcribe_gemini(audio_path: str, key: str, model: str = "gemini-3.5-transc
                       lang: str = "ko") -> dict:
     b64 = base64.b64encode(Path(audio_path).read_bytes()).decode()
     ask = {"ko": "한국어로", "ja": "일본어로", "en": "영어로"}.get(lang, "그 언어 그대로")
+    _mime = "audio/wav" if str(audio_path).lower().endswith(".wav") else "audio/mpeg"
     payload = {
         "contents": [{"parts": [
             {"text": f"다음 오디오를 {ask} 정확히 받아쓰기만 해. 설명·요약 없이 들리는 문장 그대로. 숫자는 숫자로."},
-            {"inline_data": {"mime_type": "audio/mpeg", "data": b64}},
+            {"inline_data": {"mime_type": _mime, "data": b64}},
         ]}],
         "generationConfig": {"temperature": 0},
     }
@@ -6574,54 +6646,261 @@ def transcribe_gemini(audio_path: str, key: str, model: str = "gemini-3.5-transc
     return {"text": text.strip(), "segments": [], "_backend": f"gemini:{model}"}
 
 
+# ════════════════════════════════════════════════════════════════════════
+# 7b. v2.9.0 (2026-12-30 · B3/E4) — Groq/Gemini 쿨다운 회전 · ASR 디스크 캐시 · 16k WAV
+# ════════════════════════════════════════════════════════════════════════
+# 사용자 확정 스니펫: _GROQ_COOLDOWN[(key_idx, model)] -> cooldown_until_epoch
+#   429        -> 300.0s  (RPM/단기 한도)
+#   401 / 403  -> 3600.0s (키 무효/권한 — 한 시간 스킵)
+# 모델 순서 ("whisper-large-v3-turbo", "whisper-large-v3") — 쿨다운 중인 (키, 모델) 조합은
+# 건너뛰며 로테이션하고, 남은 키가 없으면 다음 모델 → Gemini 폴백으로 간다.
+# Gemini 폴백 루프에도 429 난 키 60~120s(기본 90s) 쿨다운을 같은 패턴으로 건다.
+GROQ_COOLDOWN_429_S = 300.0
+GROQ_COOLDOWN_AUTH_S = 3600.0
+GEMINI_COOLDOWN_429_MIN_S = 60.0
+GEMINI_COOLDOWN_429_MAX_S = 120.0
+GEMINI_COOLDOWN_429_S_DEFAULT = 90.0
+GEMINI_COOLDOWN_AUTH_S = 3600.0
+_GROQ_COOLDOWN: dict[tuple[int, str], float] = {}     # (key_idx, model) -> cooldown_until_epoch
+_GEMINI_COOLDOWN: dict[int, float] = {}               # key_idx -> cooldown_until_epoch (키 단위)
+_GROQ_MODELS = ("whisper-large-v3-turbo", "whisper-large-v3")
+_GEMINI_TRANSCRIBE_MODELS = ("gemini-3.5-transcribe", "gemini-4-hydrogen", "gemini-4-helium", "gemini-3.8-flash")
+
+# ── v2.9.0 (E4) — 청크별 ASR 디스크 캐시 ─────────────────────────────
+#   키: 16k WAV 내용 sha256 + lang + 캐시버전  → asr_cache/asr_<sha256>_<lang>.json
+#   무효 조건: TTS/대본(text·tts_text)이 변하면 생성되는 16k WAV 가 달라져 해시가 바뀌므로 자동 미스.
+#   만료: ASR_CACHE_TTL_DAYS(기본 30일, 0 = 무기한). 끄기: ASR_DISK_CACHE=off.
+ASR_CACHE_VERSION = 1
+ASR_CACHE_TTL_DAYS_DEFAULT = 30.0
+ASR_CACHE_DIRNAME = "asr_cache"
+
+
+def _env_flag_off(name: str) -> bool:
+    return str(os.environ.get(name, "") or "").strip().lower() in ("0", "off", "false", "no", "none")
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        v = float(os.environ.get(name, "") or default)
+        return v if v > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def gemini_cooldown_429_s() -> float:
+    """Gemini 429 쿨다운(초) — 기본 90s · 60~120s 범위로 클램프."""
+    v = _env_float("GEMINI_COOLDOWN_429_S", GEMINI_COOLDOWN_429_S_DEFAULT)
+    return max(GEMINI_COOLDOWN_429_MIN_S, min(GEMINI_COOLDOWN_429_MAX_S, v))
+
+
+def postcheck_cache_dir(job: dict | None = None) -> Path:
+    """후보정 캐시 폴더 — POSTCHECK_CACHE_DIR > job['postcheck_cache_dir'] > 기본."""
+    cands = [os.environ.get("POSTCHECK_CACHE_DIR")]
+    if isinstance(job, dict):
+        cands.append(job.get("postcheck_cache_dir"))
+    for cand in cands:
+        if cand is not None and str(cand).strip():
+            return Path(str(cand)).expanduser()
+    home_tb = Path.home() / "tablet-render"
+    if home_tb.is_dir():
+        return home_tb / "cache" / "postcheck"
+    return QC_DIR / "postcheck_cache"
+
+
+def asr_cache_dir(job: dict | None = None) -> Path:
+    env = str(os.environ.get("ASR_CACHE_DIR", "") or "").strip()
+    if env:
+        return Path(env).expanduser()
+    return postcheck_cache_dir(job) / ASR_CACHE_DIRNAME
+
+
+def file_sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _asr_cache_file(audio_path: str, lang: str, cache_dir: Path) -> Path:
+    return Path(cache_dir) / f"asr_{file_sha256(audio_path)}_{lang}.json"
+
+
+def _asr_cache_load(audio_path: str, lang: str, cache_dir: Path | None = None) -> dict | None:
+    if _env_flag_off("ASR_DISK_CACHE"):
+        return None
+    try:
+        d = Path(cache_dir) if cache_dir else asr_cache_dir()
+        p = _asr_cache_file(audio_path, lang, d)
+        if not p.exists():
+            return None
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if int(rec.get("v") or 0) != ASR_CACHE_VERSION or rec.get("lang") != lang:
+            return None
+        if rec.get("sha256") and rec.get("sha256") != file_sha256(audio_path):
+            return None
+        ttl = _env_float("ASR_CACHE_TTL_DAYS", ASR_CACHE_TTL_DAYS_DEFAULT)
+        age_d = (time.time() - float(rec.get("created") or 0)) / 86400.0
+        if ttl > 0 and age_d > ttl:
+            return None                      # 만료 → 미스(새로 전사)
+        res = rec.get("result")
+        if not isinstance(res, dict) or not (res.get("text") or res.get("segments")):
+            return None
+        res = dict(res)
+        res["_cached"] = True
+        res["_backend"] = str(res.get("_backend") or rec.get("backend_used") or "cache")
+        return res
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _asr_cache_store(audio_path: str, lang: str, result: dict, cache_dir: Path | None = None) -> str | None:
+    if _env_flag_off("ASR_DISK_CACHE"):
+        return None
+    try:
+        d = Path(cache_dir) if cache_dir else asr_cache_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        p = _asr_cache_file(audio_path, lang, d)
+        rec = {"v": ASR_CACHE_VERSION, "sha256": file_sha256(audio_path),
+               "lang": lang, "created": time.time(),
+               "backend_used": str((result or {}).get("_backend") or ""),
+               "file_bytes": Path(audio_path).stat().st_size,
+               "ttl_days": _env_float("ASR_CACHE_TTL_DAYS", ASR_CACHE_TTL_DAYS_DEFAULT),
+               "result": {k: v for k, v in (result or {}).items() if k != "_cached"}}
+        tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)
+        return str(p)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _http_status(e: Exception) -> int | None:
+    """예외에서 HTTP 상태 코드 추출 — HTTPError.code 우선, 메시지의 429/401/403 보조."""
+    code = getattr(e, "code", None)
+    if isinstance(code, int):
+        return code
+    msg = str(e)
+    mm = re.search(r"\b(429|401|403)\b", msg)
+    if mm:
+        return int(mm.group(1))
+    if "too many" in msg.lower() or "rate limit" in msg.lower():
+        return 429
+    return None
+
+
+def _cooldown_remaining(tbl: dict, key, now: float | None = None) -> float:
+    now = time.time() if now is None else now
+    return max(0.0, float(tbl.get(key, 0.0) or 0.0) - now)
+
+
+def _transcribe_faster_whisper(audio_path: str, lang: str) -> dict:
+    """D4 — 클라우드 백업용 faster-whisper 어댑터(선택적 import)."""
+    try:
+        import faster_whisper_adapter as _fwa
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"faster-whisper 어댑터 없음({type(e).__name__}: {e}) — 클라우드 러너 전용") from e
+    return _fwa.transcribe(audio_path, lang=lang)
+
+
 _TRANS_RR = 0
 
 
-def transcribe_chunk(audio_path: str, backend: str = "auto", lang: str = "ko") -> dict:
-    """역전사 1청크 — v2.6.0: Groq 키 풀(3키) 자동 로테이션(429/401/403 이면 다음 키로).
+def transcribe_chunk(audio_path: str, backend: str = "auto", lang: str = "ko",
+                     use_cache: bool = True) -> dict:
+    """역전사 1청크 — v2.9.0 (B3): 모델별·키별 쿨다운 스킵 로테이션 + 16k WAV 입력.
 
-    키가 하나도 없으면 조용히 건너뛰고(errors 에 'groq 키 없음(skip)') Gemini 폴백으로 간다.
+    · `_GROQ_COOLDOWN[(key_idx, model)]` — 429 = 300s · 401/403 = 3600s.
+      ("whisper-large-v3-turbo", "whisper-large-v3") 순서로 키를 돌고, 모두 쿨다운이면
+      다음 모델 → Gemini 폴백으로 넘어간다. 전 키 소진 시 명확한 WARN 후 스킵(무한 반복 금지).
+    · Gemini 폴백 루프도 429 난 키를 60~120s(기본 90s) 쿨다운 후 스킵한다.
+    · `backend` ∈ {auto, groq, gemini, faster-whisper}. faster-whisper 는 선택적 어댑터(D4).
+    · `use_cache` — 청크 ASR 디스크 캐시(`asr_cache/asr_<sha256>_<lang>.json`) 사용.
     """
-    errors = []
+    errors: list[str] = []
+    now = time.time()
+    if use_cache:
+        _hit = _asr_cache_load(audio_path, lang)
+        if _hit is not None:
+            print(f"  · ASR 캐시 적중 — {Path(audio_path).name} ({_hit.get('_backend')})", flush=True)
+            return _hit
+
+    def _finish(d: dict) -> dict:
+        if use_cache:
+            _asr_cache_store(audio_path, lang, d)
+        return d
+
+    if backend == "faster-whisper":
+        return _finish(_transcribe_faster_whisper(audio_path, lang))
+
     if backend in ("auto", "groq"):
         keys = find_groq_keys()
         if keys:
-            for ki, key in enumerate(keys):
-                blocked = False
-                for model in ("whisper-large-v3-turbo", "whisper-large-v3"):
+            _tried = 0
+            _cooling = 0
+            for model in _GROQ_MODELS:
+                for ki, key in enumerate(keys):
+                    if _cooldown_remaining(_GROQ_COOLDOWN, (ki, model), now) > 0:
+                        _cooling += 1
+                        continue
+                    _tried += 1
                     try:
                         d = transcribe_groq(audio_path, key, model, lang=lang)
                         d["_key_index"] = ki
-                        return d
+                        _GROQ_COOLDOWN.pop((ki, model), None)
+                        return _finish(d)
                     except Exception as e:  # noqa: BLE001
                         msg = str(e)
+                        code = _http_status(e)
                         errors.append(f"groq[{ki}]:{model} → {msg[:120]}")
-                        if any(x in msg for x in ("429", "401", "403", "Too Many", "rate limit", "Rate limit")):
-                            # 2026-12-30: turbo 일일한도(100 RPD) 소진 시에도 같은 키의 whisper-large-v3 는 살아있으므로
-                            # break 하지 않고 다음 모델로 시도한다 (둘 다 한도면 다음 키로 로테이션)
-                            continue
-                blocked = True
-                if blocked:
-                    print(f"  · Groq 키[{ki}] 한도/인증 — 다음 키로 로테이션", flush=True)
-                    continue
+                        if code == 429:
+                            _GROQ_COOLDOWN[(ki, model)] = now + GROQ_COOLDOWN_429_S
+                            print(f"[groq] key[{ki}] {model} cooldown {int(GROQ_COOLDOWN_429_S)}s (429)", flush=True)
+                        elif code in (401, 403):
+                            _GROQ_COOLDOWN[(ki, model)] = now + GROQ_COOLDOWN_AUTH_S
+                            print(f"[groq] key[{ki}] {model} cooldown {int(GROQ_COOLDOWN_AUTH_S)}s ({code})", flush=True)
+                        else:
+                            print(f"  · Groq 키[{ki}] {model} 오류 — 다음 시도 ({msg[:80]})", flush=True)
+                        continue
+            if _tried == 0 and _cooling:
+                print(f"[groq] 모든 키/모델 쿨다운 중 — 스킵 (키 {len(keys)}개)", flush=True)
+                errors.append("groq 전 키/모델 쿨다운(skip)")
+            else:
+                print(f"  · Groq 키[{len(keys)}] 전부 한도/인증 — 다음 백엔드로", flush=True)
         else:
             errors.append("groq 키 없음(skip)")
     if backend in ("auto", "gemini"):
         _gk = find_gemini_keys()
         if _gk:
             global _TRANS_RR
+            _cd_429 = gemini_cooldown_429_s()
+            _tried = 0
             for _i in range(len(_gk)):
                 _ki = (_TRANS_RR + _i) % len(_gk)
                 key = _gk[_ki]
-                for model in ("gemini-3.5-transcribe", "gemini-4-hydrogen", "gemini-4-helium", "gemini-3.8-flash"):
+                if _cooldown_remaining(_GEMINI_COOLDOWN, _ki, now) > 0:
+                    continue                         # 429 쿨다운 중인 키 — 건너뜀
+                for model in _GEMINI_TRANSCRIBE_MODELS:
+                    _tried += 1
                     try:
                         _d = transcribe_gemini(audio_path, key, model, lang=lang)
                         _TRANS_RR = (_ki + 1) % len(_gk)
-                        return _d
+                        _GEMINI_COOLDOWN.pop(_ki, None)
+                        return _finish(_d)
                     except Exception as e:  # noqa: BLE001
+                        _code = _http_status(e)
                         errors.append(f"gemini[{_ki + 1}]:{model} → {str(e)[:90]}")
-                        if "429" in str(e):
+                        if _code == 429:
+                            _GEMINI_COOLDOWN[_ki] = now + _cd_429
+                            print(f"[gemini] key[{_ki + 1}] {model} cooldown {int(_cd_429)}s (429)", flush=True)
+                            break                    # 키 단위 쿨다운 — 다음 키로
+                        if _code in (401, 403):
+                            _GEMINI_COOLDOWN[_ki] = now + GEMINI_COOLDOWN_AUTH_S
+                            print(f"[gemini] key[{_ki + 1}] {model} cooldown {int(GEMINI_COOLDOWN_AUTH_S)}s ({_code})", flush=True)
                             break
+                        continue
+            if _tried == 0:
+                errors.append("gemini 전 키/모델 쿨다운(skip)")
         else:
             errors.append("gemini 키 없음")
     raise RuntimeError("역전사 실패 — " + " | ".join(errors))
@@ -7115,11 +7394,187 @@ def visual_qa_gemini(images, job: dict | None = None, workdir: str | None = None
     return out
 
 
+# ════════════════════════════════════════════════════════════════════════
+# 8-0. v2.9.0 (E3/E4) — POSTCHECK_BACKEND 정식 옵션 · 오디오 PCM md5 판정 재사용
+# ════════════════════════════════════════════════════════════════════════
+POSTCHECK_BACKENDS = ("auto", "groq", "gemini", "faster-whisper")
+POSTCHECK_CACHE_VERSION = 1
+POSTCHECK_CACHE_TTL_DAYS_DEFAULT = 14.0
+_PCM_MD5_RATE = 48000
+_PCM_MD5_CH = 2
+
+
+def resolve_postcheck_backend(backend: str | None = None, job: dict | None = None) -> str:
+    """전사 백엔드 결정 — 명시 인자(≠auto) > env POSTCHECK_BACKEND > job['postcheck_backend'] > auto."""
+    cands: list[str] = []
+    b = str(backend or "").strip().lower()
+    if b and b != "auto":
+        cands.append(b)
+    cands.append(str(os.environ.get("POSTCHECK_BACKEND", "") or "").strip().lower())
+    if isinstance(job, dict):
+        cands.append(str(job.get("postcheck_backend") or "").strip().lower())
+    for c in cands:
+        if c in POSTCHECK_BACKENDS:
+            return c
+        if c and c != "auto":
+            print(f"  · [postcheck] 알 수 없는 backend '{c}' — auto 로 진행 (가능: {', '.join(POSTCHECK_BACKENDS)})", flush=True)
+    return "auto"
+
+
+def audio_pcm_md5(mp4: str) -> str:
+    """MP4 오디오를 s16le 48kHz 스테레오 PCM 으로 디코드한 md5 (스트리밍).
+
+    render_longform v1.15.6 POSTCHECK_REUSE_JSON 의 `audio_pcm_md5` 와 같은 규격(48k stereo s16le).
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg 없음")
+    h = hashlib.md5()
+    proc = subprocess.Popen(
+        [ffmpeg, "-v", "error", "-i", str(mp4), "-map", "0:a:0", "-vn",
+         "-f", "s16le", "-ar", str(_PCM_MD5_RATE), "-ac", str(_PCM_MD5_CH), "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        while True:
+            buf = proc.stdout.read(1 << 20)
+            if not buf:
+                break
+            h.update(buf)
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:  # noqa: BLE001
+            pass
+        proc.wait(timeout=120)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg PCM 디코드 실패(rc={proc.returncode})")
+    return h.hexdigest()
+
+
+def _lipsync_sig_rows(sc: dict) -> dict:
+    """v2.9.1 (2026-12-30) — postcheck 캐시 서명용 립싱크 재료(입·눈 패치·캐릭터 플래그).
+
+    오디오 PCM 이 같아도 입 패치(parts)·깜빡임 상자(blink)·char 가 바뀌면 옛 판정
+    (lipsync_gate 포함)을 재사용하면 안 된다 — EP21 v3→v4 에서 실제로 v3 판정이 그대로 복사됐다.
+    """
+    def _n4(x):
+        try:
+            return round(float(x), 4)
+        except (TypeError, ValueError):
+            return None
+    parts = []
+    for sp in _part_specs(sc):
+        vs = []
+        for v in _variant_list(sp):
+            vs.append([str(v.get("src") or v.get("image") or ""),
+                       _n4(v.get("from")), _n4(v.get("to"))])
+        parts.append({"id": str(sp.get("id") or sp.get("name") or sp.get("tag") or ""),
+                      "tag": str(sp.get("tag") or ""),
+                      "geom": [sp.get(k) for k in ("x_ratio", "y_ratio", "w_ratio", "h_ratio",
+                                                   "x", "y", "w", "h", "anchor")],
+                      "closed_patch": sp.get("closed_patch"),
+                      "dx": sp.get("dx"), "dy": sp.get("dy"),
+                      "variants": vs})
+    return {"char": str(sc.get("char") or ""), "char2": str(sc.get("char2") or ""),
+            "side2": str(sc.get("side2") or ""),
+            "characters": sc.get("characters") or None,
+            "parts": parts,
+            "blink": sc.get("blink"), "blink_box": sc.get("blink_box"),
+            "mouth_open": sc.get("mouth_open"), "mouth_patch": sc.get("mouth_patch"),
+            "mouth_patches": sc.get("mouth_patches"), "mouth_half": sc.get("mouth_half"),
+            "eyes_closed": sc.get("eyes_closed"), "eye_patch": sc.get("eye_patch"),
+            "closed_patch": sc.get("closed_patch")}
+
+
+def script_signature(job: dict) -> str:
+    """대본·립싱크 서명 — scenes 의 id/text/tts_text/voice/speaker 또는 입·눈 패치
+    (parts · blink/blink_box · char · allow_static_mouth · 엔진 mouth_code/blink_code 실적)가
+    바뀌면 postcheck 판정 재사용 무효 (v2.9.1).
+    """
+    rows = []
+    for i, sc in enumerate((job or {}).get("scenes") or []):
+        if not isinstance(sc, dict):
+            continue
+        rows.append([str(sc.get("id") or i + 1), str(sc.get("text") or ""),
+                     str(sc.get("tts_text") or ""), str(sc.get("voice") or ""),
+                     str(sc.get("speaker") or ""),
+                     _lipsync_sig_rows(sc)])
+    jb = job if isinstance(job, dict) else {}
+    opt = jb.get("allow_static_mouth")
+    eng = jb.get("_engine_lipsync") if isinstance(jb.get("_engine_lipsync"), dict) else {}
+    eng_rows = {}
+    for k in ("mouth_code", "blink_code", "blink_legacy", "blink_failed"):
+        eng_rows[k] = sorted(str(r.get("scene") if isinstance(r, dict) else r)
+                             for r in (eng.get(k) or []))
+    payload = {"v": 2, "rows": rows,
+               "allow_static_mouth": opt if isinstance(opt, (bool, list, tuple, dict)) else str(opt or ""),
+               "blink_mode": str(jb.get("blink_mode") or ""),
+               "engine_lipsync": eng_rows}
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":"),
+                                     sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def postcheck_cache_ttl_days() -> float:
+    try:
+        v = float(os.environ.get("POSTCHECK_CACHE_TTL_DAYS", "") or POSTCHECK_CACHE_TTL_DAYS_DEFAULT)
+        return v if v > 0 else POSTCHECK_CACHE_TTL_DAYS_DEFAULT
+    except (TypeError, ValueError):
+        return POSTCHECK_CACHE_TTL_DAYS_DEFAULT
+
+
+def _postcheck_cache_path(md5: str, cache_dir: Path | None = None) -> Path:
+    d = Path(cache_dir) if cache_dir else postcheck_cache_dir()
+    return d / f"pcm_{md5}.json"
+
+
+def _postcheck_cache_get(md5: str, sig: str, lang: str, cache_dir: Path | None = None,
+                         mode: str | None = None) -> dict | None:
+    try:
+        p = _postcheck_cache_path(md5, cache_dir)
+        if not p.exists():
+            return None
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if int(rec.get("v") or 0) != POSTCHECK_CACHE_VERSION:
+            return None
+        if str(rec.get("audio_pcm_md5") or "").strip().lower() != md5:
+            return None
+        if rec.get("script_sig") != sig or rec.get("lang") != lang:
+            return None                      # 대본(text/tts_text)이 바뀌면 재사용 금지
+        if mode and str(rec.get("postcheck_mode") or "") != str(mode):
+            return None                      # 모드(skip-llm ↔ full)가 다르면 재사용 금지
+        age_d = (time.time() - float(rec.get("created") or 0)) / 86400.0
+        if age_d > postcheck_cache_ttl_days():
+            return None                      # 만료
+        rep = rec.get("report")
+        return rep if isinstance(rep, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _postcheck_cache_put(md5: str, sig: str, lang: str, mode: str, rep: dict,
+                         cache_dir: Path | None = None) -> str | None:
+    try:
+        d = Path(cache_dir) if cache_dir else postcheck_cache_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        p = _postcheck_cache_path(md5, d)
+        rec = {"v": POSTCHECK_CACHE_VERSION, "audio_pcm_md5": md5, "script_sig": sig,
+               "lang": lang, "postcheck_mode": mode, "created": time.time(),
+               "ttl_days": postcheck_cache_ttl_days(), "verdict": rep.get("verdict"),
+               "backend": rep.get("backend"), "report": rep}
+        tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)
+        return str(p)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
               chunk_seconds: int = 480, keep_audio: str | None = None,
               allow_extra: list[str] | None = None, make_540p: bool = True,
               preview540_name: str | None = None,
-              postcheck_mode: str = "fast", llm_timeout_s: float | None = None) -> dict:
+              postcheck_mode: str = "fast", llm_timeout_s: float | None = None,
+              use_cache: bool = True) -> dict:
     global _QC_POSTCHECK_MODE, _QC_LLM_TIMEOUT_S, _QC_TIMINGS
     if not Path(mp4).exists():
         raise FileNotFoundError(mp4)
@@ -7133,6 +7588,35 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         _QC_LLM_TIMEOUT_S = 25.0 if _QC_POSTCHECK_MODE == "fast" else 120.0
     _QC_TIMINGS = {}
     _qc_stage(f"시작 — mode={_QC_POSTCHECK_MODE} · llm_timeout_s={_QC_LLM_TIMEOUT_S:g}")
+    # ── v2.9.0 (E3) POSTCHECK_BACKEND 정식 편입 — env · job['postcheck_backend'] · 인자 ──
+    backend = resolve_postcheck_backend(backend, job)
+    _use_cache = (bool(use_cache)
+                  and not _env_flag_off("POSTCHECK_CACHE")
+                  and not (isinstance(job, dict) and job.get("postcheck_cache") is False)
+                  and str(os.environ.get("POSTCHECK_FORCE_FRESH", "") or "").strip().lower()
+                  not in ("1", "true", "yes", "on"))
+    _pcm_md5 = ""
+    _script_sig = script_signature(job)
+    if _use_cache:
+        try:
+            _pcm_md5 = audio_pcm_md5(mp4)
+            _cached = _postcheck_cache_get(_pcm_md5, _script_sig, lang, mode=_QC_POSTCHECK_MODE)
+            if isinstance(_cached, dict) and _cached.get("verdict"):
+                rep_r = dict(_cached)
+                rep_r["file"] = str(mp4)
+                rep_r["reuse"] = {"from": str(_postcheck_cache_path(_pcm_md5)),
+                                  "audio_pcm_md5": _pcm_md5, "verdict": rep_r.get("verdict"),
+                                  "backend": rep_r.get("backend"),
+                                  "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                rep_r["postcheck_backend"] = backend
+                rep_r["postcheck_mode"] = _QC_POSTCHECK_MODE
+                rep_r["elapsed_s"] = round(time.time() - t0, 2)
+                _qc_stage(f"완료 — {rep_r.get('verdict')} (판정 캐시 재사용 · PCM md5 {_pcm_md5[:12]}…)")
+                print(f"  · ♻ postcheck 판정 재사용 — 동일 오디오 PCM md5 {_pcm_md5[:12]}… · "
+                      f"저장 판정 {rep_r.get('verdict')} ({rep_r.get('backend')})", flush=True)
+                return rep_r
+        except Exception as _e_pc:  # noqa: BLE001
+            print(f"  · postcheck 캐시 조회 생략: {type(_e_pc).__name__}: {_e_pc}", flush=True)
     scenes = job.get("scenes") or []
     if keep_audio:
         kp = Path(keep_audio).expanduser()
@@ -7141,7 +7625,7 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
             workdir = kp.parent
         else:                                            # 폴더로 지정한 경우
             kp.mkdir(parents=True, exist_ok=True)
-            audio, dur = extract_audio(mp4, str(kp / "audio.mp3"))
+            audio, dur = extract_audio(mp4, str(kp / "audio.wav"))     # v2.9.0: 16k WAV 정식
             workdir = kp
     else:
         audio, dur = extract_audio(mp4, None)
@@ -7155,7 +7639,7 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
     used_backends: list[str] = []
     chunk_rows = []
     for (start, length), path in zip(plan, parts):
-        asr = transcribe_chunk(path, backend, lang=lang)
+        asr = transcribe_chunk(path, backend, lang=lang, use_cache=_use_cache)
         used_backends.append(asr.get("_backend") or "?")
         segs = segments_to_sentences(asr)
         for s in segs:
@@ -7165,7 +7649,8 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
                 s["end"] += start
         tr_sents.extend(segs)
         chunk_rows.append({"start": round(start, 2), "length": round(length, 2),
-                           "sentences": len(segs), "backend": asr.get("_backend")})
+                           "sentences": len(segs), "backend": asr.get("_backend"),
+                           "cached": bool(asr.get("_cached"))})
         if not keep_audio:
             try:
                 Path(path).unlink()
@@ -7437,7 +7922,7 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         try:
             # 1청크(짧은 영상)면 Whisper 루프가 audio 파일을 지워 버려서 다시 뽑아서 넘긴다
             if not Path(audio).exists():
-                audio, _dur2 = extract_audio(mp4, str(Path(workdir) / "gemini_qa_audio.mp3"))
+                audio, _dur2 = extract_audio(mp4, str(Path(workdir) / "gemini_qa_audio.wav"))
             gqa = audio_qa_gemini(job, audio, dur, scenes, matched, missing,
                                   num_missing, num_extra, workdir)
         except Exception as e:  # noqa: BLE001
@@ -7495,7 +7980,7 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         _tc_tail = float(_tc_tail) if _tc_tail not in (None, "") else RULE_SCENE_TAIL
     except (TypeError, ValueError):
         _tc_tail = RULE_SCENE_TAIL
-    return {
+    _rep_final = {
         "tool": "longform_qc",
         "version": VERSION,
         "kind": "postcheck",
@@ -7520,6 +8005,8 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         "duration": round(dur, 2),
         "chunks": chunk_rows,
         "backend": ", ".join(sorted(set(used_backends))),
+        "postcheck_backend": backend,
+        "audio_pcm_md5": _pcm_md5,
         "elapsed_s": round(time.time() - t0, 1),
         "scenes": scene_rows,
         "sentences": {"expected": len(exp), "matched": len(matched),
@@ -7543,6 +8030,14 @@ def postcheck(mp4: str, job: dict, backend: str = "auto", lang: str = "ko",
         "transcript": tr_text,
         "matched": matched,
     }
+    if _use_cache and _pcm_md5:
+        try:
+            _cp = _postcheck_cache_put(_pcm_md5, _script_sig, lang, _QC_POSTCHECK_MODE, _rep_final)
+            if _cp:
+                print(f"  · postcheck 판정 캐시 저장 — {Path(_cp).name}", flush=True)
+        except Exception as _e_put:  # noqa: BLE001
+            print(f"  · postcheck 캐시 저장 생략: {type(_e_put).__name__}: {_e_put}", flush=True)
+    return _rep_final
 
 
 def make_review_540p(mp4: str, out_name: str | None = None) -> str | None:
@@ -7898,6 +8393,25 @@ def selftest_v28(check) -> None:
                                                      "blink_code": [{"scene": f"S0{i}"} for i in (1, 2, 3)]})
     check(rls_eng["status"] == "PASS" and not rls_eng["errors"],
           "② 엔진 코드 입·눈(mouth_code·blink_code) 3컷 리포트 → PASS", f"status={rls_eng['status']}")
+    # v2.9.1 (2026-12-30) — off-by-one 회귀 가드: scene_index 1(S01) 실적이 0-based i=1 인 S02 를 덮지 않는다
+    rls_off = check_lipsync_gate(lsf_job(4), engine={"mouth_code": [{"scene": "S01", "scene_index": 1}],
+                                                     "blink_code": [{"scene": "S01", "scene_index": 1}]})
+    _off_ids = (rls_off["warnings"][0].get("ids") if rls_off["warnings"] else None) or []
+    check(rls_off["counts"].get("mouth") == 1 and rls_off["counts"].get("eyes") == 1
+          and rls_off["counts"].get("missing") == 3 and "S02" in _off_ids,
+          "② 엔진 scene_index 1(S01) 실적이 다음 컷 S02 를 덮지 않음(off-by-one 회귀 가드)",
+          f"counts={rls_off['counts']} ids={_off_ids}")
+    # v2.9.1 — postcheck 캐시 서명: 같은 대본·오디오라도 입 패치(parts)·blink 가 바뀌면 서명이 달라진다
+    _sj1 = lsf_job(2)
+    _sj2 = lsf_job(2)
+    _sj2["scenes"][0]["parts"] = [{"id": "mouth", "x_ratio": 0.4, "y_ratio": 0.5, "w_ratio": 0.2, "h_ratio": 0.1,
+                                    "variants": [{"src": "mouth_open_01.png", "from": 0.0}]}]
+    _sj3 = lsf_job(2)
+    _sj3["scenes"][0]["blink"] = {"x_ratio": 0.4, "y_ratio": 0.3, "w_ratio": 0.2, "h_ratio": 0.05}
+    check(script_signature(_sj1) == script_signature(lsf_job(2))
+          and script_signature(_sj1) != script_signature(_sj2)
+          and script_signature(_sj1) != script_signature(_sj3),
+          "② script_signature — parts(mouth)·blink 변경 시 서명 변경(postcheck 캐시 무효)")
 
     # ── ③ 다인(투샷 이상) 컷 비율 메타
     def cast_job(**kw) -> dict:
@@ -8344,7 +8858,8 @@ def main() -> int:
     p3 = sub.add_parser("postcheck", help="완성 MP4 역전사 + 장면별 대본·숫자 대조")
     p3.add_argument("--mp4", required=True)
     p3.add_argument("--job", required=True)
-    p3.add_argument("--backend", default="auto", choices=["auto", "groq", "gemini"])
+    p3.add_argument("--backend", default="auto", choices=list(POSTCHECK_BACKENDS),
+                    help="ASR 백엔드 — auto|groq|gemini|faster-whisper (env POSTCHECK_BACKEND·job postcheck_backend 보다 우선)")
     p3.add_argument("--lang", default="ko", choices=["ko", "ja", "en"])
     p3.add_argument("--chunk-seconds", type=int, default=480,
                     help="역전사 청크 길이(초) — 기본 480(8분)")
@@ -8355,6 +8870,8 @@ def main() -> int:
                     help="검수용 540p 파일명 (기본 longform_qc_540p.mp4)")
     p3.add_argument("--allow-extra", action="append", default=[],
                     help="대본에 없는 음성으로 허용할 문구")
+    p3.add_argument("--no-cache", action="store_true",
+                    help="v2.9.0: 판정 재사용(postcheck_cache)·청크 ASR 디스크 캐시를 끕니다")
     p3.add_argument("--json", action="store_true")
     p3.add_argument("--out")
 
@@ -8463,7 +8980,7 @@ def main() -> int:
             rep = postcheck(a.mp4, job, backend=a.backend, lang=a.lang,
                             chunk_seconds=a.chunk_seconds, keep_audio=a.keep_audio,
                             allow_extra=a.allow_extra, make_540p=not a.no_540p,
-                            preview540_name=a.p540_name)
+                            preview540_name=a.p540_name, use_cache=not a.no_cache)
         except Exception as e:  # noqa: BLE001
             print(f"검수 실행 오류: {e}", file=sys.stderr)
             return 3

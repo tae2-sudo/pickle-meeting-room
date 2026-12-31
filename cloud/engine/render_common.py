@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import base64
 import datetime
 import hashlib
 import json
@@ -17,6 +18,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 import wave
 import fcntl
 from contextlib import contextmanager
@@ -27,7 +30,7 @@ from typing import Any
 # ---------------------------------------------------------------------------
 # 상수 (2026-12-26 태쁘님 확정)
 # ---------------------------------------------------------------------------
-COMMON_VERSION = "1.5.0"   # v1.5.0 (2026-12-29) — parse_fps(분수 fps '24/1' 안전) · amix_grouped(8입력 이하 자동 분할) · speech_metadata 기본 짧은 한글 스타일 · voice_consistency_gate(f0med/음량 점프 경고)
+COMMON_VERSION = "1.6.0-track1"   # v1.6.0-track1 (2026-12-30) — Track1 코어 패치: speed 분리 atempo 파생 · concat probe 안전 폴백 · 8765 청크 전송 · 오디오 타이밍 해시 · TTS 키 풀 · 피부색 판정 · B1 최소 속도 상수
                            # v1.4.0 (2026-12-29) — manifest_lock(fcntl.flock 재진입 락) · manifest 읽기-수정-쓰기 락 내 실행 · 동시성 selftest 추가
                            # v1.3.0 (2026-12-28) — gemini-3.8-* 전용 style_mode=speech_metadata 정식 허용(짧은 한글 스타일 ≤80자 · style_in_metadata · 전송 part 해시 · 2.5 모델 차단)
                            # v1.2.0 (2026-12-27) — TTS 연기 프로브 선행 영수증(probe_ok) · 컷별 ASR 누수 검사 규칙 추가
@@ -1844,6 +1847,497 @@ def acting_leak_scan_cut(transcript: str, style: str = "", script: str = "") -> 
     out["hits"] = uniq
     out["leak"] = bool(uniq)
     return out
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# Track1 (2026-12-30) — v1.17.0-track1 공용 헬퍼
+#   · A1 speed 분리 TTS 캐시: base WAV(atempo 전) → 파생 WAV(atempo 적용) 비파괴 생성
+#   · A2/D1 concat 전 probe 호환 검사: 코덱·해상도·fps·픽셀포맷·오디오 파라미터 일치 시만 -c copy
+#   · A5 8765(dl_server) 청크 분할 전송/재개 헬퍼
+#   · B1 최소 TTS 속도 1.10 · 저속 말투 문구 상수
+#   · E1 오디오 타이밍 해시(입 열림 RMS 엔벨로프)
+#   · A3 TTS 키 풀(라운드로빈 · 429/무효 키 쿨다운 스킵 · 지수 백오프)
+#   · E5 피부색/따뜻한 순백 픽셀 판정 (stdlib 전용)
+# ════════════════════════════════════════════════════════════════════════════
+TRACK1_VERSION = "1.0.0"
+MIN_TTS_SPEED = 1.10                   # B1 — 일괄 하한(Algenib 1.10 포함 허용 · 미만 precheck ERROR)
+SLOW_STYLE_PHRASES = ("느리고", "길게 늘여서", "문장 끝을 고르게 늘이며", "끊어서")
+MAX_TTS_TAKES_PER_CUT = 2              # A3 — 사용자 확정: 컷당 최대 2테이크
+MAX_TTS_EPISODE_CALLS = 110            # A3 — 사용자 확정: 편당 총 110회 하드 캡
+CHUNK_BYTES_DEFAULT = 131072           # A5 — dl_server /admin/file 범위 읽기 기본 청크(128KB)
+UPLOAD_MAX_BYTES = 8 * 1024 * 1024     # A5 — dl_server v7.1.0 /admin/update_file 상한(8MB)
+
+
+def tts_speed_tag(speed) -> str:
+    """A1 — speed 파생 파일 이름 꼬리표(예: s1.100)."""
+    try:
+        return f"s{float(speed):.3f}"
+    except (TypeError, ValueError):
+        return "s1.000"
+
+
+def atempo_wav_copy(src: str | Path, dst: str | Path, speed: float) -> bool:
+    """A1 — 원본(src)은 그대로 두고 speed(atempo)만 적용한 사본을 dst 로 만든다.
+
+    TTS 캐시 base WAV 를 보존한 채 속도별 파생 WAV 를 로컬 ffmpeg atempo 로 만든다(1초 내).
+    반환: 실제로 atempo 를 적용했으면 True(1.0 이면 단순 복사 → False).
+    """
+    s = float(speed or 1.0)
+    p = Path(src)
+    if not p.exists():
+        raise FileNotFoundError(f"wav not found: {p}")
+    out = Path(dst)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.stem + ".tmp.wav")
+    if abs(s - 1.0) < 0.0005:
+        shutil.copyfile(p, tmp)
+        os.replace(tmp, out)
+        return False
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+           "-i", str(p), "-filter:a", f"atempo={s:.4f}", "-ar", str(AUDIO_SR), "-ac", "2", str(tmp)]
+    assert_no_soxr(cmd)
+    try:
+        subprocess.run(cmd, check=True)
+        os.replace(tmp, out)
+        return True
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def derive_atempo_file(base_wav: str | Path, derived_wav: str | Path, speed: float,
+                       stale_if_newer: bool = True) -> dict:
+    """A1 — 캐시 base WAV → speed 파생 WAV. 이미 있으면 그대로 재사용(atempo 재실행 0)."""
+    bp, dp = Path(base_wav), Path(derived_wav)
+    s = float(speed or 1.0)
+    if abs(s - 1.0) < 0.0005:
+        return {"path": str(bp), "applied": False, "cached": True, "speed": s}
+    if (dp.exists() and dp.stat().st_size > 1000
+            and (not stale_if_newer or not bp.exists() or dp.stat().st_mtime >= bp.stat().st_mtime)):
+        return {"path": str(dp), "applied": False, "cached": True, "speed": s}
+    _t0 = time.time()
+    applied = atempo_wav_copy(bp, dp, s)
+    return {"path": str(dp), "applied": bool(applied), "cached": False, "speed": s,
+            "seconds": round(time.time() - _t0, 3)}
+
+
+# ── D1 / A2 — concat 전 probe 호환 검사 ─────────────────────────────────────
+def probe_segment(path: str | Path, timeout: int = 60) -> dict:
+    """ffprobe 로 세그먼트 영상·오디오 파라미터를 읽는다(concat -c copy 호환 검사용)."""
+    p = Path(path)
+    out: dict = {"path": str(p), "exists": p.exists()}
+    if not p.exists():
+        return out
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams",
+                            "-show_format", str(p)], capture_output=True, text=True, timeout=timeout)
+        data = json.loads(r.stdout or "{}")
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"{type(exc).__name__}: {exc}"
+        return out
+    streams = data.get("streams") or []
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if v:
+        try:
+            fps = round(parse_fps(v.get("avg_frame_rate") or v.get("r_frame_rate") or 0), 4)
+        except Exception:  # noqa: BLE001
+            fps = 0.0
+        out.update({"v_codec": v.get("codec_name"), "width": int(v.get("width") or 0),
+                    "height": int(v.get("height") or 0), "pix_fmt": v.get("pix_fmt"),
+                    "fps": fps, "profile": v.get("profile") or "",
+                    "sar": v.get("sample_aspect_ratio") or "1:1",
+                    "v_time_base": v.get("time_base") or "",
+                    "nb_frames": int(v.get("nb_frames") or 0)})
+    if a:
+        out.update({"a_codec": a.get("codec_name"), "a_rate": int(a.get("sample_rate") or 0),
+                    "a_channels": int(a.get("channels") or 0),
+                    "a_layout": a.get("channel_layout") or ""})
+    try:
+        out["format_duration"] = round(float((data.get("format") or {}).get("duration") or 0), 4)
+    except (TypeError, ValueError):
+        out["format_duration"] = 0.0
+    return out
+
+
+PROBE_COMPARE_KEYS = ("v_codec", "width", "height", "pix_fmt", "fps", "profile", "sar")
+PROBE_AUDIO_KEYS = ("a_codec", "a_rate", "a_channels", "a_layout")
+
+
+def segment_params_diffs(ref: dict, cand: dict, check_audio: bool = True) -> list[str]:
+    """D1 — probe 결과 두 개 비교. 다르면 diff 문자열 목록(빈 목록 = -c copy 호환)."""
+    diffs: list[str] = []
+    for k in PROBE_COMPARE_KEYS:
+        a, b = ref.get(k), cand.get(k)
+        if k == "fps":
+            try:
+                if abs(float(a or 0) - float(b or 0)) > 0.01:
+                    diffs.append(f"fps:{a}!={b}")
+            except (TypeError, ValueError):
+                if a != b:
+                    diffs.append(f"fps:{a}!={b}")
+            continue
+        if k == "sar":
+            # '0:1'·빈 값은 ffprobe 기본 표기 차이 — 1:1 로 본다
+            if str(a or "1:1") in ("0:1", ""):
+                a = "1:1"
+            if str(b or "1:1") in ("0:1", ""):
+                b = "1:1"
+        if str(a or "").strip().lower() != str(b or "").strip().lower():
+            diffs.append(f"{k}:{a}!={b}")
+    if check_audio:
+        if bool(ref.get("a_codec")) and bool(cand.get("a_codec")):
+            for k in PROBE_AUDIO_KEYS:
+                if str(ref.get(k) or "").lower() != str(cand.get(k) or "").lower():
+                    diffs.append(f"{k}:{ref.get(k)}!={cand.get(k)}")
+        elif bool(ref.get("a_codec")) != bool(cand.get("a_codec")):
+            diffs.append("audio_presence:" + ("ref_has_only" if ref.get("a_codec") else "cand_has_only"))
+    return diffs
+
+
+def check_concat_segments(parts, expect: dict | None = None, probe_fn=None,
+                          check_audio: bool = True) -> dict:
+    """D1/A2 — concat 직전 모든 세그먼트를 ffprobe 로 대조한다.
+
+    첫 세그먼트(또는 expect)를 기준으로 코덱·해상도·fps·픽셀포맷·오디오 파라미터가 모두 같아야 ok=True.
+    ok=False 면 호출부는 -c copy 대신 자동 재인코딩으로 폴백한다(qc_report["concat_fallback"]).
+    """
+    plist = [Path(p) for p in (parts or [])]
+    probe = probe_fn or probe_segment
+    infos: list[dict] = []
+    for p in plist:
+        try:
+            infos.append(probe(str(p)))
+        except Exception as exc:  # noqa: BLE001
+            infos.append({"path": str(p), "exists": p.exists(), "error": f"{type(exc).__name__}: {exc}"})
+    rep: dict = {"ok": False, "checked": len(plist), "mismatch": [], "ref": None, "parts": []}
+    if not infos:
+        rep["reason"] = "no_parts"
+        return rep
+    ref = dict(infos[0])
+    for k, v in (expect or {}).items():
+        if v not in (None, ""):
+            ref[k] = round(float(v), 4) if k == "fps" else v
+    rep["ref"] = {k: ref.get(k) for k in ("v_codec", "width", "height", "pix_fmt", "fps", "profile",
+                                          "sar", "a_codec", "a_rate", "a_channels", "a_layout")}
+    for info in infos:
+        if info.get("error") or not info.get("exists", True) or not info.get("v_codec"):
+            rep["mismatch"].append({"part": info.get("path"),
+                                     "diffs": ["unreadable:" + str(info.get("error") or "no_video")]})
+            rep["parts"].append({"path": info.get("path"), "ok": False})
+            continue
+        diffs = segment_params_diffs(ref, info, check_audio=check_audio)
+        rep["parts"].append({"path": info.get("path"), "ok": not diffs, "diffs": diffs})
+        if diffs:
+            rep["mismatch"].append({"part": info.get("path"), "diffs": diffs})
+    rep["ok"] = not rep["mismatch"]
+    return rep
+
+
+# ── A5 — 8765(dl_server) 청크 전송 헬퍼 ─────────────────────────────────────
+def chunk_ranges(total_size: int, chunk_bytes: int = CHUNK_BYTES_DEFAULT) -> list[tuple[int, int]]:
+    """(offset, length) 목록 — 파일을 chunk_bytes 단위로 나눈다."""
+    total = max(0, int(total_size))
+    cb = max(1, int(chunk_bytes))
+    out: list[tuple[int, int]] = []
+    off = 0
+    while off < total:
+        ln = min(cb, total - off)
+        out.append((off, ln))
+        off += ln
+    return out
+
+
+def _http_json(url: str, token: str | None = None, body: dict | None = None, timeout: int = 60) -> dict:
+    data = None
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["X-Tablet-Token"] = token
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers,
+                                 method=("POST" if body is not None else "GET"))
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def tablet_chunked_download(base_url: str, token: str, remote_path: str, dst: str | Path,
+                            chunk_bytes: int = CHUNK_BYTES_DEFAULT, retries: int = 4,
+                            backoff: float = 0.5, timeout: int = 60, resume: bool = True,
+                            fetch_json=None) -> dict:
+    """A5 — 8765 dl_server `/admin/file?offset=&limit=` 범위 읽기로 대용량 파일을 청크·재개 다운로드.
+
+    · chunk_bytes 마다 offset 을 올려 요청(기본 128KB = dl_server 파일 범위 읽기 단위)
+    · `<dst>.part` 에 이어 쓰기 — 중단 후 다시 부르면 이어서 받는다(resume=True)
+    · 실패(HTTP 오류·타임아웃·JSON 깨짐)는 backoff*2^n 지수 백오프로 retries 회 재시도
+    · 받은 바이트 수가 서버 size 와 다르면 예외
+    """
+    t0 = time.time()
+    out = Path(dst)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_name(out.name + ".part")
+    base = str(base_url).rstrip("/")
+    fetcher = fetch_json or (lambda u: _http_json(u, token=token, timeout=timeout))
+    resumed_from = 0
+    if resume and part.exists() and part.stat().st_size > 0:
+        resumed_from = part.stat().st_size
+    elif part.exists():
+        try:
+            part.unlink()
+        except OSError:
+            pass
+    off = resumed_from
+    size: int | None = None
+    chunks = 0
+    wrote_any = False
+    fh = part.open("ab" if (resume and resumed_from > 0) else "wb")
+    try:
+        while True:
+            if size is not None and off >= size:
+                break
+            url = (f"{base}/admin/file?path={urllib.parse.quote(str(remote_path))}"
+                   f"&offset={off}&limit={int(chunk_bytes)}")
+            last_err: object = None
+            j = None
+            for attempt in range(max(1, int(retries))):
+                try:
+                    j = fetcher(url)
+                    if not isinstance(j, dict) or not j.get("ok"):
+                        raise RuntimeError(f"bad_response:{str(j)[:160]}")
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last_err = exc
+                    j = None
+                    if attempt < int(retries) - 1:
+                        time.sleep(float(backoff) * (2 ** attempt))
+            if j is None:
+                raise RuntimeError(f"chunked_download failed at offset={off}: {last_err}")
+            if j.get("offset") not in (None, "") and int(j.get("offset")) != off:
+                raise RuntimeError(f"chunked_download offset mismatch: asked {off}, got {j.get('offset')}")
+            size = int(j.get("size") or 0)
+            raw = base64.b64decode(j.get("b64") or "")
+            if not raw:
+                break
+            fh.write(raw)
+            wrote_any = True
+            off += len(raw)
+            chunks += 1
+            if off >= size:
+                break
+            if len(raw) < int(chunk_bytes) and size <= off:
+                break
+    finally:
+        fh.close()
+    got = part.stat().st_size if part.exists() else 0
+    if size is not None and got != size:
+        raise RuntimeError(f"chunked_download size mismatch: got {got} != {size}")
+    if not wrote_any and resumed_from > 0:
+        pass
+    os.replace(part, out)
+    return {"ok": True, "path": str(out), "bytes": got, "chunks": chunks,
+            "resumed_from": resumed_from, "seconds": round(time.time() - t0, 3)}
+
+
+def tablet_upload_file(base_url: str, token: str, remote_path: str, src: str | Path,
+                       retries: int = 3, backoff: float = 0.5, timeout: int = 180,
+                       max_bytes: int = UPLOAD_MAX_BYTES, post_json=None) -> dict:
+    """A5 — 8765 `/admin/update_file` 로 파일 갱신(76자 줄바꿈 base64 인코딩 + 재시도).
+
+    dl_server v7.1.0 의 update_file 상한은 8MB(MAX_UPDATE_BYTES)라 그보다 크면 청크 분할 업로드 API 가
+    없다 → 명시 오류로 거부한다(임의 분할 쓰기 금지).
+    """
+    p = Path(src)
+    if not p.is_file():
+        raise FileNotFoundError(f"file not found: {p}")
+    raw = p.read_bytes()
+    if len(raw) > int(max_bytes):
+        raise ValueError(f"content_too_large: {len(raw)} > {max_bytes} "
+                         "(dl_server v7.1.0 /admin/update_file 상한)")
+    b64 = base64.encodebytes(raw).decode("ascii")   # 76자 줄바꿈 청크
+    url = str(base_url).rstrip("/") + "/admin/update_file"
+    poster = post_json or (lambda u, body: _http_json(u, token=token, body=body, timeout=timeout))
+    last_err: object = None
+    for attempt in range(max(1, int(retries))):
+        try:
+            j = poster(url, {"path": str(remote_path), "content_b64": b64, "token": token})
+            if not isinstance(j, dict) or not j.get("ok"):
+                raise RuntimeError(f"bad_response:{str(j)[:160]}")
+            return {"ok": True, "bytes": len(raw), "response": j}
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            if attempt < int(retries) - 1:
+                time.sleep(float(backoff) * (2 ** attempt))
+    raise RuntimeError(f"tablet_upload_file failed: {last_err}")
+
+
+# ── E1 — 오디오 타이밍 해시(입 열림 RMS 엔벨로프) ───────────────────────────
+def audio_timing_envelope(wav_path: str | Path, fps: int = 24, quant: int = 3) -> list[float]:
+    """16bit PCM WAV → 프레임별 RMS 엔벨로프(0..1 정규화 · quant 자리 반올림)."""
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            nch, width, rate, n = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+            raw = wf.readframes(n)
+    except Exception:  # noqa: BLE001
+        return []
+    if width != 2 or rate <= 0:
+        return []
+    samples = array.array("h")
+    samples.frombytes(raw[: (len(raw) // 2) * 2])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    if nch > 1:
+        samples = array.array("h", samples[::nch])
+    per = max(1, int(round(rate / float(max(1, int(fps))))))
+    vals: list[float] = []
+    for i in range(0, max(0, len(samples) - per + 1), per):
+        block = samples[i:i + per]
+        s = sum(v * v for v in block)
+        vals.append(math.sqrt(s / max(1, len(block))) / 32768.0)
+    peak = max(vals) if vals else 0.0
+    if peak <= 0:
+        return []
+    return [round(min(1.0, v / peak), int(quant)) for v in vals]
+
+
+def audio_timing_hash(wav_path: str | Path, fps: int = 24, quant: int = 3) -> str:
+    """E1 — 오디오 속도/타이밍이 바뀌면 달라지는 해시(RMS 엔벨로프 + 프레임 수).
+
+    scene 캐시 키에 넣어, 속도만 바뀐 재렌더에서 입 열림 시각(mouth_open)이 자동 재계산되게 한다.
+    """
+    env = audio_timing_envelope(wav_path, fps, quant)
+    if not env:
+        return ""
+    payload = {"fps": int(fps), "n": len(env), "q": int(quant), "env": env}
+    return hashlib.sha1(_stable_json(payload).encode("utf-8")).hexdigest()[:20]
+
+
+# ── A3 — TTS 키 풀 ──────────────────────────────────────────────────────────
+class TtsKeyPool:
+    """A3 — TTS 키 풀: 워커별 라운드로빈 + 429(65s)/무효(3600s) 쿨다운 스킵 + 지수 백오프."""
+
+    def __init__(self, keys, cooldown_429: float = 65.0, cooldown_invalid: float = 3600.0,
+                 backoff_base: float = 2.0, backoff_max: float = 16.0,
+                 sleep_fn=time.sleep, clock_fn=time.time):
+        self.keys = [str(k) for k in (keys or []) if str(k or "").strip()]
+        self.cooldown_429 = float(cooldown_429)
+        self.cooldown_invalid = float(cooldown_invalid)
+        self.backoff_base = float(backoff_base)
+        self.backoff_max = float(backoff_max)
+        self._sleep = sleep_fn
+        self._clock = clock_fn
+        self._lock = threading.Lock()
+        self._next = 0
+        self.cooldown_until: dict[int, float] = {}
+        self.stats = {"picks": 0, "cooldown_429": 0, "invalid": 0, "waits": 0, "exhausted": 0}
+
+    def __len__(self) -> int:
+        return len(self.keys)
+
+    def available(self) -> list[int]:
+        now = self._clock()
+        return [i for i in range(len(self.keys)) if self.cooldown_until.get(i, 0.0) <= now]
+
+    def pick(self, max_wait: float = 70.0):
+        """사용 가능한 키 인덱스(0-based). 없으면 가장 빨리 풀리는 키를 max_wait 안에서 기다린다.
+        max_wait 초과면 None."""
+        if not self.keys:
+            return None
+        deadline = self._clock() + max(0.0, float(max_wait))
+        while True:
+            with self._lock:
+                now = self._clock()
+                n = len(self.keys)
+                for off in range(n):
+                    idx = (self._next + off) % n
+                    if self.cooldown_until.get(idx, 0.0) <= now:
+                        self._next = (idx + 1) % n
+                        self.stats["picks"] += 1
+                        return idx
+                soonest = min(self.cooldown_until.get(i, 0.0) for i in range(n))
+            wait = max(0.0, soonest - self._clock())
+            if wait <= 0 or self._clock() + wait > deadline:
+                with self._lock:
+                    self.stats["exhausted"] += 1
+                return None
+            with self._lock:
+                self.stats["waits"] += 1
+            self._sleep(min(wait, max(0.0, deadline - self._clock())) + 0.01)
+
+    def mark_429(self, idx: int, retry_after: float | None = None) -> float:
+        cd = float(retry_after) if retry_after else self.cooldown_429
+        with self._lock:
+            self.cooldown_until[int(idx)] = self._clock() + cd
+            self.stats["cooldown_429"] += 1
+        return cd
+
+    def mark_invalid(self, idx: int, retry_after: float | None = None) -> float:
+        cd = float(retry_after) if retry_after else self.cooldown_invalid
+        with self._lock:
+            self.cooldown_until[int(idx)] = self._clock() + cd
+            self.stats["invalid"] += 1
+        return cd
+
+    def backoff_delay(self, attempt: int) -> float:
+        """지수 백오프 2 → 4 → 8 → 16s."""
+        return float(min(self.backoff_max, self.backoff_base * (2 ** max(0, int(attempt)))))
+
+    def sleep_backoff(self, attempt: int) -> float:
+        d = self.backoff_delay(attempt)
+        self._sleep(d)
+        return d
+
+
+# ── E5 — 피부색 / 따뜻한 순백 픽셀 판정 (stdlib 전용) ──────────────────────
+def skin_pixel_kind(r: int, g: int, b: int) -> str:
+    """E5 — 픽셀 분류: 'skin'(살색) · 'warm_white'(따뜻한 순백 · R−B>20) · 'other'.
+
+    · skin       : YCbCr 피부 마스크(Cb 77..127 · Cr 133..173) + Kovac RGB 가드
+                   (R>95 · G>40 · B>20 · max-min>15 · |R−G|>15 · R>G · R>B) — 어두운 빨강(입 안)은 피부가 아니다
+    · warm_white : 순백에 가까운 따뜻한 색(min(R,G,B)>=200 · R-B>20) — 얼굴 ROI 순백 누출
+    """
+    r, g, b = int(r), int(g), int(b)
+    if min(r, g, b) >= 200 and (r - b) > 20:
+        return "warm_white"
+    if r <= 95 or g <= 40 or b <= 20 or r <= g or r <= b:
+        return "other"
+    if (max(r, g, b) - min(r, g, b)) <= 15 or abs(r - g) <= 15:
+        return "other"
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cb = 128 + (b - y) * 0.564
+    cr = 128 + (r - y) * 0.713
+    if 77 <= cb <= 127 and 133 <= cr <= 173:
+        return "skin"
+    return "other"
+
+
+def rgb_buffer_stats(rgb_bytes: bytes, w: int, h: int, step: int = 2) -> dict:
+    """RGB24 버퍼에서 skin / warm_white 비율을 센다(step 픽셀 격자 표본)."""
+    total = skin = warm = 0
+    st = max(1, int(step))
+    n = min(len(rgb_bytes) // 3, int(w) * int(h))
+    for y in range(0, int(h), st):
+        row = y * int(w)
+        for x in range(0, int(w), st):
+            i = row + x
+            if i >= n:
+                continue
+            o = i * 3
+            r, g, b = rgb_bytes[o], rgb_bytes[o + 1], rgb_bytes[o + 2]
+            total += 1
+            kind = skin_pixel_kind(r, g, b)
+            if kind == "skin":
+                skin += 1
+            elif kind == "warm_white":
+                warm += 1
+    if total == 0:
+        return {"total": 0, "skin": 0, "warm_white": 0, "skin_ratio": 0.0, "warm_white_ratio": 0.0}
+    return {"total": total, "skin": skin, "warm_white": warm,
+            "skin_ratio": round(skin / total, 4), "warm_white_ratio": round(warm / total, 4)}
 
 
 def _make_tone_plus_silence_wav(path: Path, sr: int = AUDIO_SR, tone_s: float = 0.5, sil_s: float = 1.0) -> None:
