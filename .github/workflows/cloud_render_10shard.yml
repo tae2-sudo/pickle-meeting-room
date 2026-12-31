@@ -1,0 +1,336 @@
+name: Cloud Render — Longform 10-Shard (official 2026-12-30)
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  통합 마스터 대패치 E6/P24 — 클라우드 10샤드 정식 하이브리드 워크플로 (초안)
+#  배치 경로(배포 시): `.github/workflows/cloud_render_10shard.yml`   ※ main 기존 워크플로 무변경
+#  ⚠ public 저장소(tag: pickle-meeting-room) 용도 — 반드시 `security_guard.py` 를 먼저 통과한
+#     **공개 완료 에피소드**(allowlist.published) + 시크릿 0% 입력만 취급한다.
+#     미공개 대본·자산은 private 저장소/암호화 입력 경로를 따로 쓸 것(이 초안은 거부한다).
+#  실측(2026-12-30, EP09 60컷 291.4s/6,994프레임):
+#     N=10 135초 🏆 · N=15 181초 · N=20 162초 · 태블릿 88컷 531초
+#     고정비 분포: 큐 16~27s · apt 13~43s · pip 3~8s · checkout 2~5s · upload 1~2s · concat 54~76s
+#  이 워크플로의 개선:
+#     ① 고정 N=10 (DP 균등 분할 → concat -c copy → finalize_loudness 1패스)
+#     ② ffmpeg + Pillow + numpy 프리빌드/캐시(apt 13~43초 제거 → ~90초대 목표) + apt timeout 100s×3 재시도
+#     ③ HTTP 413(100MB 다운로드 한도) 우회: 최종 산출물을 ≤25MiB 청크 아티팩트(final-part-N)로 분할 게시
+#        → 외부(프록시 환경)는 청크만 받아 `artifact_chunks.py merge` / `cloud_or_tablet_render.py fetch` 로 로컬 병합
+#     ④ 디코드·색공간·폰트·의존성 버전 핀(verify_pins.py) — 로컬↔태블릿↔클라우드 ±1px 드리프트 방지
+#     ⑤ Public 저장소 보안 가드(security_guard.py) — 시크릿·미공개 원본 커밋 0% 하드 FAIL
+#     ⑥ 실패/지연 시 `cloud_or_tablet_render.py` 가 태블릿 8788 로 자동 폴백 (이 파일 밖 — 클라이언트)
+# ══════════════════════════════════════════════════════════════════════════════
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_path:
+        description: "공개 검증된 job JSON 경로 (예: cloud/inputs/case404_ep09/job.json)"
+        required: true
+        type: string
+      publish_chunks_mb:
+        description: "아티팩트 회수 청크 상한(MiB). 100MB 프록시 한도 우회용 — 기본 25"
+        required: false
+        default: "25"
+        type: string
+
+concurrency:
+  group: cloud-render-10shard-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUD_SHARDS: "10"
+  FFMPEG_PIN: "8.0.1-3ubuntu2"
+  PILLOW_PIN: "13.0.0"
+  NUMPY_PIN: "2.5.5"
+  DEPS_CACHE_KEY: "v1-ff8.0.1-3ubuntu2-pil13.0.0-np2.5.5"
+  LC_ALL: "C.UTF-8"
+  TZ: "UTC"
+  PYTHONHASHSEED: "0"
+  AV_LOG_FORCE_NOCOLOR: "1"
+
+jobs:
+  # ─────────────────────────────── 0) plan + 보안 가드 ───────────────────────────────
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      n: ${{ steps.plan.outputs.n }}
+      job_path: ${{ steps.plan.outputs.job_path }}
+      episode_id: ${{ steps.plan.outputs.episode_id }}
+    steps:
+      - name: "T0 job start"
+        run: echo "T0_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Checkout (sparse: cloud)"
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloud
+
+      - name: "Security guard — public repo input validation (secrets 0% · published only)"
+        run: |
+          set -euo pipefail
+          python3 cloud/scripts/security_guard.py \
+            --repo-root . \
+            --job "${{ inputs.job_path }}" \
+            --allowlist cloud/security/allowlist.json \
+            --manifest cloud/security/input_manifest.sha256 \
+            --pins cloud/pins.json | tee security_guard.json
+
+      - id: plan
+        name: "Plan fixed N=10 shard matrix"
+        env:
+          JOB_PATH: ${{ inputs.job_path }}
+        run: |
+          set -euo pipefail
+          test "${CLOUD_SHARDS}" = "10" || { echo "CLOUD_SHARDS must be fixed 10"; exit 1; }
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          job_path = os.environ["JOB_PATH"]
+          job = json.load(open(job_path, encoding="utf-8"))
+          n = int(os.environ.get("CLOUD_SHARDS", "10"))
+          scenes = job.get("scenes") or []
+          assert n == 10, "fixed N=10"
+          assert len(scenes) >= n, f"scenes {len(scenes)} < shards {n}"
+          ep = job.get("episode_id") or job.get("episode") or ""
+          print("n=%d" % n)
+          print("shards=" + json.dumps(list(range(n)), separators=(",", ":")))
+          print("job_path=" + job_path)
+          print("episode_id=" + str(ep))
+          print("scenes=%d" % len(scenes))
+          PY
+          echo "PLAN OK episode=${{ steps.plan.outputs.episode_id }} n=${{ steps.plan.outputs.n }}"
+
+  # ─────────────────────────────── 1) 10 샤드 병렬 렌더 ───────────────────────────────
+  shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards) }}
+    steps:
+      - name: "T0 job start"
+        run: |
+          echo "T0_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          echo "RUNNER=${RUNNER_NAME:-?} NPROC=$(nproc) MEM_KB=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+
+      - name: "Checkout (sparse: cloud)"
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloud
+
+      - name: "T1 checkout done"
+        run: echo "T1_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Restore deps cache (ffmpeg prefix + Pillow/numpy wheels/pylib)"
+        id: depscache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cloud_render/ffmpeg-prefix
+            ~/.cloud_render/wheels
+            ~/.cloud_render/pylib
+          key: cloud-deps-${{ runner.os }}-${{ runner.arch }}-${{ env.DEPS_CACHE_KEY }}
+          restore-keys: |
+            cloud-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: "Deps: pinned ffmpeg+Pillow+numpy (cache hit = verify only · miss = apt timeout 100s×3)"
+        env:
+          DEPS_CACHE_HIT: ${{ steps.depscache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          echo "DEPS_CACHE_HIT=${DEPS_CACHE_HIT:-false}"
+          bash cloud/scripts/cloud_deps.sh setup
+          echo "T1B_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Decode/colorspace/font pin verification"
+        run: |
+          set -euo pipefail
+          python3 cloud/scripts/verify_pins.py --pins cloud/pins.json --repo-root . | tee verify_pins.json
+          echo "T2_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Prepare shard job (DP balanced partition · N=10 · boundary pad 0)"
+        run: |
+          set -euo pipefail
+          python3 cloud/scripts/make_shards.py \
+            --job "${{ needs.plan.outputs.job_path }}" --n 10 --shard ${{ matrix.shard }} \
+            --out job/shard.json --assets-root .
+          echo "T3_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Render shard (real render_longform.py)"
+        run: |
+          set +e
+          mkdir -p "out/shard_${{ matrix.shard }}" cache "dist/shard_${{ matrix.shard }}"
+          OUT_DIR="$PWD/out/shard_${{ matrix.shard }}" LONGFORM_CACHE_DIR="$PWD/cache" \
+            python3 cloud/engine/render_longform.py job/shard.json > render.log 2>&1
+          RC=$?
+          set -e
+          echo "RENDER_RC=$RC" >> "$GITHUB_ENV"
+          echo "T4_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          tail -n 25 render.log || true
+          cp "out/shard_${{ matrix.shard }}/longform_final.mp4" "dist/shard_${{ matrix.shard }}/shard_${{ matrix.shard }}.mp4"
+          cp "out/shard_${{ matrix.shard }}/qc_report.json" "dist/shard_${{ matrix.shard }}/shard_${{ matrix.shard }}.json" 2>/dev/null || true
+          cp render.log "dist/shard_${{ matrix.shard }}/shard_${{ matrix.shard }}.log"
+          du -sh "dist/shard_${{ matrix.shard }}/shard_${{ matrix.shard }}.mp4"
+          test "$RC" = "0"
+
+      - name: "Probe shard + ≤25MiB artifact gate"
+        if: env.RENDER_RC == '0'
+        run: |
+          set -euo pipefail
+          MP4="dist/shard_${{ matrix.shard }}/shard_${{ matrix.shard }}.mp4"
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height,r_frame_rate,pix_fmt -of json "$MP4" | tee "dist/shard_${{ matrix.shard }}/shard_${{ matrix.shard }}.probe.json"
+          python3 cloud/scripts/artifact_chunks.py check "$MP4" --max-mb "${{ inputs.publish_chunks_mb }}" --warn-only
+
+      - name: "Upload shard artifact (GitHub-internal only · shard ≈ 1/10 final)"
+        if: env.RENDER_RC == '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: dist/shard_${{ matrix.shard }}/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: "T5 upload done"
+        run: echo "T5_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Timing summary"
+        run: |
+          SHARD=${{ matrix.shard }}
+          T0=$(echo "${T0_EPOCH:-0}"); T1=$(echo "${T1_EPOCH:-0}"); T2=$(echo "${T2_EPOCH:-0}")
+          T3=$(echo "${T3_EPOCH:-0}"); T4=$(echo "${T4_EPOCH:-0}"); T5=$(echo "${T5_EPOCH:-0}")
+          python3 - <<PY | tee -a "$GITHUB_STEP_SUMMARY"
+          t = {"T0": float("$T0"), "T1": float("$T1"), "T2": float("$T2"), "T3": float("$T3"), "T4": float("$T4"), "T5": float("$T5")}
+          rows = [("checkout", t["T1"]-t["T0"]), ("deps_cache_setup", t["T2"]-t["T1"]),
+                  ("split_job", t["T3"]-t["T2"]), ("render", t["T4"]-t["T3"]),
+                  ("upload+probe", t["T5"]-t["T4"]), ("total_injob", t["T5"]-t["T0"])]
+          print("CLOUD_TIMING shard=$SHARD")
+          for k, v in rows:
+              print(f"| {k} | {max(0.0, v):.2f} s |")
+          PY
+
+  # ─────────────────────────────── 2) concat -c copy + loudnorm 1패스 + 분할 ───────────────────────────────
+  concat:
+    needs: [plan, shard]
+    if: always() && needs.shard.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+      chunk_count: ${{ steps.split.outputs.chunk_count }}
+    steps:
+      - name: "T0 job start"
+        run: echo "T0_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Checkout (sparse: cloud)"
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloud
+
+      - name: "Restore deps cache (ffmpeg prefix + Pillow/numpy wheels/pylib)"
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cloud_render/ffmpeg-prefix
+            ~/.cloud_render/wheels
+            ~/.cloud_render/pylib
+          key: cloud-deps-${{ runner.os }}-${{ runner.arch }}-${{ env.DEPS_CACHE_KEY }}
+          restore-keys: |
+            cloud-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: "Deps: pinned ffmpeg+Pillow+numpy (cache hit = verify only)"
+        run: |
+          set -euo pipefail
+          bash cloud/scripts/cloud_deps.sh setup
+          python3 cloud/scripts/verify_pins.py --pins cloud/pins.json --repo-root . > verify_pins.json
+          echo "T2_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Download shard artifacts (GitHub-internal)"
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: parts
+          merge-multiple: true
+
+      - name: "T3 artifacts downloaded"
+        run: |
+          echo "T3_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+          ls -la parts | head -40
+          du -sh parts
+
+      - name: "Concat -c copy + finalize_loudness 1pass + invariant checks"
+        run: |
+          set -o pipefail
+          mkdir -p out stage
+          python3 cloud/scripts/finalize_concat.py --n 10 --parts parts --out out/longform_final.mp4 \
+            --job "${{ needs.plan.outputs.job_path }}" --engine-dir cloud/engine | tee finalize.log
+          echo "T4_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - id: split
+        name: "Split final ≤25MiB chunks (HTTP 413 bypass) + publish matrix"
+        run: |
+          set -euo pipefail
+          python3 cloud/scripts/artifact_chunks.py split out/longform_final.mp4 stage \
+            --max-mb "${{ inputs.publish_chunks_mb }}" --prefix final.part- \
+            --manifest stage/chunks_manifest.json --github-matrix | tee split.out
+          cat split.out >> "$GITHUB_OUTPUT"
+          echo "chunk_count=$(ls stage/final.part-* | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: "Upload final-stage (staging only — 외부 회수는 publish 청크로)"
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-stage
+          path: |
+            out/longform_final.mp4
+            out/final_report.json
+            finalize.log
+            stage/*
+            parts/shard_*.json
+            security_guard.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: "T5 upload done"
+        run: echo "T5_EPOCH=$(date -u +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: "Timing summary"
+        run: |
+          T0="${T0_EPOCH:-0}"; T2="${T2_EPOCH:-0}"; T3="${T3_EPOCH:-0}"; T4="${T4_EPOCH:-0}"; T5="${T5_EPOCH:-0}"
+          python3 - <<PY | tee -a "$GITHUB_STEP_SUMMARY"
+          t = {"T0": float("$T0"), "T2": float("$T2"), "T3": float("$T3"), "T4": float("$T4"), "T5": float("$T5")}
+          rows = [("checkout+deps", t["T2"]-t["T0"]), ("artifact_download", t["T3"]-t["T2"]),
+                  ("concat+loudnorm+split", t["T4"]-t["T3"]), ("upload", t["T5"]-t["T4"]),
+                  ("total_injob", t["T5"]-t["T0"])]
+          print("CLOUD_TIMING concat")
+          for k, v in rows:
+              print(f"| {k} | {max(0.0, v):.2f} s |")
+          PY
+
+  # ─────────────────────────────── 3) publish — 청크별 개별 아티팩트 (≤25MiB) ───────────────────────────────
+  publish:
+    needs: [concat]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.concat.outputs.matrix) }}
+    steps:
+      - name: "Download final-stage (GitHub-internal · 레포 루트 기준 구조 복원: stage/final.part-*)"
+        uses: actions/download-artifact@v4
+        with:
+          name: final-stage
+          path: .
+
+      - name: "Upload chunk artifact final-part-${{ matrix.part.idx }} (≤25MiB)"
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-part-${{ matrix.part.idx }}
+          path: |
+            stage/${{ matrix.part.file }}
+            stage/chunks_manifest.json
+          retention-days: 2
+          if-no-files-found: error
