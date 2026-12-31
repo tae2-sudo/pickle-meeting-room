@@ -1,0 +1,14 @@
+{
+ "schema": "cloud_allowlist/v1",
+ "published": [
+  "case404_ep09"
+ ],
+ "aliases": {
+  "EP09": "case404_ep09"
+ },
+ "allowed_roots": [
+  "cloud/inputs/",
+  "cloud/engine/"
+ ],
+ "note": "공개 완료 에피소드만. case404_ep09 = 2026-12-30 07:00 KST 공개(u1pvcyosvpQ)."
+}

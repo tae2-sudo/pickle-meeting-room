@@ -1,0 +1,35 @@
+{
+ "schema": "cloud_pins/v1",
+ "recorded_at": "2026-12-31T09:45:00+09:00",
+ "note": "디코드·색공간·폰트 버전 고정 — 로컬↔태블릿↔클라우드 ±1px 드리프트 방지. 2026-12-31 배포 시 cloud/engine 기준선(v1.16.0·render_common 1.5.0·longform_qc 2.8.0) 실측 sha256 기록. (태블릿 라이브 v1.17.0 대패치분은 P28 동기화 때 갱신)",
+ "ffmpeg_version": "8.0.1-3ubuntu2",
+ "pillow": "13.0.0",
+ "numpy": "2.5.5",
+ "chunk_max_mb": 25,
+ "env": {
+  "LC_ALL": "C.UTF-8",
+  "TZ": "UTC",
+  "PYTHONHASHSEED": "0",
+  "AV_LOG_FORCE_NOCOLOR": "1"
+ },
+ "video": {
+  "codec_name": "h264",
+  "pix_fmt": "yuv420p",
+  "r_frame_rate": "24/1",
+  "audio_codec": "aac",
+  "audio_sample_rate": "48000",
+  "audio_channels": "2"
+ },
+ "fonts": {
+  "cloud/engine/fonts/Pretendard-Bold.otf": "c16b88c670d23e83fa1170c954cbc4822d3b8dad3c3cde15d798a94b43d97985",
+  "cloud/engine/fonts/Pretendard-Black.otf": "0a7c1fd65a599f9d25de860cc832ea9ac40c207775e33eb4344a4647392a2b5d"
+ },
+ "engine_sha256": {
+  "cloud/engine/render_longform.py": "5a68800419375aa6c3ef43dd0f483b0af2a8c549421661be2d13199cd833644d",
+  "cloud/engine/render_common.py": "d9b15295b34f21b6e1f815e9bf680b7280aa478e9879a4abf4f01a574c17acea",
+  "cloud/engine/longform_qc.py": "15a359245eb82f98584b52b3504a43e739bdd8c88c3f51159ffc9c9a222c8acf",
+  "cloud/engine/render_shorts.py": "e91613dad24e4be673491eec321fc29e998c06aa4843ddee5bc8efdd614300a7",
+  "cloud/engine/render_duo_anime.py": "fbc53cc6dcd0cd62adf6f46a60a14153377120cb38a943281063776c0d07bd9a",
+  "cloud/engine/wattasi_fx.py": "029512c7484a9bbd1e62dffc86f926072a5c117b735f32e5f31f887836e17b54"
+ }
+}
