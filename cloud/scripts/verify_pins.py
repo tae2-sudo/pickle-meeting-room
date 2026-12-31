@@ -14,10 +14,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+# cloud_deps.sh 가 캐시/프리빌드하는 기본 위치 (같은 스텝에서 env export 없이도 찾도록 자동 탐색)
+DEPS_HOME = Path.home() / ".cloud_render"
 
 
 def sha256_file(path: Path) -> str:
@@ -37,10 +41,18 @@ def verify(pins: dict, repo_root: Path, check_ffmpeg: bool = True,
         want = str(pins.get("ffmpeg_version") or "")
         if want:
             exe = shutil.which("ffmpeg")
+            env = None
+            if not exe:
+                cand = DEPS_HOME / "ffmpeg-prefix" / "bin" / "ffmpeg"
+                if cand.exists():
+                    exe = str(cand)
+                    env = dict(os.environ)
+                    libdir = str(cand.parent.parent / "lib")
+                    env["LD_LIBRARY_PATH"] = libdir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
             if not exe:
                 problems.append("ffmpeg 없음")
             else:
-                r = subprocess.run([exe, "-version"], capture_output=True, text=True)
+                r = subprocess.run([exe, "-version"], capture_output=True, text=True, env=env)
                 line = (r.stdout or "").splitlines()[0] if r.stdout else ""
                 ok = want in line
                 checks["ffmpeg"] = {"want": want, "got": line[:120], "ok": ok}
@@ -48,6 +60,13 @@ def verify(pins: dict, repo_root: Path, check_ffmpeg: bool = True,
                     problems.append(f"ffmpeg 버전 불일치: want {want} / got {line[:80]}")
 
     if check_python:
+        try:
+            import PIL  # noqa: F401
+            import numpy  # noqa: F401
+        except Exception:  # noqa: BLE001 — 캐시 프리빌드(pylib) 자동 탐색 1회
+            lib = DEPS_HOME / "pylib"
+            if lib.is_dir() and str(lib) not in sys.path:
+                sys.path.insert(0, str(lib))
         try:
             import PIL  # noqa: F401
             import numpy  # noqa: F401
